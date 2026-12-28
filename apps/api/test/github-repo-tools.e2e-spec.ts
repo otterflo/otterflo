@@ -161,9 +161,31 @@ describe('agents reading a mounted repo (e2e)', () => {
 
   it("keeps a repo in a folder the person can't read out of reach, as any folder", async () => {
     const agent = await mcp(sam.key!);
-    expect((await agent.call('list_files', { path: '/Engineering/web' })).content[0]!.text).toBe('Nothing at /Engineering/web.');
-    expect((await agent.call('read_file', { path: '/Engineering/web/README.md' })).content[0]!.text).toBe('Nothing at /Engineering/web/README.md.');
-    expect((await agent.call('grep_files', { pattern: 'x', path: '/Engineering/web' })).content[0]!.text).toBe('Nothing at /Engineering/web.');
+    const tools: Array<[string, Json]> = [
+      ['list_files', {}],
+      ['read_file', {}],
+      ['read_file', { version: 2 }],
+      ['read_file', { as: 'base64' }],
+      ['read_file', { as: 'base64', version: 2 }],
+      ['grep_files', { pattern: 'x' }],
+      ['write_file', { content: 'x' }],
+      ['restore_version', { version: 1 }],
+    ];
+    await allowKeyWrites(sam.agent, ws, ['write_file', 'restore_version']);
+    try {
+      for (const [name, args] of tools) {
+        const said = async (path: string) => {
+          const answer = await agent.call(name, { ...args, path });
+          return [answer.isError, answer.content[0]!.text.split(path).join('<path>')];
+        };
+        // The words any path there gives them: no name, and nothing that says a repo is there.
+        const nothing = await said('/Engineering/nothing');
+        expect(nothing[0]).toBe(true);
+        for (const path of ['/Engineering/web', '/Engineering/WEB', '/Engineering/web/README.md', '/Engineering/web/src/nope.ts']) expect(await said(path)).toEqual(nothing);
+      }
+    } finally {
+      await takeBackKeyWrites(sam.agent, ws, ['write_file', 'restore_version']);
+    }
     // A repo in General, which every member reads, reads for them.
     expect((await agent.read({ path: '/General/docs/README.md' })).text).toContain('# Docs');
   });

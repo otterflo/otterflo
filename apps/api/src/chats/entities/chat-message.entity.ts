@@ -126,14 +126,17 @@ export class ChatMessage {
   authorAgent: AgentRef | null;
 
   /**
-   * For an agent's message: the share roots its run had used before it. A reader who can't open
-   * one of them gets the message hidden (contracts/chat-sharing.md). Null for a person's message.
+   * For an agent's message: the share roots its run had used before it; for GitHub's news about a
+   * pull request, and for what Otterflo is asked to fix in a repo, the one the repo is mounted in; for
+   * what a comment asks an agent, the one its file is in; for a routine's about changes in its folder,
+   * that folder's; for the answer to an agent's card, what its run had used. A reader who can't open
+   * one of them gets the message hidden (contracts/chat-sharing.md). Null for what a person wrote.
    */
   @Column({ type: 'uuid', array: true, nullable: true })
   sourceRoots: string[] | null;
 
   /**
-   * For an agent's message: the data sources its run had looked at before it, as
+   * For an agent's message, and the answer to its card: the data sources its run had looked at before it, as
    * `<sourceId>:<audienceId>` (`:default` for the default audience). Null on messages from before
    * this was recorded, which count as every source their person can query now.
    */

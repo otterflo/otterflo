@@ -197,7 +197,7 @@ export class SecretUseDto {
   @ApiProperty({ type: SecretPersonDto, nullable: true })
   startedBy: SecretPersonDto | null;
 
-  @ApiProperty({ type: String, nullable: true })
+  @ApiProperty({ type: String, nullable: true, description: 'Null for a caller who can’t open the chat.' })
   chatId: string | null;
 
   @ApiProperty({ type: String, nullable: true })

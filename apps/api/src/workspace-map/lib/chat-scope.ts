@@ -5,8 +5,9 @@ import type { RootAccess } from './view.js';
 
 /**
  * Where a chat run's map records the folders it showed (contracts/chat-sharing.md, "The workspace
- * map"): a `run_roots` row at seq 0, before any event, as a step named `workspace-map`. Storing
- * `run.started` copies its roots onto that event, so the run's events count them too.
+ * map"): a `run_roots` row at seq 0, before any event, as a step named `workspace-map`. A moved run's
+ * holds what the run it carries on had used too ("Moved runs"). Storing `run.started` copies it onto
+ * that event, so the run's events count it too.
  */
 export const MAP_ROOTS_SEQ = 0;
 export const MAP_ROOTS_REF = 'workspace-map';

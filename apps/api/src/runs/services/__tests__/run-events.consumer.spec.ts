@@ -257,6 +257,36 @@ describe('run events of a chat run', () => {
     return { client: { query } as never, stored, roots };
   }
 
+  it('keeps with its start what counts as used from then on: the folders its map showed, and what the run it carries on had used', async () => {
+    // contracts/chat-sharing.md, "The workspace map" and "Moved runs".
+    const { client, stored } = chatClient();
+    const { handle } = consumerWith();
+    const sourceId = '5e6f7a8b-1111-4222-8333-944455556666';
+    const account = '6f7a8b9c-1111-4222-8333-944455556666';
+    const atStart = [[{ roots: [root], sources: [], plugins: [] }], [{ roots: [root], sources: [`${sourceId}:default:l-1`], plugins: [account] }], []];
+    const query = (client as unknown as { query: ReturnType<typeof vi.fn> }).query;
+    const original = query.getMockImplementation() as (sql: string, params: unknown[]) => Promise<unknown>;
+    query.mockImplementation(async (sql: string, params: unknown[] = []) =>
+      sql.includes('FROM "run_roots" WHERE "run_id" = $1 AND "seq" = $2') ? { rows: atStart.shift(), rowCount: 1 } : original(sql, params),
+    );
+    for (const id of ['1-1', '1-2', '1-3']) await handle(client, entry(id, 'run.started', {}));
+    expect(stored.map(({ data: { run: _run, ...used } }) => used)).toEqual([
+      { roots: [root] },
+      { roots: [root], sourceUses: [{ sourceId, audienceId: null, levelsId: 'l-1' }], pluginUses: [account] },
+      {},
+    ]);
+  });
+
+  it("records the looks at data sources behind what a message told the run, as a step's are", async () => {
+    const { client, stored, roots } = chatClient();
+    const { handle } = consumerWith();
+    const look = { sourceId: '5e6f7a8b-1111-4222-8333-944455556666', audienceId: null, levelsId: 'b'.repeat(32) };
+    const key = `${look.sourceId}:default:${look.levelsId}`;
+    await handle(client, entry('1-1', 'recall.used', { roots: [], sources: [key, 'nope'], chats: [] }));
+    expect(stored).toEqual([{ type: 'recall.used', data: { roots: [], sourceUses: [look], chats: [] } }]);
+    expect(roots).toEqual([[runId, 1, 'step', 'recall', [], [key], [], []]]);
+  });
+
   it('records what a recall returned as a step named recall, with its chats, and keeps it with the event', async () => {
     const { client, stored, roots } = chatClient();
     const { handle } = consumerWith();

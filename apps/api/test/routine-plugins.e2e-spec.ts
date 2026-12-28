@@ -368,6 +368,23 @@ describe('routines on plugin events (e2e)', () => {
       await eventually(async () => ((await search(sam)).includes('Reply to new leads') ? true : undefined), 15_000);
       expect(await search(riley)).not.toContain('Reply to new leads');
     });
+
+    it('tells the run of a shared chat’s reader nothing of an event they could not see', async () => {
+      const chatId = (await alex.agent.get(`/v1/routines/${leads.id}`).expect(200)).body.action.chatId as string;
+      await alex.agent.put(`/v1/chats/${chatId}/members`).send({ people: [riley, sam].map((person) => ({ userId: person.userId, access: 'reply' })) }).expect(200);
+      // As Alex's: runs on Otterflo Cloud's models need a verified address.
+      await t.db.query(`UPDATE users SET email_verified = true WHERE id = ANY($1::uuid[])`, [[riley.userId, sam.userId]]);
+      /** What the agent is told was said before, when this person writes in the chat. */
+      const told = async (person: Person) => {
+        const { runId } = (await person.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Who wrote to us?', agent: { id: 'otterflo' } }).expect(201)).body as Json;
+        const context = await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } });
+        expect(context.status).toBe(200);
+        await end(runId);
+        return JSON.stringify(((await context.json()) as Json).history);
+      };
+      expect(await told(sam)).toContain('Pricing for 40 seats');
+      expect(await told(riley)).not.toContain('Pricing for 40 seats');
+    });
   });
 
   describe('the loop guard, pausing and problems', () => {

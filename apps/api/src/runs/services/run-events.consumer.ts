@@ -16,7 +16,7 @@ import type { Env } from '../../config/lib/env.js';
 import { iamAuthOf, type PgConnection, pgConnection } from '../../database/lib/database-connection.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { ACCOUNT_USE_ROWS, HELPER_USE_REF, isPluginCallTool, PLUGIN_USE_REF } from '../../sharing/lib/plugin-uses.js';
-import { isSourceTool, useKey } from '../../sharing/lib/source-uses.js';
+import { isSourceTool, useKey, usesOfKeys } from '../../sharing/lib/source-uses.js';
 import { HelperUsesService } from '../../sharing/services/helper-uses.service.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { ShareRootsService, type StepUse } from '../../sharing/services/share-roots.service.js';
@@ -40,7 +40,9 @@ import {
   cleanSummary,
   cleanUnpushed,
   cleanUsage,
+  cleanUsedSources,
   cleanViewRoots,
+  MAX_USED_AT_ONCE,
   redactedEventData,
 } from '../lib/run-event-data.js';
 import {
@@ -484,16 +486,22 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const changes: Record<string, ColumnValue> = {};
         if (run.status === 'queued') changes.status = 'running';
         if (!run.startedAt) changes.started_at = NOW;
-        // The folders a chat run's workspace map showed count as used from its start (contracts/chat-sharing.md, "The workspace map").
-        const mapped = isChatRun(run)
-          ? await client.query<{ roots: string[] }>(`SELECT "roots" FROM "run_roots" WHERE "run_id" = $1 AND "seq" = $2 AND "ref" = $3`, [run.id, MAP_ROOTS_SEQ, MAP_ROOTS_REF])
-          : null;
-        const roots = mapped?.rows[0]?.roots;
+        // The folders a chat run's workspace map showed count as used from its start, and all that the run it carries
+        // on had used (contracts/chat-sharing.md, "The workspace map" and "Moved runs").
+        const atStart =
+          isChatRun(run) || isTaskRun(run)
+            ? await client.query<{ roots: string[]; sources: string[]; plugins: string[] }>(
+                `SELECT "roots", "sources", "plugins" FROM "run_roots" WHERE "run_id" = $1 AND "seq" = $2 AND "ref" = $3`,
+                [run.id, MAP_ROOTS_SEQ, MAP_ROOTS_REF],
+              )
+            : null;
+        const { roots, sources, plugins } = atStart?.rows[0] ?? { roots: [], sources: [], plugins: [] };
+        const used = { ...(roots.length ? { roots } : {}), ...(sources.length ? { sourceUses: usesOfKeys(sources) } : {}), ...(plugins.length ? { pluginUses: plugins } : {}) };
         // The runner says when the run mounts the workspace view (contracts/agent-runs.md, "Events").
         const view = data.workspaceView === true ? { workspaceView: true } : {};
         // A woken lead's start names the turn it starts (contracts/agent-swarms.md, "Events").
         const turn = Number.isInteger(data.turn) && (data.turn as number) > 0 ? { turn: data.turn as number } : {};
-        return { changes, data: (updated) => ({ run: toRunDto(updated, person.name), ...view, ...turn, ...(roots?.length ? { roots } : {}) }) };
+        return { changes, data: (updated) => ({ run: toRunDto(updated, person.name), ...view, ...turn, ...used }) };
       }
       case 'message.delta': {
         const text = cleanDelta(data.text);
@@ -569,10 +577,10 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // removed as it went out counts as delivered: the agent saw it.
         const delivered = cleanMessageDelivered(data);
         if (!delivered || !isChatRun(run)) return null;
-        const found = await client.query<{ content: string; author_user_id: string | null; author_name: string; delivery: string | null }>(
+        const found = await client.query<{ content: string; author_user_id: string | null; author_name: string; delivery: string | null; source_roots: string[] | null }>(
           `UPDATE "chat_messages" SET "delivery_state" = 'delivered', "created_at" = now()
            WHERE "id" = $1 AND "chat_id" = $2 AND "run_id" = $3 AND "delivery_state" IN ('queued', 'removed')
-           RETURNING "content", "author_user_id", "author_name", "delivery"`,
+           RETURNING "content", "author_user_id", "author_name", "delivery", "source_roots"`,
           [delivered.messageId, run.chatId, run.id],
         );
         // Not the run's, or delivered already (a repeat): nothing to store.
@@ -584,6 +592,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
             delivery: message.delivery === 'follow_up' ? 'follow_up' : message.delivery === 'steer' ? 'steer' : delivered.delivery,
             text: message.content,
             author: { userId: message.author_user_id, name: message.author_name },
+            ...(message.source_roots ? { roots: message.source_roots } : {}),
           },
         };
       }
@@ -637,15 +646,19 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         };
       }
       case 'recall.used': {
-        // What a run's `recall` returned, from the MCP server (contracts/memory.md, "Hidden parts"):
-        // the share roots of its memories and history, recorded as a step named `recall`, and the
-        // chats its messages came from, which the run's later messages record. Never sent to clients.
+        // What a run's `recall` returned, from the MCP server (contracts/memory.md, "Hidden parts"),
+        // or what a message told it of (RunsService.tellOf): the share roots of its memories and
+        // history, recorded as a step named `recall`, the looks at data sources (`sources`) behind
+        // what it was told, and the chats its messages came from, which the run's later messages
+        // record. Never sent to clients.
         const roots = cleanViewRoots(data.roots) ?? [];
         const chats = cleanChats(data.chats);
-        if (!roots.length && !chats.length) return null;
+        const looks = cleanUsedSources(data.sources);
+        if (!roots.length && !chats.length && !looks.length) return null;
+        const used: StepUse = { roots, sources: looks.length ? { uses: looks, all: false } : null };
         return {
-          data: { roots, chats },
-          after: (seq) => this.recordRoots(client, run.id, seq, 'step', RECALL_USE_REF, { roots, sources: null }, chats),
+          data: { ...storedUse(used), chats },
+          after: (seq) => this.recordRoots(client, run.id, seq, 'step', RECALL_USE_REF, used, chats),
         };
       }
       case 'step.finished': {
@@ -1222,17 +1235,17 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
 const PLUGIN_USES_SQL = `(SELECT COALESCE(array_agg(DISTINCT p."account"), '{}') FROM "run_roots" rr, unnest(rr."plugins") AS p("account")
    WHERE rr."run_id" = $RUN AND ${ACCOUNT_USE_ROWS})`;
 
-/** The chats of a `recall.used` event: at most 50 chat ids. */
+/** The chats of a `recall.used` event: at most MAX_USED_AT_ONCE chat ids. */
 function cleanChats(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
-  return [...new Set(value.filter((id): id is string => isUuid(id)).map((id) => id.toLowerCase()))].slice(0, 50);
+  return [...new Set(value.filter((id): id is string => isUuid(id)).map((id) => id.toLowerCase()))].slice(0, MAX_USED_AT_ONCE);
 }
 
-/** The accounts of a `plugin.used` event: 1 to 50 account ids. */
+/** The accounts of a `plugin.used` event: 1 to MAX_USED_AT_ONCE account ids. */
 function cleanAccounts(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
   const accounts = [...new Set(value.filter((id): id is string => isUuid(id)).map((id) => id.toLowerCase()))];
-  return accounts.length ? accounts.slice(0, 50) : null;
+  return accounts.length ? accounts.slice(0, MAX_USED_AT_ONCE) : null;
 }
 
 /** A write card's account id (`plugin.account.id`), or null on other cards. */

@@ -91,6 +91,8 @@ export class FinishInCloudService {
           kind: 'chat',
           startedBy: actor,
           instruction: `${run.instruction}\n\n${note}`,
+          tellsOf: await this.movedFrom(run.id),
+          repeats: run.id,
           agent: run.agent.id,
           model,
           budget: carried.budget,
@@ -117,6 +119,12 @@ export class FinishInCloudService {
     }
     await this.runs.handOffMessages(run, created.id);
     return created;
+  }
+
+  /** The run this one was moved from, whose words its instruction still repeats, or null. */
+  private async movedFrom(runId: string): Promise<string | null> {
+    const rows: Array<{ moved_from: string | null }> = await this.dataSource.query(`SELECT "moved_from" FROM "run_placements" WHERE "run_id" = $1`, [runId]);
+    return rows[0]?.moved_from ?? null;
   }
 
   /** The messages people sent the run while it worked that it got (`message.delivered`), oldest first, for the note. */

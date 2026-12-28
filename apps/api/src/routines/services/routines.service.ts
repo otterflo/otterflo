@@ -40,6 +40,7 @@ import type {
 import { RoutineFiring } from '../entities/routine-firing.entity.js';
 import { Routine } from '../entities/routine.entity.js';
 import type { RoutineKeeperInputDto, RoutineLaneInputDto } from '../dto/routine-lanes.dto.js';
+import { firedIn, folderOfChange, withoutCause } from '../lib/fired-in.js';
 import { defaultDeadlineZone, LANE_TASK_ACTION, LaneError, normalizeKeeper, normalizeLanes } from '../lib/lanes.js';
 import { type Action, type Keeper, type Lane, type RoutineAgent, type RoutineBudget, LIMITS, type Trigger } from '../lib/routine-types.js';
 import { newHookId, newWebhookSecret } from '../lib/signature.js';
@@ -195,7 +196,8 @@ export class RoutinesService implements OnModuleInit {
   }
 
   async firingsOf(actor: Actor, routineId: string, query: ListFiringsQueryDto = {}): Promise<FiringDto[]> {
-    const { routine, isOwner } = await this.view(actor, routineId);
+    const view = await this.view(actor, routineId);
+    const { routine } = view;
     const before = query.before ? await this.firings.findOneBy({ id: query.before, routineId: routine.id }) : null;
     if (query.before && !before) throw invalid('before must be the id of one of this routine’s firings.');
     const rows = await this.firings.find({
@@ -203,19 +205,23 @@ export class RoutinesService implements OnModuleInit {
       order: { createdAt: 'DESC', id: 'DESC' },
       take: Math.min(Math.max(query.limit ?? 50, 1), 200),
     });
-    return this.firingDtos(rows, isOwner);
+    return this.firingDtos(rows, view);
   }
 
   /** One firing, as its list shows it: a run's "Started by" (W155). */
   async firingOf(actor: Actor, routineId: string, firingId: string): Promise<FiringDto> {
-    const { routine, isOwner } = await this.view(actor, routineId);
-    const row = isUuid(firingId) ? await this.firings.findOneBy({ id: firingId, routineId: routine.id }) : null;
+    const view = await this.view(actor, routineId);
+    const row = isUuid(firingId) ? await this.firings.findOneBy({ id: firingId, routineId: view.routine.id }) : null;
     if (!row) throw notFound('Firing not found.');
-    return (await this.firingDtos([row], isOwner))[0]!;
+    return (await this.firingDtos([row], view))[0]!;
   }
 
-  /** Firings as clients see them; the webhook body only for the owner. */
-  async firingDtos(rows: RoutineFiring[], isOwner: boolean): Promise<FiringDto[]> {
+  /**
+   * Firings of one routine as the caller sees them: the webhook body only for the owner, and what fired one in a
+   * folder they can't open not at all.
+   */
+  async firingDtos(rows: RoutineFiring[], view: Pick<RoutineView, 'routine' | 'reach' | 'isOwner'>): Promise<FiringDto[]> {
+    const { isOwner } = view;
     const runIds = rows.flatMap((row) => (row.runId ? [row.runId] : []));
     const userIds = [...new Set(rows.flatMap((row) => (row.byUserId ? [row.byUserId] : [])))];
     const [runs, users] = await Promise.all([
@@ -228,7 +234,7 @@ export class RoutinesService implements OnModuleInit {
     const names = new Map(users.map((user) => [user.id, displayName(user)]));
     // Each lane's result, and a kept routine's (contracts/routines.md, "Results").
     const results = await this.lanes.resultsOf(rows.map((row) => row.id));
-    return rows.map((row) => ({
+    const firings = rows.map((row): FiringDto => ({
       id: row.id,
       routineId: row.routineId,
       trigger: { id: row.triggerId, kind: row.triggerKind },
@@ -248,6 +254,30 @@ export class RoutinesService implements OnModuleInit {
       results: results.get(row.id) ?? null,
       createdAt: row.createdAt,
     }));
+    return this.causesFor(firings, view);
+  }
+
+  /** The firings without what fired one in a folder the caller can't open: the routine was moved since. */
+  private async causesFor(firings: FiringDto[], { routine, reach }: Pick<RoutineView, 'routine' | 'reach'>): Promise<FiringDto[]> {
+    // Owners and admins open every team folder.
+    if (reach.role !== 'member' || !firings.length) return firings;
+    const taskIds = [...new Set(firings.flatMap((firing) => (firing.github ? [String(firing.github.taskId)] : [])))];
+    const [teams, tasks] = await Promise.all([
+      this.folders.teams(routine.workspaceId).then((found) => [...found.values()]),
+      taskIds.length
+        ? (this.dataSource.query(
+            `SELECT ti."task_id", t."id" AS "team_id" FROM "task_ids" ti JOIN "teams" t ON t."workspace_id" = ti."workspace_id" AND t."root_id" = ti."root_id"
+             WHERE ti."workspace_id" = $1 AND ti."task_id" = ANY($2::text[])`,
+            [routine.workspaceId, taskIds],
+          ) as Promise<Array<{ task_id: string; team_id: string }>>)
+        : Promise.resolve([]),
+    ]);
+    const opens = (teamId: string | null) => !!teamId && this.folders.canRead(reach, teamId);
+    const [folderOf, teamOfTask] = [folderOfChange(teams), new Map(tasks.map((task) => [task.task_id, task.team_id]))];
+    const closed = teams.filter((team) => !opens(team.id));
+    // Why a firing was skipped can name the folder it was in: "Alex Morgan can no longer open /Finance."
+    const names = (error: string | null) => closed.some((team) => error?.includes(`/${team.name}`));
+    return firings.map((firing) => (firedIn(firing, folderOf, teamOfTask).every(opens) && !names(firing.error) ? firing : withoutCause(firing, opens)));
   }
 
   // --- changing --------------------------------------------------------------------------------

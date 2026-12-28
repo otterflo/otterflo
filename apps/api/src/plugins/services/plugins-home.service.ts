@@ -10,12 +10,12 @@ import { ACTIVE_RUN_STATUSES } from '../../runs/lib/run-types.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { type AbilityId, abilityLabel, groupOf, isAbility } from '../lib/abilities.js';
+import { openPlaces, whereOf } from '../lib/action-places.js';
 import { rankAsked } from '../lib/asked.js';
 import {
   branchStep,
   type LatelyItem,
   type LatelyOutcome,
-  type LatelyWhere,
   LATELY_DAYS,
   LATELY_LIMIT,
   LATELY_MAX,
@@ -83,14 +83,6 @@ const agentOf = (value: unknown): { id: string; name: string } | null => {
   const agent = value as { id?: unknown; name?: unknown } | null;
   return agent && typeof agent.id === 'string' ? { id: agent.id, name: typeof agent.name === 'string' ? agent.name : agent.id } : null;
 };
-
-/** Where a run worked, as W122's actions say it. */
-function whereOf(row: { routine_id?: string | null; routine_name?: string | null; task_id?: string | null; chat_id?: string | null }): LatelyWhere | null {
-  if (row.routine_id) return { kind: 'routine', routineId: row.routine_id, name: row.routine_name ?? '' };
-  if (row.task_id) return { kind: 'task', taskId: row.task_id, title: null };
-  if (row.chat_id) return { kind: 'chat', chatId: row.chat_id };
-  return null;
-}
 
 /**
  * The Plugins home's data (contracts/plugins.md, "The Plugins activity"): Lately, what agents and
@@ -186,6 +178,12 @@ export class PluginsHomeService {
       github ? this.branchItems(workspaceId, github, visible.teamIds, { before: null, take: 1 }) : [],
     ]);
 
+    // Who sees the plugin sees what was done with it; where, only who can open that chat, task or routine.
+    const found = [...calls, ...queries, ...branches, ...latestCalls.values(), ...latestQueries.values(), ...latestBranch];
+    const reader = { workspaceId, userId: actor.userId, role: membership.role, teamIds: new Set(visible.teamIds) };
+    const shown = await openPlaces((sql, params) => this.db.query(sql, params), reader, found.map((item) => item.where));
+    for (const item of found) item.where = shown(item.where);
+
     const live = await this.liveSets(accountIds, databaseIds);
     const empty = () => Array.from({ length: LATELY_DAYS }, () => 0);
     const summary = (id: string, kind: PluginLately['kind'], days: number[] | undefined, latest: LatelyItem | null, isLive: boolean): PluginLately => {
@@ -247,7 +245,7 @@ export class PluginsHomeService {
       live: row.live === true,
       agent: agentOf(row.agent),
       person: { userId: row.user_id as string, name: (row.person_name as string | null) ?? '' },
-      where: whereOf(row as never),
+      where: whereOf(row),
       decidedBy: row.decided_by ? { userId: row.decided_by as string, name: (row.decided_by_name as string | null) ?? '' } : null,
       waitingFor: outcome === 'waiting' && row.waiting_for ? { userId: row.waiting_for as string, name: (row.waiting_for_name as string | null) ?? '' } : null,
       runId: (row.run_id as string | null) ?? null,
@@ -285,7 +283,7 @@ export class PluginsHomeService {
       live: row.live === true,
       agent: agentOf(row.agent),
       person: row.started_by ? { userId: row.started_by as string, name: (row.person_name as string | null) ?? '' } : null,
-      where: whereOf(row as never),
+      where: whereOf(row),
       decidedBy: null,
       waitingFor: null,
       runId: row.run_id as string,

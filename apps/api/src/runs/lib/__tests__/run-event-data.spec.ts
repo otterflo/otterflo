@@ -17,9 +17,12 @@ import {
   cleanStepPaths,
   cleanStepStarted,
   cleanSummary,
+  cleanUsedSources,
   MAX_PLAN_ENTRIES,
   MAX_STEP_PATHS,
+  MAX_USED_AT_ONCE,
   redactedEventData,
+  toldEvents,
 } from '../run-event-data.js';
 
 const id = '7d3f2c1a-5b6e-4f70-8a9b-0c1d2e3f4a5b';
@@ -35,6 +38,17 @@ describe('run event data', () => {
     expect(cleanViewRoots('7a1c2d3e-0000-4000-8000-00000000000a')).toBeNull();
     const many = Array.from({ length: 600 }, (_, i) => `7a1c2d3e-0000-4000-8000-${String(i).padStart(12, '0')}`);
     expect(cleanViewRoots(many)).toHaveLength(MAX_VIEW_ROOTS);
+  });
+
+  it("keeps a recall.used's distinct looks at data sources, each with its levels, and nothing else", () => {
+    const levels = 'a'.repeat(32);
+    const key = `7a1c2d3e-0000-4000-8000-00000000000a:default:${levels}`;
+    const look = { sourceId: '7a1c2d3e-0000-4000-8000-00000000000a', audienceId: null, levelsId: levels };
+    expect(cleanUsedSources([key, key, `${look.sourceId}:default`, `Larkspur:default:${levels}`, `${look.sourceId}:default:'; DROP`, 7, null])).toEqual([look]);
+    expect(cleanUsedSources(key)).toEqual([]);
+    expect(cleanUsedSources(undefined)).toEqual([]);
+    const many = Array.from({ length: 60 }, (_, i) => `7a1c2d3e-0000-4000-8000-${String(i).padStart(12, '0')}:default:${levels}`);
+    expect(cleanUsedSources(many)).toHaveLength(MAX_USED_AT_ONCE);
   });
 
   it('drops NUL and replaces half an emoji in every text the runner sends', () => {
@@ -181,6 +195,34 @@ describe('run event data', () => {
     expect(cleanMessageDelivered({ messageId: 'nope', delivery: 'steer', via: 'steer' })).toBeNull();
     expect(cleanMessageDelivered({ messageId: id, delivery: 'interrupt', via: 'steer' })).toBeNull();
     expect(cleanMessageDelivered({ messageId: id, delivery: 'steer' })).toBeNull();
+  });
+});
+
+describe('what a message tells a run of', () => {
+  const ids = (count: number) => Array.from({ length: count }, (_, i) => `7a1c2d3e-0000-4000-8000-${String(i).padStart(12, '0')}`);
+
+  it('goes into one event a kind, the folders alone as before, and none for nothing', () => {
+    const [root, account] = ids(2) as [string, string];
+    const look = `${root}:default:${'a'.repeat(32)}`;
+    expect(toldEvents([root], [], [])).toEqual([{ type: 'recall.used', data: { roots: [root], chats: [] } }]);
+    expect(toldEvents([root], [look], [account])).toEqual([
+      { type: 'recall.used', data: { roots: [root], chats: [] } },
+      { type: 'recall.used', data: { roots: [], sources: [look], chats: [] } },
+      { type: 'plugin.used', data: { accounts: [account] } },
+    ]);
+    expect(toldEvents([], [], [])).toEqual([]);
+  });
+
+  it('is all there after each event is cut to what is kept of one', () => {
+    const roots = ids(MAX_VIEW_ROOTS + 1);
+    const looks = ids(MAX_USED_AT_ONCE * 2 + 1).map((id) => `${id}:default:${'a'.repeat(32)}`);
+    const accounts = ids(MAX_USED_AT_ONCE + 1);
+    const events = toldEvents(roots, looks, accounts);
+    expect(events.flatMap(({ data }) => cleanViewRoots(data.roots) ?? [])).toEqual(roots);
+    expect(events.flatMap(({ data }) => cleanUsedSources(data.sources)).map((look) => look.sourceId)).toEqual(ids(looks.length));
+    const told = events.filter(({ type }) => type === 'plugin.used').map(({ data }) => data.accounts as string[]);
+    expect(told.flat()).toEqual(accounts);
+    expect(Math.max(...told.map((part) => part.length))).toBeLessThanOrEqual(MAX_USED_AT_ONCE);
   });
 });
 

@@ -240,6 +240,74 @@ describe('data sources in shared chats (e2e)', () => {
     await finish(danaRun, 'Nothing.');
   });
 
+  it('keeps the answer to a card asked after a query from readers the query is hidden from', async () => {
+    /** The run asks Rowan with a card, and waits for the answer at its turn's end. */
+    const asks = async (runId: string, key: string, title: string) => {
+      const { mcp } = await contextOf(runId);
+      await waitForStatus(runId, 'running');
+      const client = new Client({ name: 'otterflo-agent', version: '0.0.1' });
+      clients.push(client);
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/internal/mcp`), { requestInit: { headers: { Authorization: `Bearer ${mcp.token}` } } }));
+      const options = [{ label: 'Marrowby', primary: true }, { label: 'Quillfeather' }];
+      const asked = (await client.callTool({ name: 'ask_person', arguments: { id: key, title, options } })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(asked.isError).toBeFalsy();
+      return JSON.parse(asked.content[0]!.text).card.approvalId as string;
+    };
+    const says = (id: string, message: string) => rowan.agent.post(`/v1/approvals/${id}`).send({ decision: 'allow_once', message }).expect(200);
+    const queried = async (content: string) => {
+      const runId = await ask(rowan, content);
+      await emit(runId, 'run.started', {});
+      await emit(runId, 'step.started', query('q1', { source: 'larkspur', sql: 'SELECT id, email FROM contacts' }));
+      return runId;
+    };
+    // It ends before the answer, which starts the chat's next run.
+    const runId = await queried('Write to our contacts');
+    const id = await asks(runId, 'first-letter', 'Who gets the first letter?');
+    await finish(runId, 'Asked.');
+    await says(id, 'Marrowby');
+    const answerFor = async (person: Person) =>
+      ((await person.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[]).filter((message) => message.role === 'user').at(-1)!;
+    const answer = await answerFor(rowan);
+    expect(answer.content).toBe('Marrowby (on first-letter)');
+    await emit(answer.runId, 'run.started', {});
+    await finish(answer.runId, 'Marrowby has it.');
+
+    // Reese is Finance as Rowan is, and Alex sees more. Jamie opens every folder, and sees less of the source.
+    for (const reader of [reese, alex]) expect(await answerFor(reader)).toEqual(answer);
+    expect(await answerFor(jamie)).toEqual({ ...answer, content: 'A message about something hidden from you', hidden: true, sources: [], dataSources: ['Larkspur'] });
+    expect((await run(answer.runId, jamie)).summary).toBeNull();
+    expect((await run(answer.runId, reese)).summary).toBe('Marrowby has it.');
+    const search = async (person: Person) =>
+      ((await person.agent.get(`/v1/workspaces/${ws}/search?q=first-letter&kind=chat`).expect(200)).body.results as Json[]).filter((hit) => hit.chatId === chatId);
+    await eventually(async () => ((await search(rowan)).length ? true : undefined));
+    expect(await search(jamie)).toEqual([]);
+    const danaRun = await ask(dana, 'What went out?');
+    expect(JSON.stringify((await contextOf(danaRun)).history)).not.toMatch(/marrowby|first-letter/i);
+    await emit(danaRun, 'run.started', {});
+    await finish(danaRun, 'Nothing.');
+
+    // The chat's next run waits for an answer of its own when the earlier one's comes: that wakes it, and it was told it too.
+    const earlier = await queried('And the second letter?');
+    const second = await asks(earlier, 'second-letter', 'Who gets the second letter?');
+    await finish(earlier, 'Asked.');
+    const next = await ask(rowan, 'Plan the week');
+    await emit(next, 'run.started', {});
+    await asks(next, 'which-day', 'Which day?');
+    const parked = await fetch(`${t.url}/internal/runs/${next}/turn-ended`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${AGENTS_TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ turn: 1, stopReason: 'end_turn', usage: { ...ZERO, workingSeconds: 60 }, spentCents: 0, summary: null }),
+    });
+    expect(await parked.json()).toEqual({ next: 'park' });
+    await waitForStatus(next, 'waiting_helpers');
+    await says(second, 'Quillfeather');
+    await waitForStatus(next, 'queued');
+    await emit(next, 'run.started', { turn: 2 });
+    await finish(next, 'Quillfeather has it.');
+    expect((await run(next, jamie)).summary).toBeNull();
+    expect((await run(next, reese)).summary).toBe('Quillfeather has it.');
+  });
+
   it("compares readers' levels now with what the query saw: a rule change after the fact applies, both ways", async () => {
     const contentFor = async (person: Person) => (await messagesOf(person, rowanRun))[0]!;
     // Support's emails hidden: Sam no longer sees emails even masked, as the query did.

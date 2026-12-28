@@ -1,10 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { type DataSource, In, type Repository } from 'typeorm';
+import { type DataSource, In, IsNull, Not, type Repository } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
+import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
+import { chatFilesRootName } from '../../chats/lib/chat-files.js';
 import { CLOUD_NAME } from '../../run-locations/services/places.service.js';
 import { RunLocationsService } from '../../run-locations/services/run-locations.service.js';
+import { type ChatFilesRoot, newsHiddenBy, unplacedNews, withChatFiles } from '../../sharing/lib/hidden-parts.js';
 import { taskRunsHiddenFrom } from '../../sharing/lib/plugin-uses.js';
+import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
+import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
+import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { User } from '../../users/entities/user.entity.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
@@ -17,6 +23,14 @@ import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
 /** The newest active runs read before access is checked, and the most the list returns. */
 const SCAN = 300;
 const LIMIT = 100;
+
+/** A run's chat, as the list needs it. */
+interface ListedChat {
+  title: string | null;
+  /** Its own files, which every reader of it opens. */
+  files: ChatFilesRoot | null;
+  access: ChatReadAccess | null;
+}
 
 /**
  * The runs still going that a person can open (the web app's "Running" list): their own, their
@@ -31,9 +45,13 @@ export class ActiveRunsService {
     @InjectDataSource() private readonly dataSource: DataSource,
     @InjectRepository(Run) private readonly runs: Repository<Run>,
     @InjectRepository(User) private readonly users: Repository<User>,
+    @InjectRepository(ChatMessage) private readonly messages: Repository<ChatMessage>,
     private readonly access: WorkspaceAccessService,
     private readonly tasks: TasksService,
     private readonly runLocations: RunLocationsService,
+    private readonly shareRoots: ShareRootsService,
+    private readonly sourceUses: SourceUsesService,
+    private readonly pluginUses: PluginUsesService,
   ) {}
 
   async list(actor: Actor, workspaceId: string): Promise<ActiveRunDto[]> {
@@ -68,7 +86,9 @@ export class ActiveRunsService {
     if (!visible.length) return [];
 
     const ids = visible.map((run) => run.id);
-    const [names, taskTitles, routineNames, approvals, steps, placed, hidden, helpers] = await Promise.all([
+    // A run in a chat without a title is named by the words it began with.
+    const untitled = visible.filter((run) => run.chatId && !chats.get(run.chatId)?.title?.trim());
+    const [names, taskTitles, routineNames, approvals, steps, placed, hidden, helpers, hiddenStarts] = await Promise.all([
       this.namesOf(visible, actor),
       this.taskTitles(workspaceId, visible),
       this.routineNames(workspaceId, visible),
@@ -77,12 +97,13 @@ export class ActiveRunsService {
       this.runLocations.fieldsFor(visible),
       taskRunsHiddenFrom((sql, params) => this.dataSource.query(sql, params), actor.userId, visible),
       this.helpersOf(ids),
+      this.hiddenStarts(workspaceId, actor.userId, untitled, chats),
     ]);
 
     return visible.map((run) => {
       const fields = placed.get(run.id);
       return toActiveRun(
-        { ...run, usage: run.usage ?? null },
+        { ...run, instruction: run.messageId && hiddenStarts.has(run.messageId) ? '' : run.instruction, usage: run.usage ?? null },
         {
           viewerId: actor.userId,
           startedByName: names.get(run.startedBy) ?? '',
@@ -103,17 +124,49 @@ export class ActiveRunsService {
     });
   }
 
-  /** The runs' chats: each one's title and the caller's access (`ChatReadersService.accessOf`, in bulk). */
-  private async chatsOf(runs: Run[], userId: string): Promise<Map<string, { title: string | null; access: ChatReadAccess | null }>> {
+  /** The runs' chats: each one's title, its own files and the caller's access (`ChatReadersService.accessOf`, in bulk). */
+  private async chatsOf(runs: Run[], userId: string): Promise<Map<string, ListedChat>> {
     const chatIds = [...new Set(runs.map((run) => run.chatId).filter((id): id is string => !!id))];
     if (!chatIds.length) return new Map();
-    const rows: Array<{ id: string; title: string | null; created_by: string; access: 'reply' | 'view' | null }> = await this.dataSource.query(
-      `SELECT c."id", c."title", c."created_by", m."access" FROM "chats" c
+    const rows: Array<{ id: string; title: string | null; files_root_id: string | null; created_by: string; access: 'reply' | 'view' | null }> = await this.dataSource.query(
+      `SELECT c."id", c."title", c."files_root_id", c."created_by", m."access" FROM "chats" c
          LEFT JOIN "chat_members" m ON m."chat_id" = c."id" AND m."user_id" = $2
         WHERE c."id" = ANY($1::uuid[])`,
       [chatIds, userId],
     );
-    return new Map(rows.map((row) => [row.id, { title: row.title, access: row.created_by === userId ? 'owner' : (row.access ?? null) }]));
+    return new Map(
+      rows.map((row) => {
+        const files = row.files_root_id ? { rootId: row.files_root_id, name: chatFilesRootName(row.id) } : null;
+        return [row.id, { title: row.title, files, access: row.created_by === userId ? 'owner' : (row.access ?? null) }];
+      }),
+    );
+  }
+
+  /**
+   * Of the messages these runs began with, by id, the ones no agent wrote that the caller can't see in their chat: news from
+   * GitHub or a routine, or Otterflo's words in a person's name (contracts/chat-sharing.md, "Hidden parts"). What the caller
+   * can open is read once, however many runs there are.
+   */
+  private async hiddenStarts(workspaceId: string, userId: string, runs: readonly Run[], chats: ReadonlyMap<string, ListedChat>): Promise<Set<string>> {
+    const ids = runs.map((run) => run.messageId).filter((id): id is string => !!id);
+    if (!ids.length) return new Set();
+    const asked = { id: In(ids), role: 'user' as const };
+    const news = await this.messages.findBy([{ ...asked, authorAgent: Not(IsNull()) }, { ...asked, sourceRoots: Not(IsNull()) }]);
+    if (!news.length) return new Set();
+    const teams = await this.shareRoots.teams(workspaceId);
+    const people = [...new Set(news.filter(unplacedNews).map((message) => message.authorUserId))].filter((id): id is string => !!id);
+    const [reader, sources, plugins, opened] = await Promise.all([
+      this.shareRoots.reader(workspaceId, userId, teams),
+      this.sourceUses.reader(workspaceId, userId),
+      this.pluginUses.reader(workspaceId, userId),
+      Promise.all(people.map(async (person) => [person, await this.shareRoots.rootsOf(workspaceId, person, teams)] as const)),
+    ]);
+    const personRoots = new Map(opened);
+    const hides = (message: ChatMessage) => {
+      const inItsChat = withChatFiles(reader, chats.get(message.chatId)?.files ?? null);
+      return newsHiddenBy(message, personRoots.get(message.authorUserId ?? '') ?? [], inItsChat, sources, plugins) !== null;
+    };
+    return new Set(news.filter(hides).map((message) => message.id));
   }
 
   /** The task runs' tasks a member reaches (`TasksService.canSeeRuns`); owners and admins reach every one. */

@@ -70,6 +70,9 @@ export function fenced(text: string): string {
 
 const quoted = (name: string) => JSON.stringify(name.replace(/[\r\n]+/g, ' '));
 
+/** How the data of a run that changes in the routine's folder started says so (`whatFiredIt`): it tells such a message from the routine's others. */
+export const STARTED_BY_CHANGES = '"trigger": "event"';
+
 /** The trigger as data: what started the run, without the webhook's body. */
 export function triggerData(ctx: FiringContext): Record<string, unknown> {
   switch (ctx.kind) {
@@ -175,7 +178,8 @@ export function firingSummary(ctx: FiringContext, folderPath: string): string {
   }
 }
 
-const TRIGGER_WORDS: Record<FiringKind, string> = { schedule: 'Schedule', event: 'Changes', webhook: 'Webhook', manual: 'Run now', github: 'GitHub', plugin: 'Plugin' };
+/** What started a routine, in a word. */
+export const TRIGGER_WORDS: Record<FiringKind, string> = { schedule: 'Schedule', event: 'Changes', webhook: 'Webhook', manual: 'Run now', github: 'GitHub', plugin: 'Plugin' };
 
 /**
  * A task title or description template, filled in: `{{date}}` and `{{time}}` of the firing (in

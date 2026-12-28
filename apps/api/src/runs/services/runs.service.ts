@@ -16,6 +16,7 @@ import type { Env } from '../../config/lib/env.js';
 import { conflict, emailUnverified, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { oneLine, quoted } from '../../common/lib/quoted-text.js';
+import { readMountEntries } from '../../github/lib/mount-entries.js';
 import { CLOUD_MODEL_MESSAGES, CLOUD_PROVIDER_ID } from '../../model-providers/lib/cloud-models.js';
 import { type ModelCredentials, ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
 import { idSegment, storageJson } from '../../storage/lib/storage-http.js';
@@ -37,12 +38,14 @@ import {
   hiddenRoots,
   messageRoots,
   messageUses,
+  newsHiddenBy,
   OPENS_EVERY_FOLDER,
   type Reader,
   RunEventsView,
   runFor,
   SEES_EVERY_SOURCE,
   type SourceContext,
+  unplacedNews,
 } from '../../sharing/lib/hidden-parts.js';
 import { readableChats } from '../../chats/lib/readable-chats.js';
 import { ChatReadersService } from '../../sharing/services/chat-readers.service.js';
@@ -66,7 +69,7 @@ import { Run, type RunWriteScope } from '../entities/run.entity.js';
 import type { StoredRunEvent } from '../lib/run-events.js';
 import { REPLAY_PAGE } from '../lib/run-events.stream.js';
 import { type RunEndedListener, RunHooks } from './run-hooks.js';
-import { toRunDto } from '../lib/run-mapper.js';
+import { toRunDto, withoutWork } from '../lib/run-mapper.js';
 import { type RunMessageControl, RunStreamsService } from './run-streams.service.js';
 import { RunContextParts, type RunContextExtras } from './run-context-parts.js';
 import { RunHoldsService } from './run-holds.service.js';
@@ -84,6 +87,7 @@ import { type ChatFocus, focusNote, type RunFocus } from '../../tasks/lib/chat-f
 import { RunStorageService } from './run-storage.service.js';
 import type { ActionDone } from '../lib/action-notices.js';
 import { runFailedLine } from '../lib/failure-reasons.js';
+import { toldEvents } from '../lib/run-event-data.js';
 import {
   BUDGET_LIMITS,
   DEFAULT_RUN_MODE,
@@ -256,6 +260,19 @@ export interface StartRunInput {
   /** A helper's place in its tree: the run that started it, the top lead, its depth and its swarm (contracts/agent-swarms.md). */
   tree?: RunTree | null;
   /**
+   * The run its instruction tells of: a moved run's note repeats what the run it carries on said and
+   * did, and a card's answer names what its run asked. What that one had used counts as used from
+   * this one's start (contracts/chat-sharing.md, "Moved runs").
+   */
+  tellsOf?: string | null;
+  /**
+   * The run whose words its instruction repeats: the ones that run began with, and the messages it was sent. What
+   * those tell of counts as used from this one's start, too, but nothing that run did.
+   */
+  repeats?: string | null;
+  /** The share roots its instruction tells of, as news of a repo's pull request does: used from its start, too. */
+  tellsOfRoots?: readonly string[] | null;
+  /**
    * A routine's lane: its budgets must have this many model calls left (its routine's lane runs
    * going and itself), else it waits (contracts/spend.md, "Sizing holds"; `budget_spent` or
    * `included_spent` with `retryable`).
@@ -294,7 +311,15 @@ export type PreparedRun = Pick<
   | 'rootRunId'
   | 'depth'
   | 'swarmId'
-> & { charge: RunCharge; placement?: PlacementRecord | null };
+> & { charge: RunCharge; placement?: PlacementRecord | null; tellsOf?: string | null; repeats?: string | null; tellsOfRoots?: readonly string[] | null };
+
+/** What a run used, or its words tell of: share roots, looks at data sources, app accounts and the chats it quoted. */
+export interface RunUses {
+  roots: string[];
+  sources: string[];
+  plugins: string[];
+  chats: string[];
+}
 
 /** What the caller wants to do with a run: see it, read its events, or stop it. */
 export type RunAccess = 'see' | 'events' | 'stop';
@@ -714,6 +739,9 @@ export class RunsService {
       swarmId: input.tree?.swarmId ?? null,
       charge,
       placement: placed.placement,
+      tellsOf: input.tellsOf ?? null,
+      repeats: input.repeats ?? null,
+      tellsOfRoots: input.tellsOfRoots ?? null,
     };
   }
 
@@ -743,7 +771,7 @@ export class RunsService {
    */
   async insert(prepared: PreparedRun, manager: EntityManager = this.dataSource.manager): Promise<Run> {
     if (!manager.queryRunner?.isTransactionActive) return this.dataSource.transaction((tx) => this.insert(prepared, tx));
-    const { charge, placement, ...row } = prepared;
+    const { charge, placement, tellsOf, repeats, tellsOfRoots, ...row } = prepared;
     if (row.chatId) {
       const chats: Array<{ deleted_at: Date | null }> = await manager.query(`SELECT "deleted_at" FROM "chats" WHERE "id" = $1 FOR SHARE`, [row.chatId]);
       if (!chats[0] || chats[0].deleted_at) throw notFound('Chat not found.');
@@ -753,6 +781,9 @@ export class RunsService {
     // The sandbox it works in: its chat's or task's session for its person (contracts/agent-runs.md, "Sessions").
     await this.sessions.attach(run, manager);
     await this.runLocations.record(run, placement ?? null, manager);
+    if (tellsOf) await this.recordUsedAtStart(run.id, await this.usedBy(tellsOf, manager), manager);
+    if (repeats) await this.recordUsedAtStart(run.id, await this.toldTo(repeats, manager), manager);
+    if (tellsOfRoots) await this.recordUsedAtStart(run.id, { roots: tellsOfRoots }, manager);
     // Outside the transaction: a failure here never stops a run.
     await this.seats.record(run.workspaceId, run.startedBy);
     return run;
@@ -779,9 +810,10 @@ export class RunsService {
 
   async get(actor: Actor, runId: string): Promise<RunDto> {
     const { run, contentHidden, sharedChat, taskRun } = await this.findForActor(actor, runId);
+    const placed = (await this.runLocations.fieldsFor([run])).get(run.id);
     const dto: RunDto = {
       ...toRunDto(run, await this.personName(run, actor), { contentHidden }),
-      ...(await this.runLocations.fieldsFor([run])).get(run.id),
+      ...(contentHidden ? withoutWork(placed) : placed),
       ...(await this.fields.for([run], actor)).get(run.id),
     };
     if (this.sandboxTime.on) dto.usage = { ...dto.usage, sandboxSeconds: run.runnerId ? null : ((await this.sandboxTime.runSeconds([run.id])).get(run.id) ?? 0) };
@@ -793,25 +825,41 @@ export class RunsService {
     }
     if (!sharedChat) return dto;
     const view = await this.readerView(run, actor.userId, run.lastSeq);
+    // Who it waits for, as its events name them to this reader; its own person sees them all, as in GET /v1/runs/:runId/helpers.
+    if (dto.helpersWait && run.startedBy !== actor.userId) dto.helpersWait = { ...dto.helpersWait, helpers: view.helpersFor(dto.helpersWait.helpers) };
+    // The repos whose changes a move left behind: those in folders this reader can open.
+    const left = placed?.fallback?.notPushed;
+    if (left?.length) {
+      const folders = new Map((await readMountEntries(this.dataSource, run.workspaceId)).map((mount) => [mount.id, mount.rootId]));
+      Object.assign(dto, { fallback: { ...placed!.fallback, notPushed: left.filter((repo) => view.opensRepoIn(folders.get(repo.mountId))) } });
+    }
     return runFor(dto, view.usedRoots(), await this.shareRoots.reader(run.workspaceId, actor.userId, undefined, run.chatId), view.contentHidden());
   }
 
   /**
    * A chat run's events as one reader sees them, primed with the run's steps and cards up to
    * `since` (hidden-parts.ts). The returned function takes each later event in order. It reads
-   * the reader's access again every few seconds, so a change applies to a stream that is open.
+   * the reader's access again every few seconds, so a change applies to a stream that is open:
+   * `stillReads` throws once they may not read the run's events any more, which ends it.
    */
-  async eventsFor(run: Run, userId: string, since: number): Promise<(event: StoredRunEvent) => Promise<StoredRunEvent>> {
+  async eventsFor(run: Run, userId: string, since: number, stillReads?: () => Promise<unknown>): Promise<(event: StoredRunEvent) => Promise<StoredRunEvent>> {
     const view = await this.readerView(run, userId, since);
     let readAt = Date.now();
     return async (event) => {
       if (Date.now() - readAt > READER_REFRESH_MS) {
         readAt = Date.now();
+        // A run is its own person's to read as long as it goes.
+        if (run.startedBy !== userId) await stillReads?.();
         if (isTaskRun(run)) view.setReader(OPENS_EVERY_FOLDER, SEES_EVERY_SOURCE, await this.pluginUses.taskReader(run.workspaceId, userId, run.startedBy));
         else view.setReader(await this.shareRoots.reader(run.workspaceId, userId, undefined, run.chatId), await this.sourceContext(run, userId), await this.pluginUses.reader(run.workspaceId, userId));
       }
       return view.view(event);
     };
+  }
+
+  /** Whether someone who reads a run may have what its later turns were asked, as they would read it in its events now (hidden-parts.ts). */
+  async readsPrompts(run: Run, userId: string): Promise<boolean> {
+    return (await this.readerView(run, userId, run.lastSeq)).readsPrompts();
   }
 
   /**
@@ -856,12 +904,28 @@ export class RunsService {
             // `plugin.used`: the app accounts its calls picked (contracts/chat-sharing.md, "Plugins").
             // `run.woken`: what the agents it started used, carried in their results (contracts/chat-sharing.md, "Hidden parts").
             // `recall.used`: what its recall returned (contracts/memory.md, "Hidden parts").
-            where: { runId: run.id, seq: LessThanOrEqual(uptoSeq), type: In(['run.started', 'step.started', 'approval.requested', 'view.roots', 'plugin.used', 'recall.used', 'run.woken']) },
+            // `helper.*`: where the tasks of the agents it started are, for whom it waits for (contracts/agent-swarms.md, "Who sees a helper").
+            where: {
+              runId: run.id,
+              seq: LessThanOrEqual(uptoSeq),
+              type: In([
+                'run.started',
+                'step.started',
+                'approval.requested',
+                'view.roots',
+                'plugin.used',
+                'recall.used',
+                'run.woken',
+                'helper.started',
+                'helper.updated',
+                'helper.ended',
+              ]),
+            },
             order: { seq: 'ASC' },
           })
         : Promise.resolve([]),
     ]);
-    const view = new RunEventsView(reader, personRoots, sources, plugins);
+    const view = new RunEventsView(reader, personRoots, sources, plugins, run.startedBy === userId);
     for (const row of rows) view.view({ runId: row.runId, seq: row.seq, type: row.type, data: row.data });
     return view;
   }
@@ -954,9 +1018,10 @@ export class RunsService {
     const extra = await this.fields.for(rows, actor);
     const seconds = this.sandboxTime.on ? await this.sandboxTime.runSeconds(rows.map((row) => row.id)) : null;
     return rows.map((row) => {
+      const contentHidden = row.kind === 'chat' && row.startedBy !== actor.userId;
       const dto = {
-        ...placed.get(row.id),
-        ...toRunDto(row, names.get(row.startedBy) ?? row.startedBy, { contentHidden: row.kind === 'chat' && row.startedBy !== actor.userId }),
+        ...(contentHidden ? withoutWork(placed.get(row.id)) : placed.get(row.id)),
+        ...toRunDto(row, names.get(row.startedBy) ?? row.startedBy, { contentHidden }),
         ...extra.get(row.id),
       };
       if (seconds) dto.usage = { ...dto.usage, sandboxSeconds: row.runnerId ? null : (seconds.get(row.id) ?? 0) };
@@ -1340,13 +1405,23 @@ export class RunsService {
    */
   async deliverMessage(run: Run, message: ChatMessage): Promise<void> {
     const control = await this.messageForRunner(run, message);
+    if (message.sourceRoots) await this.tellOf(run.id, message.sourceRoots);
     await this.streams.appendEvent(run.id, 'message.queued', {
       messageId: message.id,
       delivery: control.delivery,
       text: message.content,
       author: { userId: message.authorUserId, name: message.authorName },
+      ...(message.sourceRoots ? { roots: message.sourceRoots } : {}),
     });
     await this.streams.message(run.id, control);
+  }
+
+  /**
+   * A message tells a run at work, or one that wakes with it, of something in these folders: they count as used from here
+   * on, as what a recall returned does. So do the data sources and app accounts behind a card's answer (`more`).
+   */
+  async tellOf(runId: string, roots: readonly string[], more: { sources?: readonly string[] | null; accounts?: readonly string[] | null } = {}): Promise<void> {
+    for (const { type, data } of toldEvents(roots, more.sources ?? [], more.accounts ?? [])) await this.streams.appendEvent(runId, type, data);
   }
 
   /**
@@ -1534,17 +1609,55 @@ export class RunsService {
     return rows[0]?.count ?? 0;
   }
 
-  /** The files attached to the run's chat message, that the run's person can still open. */
-  /** Records share roots as used from a run's start, in the same row as its workspace map's folders (seq 0). */
-  private async recordUsedAtStart(runId: string, roots: string[]): Promise<void> {
-    await this.dataSource.query(
-      `INSERT INTO "run_roots" ("run_id", "seq", "kind", "ref", "roots") VALUES ($1, ${MAP_ROOTS_SEQ}, 'step', '${MAP_ROOTS_REF}', $2::uuid[])
-       ON CONFLICT ("run_id", "seq") DO UPDATE
-         SET "roots" = ARRAY(SELECT DISTINCT u FROM unnest("run_roots"."roots" || EXCLUDED."roots") AS u)`,
-      [runId, roots],
+  /** Records what a run is told of as used from its start, in the same row as its workspace map's folders (seq 0). */
+  private async recordUsedAtStart(runId: string, used: { [Part in keyof RunUses]?: readonly string[] }, db: Pick<EntityManager, 'query'> = this.dataSource): Promise<void> {
+    const { roots = [], sources = [], plugins = [], chats = [] } = used;
+    if (!roots.length && !sources.length && !plugins.length && !chats.length) return;
+    const both = (column: string) => `"${column}" = ARRAY(SELECT DISTINCT u FROM unnest("run_roots"."${column}" || EXCLUDED."${column}") AS u)`;
+    await db.query(
+      `INSERT INTO "run_roots" ("run_id", "seq", "kind", "ref", "roots", "sources", "plugins", "chats") VALUES ($1, ${MAP_ROOTS_SEQ}, 'step', '${MAP_ROOTS_REF}', $2, $3, $4, $5)
+       ON CONFLICT ("run_id", "seq") DO UPDATE SET ${['roots', 'sources', 'plugins', 'chats'].map(both).join(', ')}`,
+      [runId, roots, sources, plugins, chats],
     );
   }
 
+  /**
+   * What a run has used so far, for a message or a run that tells of it: its folders, data sources, app accounts and
+   * quoted chats. What others shared with its person from their own files counts as the person's own: no other
+   * reader opens those, and the person may read what comes of it.
+   */
+  async usedBy(runId: string, manager: EntityManager): Promise<RunUses> {
+    const rows: RunUses[] = await manager.query(
+      `SELECT
+         ARRAY(SELECT DISTINCT COALESCE(own."root_id", used."root")
+               FROM (SELECT DISTINCT unnest(rr."roots") AS "root" FROM "run_roots" rr WHERE rr."run_id" = $1::uuid) AS used
+               LEFT JOIN "person_roots" whose ON whose."root_id" = used."root"
+               LEFT JOIN "person_roots" own ON own."workspace_id" = whose."workspace_id"
+                 AND own."user_id" = (SELECT r."started_by" FROM "runs" r WHERE r."id" = $1::uuid)) AS "roots",
+         ARRAY(SELECT unnest(rr."sources") FROM "run_roots" rr WHERE rr."run_id" = $1::uuid
+               UNION SELECT c."source_id"::text || ':' || c."audience_key" || ':' || c."levels_id" FROM "run_source_calls" c WHERE c."run_id" = $1::uuid) AS "sources",
+         ARRAY(SELECT DISTINCT u FROM "run_roots" rr, unnest(rr."plugins") AS u WHERE rr."run_id" = $1::uuid AND ${ACCOUNT_USE_ROWS}) AS "plugins",
+         ARRAY(SELECT DISTINCT u FROM "run_roots" rr, unnest(rr."chats") AS u WHERE rr."run_id" = $1::uuid) AS "chats"`,
+      [runId],
+    );
+    return rows[0]!;
+  }
+
+  /** What the messages a chat's run has been given tell of, by themselves: the ones it began with, and those it got since. */
+  private async toldTo(runId: string, manager: EntityManager): Promise<RunUses> {
+    const rows: RunUses[] = await manager.query(
+      `WITH told AS (SELECT * FROM "chat_messages" WHERE "run_id" = $1 AND "role" = 'user' AND "delivery_state" IS DISTINCT FROM 'queued')
+       SELECT
+         ARRAY(SELECT DISTINCT unnest("source_roots") FROM told) AS "roots",
+         ARRAY(SELECT DISTINCT unnest("source_uses") FROM told) AS "sources",
+         ARRAY(SELECT DISTINCT unnest("plugin_uses") FROM told) AS "plugins",
+         ARRAY(SELECT DISTINCT unnest("source_chats") FROM told) AS "chats"`,
+      [runId],
+    );
+    return rows[0]!;
+  }
+
+  /** The files attached to the run's chat message, that the run's person can still open. */
   private async attachedFiles(run: Run, actor: Actor, sent?: ChatMessage): Promise<RunAttachment[]> {
     // The run's message, and the messages a held batch started it with (contracts/agent-runs.md,
     // "Messages while a run works"), or one message sent to it while it works.
@@ -1554,27 +1667,35 @@ export class RunsService {
     const attachments = messages.flatMap((message) => message.attachments ?? []);
     const nodeIds = [...new Set(attachments.map((attachment) => attachment.nodeId).filter(isUuid))];
     if (!nodeIds.length) return [];
-    // A file attached from the person's My files counts as used from the run's start, as the map's
-    // folders do: the agent is told to read it (contracts/chat-sharing.md, "Hidden parts", "My files").
-    const mine = [...new Set(attachments.filter((attachment) => attachment.myFile && attachment.rootId).map((attachment) => attachment.rootId!))];
-    if (mine.length && run.myFiles && run.kind === 'chat') await this.recordUsedAtStart(run.id, mine);
+    let files: StorageNode[];
     try {
       // With the run named, the token also reaches the chat's own files (pasted and dropped ones:
       // contracts/access-token.md, "Run tokens"), so those are attached like any file.
       const { token } = await this.storageAccess.issue(actor, run.workspaceId, undefined, { runId: run.id });
-      const files = await Promise.all(
+      const found = await Promise.all(
         nodeIds.map((nodeId) =>
           storageJson<StorageNode>(this.storageUrl, `/v1/nodes/${idSegment(nodeId)}`, { token }).then(
-            (node): RunAttachment | null => (node.path ? { nodeId: node.id, path: node.path, mediaType: node.mediaType ?? null, size: node.size ?? null } : null),
+            (node) => (node.path ? node : null),
             () => null,
           ),
         ),
       );
-      return files.filter((file): file is RunAttachment => file !== null);
+      files = found.filter((file): file is StorageNode => file !== null);
     } catch (error) {
       this.logger.warn(`Could not look up the attachments of run ${run.id}: ${String(error)}`);
       return [];
     }
+    // The agent is told to read them, so their folders count as used from there on, as the map's do
+    // (contracts/chat-sharing.md, "Hidden parts"). The chat's own files hide nothing: every reader opens them.
+    const chatFiles = new Set(attachments.filter((attachment) => attachment.chatFile).map((attachment) => attachment.nodeId));
+    const told = files.filter((file) => !chatFiles.has(file.id));
+    if (run.kind === 'chat' && told.length) {
+      const [reader, mine] = await Promise.all([this.shareRoots.reader(run.workspaceId, run.startedBy, undefined, run.chatId), this.shareRoots.myFilesOfRun(run)]);
+      // One someone else shared with the person counts as the person's own: no other reader opens those.
+      const roots = [...new Set(told.map((file) => (reader.canOpen(file.rootId) ? file.rootId : mine)).filter(isUuid))];
+      if (roots.length) await (sent ? this.tellOf(run.id, roots) : this.recordUsedAtStart(run.id, { roots }));
+    }
+    return files.map((file) => ({ nodeId: file.id, path: file.path, mediaType: file.mediaType ?? null, size: file.size ?? null }));
   }
 
   /**
@@ -1668,6 +1789,8 @@ export class RunsService {
         // An answer opened as a chat that quoted a chat the run's person can't read now.
         if (hiddenChats(row.sourceChats, chats).length) continue;
       }
+      // A routine's or GitHub's news, or words Otterflo wrote in someone's name, that the run's person can't see in the chat.
+      if (newsHiddenBy(row, unplacedNews(row) ? await personRoots(row.authorUserId) : [], reader, sourceReader, plugins)) continue;
       const said = row.content.length > MESSAGE_CHARS ? `${row.content.slice(0, MESSAGE_CHARS)}…` : row.content;
       // An agent's report is that agent's own words: quoted, so none of it reads as the person's or this agent's.
       const content = row.source === 'report' ? reportInHistory(row.report?.helper ?? 'An agent', said) : said;

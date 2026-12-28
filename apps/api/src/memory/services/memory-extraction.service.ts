@@ -13,7 +13,8 @@ import { describeRefusal, modelRequest, ModelStreamReader, type ModelTarget } fr
 import type { Prompt } from '../../search-answers/lib/prompt.js';
 import { type AnswerModel, AnswerModelsService } from '../../search-answers/services/answer-models.service.js';
 import { chargeFor, worstCase } from '../../search-answers/services/search-answers.service.js';
-import { hiddenBy, hiddenChats, messageRoots, messageUses } from '../../sharing/lib/hidden-parts.js';
+import { type ChatWords, hiddenBy, hiddenChats, messageUses, newsHiddenBy, unplacedNews } from '../../sharing/lib/hidden-parts.js';
+import type { SourceUse } from '../../sharing/lib/source-uses.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
@@ -352,6 +353,20 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
     const owners = await this.accountOwners(kept.flatMap((row) => row.plugin_uses ?? []));
     const teams = await this.shareRoots.teams(workspaceId);
     const sources = await this.sourceUses.sources(workspaceId);
+    const wordsOf = (row: (typeof kept)[number]): ChatWords => ({ role: row.role, content: row.content, authorAgent: row.author_agent, sourceRoots: row.source_roots, sourceUses: row.source_uses, pluginUses: row.plugin_uses });
+    // An agent's message from before its folders, or its data sources, were kept with it, and news from a folder from
+    // before that was, drew on all its person can open, or query, now: as the chat counts it.
+    const legacyRoots = new Map<string, readonly string[]>();
+    const legacyUses = new Map<string, readonly SourceUse[]>();
+    for (const row of kept) {
+      const person = row.role === 'assistant' || unplacedNews(wordsOf(row)) ? row.author_user_id : null;
+      if (!person) continue;
+      if (!row.source_roots && !legacyRoots.has(person)) legacyRoots.set(person, await this.shareRoots.rootsOf(workspaceId, person, teams));
+      if (!row.source_uses && !legacyUses.has(person)) legacyUses.set(person, await this.sourceUses.personUses(workspaceId, person, sources));
+    }
+    const legacyOf = (row: (typeof kept)[number]) => legacyRoots.get(row.author_user_id ?? '') ?? [];
+    const rootsOf = (row: (typeof kept)[number]) => row.source_roots ?? (row.role === 'assistant' || unplacedNews(wordsOf(row)) ? legacyOf(row) : []);
+    const usesOf = (row: (typeof kept)[number]) => messageUses(row.source_uses, (row.role === 'assistant' && legacyUses.get(row.author_user_id ?? '')) || []);
     const readerCache = new Map<string, Promise<(row: (typeof kept)[number]) => boolean>>();
     const shownFor = (userId: string) => {
       if (!readerCache.has(userId)) {
@@ -361,14 +376,10 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
             const reader = await this.shareRoots.reader(workspaceId, userId, teams, chatId);
             const sourceReader = await this.sourceUses.reader(workspaceId, userId, sources);
             const plugins = await this.pluginUses.reader(workspaceId, userId);
-            const legacyRoots = await this.shareRoots.rootsOf(workspaceId, userId, teams);
-            const legacyUses = await this.sourceUses.personUses(workspaceId, userId, sources);
             const readable = await readableChats((sql, params) => this.db.query(sql, params), workspaceId, userId, kept.flatMap((row) => row.source_chats ?? []));
             return (row: (typeof kept)[number]) => {
-              if (row.role !== 'assistant') return true;
-              const roots = messageRoots(row.source_roots, legacyRoots);
-              const uses = messageUses(row.source_uses, legacyUses);
-              if (hiddenBy(roots, uses, reader, sourceReader, { accounts: row.plugin_uses ?? [], reader: plugins })) return false;
+              if (row.role !== 'assistant') return !newsHiddenBy(wordsOf(row), legacyOf(row), reader, sourceReader, plugins);
+              if (hiddenBy(rootsOf(row), usesOf(row), reader, sourceReader, { accounts: row.plugin_uses ?? [], reader: plugins })) return false;
               return !hiddenChats(row.source_chats, readable).length;
             };
           })(),
@@ -379,6 +390,7 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
     const items: SliceItem[] = kept.map((row, i) => {
       const attachments = row.attachments ?? [];
       const accounts = row.plugin_uses ?? [];
+      const dataLooks = usesOf(row).length > 0;
       return {
         ref: `m${i + 1}`,
         source: `chat:${chatId}/${row.id}`,
@@ -388,21 +400,23 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
         text: row.content,
         userId: row.author_user_id,
         runId: row.run_id,
-        roots: [...(row.role === 'assistant' ? (row.source_roots ?? []) : []), ...attachments.map((attachment) => attachment.rootId).filter((root): root is string => !!root)],
+        roots: [...rootsOf(row), ...attachments.map((attachment) => attachment.rootId).filter((root): root is string => !!root)],
         chats: row.source_chats ?? [],
         // Someone's own account, a file in their Private, a data source look: only its person may see where it came from.
-        personal: accounts.some((account) => owners.get(account)) || attachments.some((attachment) => !!attachment.myFile) || (row.role === 'assistant' && (row.source_uses?.length ?? 0) > 0),
+        personal: accounts.some((account) => owners.get(account)) || attachments.some((attachment) => !!attachment.myFile) || dataLooks,
         restricted: accounts.some((account) => owners.has(account) && !owners.get(account)),
-        dataLooks: row.role === 'assistant' && (row.source_uses?.length ?? 0) > 0,
+        dataLooks,
         shownTo: async (userId: string) => (await shownFor(userId))(row),
       };
     });
-    // Where the work was: what the window's runs touched (never what was loaded at their start), and the attachments.
+    // Where the work was: what the window's runs touched (never what was loaded at their start), and the attachments;
+    // not what a card's answer or news in the chat is about.
     const runIds = [...new Set(kept.map((row) => row.run_id).filter((id): id is string => !!id))];
     const touchedRows: Array<{ roots: string[] }> = runIds.length
       ? await this.db.query(`SELECT "roots" FROM "run_roots" WHERE "run_id" = ANY($1::uuid[]) AND "seq" > 0`, [runIds])
       : [];
-    const touched: Touched[] = [...touchedRows.flatMap((row) => row.roots.map((rootId) => ({ rootId }))), ...items.filter((item) => item.role === 'person').flatMap((item) => item.roots.map((rootId) => ({ rootId })))];
+    const attached = kept.filter((row) => row.role !== 'assistant').flatMap((row) => row.attachments ?? []);
+    const touched: Touched[] = [...touchedRows.flatMap((row) => row.roots), ...attached.flatMap(({ rootId }) => rootId || [])].map((rootId) => ({ rootId }));
     const { teams: teamPlaces, projects } = await this.places(workspaceId);
     const place = whereTheWorkWas(touched, teamPlaces, projects);
     const names = await this.names(readers);

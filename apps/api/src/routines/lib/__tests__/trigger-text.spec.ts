@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { routineInstruction, fenced, type FiringContext, firingSummary, renderTemplate, taskTitle, whatFiredIt } from '../trigger-text.js';
+import { startedByOf } from '../plugin-triggers.js';
+import { routineInstruction, fenced, type FiringContext, firingSummary, renderTemplate, STARTED_BY_CHANGES, taskTitle, whatFiredIt } from '../trigger-text.js';
 
 const base = { routineName: 'Weekly report', receivedAt: new Date('2026-11-23T09:00:05Z') };
 
@@ -45,6 +46,10 @@ describe('what a routine run is told', () => {
     const text = whatFiredIt(ctx);
     expect(text).toContain('"path": "/Marketing/q4.csv"');
     expect(text).not.toContain('"key"');
+    // Only such a message says so, and the line a shared chat's reader who can't open the folder sees instead names nothing.
+    expect(text).toContain(STARTED_BY_CHANGES);
+    expect(whatFiredIt({ ...base, kind: 'webhook' })).not.toContain(STARTED_BY_CHANGES);
+    expect(startedByOf(`Sum it up.\n\n---\n\n${text}`)).toBe('Started by changes in a folder');
   });
 
   it('sums a firing up in one line', () => {

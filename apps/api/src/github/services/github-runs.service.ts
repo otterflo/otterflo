@@ -47,6 +47,12 @@ interface RunMounts {
   skipped: RepoSkip | null;
 }
 
+/** Repos a run doesn't get, by name, and the folders they are in. */
+const leftOut = (mounts: readonly MountEntry[]): Pick<RepoSkip, 'repos' | 'roots'> => ({
+  repos: mounts.map((mount) => mount.repo),
+  roots: [...new Set(mounts.map((mount) => mount.rootId))],
+});
+
 /** A run's notice about the repos it didn't get is sent once (`run.notice`), at its first context. */
 const noticeKey = (runId: string) => `otterflo:github:repos-notice:${runId}`;
 
@@ -158,7 +164,7 @@ export class GithubRunsService implements OnModuleInit {
     const proxy = target.mac ? null : options.remote ? this.env.GIT_PROXY_PUBLIC_URL : this.env.GIT_PROXY_URL;
     if (target.mounts.length && !target.mac && !proxy) {
       // A server's runner can't reach this server's git proxy: the run goes on without its repos, and says why.
-      await this.tellSkipped(run, { reason: 'git_proxy_no_public_address', repos: target.mounts.map((mount) => mount.repo), runner: await this.runnerName(run) });
+      await this.tellSkipped(run, { reason: 'git_proxy_no_public_address', ...leftOut(target.mounts), runner: await this.runnerName(run) });
       return [];
     }
     if (target.skipped) await this.tellSkipped(run, target.skipped);
@@ -205,7 +211,7 @@ export class GithubRunsService implements OnModuleInit {
     const proxy = target.mac ? 'mac' : options.remote ? this.env.GIT_PROXY_PUBLIC_URL : this.env.GIT_PROXY_URL;
     const skipped: RepoSkip | null =
       target.mounts.length && !proxy
-        ? { reason: 'git_proxy_no_public_address', repos: target.mounts.map((mount) => mount.repo), runner: await this.runnerName(run) }
+        ? { reason: 'git_proxy_no_public_address', ...leftOut(target.mounts), runner: await this.runnerName(run) }
         : target.skipped;
     if (skipped) notes.push(repoSkipNote(skipped));
     if (run.kind === 'chat' && target.others.length && proxy) {
@@ -219,12 +225,16 @@ export class GithubRunsService implements OnModuleInit {
     return notes;
   }
 
-  /** The run's notice about the repos it didn't get (`run.notice`, "When a run gets no repos"), sent once per run. Never throws. */
+  /**
+   * The run's notice about the repos it didn't get (`run.notice`, "When a run gets no repos"), sent
+   * once per run. A chat run's keeps the folders they are in, never sent on: the chat's readers who
+   * can't open them get it without the names (contracts/chat-sharing.md, "Hidden parts"). Never throws.
+   */
   private async tellSkipped(run: Run, skipped: RepoSkip): Promise<void> {
     try {
       const fresh = await this.redis.client.set(noticeKey(run.id), '1', 'EX', 7 * 24 * 3600, 'NX');
       if (!fresh) return;
-      await this.streams.appendEvent(run.id, 'run.notice', { ...repoSkipNotice(skipped) });
+      await this.streams.appendEvent(run.id, 'run.notice', { ...repoSkipNotice(skipped), ...(run.kind === 'chat' ? { roots: skipped.roots } : {}) });
     } catch (error) {
       this.logger.warn(`Run ${run.id}: its notice about repos wasn't sent: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -256,18 +266,17 @@ export class GithubRunsService implements OnModuleInit {
     }
     if (!wanted.length) return null;
     const none = (skipped: RepoSkip): RunMounts => ({ mounts: [], others: [], mac, skipped });
-    const repos = (list: readonly MountEntry[]) => list.map((mount) => mount.repo);
-    if (!mac && !this.env.AGENTS_SERVICE_TOKEN) return none({ reason: 'no_service_token', repos: repos(wanted) });
-    if (!(await this.provider.isConfigured())) return none({ reason: 'github_not_set_up', repos: repos(wanted) });
+    if (!mac && !this.env.AGENTS_SERVICE_TOKEN) return none({ reason: 'no_service_token', ...leftOut(wanted) });
+    if (!(await this.provider.isConfigured())) return none({ reason: 'github_not_set_up', ...leftOut(wanted) });
     const installation = await this.installations.forWorkspace(run.workspaceId);
-    if (!installation) return none({ reason: 'github_not_connected', repos: repos(wanted) });
-    if (installation.suspendedAt) return none({ reason: 'github_suspended', repos: repos(wanted), account: installation.accountLogin });
+    if (!installation) return none({ reason: 'github_not_connected', ...leftOut(wanted) });
+    if (installation.suspendedAt) return none({ reason: 'github_suspended', ...leftOut(wanted), account: installation.accountLogin });
     const linked = wanted.filter((mount) => mount.installationId === installation.installationId);
     // Mounts of another installation (one from before the workspace installed the App again) count as not connected.
-    if (!linked.length) return none({ reason: 'github_not_connected', repos: repos(wanted) });
+    if (!linked.length) return none({ reason: 'github_not_connected', ...leftOut(wanted) });
     const usable = linked.filter((mount) => !mount.removedFromApp);
     const removed = linked.filter((mount) => mount.removedFromApp);
-    const skipped: RepoSkip | null = removed.length ? { reason: 'repos_removed', repos: repos(removed), partial: usable.length > 0 } : null;
+    const skipped: RepoSkip | null = removed.length ? { reason: 'repos_removed', ...leftOut(removed), partial: usable.length > 0 } : null;
     if (run.kind === 'task') return { mounts: usable, others: [], mac, skipped };
     return { mounts: usable.slice(0, CHAT_REPOS), others: usable.slice(CHAT_REPOS), mac, skipped };
   }

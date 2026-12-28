@@ -27,7 +27,7 @@ export class ChatBranchesController {
   constructor(private readonly branches: GithubBranchesService) {}
 
   @Get('branches')
-  @ApiOperation({ summary: "A chat's branches", description: 'Whoever can read the chat. One per repo its runs worked in, by path, with commits ahead and behind, the pull request and its watch.' })
+  @ApiOperation({ summary: "A chat's branches", description: 'Whoever can read the chat. One per repo its runs worked in whose folder you can open, by path, with commits ahead and behind, the pull request and its watch.' })
   @ApiOkResponse({ type: ChatBranchDto, isArray: true })
   list(@CurrentActor() actor: Actor, @Param('chatId') chatId: string): Promise<ChatBranchDto[]> {
     return this.branches.chatBranches(actor, chatId);

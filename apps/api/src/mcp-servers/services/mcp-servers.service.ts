@@ -7,6 +7,7 @@ import { slugWithId } from '../../common/lib/app-links.js';
 import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import type { PluginRule } from '../../plugins/lib/abilities.js';
+import { openPlaces, whereOf } from '../../plugins/lib/action-places.js';
 import { widerUse } from '../../plugins/lib/rule-changes.js';
 import { type AccessEntry, entryPath, PluginAccountsService, type Reach } from '../../plugins/services/plugin-accounts.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
@@ -687,7 +688,7 @@ export class McpServersService {
 
   /** The actions of a server (recent agent calls), newest first. Never their input or output. */
   async actions(actor: Actor, serverId: string, query: { limit?: number; before?: string }): Promise<Array<Record<string, unknown>>> {
-    const { server } = await this.readable(actor, serverId);
+    const { server, reach } = await this.readable(actor, serverId);
     const limit = Math.min(Math.max(Number(query.limit) || 20, 1), 100);
     const before = query.before && isUuid(query.before) ? query.before : null;
     const rows: Array<Record<string, unknown> & { created_at: Date }> = await this.db.query(
@@ -702,6 +703,8 @@ export class McpServersService {
         ORDER BY c."created_at" DESC LIMIT $3`,
       [server.id, before, limit],
     );
+    // Where each was made, only to who can open that chat, task or routine.
+    const shown = await openPlaces((sql, params) => this.db.query(sql, params), reach, rows.map(whereOf));
     return rows.map((row) => ({
       id: row.id,
       summary: row.summary,
@@ -710,13 +713,7 @@ export class McpServersService {
       writes: row.writes,
       agent: row.agent,
       person: { userId: row.user_id, name: row.person_name ?? '' },
-      where: row.routine_id
-        ? { kind: 'routine', routineId: row.routine_id, name: row.routine_name ?? '' }
-        : row.task_id
-          ? { kind: 'task', taskId: row.task_id, title: null }
-          : row.chat_id
-            ? { kind: 'chat', chatId: row.chat_id }
-            : null,
+      where: shown(whereOf(row)),
       outcome: row.outcome,
       decidedBy: row.decided_by ? { userId: row.decided_by, name: row.decided_by_name ?? '' } : null,
       waitingFor: row.outcome === 'waiting' && row.waiting_for ? { userId: row.waiting_for, name: row.waiting_for_name ?? '' } : null,

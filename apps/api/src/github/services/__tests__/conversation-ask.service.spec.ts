@@ -25,6 +25,7 @@ function setup(options: { chat: boolean; may?: boolean; going?: { id: string; st
       started.push(args);
       return 'run-new';
     },
+    folderOf: async () => ['root-finance'],
   };
   const chats = { sendToRun: async (...args: unknown[]) => void sent.push(args) };
   const service = new ConversationAskService(dataSource as never, branches as never, watch as never, chats as never);
@@ -50,6 +51,8 @@ describe('asking Otterflo (contracts/pull-request-review.md, "Asking Otterflo")'
     expect(sent).toHaveLength(1);
     expect((sent[0] as [unknown, string, { delivery: string }])[1]).toBe('run-going');
     expect((sent[0] as [unknown, string, { delivery: string }])[2]).toMatchObject({ delivery: 'follow_up' });
+    // With the repo's folder, for the chat's other readers.
+    expect((sent[0] as unknown[])[3]).toEqual({ tellsOfRoots: ['root-finance'] });
     expect(started).toEqual([]);
   });
 

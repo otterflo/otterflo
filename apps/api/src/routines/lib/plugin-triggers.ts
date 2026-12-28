@@ -368,14 +368,16 @@ export function reachingEntry(account: Pick<RuleAccount, 'entries'>, routine: Pi
 
 /**
  * What started a routine's message, from its fenced trigger data, as one line without sender or
- * subject ("Started by an email at sales@acme.example"): what a shared chat's reader who couldn't
- * use the account sees in its place (contracts/routines.md, "Plugin"). Null when it isn't a plugin's.
+ * subject ("Started by an email at sales@acme.example"), or without what changed: what a shared
+ * chat's reader who couldn't use the account, or can't open the folder, sees in its place
+ * (contracts/routines.md, "Plugin" and "Event"). Null for a trigger that says nothing of either.
  */
 export function startedByOf(content: string): string | null {
   const block = /----- BEGIN DATA ([0-9a-f]+) -----\n([\s\S]*?)\n----- END DATA \1 -----/.exec(content);
   if (!block) return null;
   try {
     const data = JSON.parse(block[2]!) as { trigger?: unknown; events?: Array<{ event?: unknown; account?: unknown }> };
+    if (data.trigger === 'event') return 'Started by changes in a folder';
     if (data.trigger !== 'plugin') return null;
     const first = data.events?.[0];
     return isPluginEvent(first?.event) && typeof first.account === 'string' ? startedByLine(first.event, first.account) : 'Started by a plugin event';

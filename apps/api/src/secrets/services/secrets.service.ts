@@ -5,6 +5,7 @@ import type { DataSource, EntityManager, Repository } from 'typeorm';
 import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { isSignedIn, requireSignedIn } from '../../auth/lib/looser.js';
+import { readableChats } from '../../chats/lib/readable-chats.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { conflict, invalid, notFound } from '../../common/lib/errors.js';
@@ -185,6 +186,8 @@ export class SecretsService {
       [workspaceId, secretId, Math.min(Math.max(limit, 1), 200)],
     );
     if (!rows.length && !(await this.secrets.existsBy({ id: secretId, workspaceId }))) throw missing;
+    // Which chat, only to its readers: owners and admins don't open other people's chats.
+    const chats = await readableChats((sql, params) => this.db.query(sql, params), workspaceId, actor.userId, rows.flatMap((row) => (row.chat_id ? [String(row.chat_id)] : [])));
     return rows.map((row) => {
       const agent = row.agent as { id?: string; name?: string } | null;
       return {
@@ -193,7 +196,7 @@ export class SecretsService {
         use: String(row.use),
         agent: agent?.id ? { id: agent.id, name: agent.name ?? agent.id } : null,
         startedBy: personOf(row.started_by, row.person_name, row.person_email),
-        chatId: (row.chat_id as string | null) ?? null,
+        chatId: row.chat_id && chats.has(String(row.chat_id)) ? String(row.chat_id) : null,
         taskId: (row.task_id as string | null) ?? null,
         routineId: (row.routine_id as string | null) ?? null,
         approvalId: (row.approval_id as string | null) ?? null,

@@ -1,21 +1,28 @@
 import { describe, expect, it } from 'vitest';
+import { routineInstruction } from '../../../routines/lib/trigger-text.js';
 import type { RunDto } from '../../../runs/dto/runs.dto.js';
-import type { StoredRunEvent } from '../../../runs/lib/run-events.js';
+import { INTERNAL_EVENT_TYPES, RUN_EVENT_TYPES, type RunEventType, type StoredRunEvent } from '../../../runs/lib/run-events.js';
 import {
   attachmentFor,
   canOpenPath,
   ANOTHER_CHAT,
+  EVENTS_FOR_READERS,
   GONE_FOLDER,
   hiddenChats,
   hiddenRoots,
   messageRoots,
+  newsHiddenBy,
+  OPENS_EVERY_FOLDER,
+  type Reader,
   readerFor,
   RunEventsView,
   runFor,
+  SEES_EVERY_SOURCE,
   type TeamRoot,
   withMyFiles,
   withoutRoots,
 } from '../hidden-parts.js';
+import { SEES_NO_SOURCES, useKey } from '../source-uses.js';
 
 const GENERAL = '00000000-0000-4000-8000-0000000000a1';
 const FINANCE = '00000000-0000-4000-8000-0000000000a2';
@@ -75,6 +82,55 @@ describe("agents' messages", () => {
   });
 });
 
+describe('messages no agent wrote', () => {
+  const MAIL = '00000000-0000-4000-8000-0000000000b1';
+  const account = (canUse: boolean) => ({ canUse: () => canUse, nameOf: () => 'sales@acme.example' });
+  const from = (authorAgent: { id: string } | null, fields = {}) => ({ role: 'user', content: 'Sum it up.', authorAgent, sourceRoots: null, sourceUses: null, pluginUses: [], ...fields });
+
+  it('hide with the app accounts they are news of', () => {
+    const news = from({ id: 'routine' }, { pluginUses: [MAIL] });
+    expect(newsHiddenBy(news, [], owner, SEES_NO_SOURCES, account(false))).toEqual({ sources: [], dataSources: [], plugins: ['sales@acme.example'] });
+    expect(newsHiddenBy(news, [], owner, SEES_NO_SOURCES, account(true))).toBeNull();
+    // An agent's answer has rules of its own.
+    expect(newsHiddenBy({ ...news, role: 'assistant' }, [], owner, SEES_NO_SOURCES, account(false))).toBeNull();
+  });
+
+  it("never hide when they are a person's own, or a routine's that says only what it was asked", () => {
+    for (const agent of [null, { id: 'chatgpt' }, { id: 'routine' }]) expect(newsHiddenBy(from(agent), [FINANCE], member, SEES_NO_SOURCES, account(false))).toBeNull();
+  });
+
+  it("hide with the folder they are news of: GitHub's with none on record, with every one their person can open", () => {
+    const news = (sourceRoots: string[] | null) => from({ id: 'github' }, { sourceRoots });
+    expect(newsHiddenBy(news([FINANCE]), [], member, SEES_NO_SOURCES, account(true))).toEqual({ sources: ['Finance'], dataSources: [] });
+    expect(newsHiddenBy(news([FINANCE]), [], owner, SEES_NO_SOURCES, account(true))).toBeNull();
+    expect(newsHiddenBy(news([GENERAL]), [GENERAL, FINANCE], member, SEES_NO_SOURCES, account(true))).toBeNull();
+    expect(newsHiddenBy(news(null), [GENERAL, FINANCE], member, SEES_NO_SOURCES, account(true))).toEqual({ sources: ['Finance'], dataSources: [] });
+    expect(newsHiddenBy(news(null), [GENERAL], member, SEES_NO_SOURCES, account(true))).toBeNull();
+  });
+
+  it("hide with the folder a routine heard changes in, and with none on record as GitHub's do", () => {
+    const changes = [{ key: 'k', kind: 'file.updated' as const, path: '/Finance/q4.md', by: 'Casey Reed', at: '2026-12-26T09:00:00.000Z' }];
+    const fired = { routineName: 'Close helper', receivedAt: new Date('2026-12-26T09:00:00Z') };
+    const news = (sourceRoots: string[] | null) => from({ id: 'routine' }, { content: routineInstruction('Sum it up.', { ...fired, kind: 'event', changes, total: 1 }), sourceRoots });
+    expect(newsHiddenBy(news([FINANCE]), [], member, SEES_NO_SOURCES, account(true))).toEqual({ sources: ['Finance'], dataSources: [] });
+    expect(newsHiddenBy(news([FINANCE]), [], owner, SEES_NO_SOURCES, account(true))).toBeNull();
+    expect(newsHiddenBy(news([GENERAL]), [GENERAL, FINANCE], member, SEES_NO_SOURCES, account(true))).toBeNull();
+    expect(newsHiddenBy(news(null), [GENERAL, FINANCE], member, SEES_NO_SOURCES, account(true))).toEqual({ sources: ['Finance'], dataSources: [] });
+    // The same words from a person are theirs, and a routine's own on any other trigger tell of no folder.
+    expect(newsHiddenBy({ ...news(null), authorAgent: null }, [FINANCE], member, SEES_NO_SOURCES, account(true))).toBeNull();
+    expect(newsHiddenBy(from({ id: 'routine' }, { content: routineInstruction('Sum it up.', { ...fired, kind: 'manual' }) }), [FINANCE], member, SEES_NO_SOURCES, account(true))).toBeNull();
+  });
+
+  it("hide with all a card's run had used, when they answer the card in its person's name", () => {
+    const warehouse = { sourceId: 'larkspur', audienceId: 'finance', levelsId: 'l1' };
+    const sources = (canSee: boolean) => ({ canSee: () => canSee, nameOf: () => 'Larkspur' });
+    const answer = (sourceRoots: string[]) => from(null, { content: 'Publish (on q4-forecast)', sourceRoots, sourceUses: [useKey(warehouse)], pluginUses: [MAIL] });
+    expect(newsHiddenBy(answer([FINANCE]), [], member, sources(false), account(false))).toEqual({ sources: ['Finance'], dataSources: ['Larkspur'], plugins: ['sales@acme.example'] });
+    expect(newsHiddenBy(answer([GENERAL]), [], member, sources(false), account(true))).toEqual({ sources: [], dataSources: ['Larkspur'] });
+    expect(newsHiddenBy(answer([FINANCE]), [], owner, sources(true), account(true))).toBeNull();
+  });
+});
+
 describe('a run as a reader sees it', () => {
   const run = { summary: 'Q4 revenue was up 12%.', error: null, changedFiles: ['/General/notes.md', '/Finance/q4.md'], conflicts: ['/Finance/q3.md'] } as RunDto;
 
@@ -130,6 +186,42 @@ describe('a chat run’s events as a reader sees them', () => {
     expect(before.usedRoots()).toEqual([]);
   });
 
+  it('counts what the run it carries on had used as used from its start, data sources and app accounts too, and never sends it on', () => {
+    // contracts/chat-sharing.md, "Moved runs": a moved run is told what the one before it said and did.
+    const run = { id: 'r1', summary: null, error: null, changedFiles: [], conflicts: [] } as unknown as RunDto;
+    const answer = event('message.completed', { messageId: 'm1', text: 'Carrying on with the forecast.' });
+    const said = (used: Record<string, unknown>, view: RunEventsView) => {
+      expect(view.view(event('run.started', { run, ...used })).data).toEqual({ run });
+      return view.view(answer).data;
+    };
+    const ledger = (seen: boolean) => ({ reader: { canSee: () => seen, nameOf: () => 'Ledger' }, personUses: [], calls: [] });
+    const account = (usable: boolean) => ({ canUse: () => usable, nameOf: () => 'stripe@acme.example' });
+    const sourceUses = [{ sourceId: 's-ledger', audienceId: null, levelsId: 'l-1' }];
+    expect(said({ roots: [FINANCE] }, new RunEventsView(member, []))).toEqual({ messageId: 'm1', hidden: true, sources: ['Finance'], dataSources: [] });
+    expect(said({ sourceUses }, new RunEventsView(member, [], ledger(false)))).toEqual({ messageId: 'm1', hidden: true, sources: [], dataSources: ['Ledger'] });
+    expect(said({ pluginUses: ['acc-stripe'] }, new RunEventsView(member, [], ledger(true), account(false)))).toEqual({
+      messageId: 'm1',
+      hidden: true,
+      sources: [],
+      dataSources: [],
+      plugins: ['stripe@acme.example'],
+    });
+    // In a task's run, someone's own account alone.
+    expect(said({ pluginUses: ['acc-stripe'] }, new RunEventsView(OPENS_EVERY_FOLDER, [], SEES_EVERY_SOURCE, account(false)))).toMatchObject({ hidden: true, plugins: ['stripe@acme.example'] });
+    // A reader who may see all of it reads it whole.
+    expect(said({ roots: [FINANCE], sourceUses, pluginUses: ['acc-stripe'] }, new RunEventsView(owner, [], ledger(true), account(true)))).toEqual(answer.data);
+  });
+
+  it('counts the data sources behind what a message told it as used from there on, and never sends them on', () => {
+    // contracts/chat-sharing.md, "Hidden parts": a card's answer tells the run it wakes what the card's run had used.
+    const told = event('recall.used', { roots: [], sourceUses: [{ sourceId: 's-ledger', audienceId: null, levelsId: 'l-1' }], chats: [] });
+    const said = (seq: number) => ({ ...event('message.completed', { messageId: `m${seq}`, text: 'The refund is out.' }), seq });
+    const ledger = (seen: boolean) => ({ reader: { canSee: () => seen, nameOf: () => 'Ledger' }, personUses: [], calls: [] });
+    const reads = (view: RunEventsView) => [said(1), { ...told, seq: 2 }, said(3)].map((one) => view.view(one).data);
+    expect(reads(new RunEventsView(member, [], ledger(false)))).toEqual([said(1).data, {}, { messageId: 'm3', hidden: true, sources: [], dataSources: ['Ledger'] }]);
+    expect(reads(new RunEventsView(member, [], ledger(true)))).toEqual([said(1).data, {}, said(3).data]);
+  });
+
   it('hides steps that used a folder the reader can not open, and what the agent said after one', () => {
     const view = new RunEventsView(member, [GENERAL, FINANCE, DESIGN]);
     const shown = (e: StoredRunEvent) => view.view(e).data;
@@ -159,9 +251,9 @@ describe('a chat run’s events as a reader sees them', () => {
       }),
     );
     expect(card).toEqual({ approval: { id: 'a1', runId: 'r1', status: 'pending', requestedFor: { userId: 'u1', name: 'Alex Morgan' }, hidden: true, sources: ['Finance'], dataSources: [] } });
-    // A person's answer is never hidden.
+    // How the card was answered and by whom shows, as the card's state does; what was said with the answer doesn't.
     const resolved = { approvalId: 'a1', status: 'denied', decision: 'deny', by: { userId: 'u1', name: 'Alex Morgan' }, message: 'Not that file.' };
-    expect(shown(event('approval.resolved', resolved))).toEqual(resolved);
+    expect(shown(event('approval.resolved', resolved))).toEqual({ ...resolved, message: null, hidden: true });
     expect(
       shown(event('run.finished', { status: 'finished', summary: 'Revenue was up 12%.', usage: { inputTokens: 1, outputTokens: 1, costCents: 0 }, changedFiles: ['/General/summary.md', '/Finance/q4.md'], conflicts: [] })),
     ).toEqual({ status: 'finished', summary: null, usage: { inputTokens: 1, outputTokens: 1, costCents: 0 }, changedFiles: ['/General/summary.md'], conflicts: [], hidden: true, sources: ['Finance'], dataSources: [] });
@@ -301,6 +393,26 @@ describe('My files in a shared chat (contracts/chat-sharing.md, "My files")', ()
     // An owner of the workspace too.
     expect(attachmentFor(attachment, withMyFiles(owner, { own: null, names }), false)).toEqual({ hidden: true, name: "Alex Morgan's files" });
   });
+
+  it("keeps no step's words and no answer from a run's own person over what others shared with them from theirs", () => {
+    const search = event('step.started', { stepId: 's2', tool: { name: 'grep', server: 'sandbox' }, title: 'Search files for "raise"', roots: ['r-general'] });
+    const card = event('approval.requested', { approval: { id: 'a1', tool: 'write_file', title: 'Save summary.md' }, roots: ['r-general'] });
+    const denied = event('approval.resolved', { approvalId: 'a1', status: 'denied', decision: 'deny', by: { userId: 'u1', name: 'Alex Morgan' }, message: 'Leave the raise out.' });
+    const refused = event('step.finished', { stepId: 's2', status: 'denied', summary: 'Denied: Leave the raise out.' });
+    /** The three after a step in `root`, as a reader gets them, of a run of their own or not. */
+    const seen = (reader: Reader, ownRun: boolean, root: string) => {
+      const view = new RunEventsView(reader, ['r-general'], undefined, undefined, ownRun);
+      view.view(event('step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read pay-notes.md', roots: [root, alexFiles] }));
+      const [title, , answer, why] = [search, card, denied, refused].map((each) => view.view(each).data);
+      return [title!.title, answer!.message, why!.summary];
+    };
+    const [whole, plain] = [['Search files for "raise"', 'Leave the raise out.', 'Denied: Leave the raise out.'], ['Search files', null, 'Denied']];
+    expect(seen(alex, true, samFiles)).toEqual(whole);
+    // In someone else's run they are that person's, and a team's folder its person can't open any more keeps them from its person too.
+    expect(seen(alex, false, samFiles)).toEqual(plain);
+    expect(seen(sam, false, samFiles)).toEqual(plain);
+    expect(seen(withMyFiles(readerFor([general], { all: false, roots: new Set(['r-general']) }), { own: alexFiles, names }), true, FINANCE)).toEqual(plain);
+  });
 });
 
 describe("a lead's helpers in its events", () => {
@@ -386,6 +498,46 @@ describe("a lead's helpers in its events", () => {
     expect(plain.view(after).data).toEqual(after.data);
   });
 
+  it('name who a lead waits for only to readers who can open their tasks, as their rows do', () => {
+    const finance = helper('/Finance/tasks/FIN-3 Q4 numbers.md', 'Finance');
+    const design = { ...helper('/Design/tasks/DES-4 Logo.md', 'Design'), helper: 'DES-4' };
+    const waiting = event('run.waiting_helpers', { helpers: ['FIN-3', 'DES-4'], until: 'all', turn: 1 });
+    const seen = (reader: Reader, before: StoredRunEvent[]) => {
+      const view = new RunEventsView(reader, [GENERAL, FINANCE, DESIGN]);
+      for (const each of before) view.view(each);
+      return view.view(waiting).data;
+    };
+    const started = [event('helper.started', { helper: finance }), event('helper.started', { helper: design })];
+    expect(seen(member, started)).toEqual({ helpers: ['DES-4'], until: 'all', turn: 1 });
+    expect(seen(owner, started)).toEqual(waiting.data);
+    // Its task moved since, into a folder the reader opens: the newest row says where it is.
+    const moved = { ...finance, task: { ...finance.task, path: '/General/tasks/FIN-3 Q4 numbers.md', team: 'General' } };
+    expect(seen(member, [...started, event('helper.updated', { helper: moved })])).toEqual(waiting.data);
+    expect(seen(member, [event('run.woken', { reason: 'helpers', helpers: [moved, design], turn: 2 })])).toEqual(waiting.data);
+    // One no event of the run placed is left out, but not for a reader who opens every folder its person can.
+    expect(seen(member, [started[1]!])).toEqual({ helpers: ['DES-4'], until: 'all', turn: 1 });
+    expect(seen(owner, [])).toEqual(waiting.data);
+    // Whoever sees a task's run sees them all.
+    expect(seen(OPENS_EVERY_FOLDER, [])).toEqual(waiting.data);
+  });
+
+  it('keep the prompt of a later turn, which tells of them, for readers who can open their tasks and all the run used', () => {
+    const finance = helper('/Finance/tasks/FIN-3 Q4 numbers.md', 'Finance');
+    const design = { ...helper('/Design/tasks/DES-4 Logo.md', 'Design'), helper: 'DES-4' };
+    const reads = (reader: Reader, ...before: StoredRunEvent[]) => {
+      const view = new RunEventsView(reader, [GENERAL, FINANCE, DESIGN]);
+      for (const each of before) view.view(each);
+      return view.readsPrompts();
+    };
+    const [inFinance, inDesign] = [event('helper.started', { helper: finance }), event('helper.started', { helper: design })];
+    expect([reads(member), reads(member, inDesign), reads(member, inDesign, inFinance), reads(owner, inDesign, inFinance)]).toEqual([true, true, false, true]);
+    // What an agent used comes with its news, wherever its task is.
+    const news = event('run.woken', { reason: 'helpers', helpers: [design], turn: 2, roots: [FINANCE] });
+    expect([reads(member, inDesign, news), reads(owner, inDesign, news)]).toEqual([false, true]);
+    // Whoever sees a task's run reads it whole.
+    expect(reads(OPENS_EVERY_FOLDER, inDesign, inFinance)).toBe(true);
+  });
+
   it("hide a step that read a helper's result, and what follows, from a reader who couldn't open what the helper used", () => {
     const tool = { name: 'get_helper_result', server: 'otterflo' };
     const read = event('step.started', { stepId: 's1', tool, title: 'Read FIN-3', roots: [FINANCE], pluginUses: ['acc-stripe'] });
@@ -399,6 +551,407 @@ describe("a lead's helpers in its events", () => {
     const everyone = new RunEventsView(owner, [], undefined, { canUse: () => true, nameOf: () => 'stripe@acme.example' });
     expect(everyone.view(read).data).toEqual({ stepId: 's1', tool, title: 'Read FIN-3' });
     expect(everyone.view(after).data).toEqual(after.data);
+  });
+});
+
+describe('the files a run says it saved', () => {
+  const usage = { inputTokens: 10, outputTokens: 2, costCents: 1 };
+  const parked = event('run.parked', { turn: 1, usage, changedFiles: ['/General/plan.md', '/Finance/q4.md'], conflicts: ['/Finance/q3.md'] });
+
+  it('name only those in folders the reader can open, when it parks as when it ends', () => {
+    const view = new RunEventsView(member, []);
+    expect(view.view(parked).data).toEqual({ turn: 1, usage, changedFiles: ['/General/plan.md'], conflicts: [] });
+    const finished = event('run.finished', { status: 'finished', summary: 'Done.', usage, changedFiles: ['/General/plan.md', '/Finance/q4.md'], conflicts: ['/Finance/q3.md'] });
+    expect(view.view(finished).data).toMatchObject({ changedFiles: ['/General/plan.md'], conflicts: [] });
+    // A reader who opens every folder gets both whole.
+    expect(new RunEventsView(owner, []).view(parked).data).toEqual(parked.data);
+    // The stored event stays as it is: every reader's view starts from the same one.
+    expect(parked.data.changedFiles).toEqual(['/General/plan.md', '/Finance/q4.md']);
+  });
+
+  it("stay whole in a task's run: whoever sees one opens its team's folder", () => {
+    expect(new RunEventsView(OPENS_EVERY_FOLDER, [], SEES_EVERY_SOURCE).view(parked).data).toEqual(parked.data);
+  });
+});
+
+describe('the branches a run says it pushed as it was moved', () => {
+  const finished = event('run.finished', {
+    status: 'stopped',
+    summary: 'Stopped.',
+    usage: { inputTokens: 10, outputTokens: 2, costCents: 1 },
+    changedFiles: [],
+    conflicts: [],
+    pushed: [{ mountId: 'm1', branch: 'otterflo/q4-forecast', sha: 'c'.repeat(40) }],
+    unpushed: [{ mountId: 'm2', branch: 'otterflo/q4-forecast', reason: 'The push failed: acme/ledger refused it' }],
+  });
+  const seen = (reader: Reader, personRoots: string[]) => new RunEventsView(reader, personRoots).view(finished).data;
+
+  it("are named only to a reader who opens every folder its person can: they don't say which folder their repo is in", () => {
+    const unnamed = { ...finished.data, pushed: [], unpushed: [] };
+    expect(seen(member, [GENERAL, FINANCE])).toEqual(unnamed);
+    // Nobody knows what its person, who left, could open.
+    expect(seen(member, [])).toEqual(unnamed);
+    expect(seen(member, [GENERAL, DESIGN])).toEqual(finished.data);
+    for (const reader of [owner, OPENS_EVERY_FOLDER]) expect(seen(reader, [])).toEqual(finished.data);
+  });
+
+  it('are nothing a run that ended where it started says anything about', () => {
+    const { pushed: _pushed, unpushed: _unpushed, ...rest } = finished.data;
+    expect(new RunEventsView(member, [GENERAL, FINANCE]).view(event('run.finished', rest)).data).toEqual(rest);
+  });
+});
+
+describe('a step shown after something hidden from its reader', () => {
+  const sandbox = (name: string) => ({ name, server: 'sandbox' });
+  const otterflo = (name: string) => ({ name, server: 'otterflo' });
+  const read = event('step.started', { stepId: 'f1', tool: otterflo('read_file'), title: 'Read q4-forecast.md', roots: [FINANCE] });
+  const started = (tool: { name: string; server: string }, title: string) => event('step.started', { stepId: 's1', tool, title, roots: [GENERAL], paths: ['/General'] });
+  const ended = (status: string, summary: string) => event('step.finished', { stepId: 's1', status, summary });
+  const after = (reader: Reader, each: StoredRunEvent) => {
+    const view = new RunEventsView(reader, [GENERAL, FINANCE]);
+    view.view(read);
+    return view.view(each).data;
+  };
+
+  it("keeps its title, without the agent's own words in it: what it searches for, what it calls a new task", () => {
+    const titles: Array<[{ name: string; server: string }, string, string]> = [
+      [sandbox('grep'), 'Search files for "q4-forecast"', 'Search files'],
+      [sandbox('glob'), 'Find files matching **/q4-forecast*', 'Find files'],
+      [sandbox('glob'), 'Find files "**/q4-forecast*"', 'Find files'],
+      // Some agents word their searches themselves.
+      [sandbox('grep'), 'Search q4-forecast in General', 'Search files'],
+      [sandbox('glob'), 'Find `**/q4-forecast*`', 'Find files'],
+      [otterflo('create_task'), 'Create task "Q4 is up 12%"', 'Create task'],
+      [otterflo('list_tasks'), 'List tasks "q4-forecast"', 'List tasks'],
+      [otterflo('find_plugin_apis'), 'Find plugin apis "mail the q4-forecast"', 'Find plugin apis'],
+      // What names only the tool and a file they can open stays as it is.
+      [otterflo('read_file'), 'Read /General/The "big" plan.md', 'Read /General/The "big" plan.md'],
+      [otterflo('update_task'), 'Update task GEN-4', 'Update task GEN-4'],
+      [sandbox('glob'), 'List General', 'List General'],
+    ];
+    for (const [tool, title, shown] of titles) {
+      const step = started(tool, title);
+      expect(after(member, step), title).toEqual({ stepId: 's1', tool, title: shown, paths: ['/General'] });
+      expect(after(owner, step), title).toEqual(withoutRoots(step.data));
+      // Before the run used anything hidden, its words are what every reader has seen.
+      expect(new RunEventsView(member, []).view(step).data, title).toEqual(withoutRoots(step.data));
+    }
+  });
+
+  it("says that it failed or was refused, and not why: a no's reason is in its words too", () => {
+    const refused = ended('denied', 'Denied: Leave the Q4 forecast out.');
+    const failed = ended('error', 'No project "Q4 forecast" in General.');
+    const saved = ended('ok', 'Saved version 3');
+    expect(after(member, refused)).toEqual({ stepId: 's1', status: 'denied', summary: 'Denied' });
+    expect(after(member, ended('denied', 'Denied'))).toEqual({ stepId: 's1', status: 'denied', summary: 'Denied' });
+    expect(after(member, failed)).toEqual({ stepId: 's1', status: 'error', summary: 'Failed' });
+    expect(after(member, saved)).toEqual(saved.data);
+    for (const each of [refused, failed, saved]) {
+      expect(after(owner, each)).toEqual(each.data);
+      expect(new RunEventsView(member, []).view(each).data).toEqual(each.data);
+    }
+  });
+
+  it('of the agents a run starts says why it failed only to who opens every folder its person can', () => {
+    const start = event('step.started', { stepId: 's1', tool: otterflo('start_helpers'), title: 'Start helpers', roots: [] });
+    const failed = ended('error', "/Finance/forecast is FIN-3's until it ends. Give this helper another scope.");
+    const seen = (reader: Reader) => {
+      const view = new RunEventsView(reader, [GENERAL, FINANCE]);
+      expect(view.view(start).data).toEqual(withoutRoots(start.data));
+      return view.view(failed).data;
+    };
+    expect(seen(member)).toEqual({ stepId: 's1', status: 'error', summary: 'Failed' });
+    expect(seen(owner)).toEqual(failed.data);
+    expect(seen(OPENS_EVERY_FOLDER)).toEqual(failed.data);
+  });
+});
+
+describe('an approval card hidden from its reader', () => {
+  const read = event('step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [FINANCE] });
+  const kept = {
+    id: 'a1',
+    runId: 'r1',
+    requestedFor: { userId: 'u1', name: 'Alex Morgan' },
+    createdAt: '2026-12-01T10:00:00.000Z',
+    status: 'pending',
+    decision: null,
+    message: null,
+    decidedAt: null,
+    expiresAt: '2026-12-01T10:05:00.000Z',
+    run: { kind: 'chat', chatId: 'c1', taskId: null, agent: { id: 'otterflo', name: 'Otterflo' }, permissionMode: null },
+    agent: null,
+    lead: null,
+  };
+  const card = event('approval.requested', {
+    approval: {
+      ...kept,
+      tool: 'ask_to_merge',
+      title: 'Merge acme/ledger #12?',
+      details: 'Close Q4 is ready.',
+      input: { repo: 'acme/ledger', number: 12 },
+      plugin: { account: 'finance@acme.example' },
+      start: { helpers: [{ title: 'Q4 forecast', team: 'Finance' }], words: 'Start 1 subagent' },
+      pullRequest: { repo: 'acme/ledger', number: 12, title: 'Close Q4' },
+      plan: { summary: 'Close Q4', steps: ['Read /Finance/q4.md'] },
+    },
+    roots: [GENERAL],
+  });
+
+  it('says whom it waits for and its state, and nothing of what it asks, whatever kind of card it is', () => {
+    const forMember = new RunEventsView(member, []);
+    forMember.view(read);
+    expect(forMember.view(card).data).toEqual({ approval: { ...kept, start: null, pullRequest: null, hidden: true, sources: ['Finance'], dataSources: [] } });
+    const forOwner = new RunEventsView(owner, []);
+    forOwner.view(read);
+    expect(forOwner.view(card).data).toEqual(withoutRoots(card.data));
+  });
+
+  it('leaves out a field nobody said may show', () => {
+    const newer = event('approval.requested', { ...card.data, approval: { ...(card.data.approval as Record<string, unknown>), files: ['/Finance/q4.md'] } });
+    const forMember = new RunEventsView(member, []);
+    forMember.view(read);
+    expect(forMember.view(newer).data).toEqual({ approval: { ...kept, start: null, pullRequest: null, hidden: true, sources: ['Finance'], dataSources: [] } });
+  });
+});
+
+describe('an approval card about the agents a run starts', () => {
+  const asked = { id: 'a1', status: 'pending', requestedFor: { userId: 'u1', name: 'Alex Morgan' } };
+  const people = [GENERAL, FINANCE];
+  const start = (team: string) =>
+    event('approval.requested', {
+      approval: { ...asked, tool: 'start_helpers', title: 'Start 2 subagents?', details: 'Up to $2.00', input: { helpers: [] }, start: { helpers: [{ title: 'Meeting notes', team: 'General' }, { title: 'Q4 forecast', team }] } },
+      roots: [],
+    });
+  const message = event('approval.requested', {
+    approval: { ...asked, tool: 'message_helper', title: 'Start a follow-up run on FIN-3?', details: 'Otterflo runs again on FIN-3 "Q4 numbers" with the message.', input: { helper: 'fin-3', text: 'Add October.' }, start: null },
+    roots: [],
+  });
+  const row = event('helper.started', { helper: { helper: 'FIN-3', task: { id: 'FIN-3', title: 'Q4 numbers', path: '/Finance/tasks/FIN-3 Q4 numbers.md', team: 'Finance' }, state: 'finished' } });
+  const hidden = (folder: string) => ({ approval: { ...asked, start: null, hidden: true, sources: [folder], dataSources: [] } });
+
+  it("is hidden from a reader who can't open the folder their tasks are in, as their rows are, whatever the run used", () => {
+    expect(new RunEventsView(member, people).view(start('Finance')).data).toEqual(hidden('Finance'));
+    expect(new RunEventsView(member, people).view(start('Design')).data).toEqual(withoutRoots(start('Design').data));
+    const forMember = new RunEventsView(member, people);
+    forMember.view(row);
+    expect(forMember.view(message).data).toEqual(hidden('Finance'));
+    // What was said with its answer is hidden with it.
+    const denied = event('approval.resolved', { approvalId: 'a1', status: 'denied', decision: 'deny', by: asked.requestedFor, message: 'Not the Q4 forecast.' });
+    expect(forMember.view(denied).data).toEqual({ ...denied.data, message: null, hidden: true });
+    // The run read nothing there: what it says next isn't hidden by it.
+    const next = event('message.completed', { messageId: 'm1', text: 'I will do it myself.' });
+    expect(forMember.view(next).data).toEqual(next.data);
+    for (const reader of [owner, OPENS_EVERY_FOLDER]) {
+      const whole = new RunEventsView(reader, people);
+      whole.view(row);
+      for (const each of [start('Finance'), message, denied]) expect(whole.view(each).data).toEqual(withoutRoots(each.data));
+    }
+  });
+
+  it("about one whose folder can't be told is whole only to a reader who opens every folder its person can", () => {
+    // Its team was renamed since, or this view never saw the agent's row.
+    expect(new RunEventsView(member, people).view(start('Accounting')).data).toEqual(hidden(GONE_FOLDER));
+    expect(new RunEventsView(member, people).view(message).data).toEqual(hidden(GONE_FOLDER));
+    for (const each of [start('Accounting'), message]) {
+      expect(new RunEventsView(member, [GENERAL, DESIGN]).view(each).data).toEqual(withoutRoots(each.data));
+      expect(new RunEventsView(owner, people).view(each).data).toEqual(withoutRoots(each.data));
+    }
+  });
+});
+
+describe('the answer to an approval card', () => {
+  const by = { userId: 'u1', name: 'Alex Morgan' };
+  const read = event('step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [FINANCE] });
+  const card = event('approval.requested', { approval: { id: 'a1', tool: 'write_file', title: 'Save summary.md', status: 'pending' }, roots: [GENERAL] });
+  const denied = event('approval.resolved', { approvalId: 'a1', status: 'denied', decision: 'deny', by, message: 'Leave the Q4 forecast out.' });
+  const hidden = { approvalId: 'a1', status: 'denied', decision: 'deny', by, message: null, hidden: true };
+  const last = (view: RunEventsView, ...events: StoredRunEvent[]) => events.map((each) => view.view(each).data).at(-1);
+
+  it('says nothing of what was said to a reader the card was hidden from, not even that something was', () => {
+    expect(last(new RunEventsView(member, []), read, card, denied)).toEqual(hidden);
+    const silent = event('approval.resolved', { ...denied.data, message: null });
+    expect(last(new RunEventsView(member, []), read, card, silent)).toEqual(hidden);
+    // A plan card's answer says what the card was.
+    const plan = event('approval.resolved', { ...denied.data, planAnswer: 'changed' });
+    expect(last(new RunEventsView(member, []), read, card, plan)).toEqual(hidden);
+    for (const each of [denied, silent, plan]) expect(last(new RunEventsView(owner, []), read, card, each)).toEqual(each.data);
+  });
+
+  it("shows as the card did, whatever the run used after it, and by the reader's access now", () => {
+    // The card came before the run read Finance: its reader saw what was asked, and sees the answer.
+    expect(last(new RunEventsView(member, []), card, read, denied)).toEqual(denied.data);
+    // Someone who joined Finance since reads both; someone who left it reads neither.
+    const casey = { all: false, roots: new Set([GENERAL, FINANCE]) };
+    const joined = new RunEventsView(member, []);
+    last(joined, read, card);
+    joined.setReader(readerFor(teams, casey));
+    expect(joined.view(denied).data).toEqual(denied.data);
+    const left = new RunEventsView(readerFor(teams, casey), []);
+    last(left, read, card);
+    left.setReader(member);
+    expect(left.view(denied).data).toEqual(hidden);
+  });
+
+  it("is hidden with a card for a write to an app account the reader couldn't use, in a task's run too", () => {
+    const write = event('approval.requested', { approval: { id: 'a1', tool: 'call_plugin_tool', title: 'Send an email' }, roots: [], pluginUses: ['acc-gmail'] });
+    const account = (canUse: boolean) => ({ canUse: () => canUse, nameOf: () => 'alex@acme.example' });
+    const view = (canUse: boolean) => new RunEventsView(OPENS_EVERY_FOLDER, [], SEES_EVERY_SOURCE, account(canUse));
+    expect(last(view(false), write, denied)).toEqual(hidden);
+    expect(last(view(true), write, denied)).toEqual(denied.data);
+    expect(last(view(false), card, denied)).toEqual(denied.data);
+  });
+
+  it("to a card this view never saw is hidden once anything the run used is", () => {
+    expect(last(new RunEventsView(member, []), read, denied)).toEqual(hidden);
+    expect(last(new RunEventsView(member, []), denied)).toEqual(denied.data);
+  });
+});
+
+describe('what an agent writes to one it started, in the run of the one it started', () => {
+  const said = event('run.follow_up', { from: { runId: 'r0', agent: { id: 'otterflo', name: 'Otterflo' } }, text: 'The invoice from Acme is missing.', mode: 'queue' });
+  const picked = event('plugin.used', { accounts: ['acc-gmail'] });
+  const account = (canUse: boolean) => ({ canUse: () => canUse, nameOf: () => 'alex@acme.example' });
+  const seen = (canUse: boolean, ...before: StoredRunEvent[]) => {
+    const view = new RunEventsView(OPENS_EVERY_FOLDER, [], SEES_EVERY_SOURCE, account(canUse));
+    for (const each of before) view.view(each);
+    return view.view(said).data;
+  };
+
+  it("is an agent's words: hidden once the run used an app account the reader couldn't use, with whom it is from", () => {
+    expect(seen(false, picked)).toEqual({ from: said.data.from, mode: 'queue', hidden: true, sources: [], dataSources: [], plugins: ['alex@acme.example'] });
+    expect(seen(true, picked)).toEqual(said.data);
+    expect(seen(false)).toEqual(said.data);
+  });
+});
+
+describe("a run's notice about repos it didn't get", () => {
+  const link = 'plugins_github';
+  const text = "No checkout of acme/ledger in this run: it isn't shared with the GitHub app any more. An owner or admin can share it again on GitHub.";
+  const notice = { kind: 'repos', reason: 'repos_removed', text, link };
+  const unnamed = { ...notice, text: "No checkout of some repos in this run: they aren't shared with the GitHub app any more. An owner or admin can share them again on GitHub." };
+
+  it("names them only to a reader who can open their folders, and never sends the folders' ids on", () => {
+    const stored = event('run.notice', { ...notice, roots: [FINANCE] });
+    expect(new RunEventsView(member, [GENERAL, FINANCE]).view(stored).data).toEqual(unnamed);
+    expect(new RunEventsView(owner, [GENERAL, FINANCE]).view(stored).data).toEqual(notice);
+    // One about a repo in a folder the reader opens is theirs to read, whatever else its person can open.
+    const design = event('run.notice', { ...notice, roots: [DESIGN] });
+    expect(new RunEventsView(member, [GENERAL, FINANCE, DESIGN]).view(design).data).toEqual(notice);
+    // Whoever sees a task's run opens the folder its repos are in.
+    expect(new RunEventsView(OPENS_EVERY_FOLDER, []).view(event('run.notice', notice)).data).toEqual(notice);
+  });
+
+  it('stored without their folders, names them only to a reader who opens every folder its person can', () => {
+    const stored = event('run.notice', notice);
+    expect(new RunEventsView(member, [GENERAL, FINANCE]).view(stored).data).toEqual(unnamed);
+    expect(new RunEventsView(member, [GENERAL, DESIGN]).view(stored).data).toEqual(notice);
+    expect(new RunEventsView(owner, [GENERAL, FINANCE]).view(stored).data).toEqual(notice);
+    // Its person left the workspace, so what they could open isn't known: only someone who opens every folder reads the names.
+    expect(new RunEventsView(member, []).view(stored).data).toEqual(unnamed);
+    expect(new RunEventsView(owner, []).view(stored).data).toEqual(notice);
+  });
+
+  it('of a kind this version knows nothing about, says only that something is hidden', () => {
+    const other = event('run.notice', { kind: 'files', reason: 'too_large', text: 'q4-forecast.xlsx is too large.', roots: [FINANCE] });
+    expect(new RunEventsView(member, []).view(other).data).toEqual({ hidden: true });
+    expect(new RunEventsView(owner, []).view(other).data).toEqual({ kind: 'files', reason: 'too_large', text: 'q4-forecast.xlsx is too large.' });
+  });
+});
+
+describe('every type of event says how its readers get it', () => {
+  const read = event('step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4-forecast.md', roots: [FINANCE] });
+  const by = { userId: 'u1', name: 'Alex Morgan' };
+  const usage = { inputTokens: 10, outputTokens: 2, costCents: 1 };
+  const [mini, cloud] = [{ where: 'mac:m1', name: "Alex's Mac mini" }, { where: 'cloud', name: 'Otterflo cloud' }];
+  const [words, file] = ['The Q4 forecast is up.', '/Finance/q4-forecast.md'];
+  const files = { changedFiles: [file], conflicts: [file] };
+  const helper = { helper: 'FIN-3', task: { id: 'FIN-3', title: 'Q4 forecast', path: '/Finance/tasks/FIN-3 Q4 forecast.md', team: 'Finance' }, state: 'running' };
+  const branch = { mountId: 'm1', branch: 'otterflo/q4-forecast' };
+  /** One of each type, with everything the API stores in it, from a run that works in Finance. */
+  const stored: Record<RunEventType, Record<string, unknown>> = {
+    'run.started': { run: { id: 'r1', summary: words, error: words, ...files }, workspaceView: true, turn: 2, roots: [FINANCE] },
+    'message.delta': { text: words },
+    'message.completed': { messageId: 'c1', text: words },
+    'thought.delta': { text: words },
+    'plan.updated': { entries: [{ content: words, status: 'pending' }] },
+    'step.started': { stepId: 's2', tool: { name: 'write_file', server: 'otterflo' }, title: 'Save q4-forecast.md', paths: [file], roots: [FINANCE] },
+    'step.finished': { stepId: 's1', status: 'ok', summary: words, paths: [file] },
+    'model.routed': { model: { provider: 'anthropic', id: 'claude-opus-5-5' }, thinking: 'high' },
+    'approval.requested': { approval: { id: 'a1', tool: 'write_file', title: 'Save q4-forecast.md', details: words, input: { path: file }, status: 'pending' }, roots: [FINANCE] },
+    'approval.resolved': { approvalId: 'a1', status: 'denied', decision: 'deny', by, message: words, planAnswer: 'changed' },
+    'post.created': { messageId: 'c2', text: words, attachments: [{ nodeId: 'n1', rootId: FINANCE }], source: 'post', roots: [FINANCE] },
+    'action.done': { tool: 'create_task', text: 'Created FIN-3 Q4 forecast', path: '/Finance/tasks/FIN-3 Q4 forecast.md', undo: { kind: 'delete', nodeId: '00000000-0000-4000-8000-0000000000a2' } },
+    'view.roots': { roots: [FINANCE] },
+    'plugin.used': { accounts: ['acc-forecast'] },
+    'recall.used': { roots: [FINANCE], chats: [] },
+    'run.finished': { status: 'stopped', summary: words, usage, ...files, pushed: [{ ...branch, sha: 'c'.repeat(40) }], unpushed: [{ ...branch, reason: words }] },
+    'run.failed': { error: words, summary: words, usage, ...files },
+    'run.stopped': { by, reason: 'moved', movedTo: mini },
+    'run.rerouted': { from: mini, to: { ...cloud, kind: 'cloud', billing: { model: 'keys', compute: 'included' } }, reason: 'asleep', billingChanged: true, allowedBy: 'person', at: '2026-12-01T10:00:00.000Z' },
+    'run.waiting': { for: mini, since: '2026-12-01T10:00:00.000Z', reason: 'asleep', offers: [{ ...cloud, billing: { model: 'keys', compute: 'included' }, costs: true }] },
+    'run.notice': { kind: 'repos', reason: 'repos_removed', text: 'No checkout of acme/q4-forecast in this run.', link: 'plugins_github', roots: [FINANCE] },
+    'helper.started': { helper },
+    'helper.updated': { helper },
+    'helper.ended': { helper, result: { status: 'finished', summary: words, ...files }, roots: [FINANCE], sourceUses: [], pluginUses: [] },
+    'run.waiting_helpers': { helpers: ['FIN-3'], until: 'all', turn: 1 },
+    'run.woken': { reason: 'helpers', helpers: [helper], turn: 2, roots: [FINANCE] },
+    'run.follow_up': { from: { runId: 'r0', agent: { id: 'otterflo', name: 'Otterflo' } }, text: words, mode: 'queue' },
+    'run.plan_approved': { mode: 'accept_edits', permissionMode: 'ask', by },
+    'run.parked': { turn: 1, usage, ...files },
+    'message.queued': { messageId: 'q1', delivery: 'follow_up', text: 'Fix the failing check of acme/q4-forecast and push.', author: by, roots: [FINANCE] },
+    'message.delivered': { messageId: 'q1', delivery: 'follow_up', via: 'prompt', text: 'Fix the failing check of acme/q4-forecast and push.', author: by, roots: [FINANCE] },
+    'message.removed': { messageId: 'q1' },
+    'git.changes': { turn: 1, mountId: 'm1', repo: 'acme/q4-forecast', path: '/Finance/q4-forecast', branch: branch.branch, baseBranch: 'main', stats: {}, files: [{ path: 'q4-forecast.md' }], moreFiles: 0 },
+  };
+  /** Each type as a reader gets it after the run read a file in Finance. */
+  const seen = (reader: Reader, type: RunEventType) => {
+    const view = new RunEventsView(reader, [GENERAL, FINANCE], SEES_EVERY_SOURCE, { canUse: () => reader === owner, nameOf: () => 'finance@acme.example' });
+    view.view(read);
+    return view.view(event(type, stored[type])).data;
+  };
+
+  it('worked out for this reader: nothing of a folder they can not open', () => {
+    for (const type of RUN_EVENT_TYPES.filter((each) => EVENTS_FOR_READERS[each] === 'worked out')) {
+      expect(JSON.stringify(stored[type]), type).toMatch(/forecast|FIN-3|0000a2/iu);
+      expect(JSON.stringify(seen(member, type)), type).not.toMatch(/forecast|FIN-3|0000a2/iu);
+    }
+  });
+
+  it('or as it is, with a reason, where it names nothing a folder, a data source or an app account hides', () => {
+    const asTheyAre = RUN_EVENT_TYPES.filter((type) => EVENTS_FOR_READERS[type] !== 'worked out');
+    expect(asTheyAre).toEqual(['model.routed', 'run.stopped', 'run.rerouted', 'run.waiting', 'run.plan_approved', 'message.removed']);
+    for (const type of asTheyAre) {
+      expect(EVENTS_FOR_READERS[type], type).toEqual({ asItIs: expect.stringMatching(/\w{3}/u) });
+      expect(seen(member, type), type).toEqual(stored[type]);
+    }
+  });
+
+  it('and whole for a reader who opens every folder, but for what the API keeps to itself', () => {
+    for (const type of RUN_EVENT_TYPES) {
+      const post = type === 'post.created' ? { attachments: [{ nodeId: 'n1' }] } : {};
+      expect(seen(owner, type), type).toEqual(INTERNAL_EVENT_TYPES.includes(type) ? {} : { ...withoutRoots(stored[type]), ...post });
+    }
+  });
+
+  it("keeps a message sent to a run at work whole when a person wrote it, and one line of it when Otterflo did, about a repo", () => {
+    const own = { messageId: 'q1', delivery: 'steer', text: 'Leave the forecast out.', author: by };
+    const line = { text: 'A message about something hidden from you', hidden: true, sources: ['Finance'], dataSources: [] };
+    for (const type of ['message.queued', 'message.delivered'] as const) {
+      const view = (reader: Reader, data: Record<string, unknown>) => new RunEventsView(reader, [GENERAL, FINANCE]).view(event(type, data)).data;
+      for (const reader of [member, owner, OPENS_EVERY_FOLDER]) expect(view(reader, own)).toEqual(own);
+      expect(view(member, { ...own, roots: [FINANCE] })).toEqual({ ...own, ...line });
+      for (const reader of [owner, OPENS_EVERY_FOLDER]) expect(view(reader, { ...own, roots: [FINANCE] })).toEqual(own);
+      expect(view(member, { ...own, roots: [GENERAL] })).toEqual(own);
+    }
+  });
+
+  it('goes out as its type alone when nobody lists it: one stored by a version that had it', () => {
+    for (const reader of [member, owner, OPENS_EVERY_FOLDER]) {
+      const old = event('run.exported', { path: file, text: words });
+      expect(new RunEventsView(reader, []).view(old)).toEqual({ ...old, data: { hidden: true } });
+      // A name every object has is no type either.
+      expect(new RunEventsView(reader, []).view(event('constructor', { text: words })).data).toEqual({ hidden: true });
+    }
   });
 });
 

@@ -378,6 +378,14 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
       run: { id: followUp.id },
       github: { event: 'check.failed', repo: 'acme/app', taskId: 'ENG-1', headSha: 'd'.repeat(40), check: { name: 'GitHub Actions', conclusion: 'failure' } },
     });
+    // Moved to General, it shows people who can't open Engineering when it fired, not what fired it there.
+    const general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
+    const move = (teamId: string) => alex.agent.patch(`/v1/routines/${routine.id}`).send({ folder: { teamId } }).expect(200);
+    await move(general.id);
+    for (const [person, firing] of [[casey, firings[0]], [sam, { ...firings[0], summary: 'GitHub', github: null }]] as Array<[Person, Json]>) {
+      expect((await person.agent.get(`/v1/routines/${routine.id}/firings`).expect(200)).body).toEqual([firing]);
+    }
+    await move(engineering.id);
     // Its run works on the task's branch again, made already, and is told what failed, as data.
     const ctx = await contextOf(followUp.id);
     expect(ctx.repos[0]).toMatchObject({ branch: BRANCH, branchMade: true });

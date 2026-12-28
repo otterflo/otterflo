@@ -134,6 +134,8 @@ export class TaskRunsService implements OnModuleInit {
        * lead's person. Its lines (`extraInstruction`) come after its task's instruction.
        */
       helper?: RunTree;
+      /** The run `extraInstruction` tells of: the one a move carries on, or whose card was answered (contracts/chat-sharing.md, "Moved runs"). */
+      tellsOf?: string;
     } = {},
   ): Promise<RunDto> {
     const target = await this.tasks.forRun(actor, taskId, workspaceId);
@@ -174,6 +176,7 @@ export class TaskRunsService implements OnModuleInit {
       taskId: task.id,
       routine: options.routine ?? null,
       tree: options.helper ?? null,
+      tellsOf: options.tellsOf ?? null,
     });
 
     // Starts on one task take turns, so two at once can't both pass the check.

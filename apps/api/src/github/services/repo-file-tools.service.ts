@@ -66,6 +66,18 @@ export class RepoFileToolsService {
     return { mount, inner: path.length > mount.path.length ? path.slice(mount.path.length + 1) : '', path };
   }
 
+  /**
+   * `at` for who asks: null where they can't read the mount's folder, or it is outside a task run's.
+   * The call then goes on as for any other path there, so nothing in its answer says a repo is there.
+   */
+  async reached(context: RepoToolContext, path: string): Promise<RepoPath | null> {
+    const at = await this.at(context.workspaceId, path);
+    if (!at) return null;
+    const root = await context.teamRootId();
+    if (root && at.mount.rootId !== root) return null;
+    return (await this.reads.canRead(context.actor, at.mount.id)) ? at : null;
+  }
+
   /** The mounts strictly inside a folder (`/` for every one) that the context may read. */
   async under(context: RepoToolContext, folder: string): Promise<MountEntry[]> {
     const mounts = (await this.mounts(context.workspaceId)).filter((mount) => folder === '/' || (isAtOrInside(mount.path, folder) && fold(mount.path) !== fold(folder)));
@@ -315,19 +327,19 @@ export function withRepoReads<T extends WorkspaceFiles>(files: T, tools: RepoFil
   const read = files.readFile.bind(files);
   const readBase64 = files.readBase64.bind(files);
   files.listFiles = (async (input: { path?: string; depth?: number }) => {
-    const at = await tools.at(context.workspaceId, normalizePath(input.path));
+    const at = await tools.reached(context, normalizePath(input.path));
     if (at) return tools.list(context, at, input.depth);
     return tools.markRepos(context, await list(input));
   }) as T['listFiles'];
   files.readFile = (async (input: { path: string; version?: number }) => {
     // Before anything else read_file does: a repo's file isn't storage's (contracts/github.md).
-    const at = await tools.at(context.workspaceId, normalizePath(input.path));
+    const at = await tools.reached(context, normalizePath(input.path));
     if (at) return tools.read(context, at, input.version);
     return read(input);
   }) as T['readFile'];
   // read_file as base64 too, so fetch_file works wherever read_file does.
   files.readBase64 = (async (input: { path: string; version?: number }) => {
-    const at = await tools.at(context.workspaceId, normalizePath(input.path));
+    const at = await tools.reached(context, normalizePath(input.path));
     if (!at) return readBase64(input);
     if (input.version !== undefined) throw new ToolError(`Files in the GitHub repo ${at.mount.repo} have no Otterflo versions. Leave out version to read it.`);
     return tools.readBase64(context, at);
@@ -340,7 +352,7 @@ export function withRepoGrep<T extends { grep(input: GrepToolInput): Promise<unk
   const grep = toolset.grep.bind(toolset);
   toolset.grep = async (input: GrepToolInput) => {
     const path = normalizePath(input.path);
-    const at = await tools.at(context.workspaceId, path);
+    const at = await tools.reached(context, path);
     if (at) return tools.grep(context, at, input);
     const answer = await grep(input);
     const repos = await tools.under(context, path);

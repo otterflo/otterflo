@@ -823,7 +823,11 @@ export class FiringDto {
   @ApiProperty({ type: FiringRunDto, nullable: true })
   run: FiringRunDto | null;
 
-  @ApiProperty({ example: '3 changes in /Marketing' })
+  @ApiProperty({
+    example: '3 changes in /Marketing',
+    description:
+      "What fired it, in a line. For someone who can't open the folder the routine was in then, only the trigger's kind (\"Changes\"), and `error`, `changes`, `total`, `github` and `plugin` are null.",
+  })
   summary: string;
 
   @ApiProperty({ type: Object, isArray: true, nullable: true })

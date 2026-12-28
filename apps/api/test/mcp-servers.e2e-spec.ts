@@ -517,6 +517,30 @@ describe('custom plugins: remote MCP servers, their sign-ins, tools and agents (
       expect(action).toMatchObject({ tool: 'delete_contact', outcome: 'allowed', decidedBy: { userId: alex.userId }, approvalId: card.id });
     });
 
+    it('says where a call was made only to who can open that chat, task or routine', async () => {
+      const chat = (await dana.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Renewals' }).expect(201)).body.id as string;
+      const task = (await dana.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: sales.id, title: 'Call the resellers' }).expect(201)).body.id as string;
+      const called = async (summary: string, place: { chat?: string; task?: string }) =>
+        t.db.query(
+          `INSERT INTO plugin_calls (workspace_id, mcp_server_id, account_handle, provider, chat_id, task_id, user_id, agent, api, ability, writes, summary, outcome)
+           VALUES ($1, $2, 'Run CRM', 'mcp', $3, $4, $5, '{"id":"otterflo","name":"Otterflo"}', 'search_contacts', 'read', false, $6, 'ran')`,
+          [ws, crm.id, place.chat ?? null, place.task ?? null, dana.userId, summary],
+        );
+      await called('Looked up Riley', { chat });
+      await called('Looked up Quinn', { task });
+      const places = async (person: Person) => {
+        const actions = (await person.agent.get(`/v1/mcp-servers/${crm.id}/actions`).expect(200)).body as Json[];
+        return Object.fromEntries(actions.filter((action) => String(action.summary).startsWith('Looked up')).map((action) => [action.summary, action.where]));
+      };
+      expect(await places(dana)).toEqual({ 'Looked up Riley': { kind: 'chat', chatId: chat }, 'Looked up Quinn': { kind: 'task', taskId: task, title: null } });
+      // An owner opens every task, but not Dana's chat; Sam is in Sales, so he opens its task.
+      expect(await places(alex)).toEqual({ 'Looked up Riley': null, 'Looked up Quinn': { kind: 'task', taskId: task, title: null } });
+      expect(await places(sam)).toEqual({ 'Looked up Riley': null, 'Looked up Quinn': { kind: 'task', taskId: task, title: null } });
+      await alex.agent.delete(`/v1/workspaces/${ws}/teams/${sales.id}/members/${sam.userId}`).expect(204);
+      expect(await places(sam)).toEqual({ 'Looked up Riley': null, 'Looked up Quinn': null });
+      await alex.agent.post(`/v1/workspaces/${ws}/teams/${sales.id}/members`).send({ userId: sam.userId }).expect(204);
+    });
+
     it('runs a card answered after its hold, when nobody waits for it any more', async () => {
       const { body } = await tool(client, 'run_plugin_api', { plugin: 'Run CRM', api: 'delete_contact', input: { id: 'c-50' } });
       expect(body).toMatchObject({ status: 'waiting' });

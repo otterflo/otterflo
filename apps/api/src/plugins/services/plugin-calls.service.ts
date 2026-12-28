@@ -19,6 +19,7 @@ import { TasksService } from '../../tasks/services/tasks.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
 import { type AbilityId, abilityLabel as labelOf, abilityOf, AUTO_ABILITIES, isPluginRule, type PluginRule, type SettledRule, settleRule, stricter } from '../lib/abilities.js';
+import { openPlaces, whereOf } from '../lib/action-places.js';
 import { accountsNamed, quotedNames } from '../lib/account-names.js';
 import { keptCard, withFiles, withStandIns } from '../lib/card-size.js';
 import { actionSummary, buildCard, ruleLabel } from '../lib/cards.js';
@@ -1671,7 +1672,7 @@ export class PluginCallsService implements OnModuleInit {
 
   /** The actions of an account (W122's Recent agent actions), newest first. */
   async actions(actor: Actor, accountId: string, query: { limit?: number; before?: string }): Promise<Json[]> {
-    await this.accounts.readable(actor, accountId);
+    const { reach } = await this.accounts.readable(actor, accountId);
     const limit = Math.min(Math.max(Number(query.limit) || 20, 1), 100);
     const before = query.before && isUuid(query.before) ? query.before : null;
     const rows: Array<Json & { created_at: Date }> = await this.db.query(
@@ -1686,6 +1687,8 @@ export class PluginCallsService implements OnModuleInit {
        ORDER BY c."created_at" DESC LIMIT $3`,
       [accountId, before, limit],
     );
+    // Where each was made, only to who can open that chat, task or routine.
+    const shown = await openPlaces((sql, params) => this.db.query(sql, params), reach, rows.map(whereOf));
     return rows.map((row) => ({
       id: row.id,
       summary: row.summary,
@@ -1694,13 +1697,7 @@ export class PluginCallsService implements OnModuleInit {
       writes: row.writes,
       agent: row.agent,
       person: { userId: row.user_id, name: row.person_name ?? '' },
-      where: row.routine_id
-        ? { kind: 'routine', routineId: row.routine_id, name: row.routine_name ?? '' }
-        : row.task_id
-          ? { kind: 'task', taskId: row.task_id, title: null }
-          : row.chat_id
-            ? { kind: 'chat', chatId: row.chat_id }
-            : null,
+      where: shown(whereOf(row)),
       outcome: row.outcome,
       reason: row.outcome === 'canceled' ? canceledReason((row.error_code as string | null) ?? null, String(row.account_handle ?? '')) : null,
       decidedBy: row.decided_by ? { userId: row.decided_by, name: row.decided_by_name ?? '' } : null,

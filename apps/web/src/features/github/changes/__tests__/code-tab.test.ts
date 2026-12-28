@@ -109,6 +109,13 @@ describe("By turn", () => {
     expect(/<button[^>]*>(?:(?!<\/button>)[^])*Undo this turn/.exec(mine)?.[0]).not.toContain('disabled=""');
   });
 
+  it("calls a turn whose words are hidden from the reader the same in the list and above its diff", () => {
+    const hidden = { ...TURN_INFO, runId: "run-3", turn: 1, title: "", person: SAM, canUndo: { allowed: false, mode: null, reason: "Only Sam Taylor can undo their run's changes." } };
+    const markup = screen({ scope: "turns", turns: [hidden], set: loaded({ ...TURN_SET, turn: hidden }), pickedTurn: { runId: "run-3", turn: 1 } });
+    // The row in the list, then the bar beside Undo.
+    expect(markup.match(/>A turn</g)).toHaveLength(2);
+  });
+
   it("says when no turn was kept", () => {
     expect(screen({ scope: "turns", turns: [], set: loaded(null) })).toContain("No turns kept for this branch");
   });

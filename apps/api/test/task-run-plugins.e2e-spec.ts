@@ -3,6 +3,7 @@
 // every member of the team could use: someone's own account only in a one-person team. The suite
 // plays the runner (a run's context and its MCP calls on its run token) and the browser
 // (connecting accounts through the fake consent screen).
+import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -272,6 +273,34 @@ describe('task runs use only the accounts their whole team could use (e2e)', () 
     await eventually(async () => ((await alex.agent.get(`/v1/runs/${page.runId}`).expect(200)).body.summary === 'Read 2 items.' ? true : undefined));
     const pageEvents = parseSse(await (await fetch(`${t.url}/v1/runs/${page.runId}/events`, { headers: { authorization: `Bearer ${dana.key}` } })).text());
     expect(pageEvents.find((e) => e.event === 'step.started' && e.data.stepId === 'l1')!.data).toMatchObject({ title: 'Run sample-app.items' });
+  });
+
+  it("hides what the answer to such a run's card starts from them too", async () => {
+    const { runId, client } = await taskRun(sam, { teamId: support.id, title: 'Answer the refund request' });
+    const taskId = (await sam.agent.get(`/v1/runs/${runId}`).expect(200)).body.taskId as string;
+    const ended = async (id: string, summary: string) => {
+      await emit(id, 'run.finished', { status: 'finished', summary, usage: ZERO, changedFiles: [] });
+      await eventually(async () => ((await sam.agent.get(`/v1/runs/${id}`).expect(200)).body.status === 'finished' ? true : undefined));
+    };
+    expect((await tool(client, 'run_plugin_api', { api: 'notion.search', input: { query: 'refund' } })).body).toMatchObject({ status: 'done' });
+    // It asks Sam with a card, as the MCP server sends it, and ends: his answer starts the task's next run.
+    const card = randomUUID();
+    const input = { id: 'globex-refund', title: 'Refund Globex?', options: [{ label: 'Refund', primary: true }, { label: 'Not yet' }] };
+    await emit(runId, 'approval.requested', { approval: { id: card, tool: 'ask_person', source: 'mcp', title: input.title, details: input.title, input, card: { kind: 'ask_person', key: input.id, deliveredAt: null } } });
+    await ended(runId, 'Asked about Globex.');
+    await sam.agent.post(`/v1/approvals/${card}`).send({ decision: 'allow_once', message: 'Refund' }).expect(200);
+    const next = await eventually(async () => ((await sam.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me`).expect(200)).body as Json[]).find((run) => run.taskId === taskId && run.id !== runId));
+    expect((await contextOf(next.id)).instruction).toContain('answered your card "Refund Globex?": Refund (on globex-refund)');
+    await emit(next.id, 'run.started', {});
+    await emit(next.id, 'message.completed', { text: 'Globex has its refund.' });
+    await ended(next.id, 'Refunded Globex.');
+
+    const read = async (person: Person) => ({
+      said: parseSse(await (await fetch(`${t.url}/v1/runs/${next.id}/events`, { headers: { authorization: `Bearer ${person.key}` } })).text()).find((e) => e.event === 'message.completed')!.data,
+      summary: (await person.agent.get(`/v1/runs/${next.id}`).expect(200)).body.summary,
+    });
+    expect(await read(alex)).toEqual({ said: { seq: expect.any(Number), messageId: null, hidden: true, sources: [], dataSources: [], plugins: ["Sam's Notion"] }, summary: null });
+    expect(await read(sam)).toMatchObject({ said: { text: 'Globex has its refund.' }, summary: 'Refunded Globex.' });
   });
 
   it('offers a workspace account to the folder its entry names, whoever is on the team', async () => {

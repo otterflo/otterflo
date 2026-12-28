@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { repoList, repoSkipNote, repoSkipNotice } from '../repo-skips.js';
+import { REPO_SKIP_REASONS, repoList, repoSkipNote, repoSkipNotice, unnamedRepoNotice } from '../repo-skips.js';
 
 describe('repos a run would have had but got none of', () => {
   it('names the repos briefly', () => {
@@ -27,6 +27,26 @@ describe('repos a run would have had but got none of', () => {
     expect(repoSkipNotice({ reason: 'repos_removed', repos: ['acme/web'], partial: true }).text).toBe(
       "No checkout of acme/web in this run: it isn't shared with the GitHub app any more. An owner or admin can share it again on GitHub.",
     );
+  });
+
+  it("says why without a name or a count, for a reader who can't open the repos", () => {
+    const named = { repos: ['acme/ledger', 'acme/payroll'], account: 'acme', runner: 'Build server' };
+    for (const reason of REPO_SKIP_REASONS) {
+      const unnamed = unnamedRepoNotice({ ...repoSkipNotice({ reason, ...named }) })!;
+      expect(unnamed).toMatchObject({ kind: 'repos', reason, link: 'plugins_github' });
+      expect(unnamed.text).not.toMatch(/acme|ledger|payroll|Build server|\d/);
+      // One repo or several: the words are the same.
+      expect(unnamedRepoNotice({ ...repoSkipNotice({ reason, repos: ['acme/ledger'] }) })).toEqual(unnamed);
+    }
+    expect(unnamedRepoNotice({ kind: 'repos', reason: 'repos_removed' })!.text).toBe(
+      "No checkout of some repos in this run: they aren't shared with the GitHub app any more. An owner or admin can share them again on GitHub.",
+    );
+    expect(unnamedRepoNotice({ kind: 'repos', reason: 'github_suspended' })!.text).toBe(
+      'No repo checkouts in this run: the GitHub app is suspended. An owner of the account it is installed on can unsuspend it on GitHub.',
+    );
+    // Not a notice this file writes: nothing to say.
+    expect(unnamedRepoNotice({ kind: 'repos', reason: 'something_new' })).toBeNull();
+    expect(unnamedRepoNotice({ kind: 'files', reason: 'repos_removed' })).toBeNull();
   });
 
   it('tells the agent, so it can say why it changed no code', () => {

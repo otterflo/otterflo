@@ -1,12 +1,17 @@
 // Hidden parts of a shared chat (contracts/chat-sharing.md): what each reader sees of a chat's
 // messages, of its runs and of their events, worked out every time they read from the share
 // roots each part used and what the reader can open now. Framework-free.
+import type { ApprovalDto } from '../../approvals/dto/approvals.dto.js';
 import type { MessageAttachment } from '../../chats/entities/chat-message.entity.js';
 import { isPrivateRootId } from '../../chats/lib/chat-files.js';
 import { nameKey } from '../../common/lib/name-key.js';
+import { GITHUB_AGENT } from '../../github/lib/github-types.js';
+import { unnamedRepoNotice } from '../../github/lib/repo-skips.js';
 import { filesOf } from '../../my-files/lib/my-files.js';
+import { ROUTINE_AGENT_ID } from '../../routines/lib/routine-types.js';
+import { STARTED_BY_CHANGES } from '../../routines/lib/trigger-text.js';
 import type { RunDto } from '../../runs/dto/runs.dto.js';
-import type { StoredRunEvent } from '../../runs/lib/run-events.js';
+import type { RunEventType, StoredRunEvent } from '../../runs/lib/run-events.js';
 import {
   distinctUses,
   hiddenUses,
@@ -19,7 +24,7 @@ import {
   stepUses,
   usesOfKeys,
 } from './source-uses.js';
-import { isHelperResultTool, OTTERFLO_SERVER, teamFolderOf } from './step-places.js';
+import { HELPER_TOOL_ARGS, isHelperResultTool, OTTERFLO_SERVER, teamFolderOf } from './step-places.js';
 import { accountNames, hiddenAccounts, isPluginCallTool, type PluginReader, recordedAccounts, USES_NO_PLUGINS } from './plugin-uses.js';
 
 /** A team and its folder (share root). */
@@ -41,6 +46,8 @@ export const GONE_FOLDER = 'a deleted folder';
 
 /** One reader's view of a workspace's folders, as their access is now. */
 export interface Reader {
+  /** They open every team's folder: an owner or admin, and whoever sees a task's run (`OPENS_EVERY_FOLDER`). */
+  opensAll?: boolean;
   canOpen(rootId: string): boolean;
   /** The folder's name, for "Hidden: used Finance". */
   nameOf(rootId: string): string;
@@ -54,6 +61,7 @@ export const folderKey = (name: string): string => nameKey(name);
 export function readerFor(teams: readonly TeamRoot[], access: RootAccess): Reader {
   const names = new Map(teams.map((team) => [team.rootId, team.name]));
   return {
+    opensAll: access.all,
     // Opening every folder never opens a private root (a chat's files, someone's My files):
     // contracts/access-token.md, "Private roots".
     canOpen: (rootId) => (access.all && !isPrivateRootId(rootId)) || access.roots.has(rootId),
@@ -79,6 +87,7 @@ export function withChatFiles(reader: Reader, files: ChatFilesRoot | null): Read
   if (!files) return reader;
   const key = folderKey(files.name);
   return {
+    opensAll: reader.opensAll,
     canOpen: (rootId) => rootId === files.rootId || reader.canOpen(rootId),
     nameOf: (rootId) => (rootId === files.rootId ? "this chat's files" : reader.nameOf(rootId)),
     rootsOfPath: (path) => {
@@ -102,6 +111,7 @@ export interface PeopleFiles {
  */
 export function withMyFiles(reader: Reader, people: PeopleFiles): Reader {
   return {
+    opensAll: reader.opensAll,
     canOpen: (rootId) => rootId === people.own || reader.canOpen(rootId),
     nameOf: (rootId) => {
       const person = people.names.get(rootId);
@@ -212,6 +222,52 @@ export function hiddenBy(roots: Iterable<string>, uses: Iterable<SourceUse>, rea
   };
 }
 
+/** What a reader gets in place of words Otterflo wrote in a person's name that are hidden from them. */
+export const HIDDEN_WORDS = 'A message about something hidden from you';
+
+/** A message of a chat, as far as who may read it goes. */
+export interface ChatWords {
+  role: string;
+  content: string;
+  authorAgent: { id: string } | null;
+  sourceRoots: readonly string[] | null;
+  sourceUses: readonly string[] | null;
+  pluginUses: readonly string[] | null;
+}
+
+/**
+ * Whether a message is news from a folder that isn't on record with it, from before it was: GitHub's, about a repo's
+ * pull request, and a routine's, about changes in its folder. It counts as every folder its person can open
+ * (`messageRoots`).
+ */
+export function unplacedNews(message: ChatWords): boolean {
+  if (message.role !== 'user' || message.sourceRoots) return false;
+  const agent = message.authorAgent?.id;
+  return agent === GITHUB_AGENT.id || (agent === ROUTINE_AGENT_ID && message.content.includes(STARTED_BY_CHANGES));
+}
+
+/** `unplacedNews` in SQL, for a row of `chat_messages`. */
+export const unplacedNewsSql = (row: string): string => {
+  const agentIs = (id: string) => `${row}."author_agent"->>'id' IS NOT DISTINCT FROM '${id}'`;
+  return `(${row}."role" = 'user' AND ${row}."source_roots" IS NULL
+    AND (${agentIs(GITHUB_AGENT.id)} OR (${agentIs(ROUTINE_AGENT_ID)} AND ${row}."content" LIKE '%${STARTED_BY_CHANGES}%')))`;
+};
+
+/**
+ * What hides a message no agent wrote from a reader, or null: the folders, data sources and app accounts it is on
+ * record as telling of. That is a routine's, about a plugin event or changes in its folder (contracts/routines.md,
+ * "Plugin" and "Event"), GitHub's, about a repo's pull request (contracts/github.md, "Watching a pull request"), and
+ * what Otterflo writes in a person's name: a card's answer, which names what the card asked (contracts/agent-swarms.md,
+ * "Asking the person: decision cards"), an ask to fix something in a repo (contracts/pull-request-review.md, "Asking
+ * Otterflo"), and what a comment on a file asks an agent (contracts/design.md, "Asking an agent"). What a person writes
+ * in the chat has none on record: it never hides.
+ */
+export function newsHiddenBy(message: ChatWords, personRoots: readonly string[], reader: Reader, sources: SourceReader, plugins: PluginReader): HiddenBy | null {
+  if (message.role !== 'user') return null;
+  const roots = unplacedNews(message) ? personRoots : (message.sourceRoots ?? []);
+  return hiddenBy(roots, messageUses(message.sourceUses, []), reader, sources, { accounts: message.pluginUses ?? [], reader: plugins });
+}
+
 /** The roots an event recorded (`roots`); an event stored before sharing has none: every folder its person can open. */
 function recordedRoots(data: Record<string, unknown>, personRoots: readonly string[]): string[] {
   return Array.isArray(data.roots) ? data.roots.filter((root): root is string => typeof root === 'string') : [...personRoots];
@@ -269,6 +325,7 @@ export const NO_SOURCES: SourceContext = { reader: SEES_NO_SOURCES, personUses: 
  * it drew from someone's own account does. With these, `RunEventsView` hides by app accounts only.
  */
 export const OPENS_EVERY_FOLDER: Reader = {
+  opensAll: true,
   canOpen: () => true,
   nameOf: () => GONE_FOLDER,
   // Any path counts as in a folder the reader opens: a task run's changed files stay listed.
@@ -278,6 +335,89 @@ export const OPENS_EVERY_FOLDER: Reader = {
 /** No data source hides anything: the task-run counterpart of `NO_SOURCES`. */
 export const SEES_EVERY_SOURCE: SourceContext = { reader: { canSee: () => true, nameOf: () => '' }, personUses: [], calls: [] };
 
+/**
+ * A card as a reader it is hidden from gets it, field by field: `true` as it is, `null` emptied,
+ * `false` left out. Whom it waits for and its state show; what it asks doesn't, nor what was
+ * answered. Every field of a card is here, so a new one goes out only once it says how.
+ */
+const HIDDEN_CARD: Record<keyof ApprovalDto, true | null | false> = {
+  id: true,
+  runId: true,
+  requestedFor: true,
+  createdAt: true,
+  status: true,
+  decision: true,
+  decidedAt: true,
+  expiresAt: true,
+  run: true,
+  agent: true,
+  // The agents a start card would start, a merge card's pull request, a lead's title: null on every other card.
+  start: null,
+  pullRequest: null,
+  lead: null,
+  message: null,
+  tool: false,
+  title: false,
+  details: false,
+  input: false,
+  plugin: false,
+  plan: false,
+};
+
+function hiddenCard(approval: Record<string, unknown>, by: HiddenBy): Record<string, unknown> {
+  const card: Record<string, unknown> = {};
+  for (const [field, shows] of Object.entries(HIDDEN_CARD)) if (shows !== false && field in approval) card[field] = shows ? approval[field] : null;
+  return { ...card, hidden: true, ...by };
+}
+
+/**
+ * How a reader gets each type of a run's events (contracts/chat-sharing.md, "Hidden parts"): worked out
+ * for them, by a case of its own in `RunEventsView.view`, or as it is, because it names nothing a folder,
+ * a data source or an app account could hide. Every type is here: a new one doesn't compile until it says
+ * which, nor does one worked out without its case. One that isn't here (stored by a version that had it)
+ * goes out as its type alone.
+ */
+export const EVENTS_FOR_READERS = {
+  'run.started': 'worked out',
+  'message.delta': 'worked out',
+  'message.completed': 'worked out',
+  'thought.delta': 'worked out',
+  'plan.updated': 'worked out',
+  'step.started': 'worked out',
+  'step.finished': 'worked out',
+  'model.routed': { asItIs: 'a model, and how hard it thinks' },
+  'approval.requested': 'worked out',
+  'approval.resolved': 'worked out',
+  'post.created': 'worked out',
+  'action.done': 'worked out',
+  'view.roots': 'worked out',
+  'plugin.used': 'worked out',
+  'recall.used': 'worked out',
+  'run.finished': 'worked out',
+  'run.failed': 'worked out',
+  'run.stopped': { asItIs: 'who stopped it and why, and the computer that carries it on, which its Run names too' },
+  'run.rerouted': { asItIs: 'the computers it went from and to, which its Run names too, and who pays' },
+  'run.waiting': { asItIs: 'the computer it waits for and those that could take it, which its Run names too' },
+  'run.notice': 'worked out',
+  'helper.started': 'worked out',
+  'helper.updated': 'worked out',
+  'helper.ended': 'worked out',
+  'run.waiting_helpers': 'worked out',
+  'run.woken': 'worked out',
+  'run.follow_up': 'worked out',
+  'run.plan_approved': { asItIs: 'who approved the plan, and the mode it works in; the plan is on its card' },
+  'run.parked': 'worked out',
+  'message.queued': 'worked out',
+  'message.delivered': 'worked out',
+  'message.removed': { asItIs: "a message's id" },
+  'git.changes': 'worked out',
+} as const satisfies Record<RunEventType, 'worked out' | { asItIs: string }>;
+
+type WorkedOut = { [Type in RunEventType]: (typeof EVENTS_FOR_READERS)[Type] extends 'worked out' ? Type : never }[RunEventType];
+
+const isListed = (type: string): type is RunEventType => Object.hasOwn(EVENTS_FOR_READERS, type);
+const isWorkedOut = (type: RunEventType): type is WorkedOut => EVENTS_FOR_READERS[type] === 'worked out';
+
 /** A step or approval card's look at data sources, as its event recorded it. */
 interface SourcePart {
   tool: { name: string; server: string } | null;
@@ -285,11 +425,46 @@ interface SourcePart {
   all: boolean;
 }
 
+/**
+ * What an approval card depends on: how much the run had used when it came (how many of the folders,
+ * app accounts and source parts on record, in order), and where the agents it is about work.
+ */
+interface CardUse {
+  roots: number;
+  accounts: number;
+  parts: number;
+  helpers: string[];
+}
+
 const toolOf = (value: unknown): { name: string; server: string } | null => {
   if (!value || typeof value !== 'object') return null;
   const { name, server } = value as Record<string, unknown>;
   return typeof name === 'string' && typeof server === 'string' ? { name, server } : null;
 };
+
+/** What a coding agent's own searches say without what they look for. */
+const SEARCHES: ReadonlyMap<string, string> = new Map([
+  ['grep', 'Search files'],
+  ['glob', 'Find files'],
+]);
+
+/**
+ * A step's title without the agent's own words, which the runners write in it: what a search looks
+ * for ('Search files for "q4"', "Find files matching q4*"), what it calls a new task ('Create task "…"').
+ */
+function plainTitle(title: string, tool: string): string {
+  const search = /^(?:Search|Find) files\b/u.exec(title);
+  if (search) return search[0];
+  // Some agents word a search themselves ("Search q4 in General"). A folder's listing names only the folder.
+  const own = title.startsWith('List ') ? undefined : SEARCHES.get(tool.toLowerCase());
+  if (own) return own;
+  const name = tool.replace(/[_-]+/gu, ' ');
+  const plain = name.charAt(0).toUpperCase() + name.slice(1);
+  return title.startsWith(`${plain} "`) ? plain : title;
+}
+
+/** Whether a step starts, reads, messages or stops the agents its run starts. */
+const isHelperTool = (tool: { name: string; server: string }): boolean => tool.server === OTTERFLO_SERVER && Object.hasOwn(HELPER_TOOL_ARGS, tool.name);
 
 /**
  * A chat run's events as one reader sees them, fed in order (contracts/chat-sharing.md, "Hidden
@@ -302,7 +477,10 @@ const toolOf = (value: unknown): { name: string; server: string } | null => {
  * - once the run used either, the agent's text (`message.*`), its thinking (`thought.delta`)
  *   and plan (`plan.updated`), its approval cards and the run's summary and error arrive hidden,
  *   with the folders' names in `sources` and the data sources' in `dataSources`;
- * - a step it shows keeps only the `paths` in folders the reader can open;
+ * - the answer to a card that arrived hidden says how it was answered and by whom, and nothing of
+ *   what was said with it;
+ * - a step it shows keeps only the `paths` in folders the reader can open, and after a part hidden
+ *   from them its title without the agent's words and no words on why it failed or was refused;
  * - a plugin call's step on an app account the reader couldn't use arrives as
  *   `{ stepId, hidden, plugin }`, and once a call picked such an account (`plugin.used`, or a
  *   write card's own), what follows arrives hidden with its handle in `plugins`;
@@ -320,8 +498,14 @@ export class RunEventsView {
   private readonly stepAccounts = new Map<string, string[]>();
   /** Steps whose place couldn't be told: hidden without naming a folder or a data source. */
   private readonly unplaced = new Set<string>();
+  /** Steps of the tools for the agents the run starts. */
+  private readonly helperSteps = new Set<string>();
   /** The source parts seen so far, by step id (`s:`) or approval id (`a:`). */
   private readonly sourceParts = new Map<string, SourcePart>();
+  /** What each approval card depends on, by approval id. */
+  private readonly cards = new Map<string, CardUse>();
+  /** Where each helper's task is, by its ID, as the newest row of the run's events says. */
+  private readonly helperPaths = new Map<string, string>();
   /** `usedSources()` until a part or the context changes. */
   private sourceUsesSoFar: SourceUse[] | null = null;
 
@@ -332,6 +516,8 @@ export class RunEventsView {
     private sourceContext: SourceContext = NO_SOURCES,
     /** Which app accounts the reader could use now; none, unless given (fail closed). */
     private plugins: PluginReader = USES_NO_PLUGINS,
+    /** The reader is the run's own person. */
+    private readonly ownRun = false,
   ) {}
 
   /** The reader's access as it is now, the data sources' rules and the run's calls, and the accounts they could use. What the run used is kept. */
@@ -352,6 +538,14 @@ export class RunEventsView {
   /** Everything that hides the run's summary and error, its later messages and its cards from the reader. */
   contentHidden(): boolean {
     return this.sourcesHidden() || this.pluginsHidden();
+  }
+
+  /**
+   * Whether the reader may have the prompt of one of the run's later turns, which may tell of the
+   * agents it started: nothing the run used is hidden from them, and they can open each agent's task.
+   */
+  readsPrompts(): boolean {
+    return !this.sources() && this.helpersFor([...this.helperPaths.keys()]).length === this.helperPaths.size;
   }
 
   private useAccounts(accounts: readonly string[]): void {
@@ -398,9 +592,55 @@ export class RunEventsView {
     return this.usesOf(part);
   }
 
+  /**
+   * Whether the reader opens every team folder the run's person can: what an event asks for when it
+   * names something without saying where it is. Not when nobody knows what its person could open.
+   */
+  private opensWhatItsPersonDoes(): boolean {
+    return this.reader.opensAll === true || (this.personRoots.length > 0 && !hiddenRoots(this.personRoots, this.reader).length);
+  }
+
+  /**
+   * The reader, for words that only stand beside what the run used: a step's title, why it was refused, what was said
+   * with a card's answer. A run reaches someone's own files only as its person's, or as what others shared with them
+   * (contracts/person-shares.md, "Agents"), so those keep none of these words from that person.
+   */
+  private forWords(): Reader {
+    const { reader } = this;
+    return this.ownRun ? { ...reader, canOpen: (rootId) => isPrivateRootId(rootId) || reader.canOpen(rootId) } : reader;
+  }
+
   /** Hidden parts so far: the names of the folders, data sources and app accounts the reader may not see, or null when there are none. */
-  private sources(): HiddenBy | null {
-    return hiddenBy(this.used, this.usedSources(), this.reader, this.sourceContext.reader, { accounts: this.usedAccounts, reader: this.plugins });
+  private sources(reader = this.reader): HiddenBy | null {
+    return hiddenBy(this.used, this.usedSources(), reader, this.sourceContext.reader, { accounts: this.usedAccounts, reader: this.plugins });
+  }
+
+  /** What hides an approval card from the reader, or null: what its run used before it, and where the agents it is about work. */
+  private hidesCard(card: CardUse, reader = this.reader): HiddenBy | null {
+    const uses = [...this.sourceParts.values()].slice(0, card.parts).flatMap((part) => this.usesOf(part));
+    const roots = [...this.used.slice(0, card.roots), ...card.helpers.flatMap((path) => this.rootsAt(path))];
+    return hiddenBy(roots, uses, reader, this.sourceContext.reader, { accounts: this.usedAccounts.slice(0, card.accounts), reader: this.plugins });
+  }
+
+  /**
+   * The share roots of a path's team folder. One no team has any more, or one nobody knows (''), counts
+   * as a folder only a reader who opens every folder the run's person can opens.
+   */
+  private rootsAt(path: string): readonly string[] {
+    const roots = this.reader.rootsOfPath(path);
+    return roots.length || this.opensWhatItsPersonDoes() ? roots : [path];
+  }
+
+  /**
+   * Where the agents a card is about work (contracts/agent-swarms.md, "Approvals"): the folders a
+   * start puts their tasks in, or the task of the one it messages. The card names those tasks.
+   */
+  private helpersOf(approval: Record<string, unknown>): string[] {
+    if (!isHelperTool({ name: String(approval.tool), server: OTTERFLO_SERVER })) return [];
+    const { helpers } = (approval.start ?? {}) as { helpers?: unknown };
+    const { helper } = (approval.input ?? {}) as { helper?: unknown };
+    const started = (Array.isArray(helpers) ? helpers : []).map((each) => `/${String((each as { team?: unknown } | null)?.team ?? '')}`);
+    return typeof helper === 'string' ? [...started, this.helperPath(helper)] : started;
   }
 
   /**
@@ -423,23 +663,66 @@ export class RunEventsView {
     return { stepId, ...extra, hidden: true, plugin: this.plugins.nameOf(accounts[0]!) };
   }
 
-  /** A shown step's `paths` without those in a folder the reader can't open. */
-  private withOpenPaths(data: Record<string, unknown>): Record<string, unknown> {
-    if (!('paths' in data)) return data;
-    return { ...data, paths: strings(data.paths).filter((path) => canOpenPath(path, this.reader)) };
+  /**
+   * A step the reader may see: its `paths` without those in a folder they can't open. After a part
+   * hidden from them it says what it did, not in the agent's words, nor why it failed or was refused
+   * (a no's reason is in them); a step for the agents the run starts names theirs, so it says why only
+   * to a reader who opens every folder the run's person can.
+   */
+  private shownStep(stepId: string, stored: Record<string, unknown>): Record<string, unknown> {
+    const data = withoutRoots(stored);
+    const shown = 'paths' in data ? { ...data, paths: strings(data.paths).filter((path) => canOpenPath(path, this.reader)) } : data;
+    const refused = data.status === 'denied' ? 'Denied' : data.status === 'error' ? 'Failed' : null;
+    if (!this.sources(this.forWords()) && !(refused && this.helperSteps.has(stepId) && !this.opensWhatItsPersonDoes())) return shown;
+    if (refused) return { ...shown, summary: refused };
+    const tool = toolOf(data.tool);
+    return tool && typeof data.title === 'string' ? { ...shown, title: plainTitle(data.title, tool.name) } : shown;
+  }
+
+  /** What a run says it saved: only the files in folders the reader can open, as `runFor` gives them. */
+  private withOpenFiles(data: Record<string, unknown>): Record<string, unknown> {
+    const open = (value: unknown) => strings(value).filter((path) => canOpenPath(path, this.reader));
+    return { ...data, ...('changedFiles' in data ? { changedFiles: open(data.changedFiles) } : {}), ...('conflicts' in data ? { conflicts: open(data.conflicts) } : {}) };
+  }
+
+  /**
+   * What a moved run says it pushed and couldn't (contracts/github.md, "Moving keeps the code"): its
+   * branches, by their repo's mount. Their names are for a reader who opens every folder the run's person can.
+   */
+  private withOpenBranches(data: Record<string, unknown>): Record<string, unknown> {
+    if (!('pushed' in data || 'unpushed' in data) || this.opensWhatItsPersonDoes()) return data;
+    return { ...data, ...('pushed' in data ? { pushed: [] } : {}), ...('unpushed' in data ? { unpushed: [] } : {}) };
+  }
+
+  /** Whether the reader may read a repo's name: they open the folder it is mounted in, or, once it is gone, every folder the run's person can. */
+  opensRepoIn(rootId: string | undefined): boolean {
+    return rootId === undefined ? this.opensWhatItsPersonDoes() : this.reader.canOpen(rootId);
   }
 
   /** A helper row as this reader may see it: whole, or `{ hidden: true, team }` when they can't open its task. */
   private helperFor(value: unknown): Record<string, unknown> {
-    const helper = (value && typeof value === 'object' ? value : {}) as { task?: { path?: unknown; team?: unknown } };
+    const helper = (value && typeof value === 'object' ? value : {}) as { helper?: unknown; task?: { path?: unknown; team?: unknown } };
     const path = typeof helper.task?.path === 'string' ? helper.task.path : '';
+    if (typeof helper.helper === 'string') this.helperPaths.set(helper.helper.toUpperCase(), path);
     if (path && canOpenPath(path, this.reader)) return helper as Record<string, unknown>;
     return { hidden: true, team: typeof helper.task?.team === 'string' ? helper.task.team : '' };
   }
 
+  /** The helpers a lead waits for, by ID: those whose tasks this reader can open. */
+  helpersFor(ids: readonly string[]): string[] {
+    return ids.filter((id) => !hiddenRoots(this.rootsAt(this.helperPath(id)), this.reader).length);
+  }
+
+  /** Where a helper's task is, or '' when no row of the run placed it. */
+  private helperPath(id: string): string {
+    return this.helperPaths.get(id.trim().toUpperCase()) ?? '';
+  }
+
   view(event: StoredRunEvent): StoredRunEvent {
-    const data = event.data;
-    switch (event.type) {
+    const { type, data } = event;
+    if (!isListed(type)) return { ...event, data: { hidden: true } };
+    if (!isWorkedOut(type)) return event;
+    switch (type) {
       case 'step.started': {
         const stepId = typeof data.stepId === 'string' ? data.stepId : '';
         // A step started again (a resumed call) keeps what it used before too.
@@ -454,10 +737,11 @@ export class RunEventsView {
         if (tool && (isPluginCallTool(tool) || isHelperResultTool(tool))) {
           this.stepAccounts.set(stepId, [...new Set([...(this.stepAccounts.get(stepId) ?? []), ...(recordedAccounts(data.pluginUses) ?? [])])]);
         }
+        if (tool && isHelperTool(tool)) this.helperSteps.add(stepId);
         // A helper's result carries what its runs used, accounts included: what follows is hidden as after the call that picked one.
         if (tool && isHelperResultTool(tool)) this.useAccounts(recordedAccounts(data.pluginUses) ?? []);
         const hidden = this.hiddenStep(stepId);
-        return { ...event, data: hidden ?? this.withOpenPaths(withoutRoots(data)) };
+        return { ...event, data: hidden ?? this.shownStep(stepId, data) };
       }
       case 'step.finished': {
         const stepId = typeof data.stepId === 'string' ? data.stepId : '';
@@ -477,7 +761,7 @@ export class RunEventsView {
             return { ...event, data: { stepId, status: data.status, hidden: true, ...place } };
           }
         }
-        return { ...event, data: this.withOpenPaths(withoutRoots(data)) };
+        return { ...event, data: this.shownStep(stepId, data) };
       }
       case 'approval.requested': {
         this.use(recordedRoots(data, this.personRoots));
@@ -487,11 +771,18 @@ export class RunEventsView {
         const id = typeof approval.id === 'string' ? approval.id : '';
         // A card for a source tool from before uses were recorded counts as every source its person can query.
         this.noteSources(`a:${id}`, typeof approval.tool === 'string' ? { name: approval.tool, server: OTTERFLO_SERVER } : null, data);
-        const sources = this.sources();
+        const card = { roots: this.used.length, accounts: this.usedAccounts.length, parts: this.sourceParts.size, helpers: this.helpersOf(approval) };
+        this.cards.set(id, card);
+        const sources = this.hidesCard(card);
         if (!sources) return { ...event, data: withoutRoots(data) };
-        // What the card asks (its tool, title, details, input, a write card's preview and a plan card's plan) stays hidden; whom it waits for and its state don't.
-        const { tool: _tool, title: _title, details: _details, input: _input, plugin: _plugin, plan: _plan, ...shown } = approval;
-        return { ...event, data: { approval: { ...shown, hidden: true, ...sources } } };
+        return { ...event, data: { approval: hiddenCard(approval, sources) } };
+      }
+      case 'approval.resolved': {
+        // What was said with the answer to a hidden card (a reason, how a plan was answered) is about what it
+        // asked, so it is hidden with it, whether or not anything was said. That it was answered, how and by whom isn't.
+        const card = this.cards.get(String(data.approvalId));
+        if (!(card ? this.hidesCard(card, this.forWords()) : this.sources(this.forWords()))) return event;
+        return { ...event, data: { approvalId: data.approvalId, status: data.status, decision: data.decision, by: data.by, message: null, hidden: true } };
       }
       // The agent's thinking and its plan are its words too: hidden where its text would be.
       case 'message.delta':
@@ -516,6 +807,13 @@ export class RunEventsView {
         const attachments = (Array.isArray(data.attachments) ? data.attachments : []) as MessageAttachment[];
         return { ...event, data: { ...withoutRoots(data), attachments: attachments.map((attachment) => attachmentFor(attachment, this.reader, false)) } };
       }
+      case 'message.queued':
+      case 'message.delivered': {
+        // A person's own words, a message every reader of the chat has. What Otterflo wrote in their name about a repo
+        // is hidden with the repo's folder, as it is in the chat.
+        const hidden = hiddenBy(recordedRoots(data, []), [], this.reader, this.sourceContext.reader);
+        return { ...event, data: { ...withoutRoots(data), ...(hidden ? { text: HIDDEN_WORDS, hidden: true, ...hidden } : {}) } };
+      }
       case 'action.done': {
         // "Done · Undo" (contracts/chat-sharing.md, "Hidden parts"): a change to a file in a folder the
         // reader can't open is hidden, its name and undo included; the workspace's Guide shows to anyone.
@@ -537,9 +835,10 @@ export class RunEventsView {
         return { ...event, data: {} };
       }
       case 'recall.used': {
-        // What a recall returned counts as used from here on, as a step that touched those folders
-        // (contracts/memory.md, "Hidden parts"). Never sent.
+        // What a recall returned, or a message told the run of, counts as used from here on, as a
+        // step that touched those folders (contracts/memory.md, "Hidden parts"). Never sent.
         this.use(recordedRoots(data, []));
+        this.noteSources(`r:${event.seq}`, null, data);
         return { ...event, data: {} };
       }
       case 'plugin.used': {
@@ -548,9 +847,11 @@ export class RunEventsView {
         return { ...event, data: {} };
       }
       case 'run.started': {
-        // A chat run's workspace map: the folders it showed count as used from the start
-        // (contracts/chat-sharing.md, "The workspace map"). Events from before it carry none.
-        if (Array.isArray(data.roots)) this.use(recordedRoots(data, []));
+        // The folders a chat run's workspace map showed count as used from the start, and all that the run it carries
+        // on had used (contracts/chat-sharing.md, "The workspace map" and "Moved runs"). Others carry none.
+        this.use(recordedRoots(data, []));
+        this.useAccounts(recordedAccounts(data.pluginUses) ?? []);
+        this.noteSources('r:', null, data);
         const run = data.run && typeof data.run === 'object' ? (data.run as RunDto) : null;
         const shown = withoutRoots(data);
         return run ? { ...event, data: { ...shown, run: runFor(run, this.used, this.reader, this.contentHidden()) } } : { ...event, data: shown };
@@ -578,14 +879,7 @@ export class RunEventsView {
           reader: this.plugins,
         });
         if (hidden) return { ...event, data: { ...shown, result: { status: result.status, summary: null, changedFiles: [], conflicts: [], hidden: true, ...hidden } } };
-        const open = (value: unknown) => strings(value).filter((path) => canOpenPath(path, this.reader));
-        return {
-          ...event,
-          data: {
-            ...shown,
-            result: { ...result, ...('changedFiles' in result ? { changedFiles: open(result.changedFiles) } : {}), ...('conflicts' in result ? { conflicts: open(result.conflicts) } : {}) },
-          },
-        };
+        return { ...event, data: { ...shown, result: this.withOpenFiles(result) } };
       }
       case 'run.woken': {
         // Woken with its helpers' results: what they used counts as used from here on (contracts/chat-sharing.md, "Hidden parts"). Never sent.
@@ -595,12 +889,27 @@ export class RunEventsView {
         const helpers = Array.isArray(data.helpers) ? data.helpers.map((helper) => this.helperFor(helper)) : [];
         return { ...event, data: { ...withoutRoots(data), helpers } };
       }
+      case 'run.notice': {
+        // For the run's person (contracts/github.md, "When a run gets no repos"): its words name repos
+        // in folders they can open. A reader who can't open those gets it without the names.
+        const open = 'roots' in data ? !hiddenRoots(recordedRoots(data, this.personRoots), this.reader).length : this.opensWhatItsPersonDoes();
+        return { ...event, data: open ? withoutRoots(data) : { ...(unnamedRepoNotice(data) ?? { hidden: true }) } };
+      }
+      case 'run.waiting_helpers':
+        return { ...event, data: { ...data, helpers: this.helpersFor(strings(data.helpers)) } };
+      case 'run.follow_up': {
+        // What a lead writes to an agent it started, on that agent's run (contracts/agent-swarms.md, "Events"):
+        // an agent's words too, hidden where the run's own would be.
+        const sources = this.sources();
+        return sources ? { ...event, data: { from: data.from, mode: data.mode, hidden: true, ...sources } } : event;
+      }
+      // What a waiting lead saved so far (contracts/agent-swarms.md, "Waiting and waking"): as at its end.
+      case 'run.parked':
+        return { ...event, data: this.withOpenFiles(data) };
       case 'run.finished':
       case 'run.failed': {
         const sources = this.sources();
-        const shown: Record<string, unknown> = { ...data };
-        if ('changedFiles' in data) shown.changedFiles = strings(data.changedFiles).filter((path) => canOpenPath(path, this.reader));
-        if ('conflicts' in data) shown.conflicts = strings(data.conflicts).filter((path) => canOpenPath(path, this.reader));
+        const shown = this.withOpenBranches(this.withOpenFiles(data));
         if (sources) {
           if ('summary' in data) shown.summary = null;
           if ('error' in data) shown.error = null;
@@ -612,7 +921,8 @@ export class RunEventsView {
         return { ...event, data: shown };
       }
       default:
-        return event;
+        // Each type worked out has its case above: without one, this doesn't compile.
+        return { ...event, type: type satisfies never, data: { hidden: true } };
     }
   }
 }

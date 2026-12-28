@@ -45,7 +45,7 @@ export interface TurnInfo {
   at: string;
   agent: { id: string; name: string };
   person: { userId: string; name: string };
-  /** The first 80 characters of the prompt that started it. */
+  /** The first 80 characters of the prompt that started it; empty when the reader can't see that prompt. */
   title: string;
   startSha: string;
   endSha: string;
