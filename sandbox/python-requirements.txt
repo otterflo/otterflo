@@ -1,7 +1,8 @@
 # Python document and data libraries in the sandbox images (sandbox/Dockerfile, the base stage,
 # which the built-in agent's image builds on too; contracts/documents.md, "Sandbox images").
 # Every package and its dependencies, pinned with their hashes, each version at least 7 days old
-# when pinned (2026-11-27; pandas, numpy, matplotlib and theirs 2026-12-09). Wheels only:
+# when pinned (2026-11-27; pandas, numpy, matplotlib and theirs 2026-12-09;
+# pypdf 2026-12-29). Wheels only:
 # Debian trixie's Python 3.13, on x86_64 and aarch64. pip installs them with --require-hashes
 # --only-binary=:all: --no-deps, so nothing else and nothing unpinned comes in.
 python-docx==1.2.0 \
@@ -12,8 +13,8 @@ et-xmlfile==2.0.0 \
     --hash=sha256:7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa
 python-pptx==1.0.2 \
     --hash=sha256:160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba
-pypdf==7.1.1 \
-    --hash=sha256:04c5680d4b4cfa04ab505b09393fc949860c34a4dad6565284d11a2f5c3ce8b1
+pypdf==7.2.0 \
+    --hash=sha256:5edb9b033dd55cecead9303370e6854c1a3b979669bde1c46024cde0228405b1
 lxml==6.1.3 \
     --hash=sha256:611a51e61c92f62345a50b0035df6fc0d678f9299f33728826d831598862f59d \
     --hash=sha256:b477912f42c5c33405a10c759d22f80cf5af043ae02d95b9d8e5e5bc555739ed \

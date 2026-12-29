@@ -61,7 +61,7 @@ To raise the version, set `CLAUDE_CODE_VERSION`, put the same version in `claude
 cd sandbox/claude-code && rm package-lock.json && docker run --rm -v "$PWD":/w -w /w node:26.13.1-trixie-slim npm install --package-lock-only --ignore-scripts --no-audit --no-fund --no-update-notifier --before=2026-11-21T15:40:00Z
 ```
 
-The lockfile in the repository was made that way on 2026-11-28 (npm 11.20.0): 116 entries, every one from registry.npmjs.org with its integrity, none with an install script, `@anthropic-ai/claude-agent-sdk` 0.3.330 with its native binaries as optional packages (one per platform; npm installs only the sandbox's).
+The lockfile in the repository was made that way on 2026-11-28 (npm 11.20.0): 116 entries, every one from registry.npmjs.org with its integrity, none with an install script, `@anthropic-ai/claude-agent-sdk` 0.3.330 with its native binaries as optional packages (one per platform; npm installs only the sandbox's). On 2026-12-29 `hono` in it went to 4.13.28, for a security fix; a lockfile made again with a newer adapter brings its own.
 
 ## Codex's adapter on a Mac
 

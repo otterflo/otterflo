@@ -276,7 +276,9 @@ describe('the company during setup (e2e)', () => {
       throw new Error('down');
     };
     /** Later: the time of the note a change left has run out. */
-    const lapse = (ws: string) => t.db.query(`UPDATE workspace_onboarding SET company = jsonb_set(company, '{pending,until}', to_jsonb(now())) WHERE workspace_id = $1`, [ws]);
+    // A second ago: the database's clock can be a little ahead of this process's.
+    const lapse = (ws: string) =>
+      t.db.query(`UPDATE workspace_onboarding SET company = jsonb_set(company, '{pending,until}', to_jsonb(now() - interval '1 second')) WHERE workspace_id = $1`, [ws]);
 
     it('changes all of it, everywhere it is kept', async () => {
       const { agent, userId, ws, company: before } = await setUp();

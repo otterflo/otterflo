@@ -45,12 +45,12 @@ const FUSE_CRATES: [&str; 5] = [
 /// no new template. `start-` sets it apart from the tags that did follow it, whose builds held
 /// Claude Code; raise the number only for a new tag beside an old one. `start-2` added
 /// `bubblewrap`, for people's cloud machines' command namespaces (`machine_box.rs`); `start-4`,
-/// an `otterflo-fuse` git can check a repo out in.
-pub const CLAUDE_CODE_TEMPLATE_TAG: &str = "start-4";
+/// an `otterflo-fuse` git can check a repo out in; `start-5`, pypdf 7.2.0.
+pub const CLAUDE_CODE_TEMPLATE_TAG: &str = "start-5";
 /// The OpenCode template's tag: its version, then the template's own number, raised when anything
 /// else in the template changes (`otterflo-fuse`, the design CLIs) and back to 1 with a new
-/// OpenCode. `-2`: an `otterflo-fuse` git can check a repo out in.
-pub const OPENCODE_TEMPLATE_TAG: &str = concat!(env!("OTTERFLO_OPENCODE_VERSION"), "-2");
+/// OpenCode. `-2`: an `otterflo-fuse` git can check a repo out in. `-3`: pypdf 7.2.0.
+pub const OPENCODE_TEMPLATE_TAG: &str = concat!(env!("OTTERFLO_OPENCODE_VERSION"), "-3");
 /// Where the built-in agent's sources are built, inside its template, then removed.
 const BUILD_DIR: &str = "/opt/otterflo-agent-build";
 /// How long a build may take: E2B stops builds after an hour.

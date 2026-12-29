@@ -61,6 +61,13 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 - The list also holds the versions that were already locked when the rule came in (2026-11-25). All of them are 7 days old by 2026-12-01, after which their entries can go.
 - The sandbox images' agent CLIs (`sandbox/versions.ts`) are installed with npm, outside pnpm: give them the same 7 days by hand when raising them.
 
+### Known vulnerabilities
+
+GitHub's Dependabot alerts and `pnpm audit` list the packages with a known vulnerability. Most go with an update inside the range the packages above them allow: `pnpm update -r <package> --depth 50 --lockfile-only`, then `pnpm install`. When a package pins the old version, or allows none that is fixed, replace it with an entry in `overrides` in `pnpm-workspace.yaml` that names the version it replaces (`cross-spawn@7.0.6: 7.1.2`), try what uses it, and remove the entry once that version is gone. The package age rule holds for these too.
+
+- **A Python library in the sandbox images** (`sandbox/python-requirements.txt`), or a change in the built-in agent, reaches hosted sandboxes only under new template tags: raise `OTTERFLO_AGENT_VERSION` in `sandbox/versions.ts`, and `OPENCODE_TEMPLATE_TAG` and `CLAUDE_CODE_TEMPLATE_TAG` in `apps/runner/src/e2b_templates.rs`.
+- **Open, with no fixed version we can take** (2026-12-29): Pillow 13.0.0 (`ImageMath` divides by -1), which can only stop a script an agent runs in its own sandbox; and `glib` 0.18 (`VariantStrIter`) in the desktop app on Linux, which the GTK 3 bindings under Tauri hold there.
+
 ## Environment variables
 
 **One file: the root `.env`** (gitignored). `cp .env.example .env` at the repository's root, then set `BETTER_AUTH_SECRET` (`openssl rand -base64 32`) and anything else you want; `.env.example` lists every setting by service, with working host values.
