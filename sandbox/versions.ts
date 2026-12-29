@@ -13,4 +13,4 @@ export const CODEX_VERSION = '2.9.0';
  * `make sandbox-image-agent`. Raise it when the agent changes, or crates/otterflo-fuse,
  * which its template on E2B is built with.
  */
-export const OTTERFLO_AGENT_VERSION = '0.8.2';
+export const OTTERFLO_AGENT_VERSION = '0.8.3';
