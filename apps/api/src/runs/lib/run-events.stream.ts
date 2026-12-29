@@ -23,6 +23,11 @@ export interface RunEventStreamOptions {
    * parts). It keeps the event's `seq`. Without it, events go out as stored.
    */
   transform?: (event: StoredRunEvent) => Promise<StoredRunEvent>;
+  /**
+   * Asked with each ping: whether the reader may still see the run. When they may not (its task went
+   * into someone's Private with its folder, or they left the chat), the stream ends.
+   */
+  allowed?: () => Promise<boolean>;
   pingMs?: number;
 }
 
@@ -32,7 +37,7 @@ export interface RunEventStreamOptions {
  * (`run.finished` or `run.failed`); clients reconnect with `?since=<last seq>` or Last-Event-ID.
  */
 export async function streamRunEvents(options: RunEventStreamOptions): Promise<void> {
-  const { res, runId, load, isEnded, hub } = options;
+  const { res, runId, load, isEnded, hub, allowed = async () => true } = options;
   let lastSeq = options.since;
   let closed = false;
   let busy = false;
@@ -108,8 +113,10 @@ export async function streamRunEvents(options: RunEventStreamOptions): Promise<v
     res.write(': ping\n\n');
     // Also a safety net for live messages pub/sub dropped.
     busy = true;
-    catchUp()
-      .then(async () => {
+    allowed()
+      .then(async (still) => {
+        if (!still) return finish();
+        await catchUp();
         if (!closed && (await isEnded())) {
           await catchUp();
           finish();

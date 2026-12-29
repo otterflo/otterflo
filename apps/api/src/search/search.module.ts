@@ -35,6 +35,7 @@ import { SearchIndexModule } from './search-index.module.js';
     SearchToolsFactory,
   ],
   // SearchQueryService: what search answers read (contracts/search.md, "Answers").
-  exports: [SearchToolsFactory, SearchBackfillService, SearchQueryService],
+  // SearchFilesService: folders' moves are applied once more after an update (SecondLookService).
+  exports: [SearchToolsFactory, SearchBackfillService, SearchQueryService, SearchFilesService],
 })
 export class SearchModule {}

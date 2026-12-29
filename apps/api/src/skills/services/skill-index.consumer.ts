@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 import { CHANGES_STREAM, parseChangeEntry, type StreamEntry } from '../../activity/lib/change-events.js';
+import { BackgroundPass } from '../../common/lib/background-pass.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import type { StorageChangeEvent } from '../../tasks/services/task-index.service.js';
 import { isTransient, MAX_FAILURES } from '../../tasks/services/task-index.consumer.js';
@@ -35,6 +36,10 @@ export class SkillIndexConsumer implements OnApplicationBootstrap, BeforeApplica
   private redis: Redis | null = null;
   private running = false;
   private loop: Promise<void> | null = null;
+  private readonly pass = new BackgroundPass(
+    () => this.backfill(),
+    (error) => this.logger.warn(`Skills backfill: ${error instanceof Error ? error.message : String(error)}`),
+  );
 
   constructor(
     private readonly redisService: RedisService,
@@ -48,34 +53,33 @@ export class SkillIndexConsumer implements OnApplicationBootstrap, BeforeApplica
     this.running = true;
     this.loop = this.run();
     // Each workspace not yet read whole with SKILLS_INDEX_VERSION is, once, in the background.
-    if (process.env.NODE_ENV !== 'test' || process.env.SKILLS_BACKFILL_ON_BOOT === 'true') {
-      setTimeout(() => void this.backfill(), 3_000).unref();
-    }
+    if (process.env.NODE_ENV !== 'test' || process.env.SKILLS_BACKFILL_ON_BOOT === 'true') this.pass.start(3_000);
   }
 
-  /** Reads every workspace the index hasn't, one at a time, each under a lease so instances never both do. */
-  private async backfill(): Promise<void> {
-    try {
-      for (const workspaceId of await this.index.pendingWorkspaces()) {
-        if (!this.running) return;
-        const lease = `otterflo:skills-index:backfill:${workspaceId}`;
-        const taken = await this.redisService.client.set(lease, this.consumer, 'EX', 600, 'NX');
-        if (!taken) continue;
-        try {
-          await this.index.reindex(workspaceId);
-        } catch (error) {
-          this.logger.warn(`Skills backfill of ${workspaceId}: ${error instanceof Error ? error.message : String(error)}`);
-        } finally {
-          await this.redisService.client.del(lease).catch(() => undefined);
-        }
+  /**
+   * Reads every workspace the index hasn't, one at a time, each under a lease so instances never both do.
+   * False while there are some left: reading one failed, or another instance is at it.
+   */
+  private async backfill(): Promise<boolean> {
+    for (const workspaceId of await this.index.pendingWorkspaces()) {
+      if (!this.running) return false;
+      const lease = `otterflo:skills-index:backfill:${workspaceId}`;
+      const taken = await this.redisService.client.set(lease, this.consumer, 'EX', 600, 'NX');
+      if (!taken) continue;
+      try {
+        await this.index.reindex(workspaceId);
+      } catch (error) {
+        this.logger.warn(`Skills backfill of ${workspaceId}: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        await this.redisService.client.del(lease).catch(() => undefined);
       }
-    } catch (error) {
-      this.logger.warn(`Skills backfill: ${error instanceof Error ? error.message : String(error)}`);
     }
+    return !(await this.index.pendingWorkspaces()).length;
   }
 
   async beforeApplicationShutdown(): Promise<void> {
     this.running = false;
+    void this.pass.stop();
     this.redis?.disconnect();
     await this.loop;
   }

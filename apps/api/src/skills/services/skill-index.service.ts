@@ -16,8 +16,11 @@ import { type IndexedSkillFile, SKILL_LIMITS, type SkillScope } from '../lib/ski
 import { type RootPlace, SkillStorageService } from './skill-storage.service.js';
 import { outsideReadOf } from '../lib/outside-reads.js';
 
-/** Raised when the index's reading of skills changes: a reindex reads every workspace again. */
-export const SKILLS_INDEX_VERSION = 1;
+/**
+ * Raised when the index's reading of skills changes: a reindex reads every workspace again.
+ * 2: a skill that went into someone's Private no longer stays in its team's lists.
+ */
+export const SKILLS_INDEX_VERSION = 2;
 /** A skill's text files larger than this aren't scanned whole (only their first part is). */
 const SCAN_BYTES = 256 * 1024;
 /** A SKILL.md larger than this isn't read at all. */
@@ -84,29 +87,29 @@ export class SkillIndexService {
     const seq = Number.isSafeInteger(event.seq) ? event.seq : null;
     try {
       const place = await this.storage.placeOf(event.workspaceId, event.rootId);
-      if (!place) return;
       if (event.nodeKind === 'folder') {
-        // A new folder holds no SKILL.md yet: its files' own events index it. A rename or a move
-        // matters only where skills are; a restore may bring some back.
-        if (event.kind === 'restore') await this.reconcile(event.workspaceId, place, event.nodeId, seq);
-        else if ((event.kind === 'rename' || event.kind === 'move') && (await this.hasSkills(event.workspaceId, place.rootId))) await this.reconcile(event.workspaceId, place, event.nodeId, seq);
-        else if (event.kind === 'delete') await this.folderDeleted(event.workspaceId, place, event.path);
+        try {
+          if (place) await this.folderChanged(event, place, seq);
+        } finally {
+          // Also when it had gone on from there: the change that took it on is read next.
+          await this.forgetLeft(event.workspaceId, event.fromRootId);
+        }
         return;
       }
+      if (!place) return;
       const name = basename(event.path);
       // A project.md that comes or goes changes the scope of the skills below its folder.
       if (name.toLowerCase() === 'project.md') {
         await this.rescopeUnder(event.workspaceId, place, dirname(event.path));
-        // The task index reads the same event for the project's own row: read again once it has.
-        setTimeout(() => void this.rescopeUnder(event.workspaceId, place, dirname(event.path)).catch(() => undefined), 3_000).unref();
+        this.rescopeLater(event.workspaceId, place, dirname(event.path));
         return;
       }
       // The skill this file belonged to (its SKILL.md, or one of its files), as the index has it.
-      const owners: Array<{ id: string }> = await this.db.query(
-        `SELECT "id" FROM "skills" WHERE "workspace_id" = $1 AND ("skill_node_id" = $2 OR "files" @> $3::jsonb)`,
+      const owners: Array<{ id: string; root_id: string }> = await this.db.query(
+        `SELECT "id", "root_id" FROM "skills" WHERE "workspace_id" = $1 AND ("skill_node_id" = $2 OR "files" @> $3::jsonb)`,
         [event.workspaceId, event.nodeId, JSON.stringify([{ nodeId: event.nodeId }])],
       );
-      for (const owner of owners) await this.indexFolderId(event.workspaceId, place, owner.id, seq);
+      for (const owner of owners) await this.indexFolderId(event.workspaceId, await this.placeNow(event.workspaceId, place, owner), owner.id, seq);
       if (event.kind === 'delete') return;
       if (isSkillFileName(name) && event.parentId && isUuid(event.parentId)) {
         await this.indexFolderId(event.workspaceId, place, event.parentId, seq);
@@ -121,10 +124,52 @@ export class SkillIndexService {
     }
   }
 
-  /** Whether a share root has any skill indexed in it. */
+  /**
+   * A folder's own event. A new folder holds no SKILL.md yet: its files' events index it. A rename or
+   * a move matters only where skills are; a restore, or a move from another share root, may bring some.
+   */
+  private async folderChanged(event: StorageChangeEvent, place: RootPlace, seq: number | null): Promise<void> {
+    if (event.kind === 'delete') return this.folderDeleted(event.workspaceId, place, event.path);
+    const brings = event.kind === 'restore' || (event.kind === 'move' && !!event.fromRootId);
+    const moved = event.kind === 'rename' || event.kind === 'move';
+    if (!brings && !(moved && (await this.hasSkills(event.workspaceId, place.rootId)))) return;
+    await this.reconcile(event.workspaceId, place, event.nodeId, seq);
+    this.rescopeLater(event.workspaceId, place, event.path);
+  }
+
+  /**
+   * A folder that moved into another share root took its skills along. They can't always be read where
+   * it went (it may have gone on from there), so the skills that the share root it left is said to
+   * have, and hasn't any more, go.
+   */
+  private async forgetLeft(workspaceId: string, rootId: string | null | undefined): Promise<void> {
+    if (!isUuid(rootId)) return;
+    const rows: Array<{ id: string }> = await this.db.query(`SELECT "id" FROM "skills" WHERE "workspace_id" = $1 AND "root_id" = $2`, [workspaceId, rootId]);
+    const place = rows.length ? await this.storage.placeOf(workspaceId, rootId) : null;
+    if (!place) return;
+    const files = await this.storage.forRoot(workspaceId, place);
+    for (const row of rows) {
+      const asked = await this.now();
+      const folder = await files.node(row.id).catch((error: unknown) => (isGone(error) ? null : Promise.reject(error)));
+      if (folder?.rootId !== rootId) await this.removeSkill(workspaceId, row.id, rootId, asked);
+    }
+  }
+
+  /** Whether this share root has a skill indexed in it. */
   private async hasSkills(workspaceId: string, rootId: string): Promise<boolean> {
     const rows: unknown[] = await this.db.query(`SELECT 1 FROM "skills" WHERE "workspace_id" = $1 AND "root_id" = $2 LIMIT 1`, [workspaceId, rootId]);
     return rows.length > 0;
+  }
+
+  /**
+   * Where a skill is to be read after an event for one of its files: in the event's share root when
+   * its folder is there, else where its row has it. A file can leave its skill for another share root.
+   */
+  private async placeNow(workspaceId: string, place: RootPlace, skill: { id: string; root_id: string }): Promise<RootPlace> {
+    if (skill.root_id === place.rootId) return place;
+    const files = await this.storage.forRoot(workspaceId, place);
+    const folder = await files.node(skill.id).catch((error: unknown) => (isGone(error) ? null : Promise.reject(error)));
+    return folder?.rootId === place.rootId ? place : ((await this.storage.placeOf(workspaceId, skill.root_id)) ?? place);
   }
 
   /** The indexed skill whose folder holds this path, or null. */
@@ -141,7 +186,8 @@ export class SkillIndexService {
   async reconcile(workspaceId: string, place: RootPlace, folderId: string, seq: number | null): Promise<void> {
     const files = await this.storage.forRoot(workspaceId, place);
     const folder = await files.node(folderId);
-    if (!folder || folder.kind !== 'folder') return;
+    // One that is in another share root by now is read there, for the event that took it there.
+    if (!folder || folder.kind !== 'folder' || folder.rootId !== place.rootId) return;
     const { nodes } = await files.list({ under: folderId });
     const skillFolders = new Set<string>();
     if (nodes.some((node) => node.parentId === folderId && node.kind === 'file' && isSkillFileName(node.name))) skillFolders.add(folderId);
@@ -178,6 +224,11 @@ export class SkillIndexService {
     for (const row of rows) await this.indexFolderId(workspaceId, place, row.id, null);
   }
 
+  /** Once more a little later: the task index reads the same event for the project's own row, and may be slower. */
+  private rescopeLater(workspaceId: string, place: RootPlace, folderPath: string): void {
+    setTimeout(() => void this.rescopeUnder(workspaceId, place, folderPath).catch(() => undefined), 3_000).unref();
+  }
+
   // --- one skill folder --------------------------------------------------------------------------
 
   /** Reads one folder: indexed when it holds a SKILL.md and may be a skill, else its row goes. */
@@ -185,7 +236,7 @@ export class SkillIndexService {
     const files = session ?? (await this.storage.forRoot(workspaceId, place));
     const folder = await files.node(folderId).catch((error: unknown) => (isGone(error) ? null : Promise.reject(error)));
     if (!folder || folder.kind !== 'folder' || folder.rootId !== place.rootId || folder.parentId === null) {
-      await this.removeSkill(workspaceId, folderId);
+      await this.removeSkill(workspaceId, folderId, place.rootId);
       return null;
     }
     const { nodes } = await files.list({ under: folderId });
@@ -287,7 +338,7 @@ export class SkillIndexService {
     if (parsed.nameProblem === 'not_an_id') problems.push(`Its name "${parsed.writtenName}" isn't one agents can use: they get ${parsed.name}.`);
 
     // Skills per teamspace, per person: past the limit, the newest aren't indexed.
-    const known: unknown[] = await this.db.query(`SELECT 1 FROM "skills" WHERE "id" = $1`, [folder.id]);
+    const known: Array<{ root_id: string | null }> = await this.db.query(`SELECT "root_id" FROM "skills" WHERE "id" = $1`, [folder.id]);
     if (!known.length) {
       const count: Array<{ count: number }> = await this.db.query(
         place.kind === 'team'
@@ -386,6 +437,9 @@ export class SkillIndexService {
       await manager.query(`UPDATE "skill_states" SET "gone_at" = NULL WHERE "skill_id" = $1`, [folder.id]);
     });
     await this.notifyFor(workspaceId, { scope, rootId: place.rootId, userId: place.kind === 'person' ? place.userId : null });
+    // It came from another team folder: the agents of the people there lose it.
+    const before = known[0]?.root_id;
+    if (before && before !== place.rootId) await this.notifyFor(workspaceId, { scope: 'team', rootId: before, userId: null });
   }
 
   /**
@@ -493,11 +547,17 @@ export class SkillIndexService {
 
   /**
    * A skill's row goes. Its state, source and uses wait 30 days for it to come back (a restore,
-   * an undo), then the retention sweep takes them.
+   * an undo), then the retention sweep takes them. With `rootId`, only while the row has it in that
+   * share root: it isn't there, but it may be read somewhere else already. With `asked`, only if it
+   * wasn't read since: storage was asked for it then, and it may have come back.
    */
-  async removeSkill(workspaceId: string, skillId: string): Promise<void> {
+  async removeSkill(workspaceId: string, skillId: string, rootId: string | null = null, asked: string | null = null): Promise<void> {
     const gone = returned<{ scope: SkillScope; root_id: string | null; user_id: string | null }>(
-      await this.db.query(`DELETE FROM "skills" WHERE "workspace_id" = $1 AND "id" = $2 RETURNING "scope", "root_id", "user_id"`, [workspaceId, skillId]),
+      await this.db.query(
+        `DELETE FROM "skills" WHERE "workspace_id" = $1 AND "id" = $2 AND ($3::uuid IS NULL OR "root_id" = $3)
+           AND ($4::timestamptz IS NULL OR "indexed_at" < $4) RETURNING "scope", "root_id", "user_id"`,
+        [workspaceId, skillId, rootId, asked],
+      ),
     );
     if (!gone[0]) return;
     await this.db.query(`UPDATE "skill_states" SET "gone_at" = now() WHERE "skill_id" = $1`, [skillId]);
@@ -528,6 +588,12 @@ export class SkillIndexService {
 
   // --- reindex -----------------------------------------------------------------------------------
 
+  /** The database's clock, as the rows' `indexed_at`: as text, since a Date would lose its microseconds. */
+  private async now(): Promise<string> {
+    const [{ now }] = (await this.db.query(`SELECT now()::text AS "now"`)) as [{ now: string }];
+    return now;
+  }
+
   /** Workspaces the index hasn't read whole with SKILLS_INDEX_VERSION. */
   async pendingWorkspaces(): Promise<string[]> {
     const rows: Array<{ id: string }> = await this.db.query(
@@ -538,11 +604,16 @@ export class SkillIndexService {
     return rows.map((row) => row.id);
   }
 
-  /** Reads every skill folder of a workspace again: the team folders, and each person's Private. */
+  /**
+   * Reads every skill folder of a workspace again: the team folders, and each person's Private. Rows
+   * of folders it didn't find go, except those that a change wrote meanwhile. While a folder can't be
+   * read, what the index has of it there stays, and the workspace waits to be read again.
+   */
   async reindex(workspaceId: string): Promise<{ skills: number; removed: number; failed: number } | null> {
     if (this.reindexing.has(workspaceId)) return null;
     this.reindexing.add(workspaceId);
     try {
+      const asked = await this.now();
       const found = new Set<string>();
       let failed = 0;
       for (const place of await this.storage.places(workspaceId)) {
@@ -559,6 +630,8 @@ export class SkillIndexService {
               if (indexed) found.add(indexed);
             } catch (error) {
               failed++;
+              const kept: unknown[] = await this.db.query(`SELECT 1 FROM "skills" WHERE "id" = $1 AND "root_id" = $2`, [id, place.rootId]);
+              if (kept.length) found.add(id);
               this.logger.warn(`Skills reindex of ${workspaceId}: ${byId.get(id)?.path ?? id} wasn't indexed: ${error instanceof Error ? error.message : String(error)}`);
             }
           }
@@ -567,15 +640,17 @@ export class SkillIndexService {
         }
       }
       const removed: Array<{ id: string }> = await this.db.query(
-        `SELECT "id" FROM "skills" WHERE "workspace_id" = $1 AND "scope" <> 'workspace' AND NOT ("id" = ANY($2::uuid[]))`,
-        [workspaceId, [...found]],
+        `SELECT "id" FROM "skills" WHERE "workspace_id" = $1 AND "scope" <> 'workspace' AND NOT ("id" = ANY($2::uuid[])) AND "indexed_at" < $3`,
+        [workspaceId, [...found], asked],
       );
-      for (const row of removed) await this.removeSkill(workspaceId, row.id);
-      await this.db.query(
-        `INSERT INTO "skill_index_workspaces" ("workspace_id", "version", "indexed_at") VALUES ($1, $2, now())
-         ON CONFLICT ("workspace_id") DO UPDATE SET "version" = EXCLUDED."version", "indexed_at" = now()`,
-        [workspaceId, SKILLS_INDEX_VERSION],
-      );
+      for (const row of removed) await this.removeSkill(workspaceId, row.id, null, asked);
+      if (!failed) {
+        await this.db.query(
+          `INSERT INTO "skill_index_workspaces" ("workspace_id", "version", "indexed_at") VALUES ($1, $2, now())
+           ON CONFLICT ("workspace_id") DO UPDATE SET "version" = EXCLUDED."version", "indexed_at" = now()`,
+          [workspaceId, SKILLS_INDEX_VERSION],
+        );
+      }
       return { skills: found.size, removed: removed.length, failed };
     } finally {
       this.reindexing.delete(workspaceId);

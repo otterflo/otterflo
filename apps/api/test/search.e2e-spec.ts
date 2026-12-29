@@ -8,7 +8,8 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { INDEX_VERSION, SearchBackfillService } from '../src/search/services/search-backfill.service.js';
-import type { MockStorage } from './mock-storage/mock-storage.js';
+import { SearchFilesService } from '../src/search/services/search-files.service.js';
+import type { ChangeEvent, MockStorage } from './mock-storage/mock-storage.js';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
@@ -142,6 +143,44 @@ describe('search (e2e)', () => {
   const errorOf = (result: ToolResult) => {
     expect(result.isError).toBe(true);
     return result.content[0]!.text;
+  };
+  /** Moves a file or folder into another share root, as Alex would in Files. */
+  const moveInto = async (nodeId: string, parentId: string) => {
+    const { ticket } = (await alex.agent.post(`/v1/workspaces/${ws}/move-tickets`).send({ nodeId, parentId }).expect(201)).body as Json;
+    await storageCall('PATCH', `/v1/nodes/${nodeId}`, { parentId, moveTicket: ticket });
+  };
+  const privateOf = async (person: Person) => (await person.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.myFilesRootId as string;
+  /** The changes `work` makes, kept from the index. */
+  const changesOf = async (work: () => Promise<void>): Promise<ChangeEvent[]> => {
+    const { options } = t.storage as unknown as { options: { onEvent: (event: ChangeEvent) => Promise<void> } };
+    const send = options.onEvent;
+    const changes: ChangeEvent[] = [];
+    options.onEvent = async (event) => void changes.push(event);
+    try {
+      await work();
+    } finally {
+      options.onEvent = send;
+    }
+    return changes;
+  };
+  /** Does `work` while the index is behind: it hears of the changes once all of them are made. */
+  const behind = async (work: () => Promise<void>) => {
+    const changes = await changesOf(work);
+    for (const event of changes) await t.redis.xadd('otterflo:changes', '*', 'event', JSON.stringify(event));
+    await quiet();
+  };
+  /** Storage's next answer to a request like this is the one of that moment, and arrives once `work` is done. */
+  const meanwhile = (query: string, work: () => Promise<void>) => {
+    const mock = t.storage as unknown as { route: (method: string, url: URL, ...rest: unknown[]) => Promise<unknown> };
+    const route = mock.route;
+    mock.route = async (method, url, ...rest) => {
+      const answer = await route.call(t.storage, method, url, ...rest);
+      if (`${url.pathname}${url.search}` === query) {
+        mock.route = route;
+        await work();
+      }
+      return answer;
+    };
   };
 
   beforeAll(async () => {
@@ -348,6 +387,122 @@ describe('search (e2e)', () => {
 
     await storageCall('DELETE', `/v1/nodes/${drafts!.id}`);
     await until(async () => (found(await search(alex, 'wombat')).length === 0 ? true : undefined));
+  });
+
+  it("forgets a folder that goes into someone's Private, with everything in it, until it comes back", async () => {
+    const folder = (await storageCall('POST', '/v1/nodes', { parentId: marketing.rootId, name: 'Raises', kind: 'folder' }))!;
+    const inner = (await storageCall('POST', '/v1/nodes', { parentId: folder.id, name: 'March', kind: 'folder' }))!;
+    const list = await upload(folder.id, 'Marmoset raises.md', 'Who gets a raise.');
+    await upload(inner.id, 'Letters.md', 'Dear marmoset, here is your raise.');
+    await upload(marketing.rootId, 'Marmoset party.md', 'Cake for everyone.');
+    const all = ['file:/Marketing/Marmoset party.md', 'file:/Marketing/Raises/Marmoset raises.md', 'file:/Marketing/Raises/March/Letters.md'];
+    await until(async () => (found(await search(sam, 'marmoset')).length === 3 ? true : undefined));
+    expect(found(await search(sam, 'marmoset'))).toEqual([...all].sort());
+    await t.db.query(`CREATE TABLE before_the_move AS SELECT * FROM search_documents WHERE node_id = $1`, [list.id]);
+
+    const { myFilesRootId } = (await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body as Json;
+    const moveTo = async (parentId: string) => {
+      const { ticket } = (await alex.agent.post(`/v1/workspaces/${ws}/move-tickets`).send({ nodeId: folder.id, parentId }).expect(201)).body as Json;
+      await storageCall('PATCH', `/v1/nodes/${folder.id}`, { parentId, moveTicket: ticket });
+      await quiet();
+    };
+    await moveTo(myFilesRootId);
+    // Neither by its name nor by a word in it, for whoever opens the team folder. What stayed there is still found.
+    for (const person of [sam, dana, alex]) expect(found(await search(person, 'marmoset'))).toEqual(['file:/Marketing/Marmoset party.md']);
+
+    // What an older version left behind goes with the next start.
+    await t.db.query(`INSERT INTO search_documents SELECT * FROM before_the_move`);
+    await t.db.query(`DROP TABLE before_the_move`);
+    expect(found(await search(sam, 'marmoset'))).toContain('file:/Marketing/Raises/Marmoset raises.md');
+    await t.db.query(`UPDATE search_state SET index_version = 4 WHERE workspace_id = $1`, [ws]);
+    await t.app.get(SearchBackfillService).backfillPending();
+    expect(found(await search(sam, 'marmoset'))).toEqual(['file:/Marketing/Marmoset party.md']);
+
+    await moveTo(marketing.rootId);
+    expect(found(await search(sam, 'marmoset'))).toEqual([...all].sort());
+    await storageCall('DELETE', `/v1/nodes/${folder.id}`);
+    await quiet();
+  });
+
+  it('forgets a folder that had gone on from the next team folder before the index read of it', async () => {
+    const made = async (name: string) => {
+      const folder = (await storageCall('POST', '/v1/nodes', { parentId: marketing.rootId, name, kind: 'folder' }))!;
+      await upload(folder.id, `${name}.md`, 'Dear capybara, here is your bonus.');
+      return folder.id as string;
+    };
+    const [intoPrivate, deleted, toGeneral] = [await made('Bonuses'), await made('Offers'), await made('Thanks')];
+    await quiet();
+    expect(found(await search(sam, 'capybara'))).toHaveLength(3);
+    const mine = await privateOf(alex);
+    await behind(async () => {
+      for (const id of [intoPrivate, deleted, toGeneral]) await moveInto(id, finance.rootId);
+      await moveInto(intoPrivate, mine);
+      await storageCall('DELETE', `/v1/nodes/${deleted}`);
+      await moveInto(toGeneral, general.rootId);
+    });
+    // In the team folder it left, in the one it passed through, and for those who see every one.
+    for (const person of [sam, reese, dana, alex]) expect(found(await search(person, 'capybara'))).toEqual(['file:/General/Thanks/Thanks.md']);
+    await storageCall('DELETE', `/v1/nodes/${toGeneral}`);
+    await quiet();
+  });
+
+  it('keeps a folder that comes back while the index looks at what left', async () => {
+    const files = t.app.get(SearchFilesService);
+    const mine = await privateOf(alex);
+    const folder = (await storageCall('POST', '/v1/nodes', { parentId: marketing.rootId, name: 'Awards', kind: 'folder' }))!;
+    await upload(folder.id, 'Winners.md', 'The numbat wins.');
+    await upload(folder.id, 'numbat.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]), 'image/png');
+    const all = ['file:/Marketing/Awards/Winners.md', 'file:/Marketing/Awards/numbat.png'];
+    await quiet();
+    expect(found(await search(sam, 'numbat'))).toEqual(all);
+    // Back again, as another API instance applies it.
+    const comesBack = async () => {
+      const [back] = await changesOf(() => moveInto(folder.id, marketing.rootId));
+      await files.applyEvent(back!);
+    };
+
+    // While its move into Private is applied.
+    const [away] = await changesOf(() => moveInto(folder.id, mine));
+    meanwhile(`/v1/tree?under=${marketing.rootId}`, comesBack);
+    await files.applyEvent(away!);
+    expect.soft(found(await search(sam, 'numbat'))).toEqual(all);
+
+    // While a start reads the workspace, with the rows an older version had left of it.
+    await t.app.get(SearchBackfillService).backfill(ws);
+    await changesOf(() => moveInto(folder.id, mine));
+    meanwhile('/v1/tree', comesBack);
+    await t.app.get(SearchBackfillService).backfill(ws);
+    expect.soft(found(await search(sam, 'numbat'))).toEqual(all);
+    await storageCall('DELETE', `/v1/nodes/${folder.id}`);
+    await quiet();
+  });
+
+  it('leaves a folder where it went while a start reads the workspace', async () => {
+    const files = t.app.get(SearchFilesService);
+    const mine = await privateOf(alex);
+    const made = async (name: string) => {
+      const folder = (await storageCall('POST', '/v1/nodes', { parentId: marketing.rootId, name, kind: 'folder' }))!;
+      await upload(folder.id, 'Speech.md', 'Thank you, okapi.');
+      await upload(folder.id, 'okapi.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]), 'image/png');
+      return folder.id as string;
+    };
+    const [intoPrivate, toFinance, renamed] = [await made('Leavers'), await made('Prizes'), await made('Speeches')];
+    await quiet();
+    expect(found(await search(sam, 'okapi'))).toHaveLength(6);
+    // The start has its list of the workspace; then the folders move, and the index hears of it.
+    meanwhile('/v1/tree', async () => {
+      const changes = await changesOf(async () => {
+        await moveInto(intoPrivate, mine);
+        await moveInto(toFinance, finance.rootId);
+        await storageCall('PATCH', `/v1/nodes/${renamed}`, { name: 'Talks' });
+      });
+      for (const event of changes) await files.applyEvent(event);
+    });
+    await t.app.get(SearchBackfillService).backfill(ws);
+    expect.soft(found(await search(sam, 'okapi'))).toEqual(['file:/Marketing/Talks/Speech.md', 'file:/Marketing/Talks/okapi.png']);
+    expect.soft(found(await search(reese, 'okapi'))).toEqual(['file:/Finance/Prizes/Speech.md', 'file:/Finance/Prizes/okapi.png']);
+    for (const id of [toFinance, renamed]) await storageCall('DELETE', `/v1/nodes/${id}`);
+    await quiet();
   });
 
   it('gives agents search and grep_files, as the run reaches', async () => {

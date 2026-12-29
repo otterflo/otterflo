@@ -14,7 +14,7 @@ import { StoragePublicClient } from '../../storage/services/storage-public.clien
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { FilesHomeDto, FilesHomeVisitDto, HomeChangeDto, HomeCommentDto, HomeRunDto, HomeSuggestionDto } from '../dto/files-home.dto.js';
-import { type ChangeEvent, isHiddenPath, parseChangeEvent, type Reader, sinceVisit, visibleEvents, withoutHidden } from '../lib/changes.js';
+import { afterBaseline, type ChangeEvent, isHiddenPath, mayHaveGone, parseChangeEvent, type Reader, sinceVisit, visibleEvents, withoutHidden } from '../lib/changes.js';
 import { runHomeState } from '../lib/run-state.js';
 import { agentChangedFor, changeSuggestions, MAX_SUGGESTIONS, newestOfFiles, RECENT_REASON_MS, rankSuggestions, stillThere, type Suggestion } from '../lib/suggestions.js';
 import { afterSeen, baselineOf, FIRST_VISIT_WINDOW_MS, type Visit } from '../lib/visits.js';
@@ -147,7 +147,13 @@ export class FilesHomeService {
     const scanned = rows.flatMap((row) => parseChangeEvent(row.event, Number(row.seq)) ?? []);
     // Hidden files (dotfiles, dot-folders) never show on Home, as the tree doesn't show them.
     const visible = withoutHidden(visibleEvents(scanned, reader));
-    const { events, more } = sinceVisit(visible, { userId: actor.userId, baseline, now, limit: MAX_CHANGES, scanned, complete: rows.length < SCAN });
+    // What may have gone along with a folder is told only when its own folder is there for the reader.
+    const inDoubt = mayHaveGone(visible, scanned, reader);
+    const folders = await this.visibleNodes(actor, workspaceId, [
+      ...new Set(visible.flatMap((event) => (afterBaseline(event, baseline, now) ? (inDoubt.get(event.nodeId) ?? []) : []))),
+    ]);
+    const there = visible.filter((event) => !inDoubt.has(event.nodeId) || folders?.has(inDoubt.get(event.nodeId)!));
+    const { events, more } = sinceVisit(there, { userId: actor.userId, baseline, now, limit: MAX_CHANGES, scanned, complete: rows.length < SCAN });
 
     const agentChanged = agentChangedFor(newestOfFiles(visible), actor.userId).map((event) => event.nodeId);
     const commentsFrom = new Date(Math.min(baseline?.at.getTime() ?? now.getTime() - FIRST_VISIT_WINDOW_MS, now.getTime() - RECENT_REASON_MS));
@@ -184,7 +190,8 @@ export class FilesHomeService {
     );
     const live = await this.visibleNodes(actor, workspaceId, ranked.map((suggestion) => suggestion.nodeId));
     if (!live) this.logger.warn("Files Home: suggestions not checked, the storage service didn't answer");
-    const suggestions = stillThere(ranked, live);
+    // Without its answer, what may have gone along with a folder stays out too.
+    const suggestions = stillThere(live ? ranked : ranked.filter((suggestion) => !inDoubt.has(suggestion.nodeId)), live);
 
     return {
       since: baseline ? baseline.at.toISOString() : null,

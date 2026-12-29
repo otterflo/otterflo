@@ -1,5 +1,7 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
-import { FileTooLargeError, idSegment, pathSegment, readCapped, StorageError } from '../storage-http.js';
+import { FileTooLargeError, idSegment, pathSegment, readCapped, StorageError, storageJson } from '../storage-http.js';
 
 /** A response whose body comes in chunks, with or without a content-length. */
 function response(chunks: string[], length?: number): Response {
@@ -21,6 +23,24 @@ describe('readCapped', () => {
   it('refuses a larger body by its length, or as it streams in', async () => {
     await expect(readCapped(response(['abcde'], 5), 4)).rejects.toEqual(new FileTooLargeError(5, 4));
     await expect(readCapped(response(['ab', 'cd', 'e']), 4)).rejects.toBeInstanceOf(FileTooLargeError);
+  });
+});
+
+describe('storageJson', () => {
+  it('takes an answer that breaks off for storage being away, as a refused connection is', async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json', 'content-length': '1000' });
+      response.write('{"cursor":"7","nodes":[', () => response.destroy());
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const asked = () => storageJson(`http://127.0.0.1:${port}`, '/v1/tree', { token: 't' });
+    try {
+      await expect(asked()).rejects.toMatchObject({ name: 'StorageError', status: 503, unavailable: true });
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    await expect(asked()).rejects.toMatchObject({ name: 'StorageError', status: 503, unavailable: true });
   });
 });
 

@@ -20,6 +20,7 @@ import { TaskComment } from './entities/task-comment.entity.js';
 import { TaskIndexRow } from './entities/task-index-row.entity.js';
 import { TaskAccessService } from './services/task-access.service.js';
 import { TaskChangeHooks } from './services/task-change-hooks.js';
+import { TaskIndexCleanupService } from './services/task-index-cleanup.service.js';
 import { TaskIndexConsumer } from './services/task-index.consumer.js';
 import { TaskIndexService } from './services/task-index.service.js';
 import { TaskDesignLinks } from './services/task-design-links.js';
@@ -46,6 +47,7 @@ import { RunLocationsModule } from '../run-locations/run-locations.module.js';
     TaskAccessService,
     TaskIndexService,
     TaskIndexConsumer,
+    TaskIndexCleanupService,
     ProjectsService,
     ProjectsFolderMoveService,
     FolderCaseRenameService,

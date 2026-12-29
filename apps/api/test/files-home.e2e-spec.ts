@@ -244,6 +244,80 @@ describe('Files Home (e2e)', () => {
     expect((await home(alex)).suggestions.some((suggestion: Json) => suggestion.nodeId === pricing && suggestion.reason === 'shared')).toBe(false);
   });
 
+  it("leaves out what went with its folder where the person can't follow", async () => {
+    const call = async (person: Person, method: string, path: string, body: Json) => {
+      const res = await fetch(`${storageUrl}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${await tokenOf(person)}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(res.ok, await res.clone().text()).toBe(true);
+      return res.status === 204 ? {} : ((await res.json()) as Json);
+    };
+    const folder = async (name: string, parentId: string) => (await call(alex, 'POST', '/v1/nodes', { parentId, name, kind: 'folder' })).id as string;
+    const moveInto = async (nodeId: string, parentId: string) => {
+      const { ticket } = (await alex.agent.post(`/v1/workspaces/${ws}/move-tickets`).send({ nodeId, parentId }).expect(201)).body as Json;
+      const lines = (await t.db.query(`SELECT 1 FROM activity WHERE workspace_id = $1 AND event->>'nodeId' = $2`, [ws, nodeId])).rowCount!;
+      await call(alex, 'PATCH', `/v1/nodes/${nodeId}`, { parentId, moveTicket: ticket });
+      await stored(nodeId, lines + 1);
+    };
+    const mine = (await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.myFilesRootId as string;
+    const under = (items: Json[], ...folders: string[]) => paths(items).filter((path) => folders.some((name) => path.startsWith(`/General/${name}`)));
+
+    const raises = await folder('Raises', general.rootId);
+    const older = await folder('2025', raises);
+    const events = await folder('Events', general.rootId);
+    const files = [
+      await upload(alex, raises, 'raises.md', '# Raises'),
+      await upload(alex, older, 'last-year.md', '# Raises of 2025'),
+      await upload(alex, raises, 'draft.md', '# Draft'),
+      await upload(sam, raises, 'my-ask.md', '# What I ask for'),
+      await upload(alex, events, 'venue.md', '# Venue'),
+    ];
+    await call(alex, 'DELETE', `/v1/nodes/${files[2]!.id}`, {});
+    for (const file of files) await stored(file.id, file === files[2] ? 2 : 1);
+
+    const inRaises = ['/General/Raises', '/General/Raises/2025', '/General/Raises/2025/last-year.md', '/General/Raises/draft.md', '/General/Raises/draft.md', '/General/Raises/raises.md'];
+    const elsewhere = ['/General/Events', '/General/Events/venue.md'];
+    const before = await home(sam);
+    expect(under(before.changes, 'Raises', 'Events')).toEqual([...elsewhere, ...inRaises]);
+    expect(under(before.suggestions, 'Raises')).toEqual(['/General/Raises/my-ask.md']);
+
+    // The move is one change, of the folder alone: neither Sam nor someone who joins later is told of what was in it.
+    await moveInto(raises, mine);
+    const dana = await t.signUp('Dana Brooks');
+    await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, [ws, dana.userId]);
+    for (const person of [sam, dana]) {
+      const after = await home(person);
+      expect(under(after.changes, 'Raises', 'Events')).toEqual(elsewhere);
+      expect(under(after.suggestions, 'Raises')).toEqual([]);
+      expect(JSON.stringify(after)).not.toMatch(/raises|last-year|my-ask|draft/i);
+    }
+    // Alex, who has it now, still sees what Sam did there.
+    expect(under((await home(alex)).changes, 'Raises')).toEqual(['/General/Raises/my-ask.md']);
+
+    // While storage can't say where the folders are, what may have gone along stays out, and only that.
+    const storage = t.storage as unknown as { route: (method: string, url: URL, ...rest: unknown[]) => Promise<unknown> };
+    const route = storage.route.bind(t.storage);
+    storage.route = async (method, url, ...rest) =>
+      method === 'GET' && url.pathname.startsWith('/v1/nodes/') ? [503, { error: { code: 'unavailable', message: 'Try again in a moment' } }] : route(method, url, ...rest);
+    try {
+      const away = await home(sam);
+      expect(under(away.changes, 'Raises', 'Events')).toEqual(['/General/Events']);
+      expect(paths(away.changes)).toContain('/General/plan.md');
+      expect(under(away.suggestions, 'Raises')).toEqual([]);
+      expect(paths(away.suggestions)).toContain('/General/notes.md');
+    } finally {
+      storage.route = route;
+    }
+
+    // Back in General, all of it is there again.
+    await moveInto(raises, general.rootId);
+    const back = await home(sam);
+    expect(under(back.changes, 'Raises/', 'Events')).toEqual([...elsewhere, ...inRaises.slice(1)]);
+    expect(under(back.suggestions, 'Raises')).toEqual(['/General/Raises/my-ask.md']);
+  });
+
   it('keeps "since you were here" in place for a whole visit, and moves it on after a gap', async () => {
     // A first visit: nothing before it, so Home covers the last 7 days.
     expect(await seen(sam)).toEqual({ since: null, lastSeenAt: expect.any(String) });

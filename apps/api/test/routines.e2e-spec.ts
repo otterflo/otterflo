@@ -540,6 +540,203 @@ describe('routines (e2e)', () => {
       await casey.agent.delete(`/v1/routines/${own.id}`).expect(204);
       await alex.agent.delete(`/v1/routines/${reports.id}`).expect(204);
     });
+
+    describe('what has left the folder since', () => {
+      let watch: Json;
+      let raises: Json; // a project of Alex's in Marketing, with a task
+      let home: string; // the folder it is in
+
+      /** Every reader of the change stream has read all of it. */
+      const caughtUp = () =>
+        eventually(async () => {
+          const groups = ((await t.redis.xinfo('GROUPS', 'otterflo:changes')) as unknown[][]).map((fields) =>
+            Object.fromEntries(Array.from({ length: fields.length / 2 }, (_, i) => [fields[i * 2], fields[i * 2 + 1]])),
+          );
+          return groups.every((group) => Number(group.pending) === 0 && Number(group.lag ?? 0) === 0) ? true : undefined;
+        });
+      /** Moves the project's folder into another share root, as Alex would in Files. */
+      const moveTo = async (parentId: string) => {
+        const { ticket } = (await alex.agent.post(`/v1/workspaces/${ws}/move-tickets`).send({ nodeId: raises.nodeId, parentId }).expect(201)).body as Json;
+        await storageCall(alex, 'PATCH', `/v1/nodes/${raises.nodeId}`, { parentId, moveTicket: ticket });
+        await caughtUp();
+      };
+      const privateOfAlex = async () => (await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.myFilesRootId as string;
+      /** What a person is told of a firing: each change's kind and file, or a task's title. */
+      const told = async (person: Person, firingId: string) => {
+        const list = (await firings(watch.id, person)).find((firing) => firing.id === firingId)!;
+        const one = (await person.agent.get(`/v1/routines/${watch.id}/firings/${firingId}`).expect(200)).body as Json;
+        expect(one).toEqual(list);
+        return (list.changes as Json[]).map((change) => `${change.kind} ${change.title ?? change.path.split('/').at(-1)}`).sort();
+      };
+
+      beforeAll(async () => {
+        watch = await made(alex, {
+          name: 'What is new',
+          folder: { teamId: marketing.id },
+          instruction: 'Sum up what is new.',
+          mode: 'full_access',
+          triggers: [{ kind: 'event', on: ['file.created', 'file.deleted', 'task.created'] }],
+        });
+        raises = (await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: marketing.id, name: 'Raises' }).expect(201)).body;
+        home = nodeAt(raises.path)!.parentId!;
+        await folder(alex, raises.path, '2027');
+      });
+      afterAll(async () => {
+        await alex.agent.delete(`/v1/routines/${watch.id}`).expect(204);
+      });
+
+      it("isn't told by its past firings, when it went into someone's Private with its folder", async () => {
+        await writeFile(alex, `${raises.path}/2027`, 'who-gets-one.md', '# Who');
+        await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, projectId: raises.id, title: 'A raise for Sam' }).expect(201);
+        await writeFile(casey, '/Marketing/reports', 'october.csv');
+        await writeFile(casey, '/Marketing/reports', 'typo.csv');
+        await storageCall(casey, 'DELETE', `/v1/nodes/${nodeAt('/Marketing/reports/typo.csv')!.id}`);
+        await caughtUp();
+        const { firings: fired } = await tick(new Date(Date.now() + 61_000));
+        expect(fired).toHaveLength(1);
+        const [id] = fired as [string];
+        await end((await firings(watch.id))[0]!.run.id);
+
+        const elsewhere = ['file.created october.csv', 'file.created typo.csv', 'file.deleted typo.csv'];
+        const all = await told(casey, id);
+        expect(all).toEqual(expect.arrayContaining([...elsewhere, 'file.created who-gets-one.md', 'task.created A raise for Sam']));
+
+        await moveTo(await privateOfAlex());
+        for (const person of [casey, dana]) expect(await told(person, id)).toEqual(elsewhere);
+        // While storage can't say where a folder is, what may have gone with one isn't told.
+        const storage = t.storage as unknown as { route: (method: string, url: URL, ...rest: unknown[]) => Promise<unknown> };
+        const route = storage.route.bind(t.storage);
+        storage.route = async (method, url, ...rest) =>
+          method === 'GET' && url.pathname.startsWith('/v1/nodes/') ? [503, { error: { code: 'unavailable', message: 'Try again in a moment' } }] : route(method, url, ...rest);
+        try {
+          expect(await told(casey, id)).toEqual(['file.created october.csv']);
+        } finally {
+          storage.route = route;
+        }
+        // Alex, who has the folder, still sees all of it, and so does everyone once it is back.
+        expect(await told(alex, id)).toEqual(all);
+        await moveTo(home);
+        for (const person of [casey, dana]) expect(await told(person, id)).toEqual(all);
+      });
+
+      it('starts nothing, when it left while the window was open', async () => {
+        await writeFile(alex, `${raises.path}/2027`, 'how-much.md', '# How much');
+        await writeFile(casey, '/Marketing/reports', 'november.csv');
+        await eventually(async () => ((await pending(watch.id))?.changes.some((c: Json) => c.path.endsWith('november.csv')) ? true : undefined));
+        await moveTo(await privateOfAlex());
+        const { firings: fired } = await tick(new Date(Date.now() + 61_000));
+        expect(fired).toHaveLength(1);
+        const firing = (await firings(watch.id))[0]!;
+        expect(firing).toMatchObject({ id: fired[0], status: 'started', summary: '1 change in /Marketing', total: 1 });
+        const { instruction } = await contextOf(firing.run.id);
+        expect(instruction).toContain('/Marketing/reports/november.csv');
+        expect(instruction).not.toMatch(/raises|how-much/i);
+        await end(firing.run.id);
+
+        // Nothing but what left: no firing at all.
+        await moveTo(home);
+        await writeFile(alex, `${raises.path}/2027`, 'from-when.md', '# From when');
+        await eventually(async () => ((await pending(watch.id))?.total === 1 ? true : undefined));
+        await moveTo(await privateOfAlex());
+        expect((await tick(new Date(Date.now() + 61_000))).firings).toEqual([]);
+        expect(await pending(watch.id)).toBeUndefined();
+        expect((await firings(watch.id))[0]!.id).toBe(firing.id);
+        await moveTo(home);
+      });
+
+      it('still pauses a routine whose own project left, and tells its owner', async () => {
+        const own = await made(alex, {
+          name: 'News of one project',
+          folder: { teamId: marketing.id, projectId: raises.id },
+          instruction: 'Sum up what is new.',
+          triggers: [{ kind: 'event', on: ['file.created'] }],
+        });
+        await writeFile(alex, `${raises.path}/2027`, 'last-one.md', '# Last one');
+        await eventually(async () => ((await pending(own.id)) ? true : undefined));
+        await moveTo(await privateOfAlex());
+        await tick(new Date(Date.now() + 61_000));
+        const [firing] = await firings(own.id, casey);
+        expect(firing).toMatchObject({ status: 'skipped', reason: 'lost_access', error: "The routine's folder is gone.", run: null, changes: [] });
+        expect(JSON.stringify(firing)).not.toMatch(/raises|last-one/i);
+        expect(await get(own.id, casey)).toMatchObject({ state: 'paused', pausedReason: 'lost_access', folder: { name: 'Marketing', path: '/Marketing' } });
+        expect((await inbox(alex)).find((item) => item.routine.id === own.id)).toMatchObject({ kind: 'routine_paused', reason: 'lost_access', doneAt: null });
+        await alex.agent.delete(`/v1/routines/${own.id}`).expect(204);
+        await moveTo(home);
+      });
+
+      it("names its team folder, not its project's new place, once the project is in another team's folder", async () => {
+        const finance = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'violet' }).expect(201)).body as Json;
+        const own = await made(alex, { name: 'Weekly look', folder: { teamId: marketing.id, projectId: raises.id }, instruction: 'Look.', triggers: weekly() });
+        expect((await get(own.id, casey)).folder).toEqual({ teamId: marketing.id, projectId: raises.id, name: 'Raises', path: raises.path });
+        await moveTo(finance.rootId);
+        await eventually(async () => ((await t.db.query(`SELECT root_id FROM project_index WHERE id = $1`, [raises.id])).rows[0]?.root_id === finance.rootId ? true : undefined));
+        // Casey isn't in Finance.
+        expect((await get(own.id, casey)).folder).toEqual({ teamId: marketing.id, projectId: raises.id, name: 'Marketing', path: '/Marketing' });
+        await moveTo(home);
+        await eventually(async () => ((await get(own.id, casey)).folder.path === raises.path ? true : undefined));
+        await alex.agent.delete(`/v1/routines/${own.id}`).expect(204);
+      });
+
+      it("isn't named by what its own routine did, which says the team folder then", async () => {
+        const own = await made(alex, {
+          name: 'News of one project',
+          folder: { teamId: marketing.id, projectId: raises.id },
+          instruction: 'Sum up what is new.',
+          action: { kind: 'task', title: 'News {{date}}' },
+          keeper: { userId: casey.userId },
+          triggers: [{ kind: 'event', on: ['file.created'] }],
+        });
+        for (const name of ['ask-for.md', 'answer-to.md']) await writeFile(alex, `${raises.path}/2027`, name, '# News');
+        await eventually(async () => ((await pending(own.id))?.total === 2 ? true : undefined));
+        await tick(new Date(Date.now() + 61_000));
+        const before = await firings(own.id, casey);
+        expect(before).toHaveLength(1);
+        expect(before[0]).toMatchObject({
+          status: 'started',
+          summary: `2 changes in ${raises.path}`,
+          results: [{ folder: { teamId: marketing.id, name: 'Raises', path: raises.path } }],
+        });
+        for (const id of [own.id, watch.id]) await end((await firings(id))[0]!.run.id);
+
+        await moveTo(await privateOfAlex());
+        const [firing] = await firings(own.id, casey);
+        expect(firing).toMatchObject({ summary: '2 changes in /Marketing', results: [{ folder: { teamId: marketing.id, name: 'Marketing', path: '/Marketing' } }] });
+        expect(JSON.stringify(firing)).not.toMatch(/raises|ask-for|answer-to/i);
+        // Also when the routine goes on in another folder.
+        await alex.agent.patch(`/v1/routines/${own.id}`).send({ folder: { teamId: marketing.id } }).expect(200);
+        expect((await firings(own.id, casey))[0]).toEqual(firing);
+        await moveTo(home);
+        await eventually(async () => ((await firings(own.id, casey))[0]!.summary === before[0]!.summary ? true : undefined));
+        expect((await firings(own.id, casey))[0]!.results[0].folder).toEqual(before[0]!.results[0].folder);
+        await alex.agent.delete(`/v1/routines/${own.id}`).expect(204);
+      });
+
+      it("stays in the folder it was in for who can't open that one, also once something has left the routine's next folder", async () => {
+        const own = await made(alex, {
+          name: 'What came in',
+          folder: { teamId: marketing.id },
+          instruction: 'Sum up what is new.',
+          triggers: [{ kind: 'event', on: ['file.created'] }],
+        });
+        await writeFile(casey, '/Marketing/reports', 'december.csv');
+        await eventually(async () => ((await pending(own.id))?.total === 1 ? true : undefined));
+        await tick(new Date(Date.now() + 61_000));
+        for (const id of [own.id, watch.id]) await end((await firings(id))[0]!.run.id);
+        await alex.agent.patch(`/v1/routines/${own.id}`).send({ folder: { teamId: general.id } }).expect(200);
+        const [whole] = await firings(own.id);
+        expect(whole).toMatchObject({ summary: '1 change in /Marketing', changes: [{ path: '/Marketing/reports/december.csv' }], total: 1 });
+
+        const drafts = await folder(alex, '/General', 'Drafts');
+        const parentId = await privateOfAlex();
+        const { ticket } = (await alex.agent.post(`/v1/workspaces/${ws}/move-tickets`).send({ nodeId: drafts.id, parentId }).expect(201)).body as Json;
+        await storageCall(alex, 'PATCH', `/v1/nodes/${drafts.id}`, { parentId, moveTicket: ticket });
+        await caughtUp();
+        // Sam is in General, where the routine is now, and not in Marketing.
+        expect(await firings(own.id, sam)).toEqual([{ ...whole, summary: 'Changes', changes: null, total: null }]);
+        for (const person of [alex, casey]) expect(await firings(own.id, person)).toEqual([whole]);
+        await alex.agent.delete(`/v1/routines/${own.id}`).expect(204);
+      });
+    });
   });
 
   describe('webhooks', () => {

@@ -7,7 +7,8 @@
 // (Coppervale only). The test plays the runner; no model is called.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { ChangeEvent } from './mock-storage/mock-storage.js';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
@@ -69,6 +70,59 @@ describe('skills (e2e)', () => {
     const res = await fetch(`${storage()}/v1/files?parentId=${parentId}&name=${encodeURIComponent(name)}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'text/markdown' }, body });
     expect(res.status).toBeLessThan(300);
     return ((await res.json()) as Json).node;
+  };
+  const privateOf = async (person: Person) => (await person.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.myFilesRootId as string;
+  /** Moves a file or a folder as the person would in Files, into another share root. */
+  const moveInto = async (person: Person, nodeId: string, parentId: string) => {
+    const { ticket } = (await person.agent.post(`/v1/workspaces/${ws}/move-tickets`).send({ nodeId, parentId }).expect(201)).body;
+    const res = await fetch(`${storage()}/v1/nodes/${nodeId}`, {
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${await tokenOf(person)}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ parentId, moveTicket: ticket }),
+    });
+    expect(res.status, await res.text()).toBe(200);
+  };
+  const remove = async (person: Person, nodeId: string) => {
+    const res = await fetch(`${storage()}/v1/nodes/${nodeId}`, { method: 'DELETE', headers: { authorization: `Bearer ${await tokenOf(person)}` } });
+    expect(res.status).toBeLessThan(300);
+  };
+  /** The index has applied every change event so far. */
+  const quiet = () =>
+    eventually(async () => {
+      const groups = ((await t.redis.xinfo('GROUPS', 'otterflo:changes')) as unknown[][]).map((fields) =>
+        Object.fromEntries(Array.from({ length: fields.length / 2 }, (_, i) => [fields[i * 2], fields[i * 2 + 1]])),
+      );
+      const group = groups.find((one) => one.name === 'api-skills');
+      return group && Number(group.pending) === 0 && Number(group.lag ?? 0) === 0 ? true : undefined;
+    });
+  /** Does `work` while the index is behind: it hears of the changes once all of them are made. Returns them. */
+  const behind = async (work: () => Promise<void>): Promise<ChangeEvent[]> => {
+    await quiet();
+    const { options } = t.storage as unknown as { options: { onEvent: (event: ChangeEvent) => Promise<void> } };
+    const send = options.onEvent;
+    const waiting: ChangeEvent[] = [];
+    options.onEvent = async (event) => void waiting.push(event);
+    try {
+      await work();
+    } finally {
+      options.onEvent = send;
+    }
+    for (const event of waiting) await send(event);
+    await quiet();
+    return waiting;
+  };
+  /** Storage's next answer to a request like this is the one of that moment, and arrives once `work` is done. */
+  const meanwhile = (query: string, work: () => Promise<void>) => {
+    const mock = t.storage as unknown as { route: (method: string, url: URL, ...rest: unknown[]) => Promise<unknown> };
+    const route = mock.route;
+    mock.route = async (method, url, ...rest) => {
+      const answer = await route.call(t.storage, method, url, ...rest);
+      if (`${url.pathname}${url.search}` === query) {
+        mock.route = route;
+        await work();
+      }
+      return answer;
+    };
   };
   const parts = async (person: Person) => (await person.agent.get(`/v1/workspaces/${ws}/skills`).expect(200)).body.parts as Json[];
   const skillsOf = async (person: Person) => (await parts(person)).flatMap((part) => part.skills as Json[]);
@@ -514,6 +568,213 @@ describe('skills (e2e)', () => {
     expect(names).not.toContain('save_skill');
     await finish(later);
     await alex.agent.patch(`/v1/workspaces/${ws}/skills/settings`).send({ agentsSave: true }).expect(200);
+  });
+
+  it("takes a card along when its skill, or the project it was for, goes into someone's Private", async () => {
+    const foundry = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Foundry', color: 'violet' }).expect(201)).body as Json;
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${foundry.id}/members`).send({ userId: casey.userId }).expect(204);
+    await alex.agent.patch(`/v1/workspaces/${ws}/skills/settings`).send({ teams: [{ teamId: foundry.id, mode: 'ask' }] }).expect(200);
+    const token = await tokenOf(alex);
+    const bands = await mkdir(token, foundry.rootId, 'Pay bands');
+    await put(token, bands.id, 'SKILL.md', '---\nname: pay-bands\ndescription: Use this when someone asks about pay.\n---\n\nQuinn is in band 4.\n');
+    await waitFor(casey, 'Pay bands');
+    const project = await mkdir(token, foundry.rootId, 'Reorg');
+    await put(token, project.id, 'project.md', '---\nstatus: active\n---\n');
+    const projects = async () => (await t.db.query(`SELECT 1 FROM project_index WHERE workspace_id = $1 AND name = 'Reorg'`, [ws])).rowCount!;
+    await eventually(async () => ((await projects()) ? true : undefined));
+
+    const task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: foundry.id, title: 'Pay' }).expect(201)).body.id;
+    const runId = (await alex.agent.post(`/v1/tasks/${task}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(201)).body.id as string;
+    await contextOf(runId);
+    await emit(runId, 'run.started', {});
+    const client = await mcpOf(runId);
+    for (const input of [
+      { skill: 'pay-bands', description: 'Use this when anyone asks about pay or a raise.', reason: 'wider' },
+      { project: 'Reorg', title: 'Who goes', description: 'Use this when planning the reorg.', instructions: 'Start with the night shift.', reason: 'asked twice' },
+    ]) {
+      expect((await call(client, 'save_skill', input)).json).toMatchObject({ status: 'asks' });
+    }
+    const cards = async (person: Person) => (await person.agent.get(`/v1/workspaces/${ws}/skills/changes`).expect(200)).body.changes as Json[];
+    const titles = async (person: Person) => (await cards(person)).map((card) => card.title as string).sort();
+    expect(await titles(casey)).toEqual(['Pay bands', 'Who goes']);
+    const waiting = await cards(casey);
+
+    const mine = await privateOf(alex);
+    for (const id of [bands.id, project.id]) await moveInto(alex, id, mine);
+    await waitFor(alex, 'Pay bands', (skill) => skill.scope === 'personal');
+    await eventually(async () => ((await projects()) ? undefined : true));
+    // A card says what is in the skill: nobody in the team reads it there, or answers it.
+    for (const person of [casey, sam]) {
+      expect(await titles(person)).toEqual([]);
+      for (const card of waiting) await person.agent.post(`/v1/workspaces/${ws}/skills/changes/${card.id}/dismiss`).expect(403);
+    }
+    // Alex has the skill, and what an agent suggested for it.
+    expect(await titles(alex)).toEqual(['Pay bands']);
+
+    // Back in the team folder, both wait there again.
+    for (const id of [bands.id, project.id]) await moveInto(alex, id, foundry.rootId);
+    await waitFor(casey, 'Pay bands');
+    await eventually(async () => ((await projects()) ? true : undefined));
+    expect(await titles(casey)).toEqual(['Pay bands', 'Who goes']);
+    for (const card of waiting) await casey.agent.post(`/v1/workspaces/${ws}/skills/changes/${card.id}/dismiss`).expect(204);
+    await finish(runId);
+  });
+
+  it("takes a skill that goes into someone's Private from its team's lists and Macs, until it comes back", async () => {
+    // Riley has no skill of their own yet, so nothing else has the index look into their Private.
+    const riley = await t.signUp('Riley Moore');
+    await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, riley.userId]);
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${studio.id}/members`).send({ userId: riley.userId }).expect(204);
+    const token = await tokenOf(riley);
+    const folder = await mkdir(token, studio.rootId, 'Raise letters');
+    await put(token, folder.id, 'SKILL.md', '---\nname: raise-letters\ndescription: Use this when writing about a raise for Quinn.\n---\n\nKeep it short.\n');
+    expect(await waitFor(sam, 'Raise letters')).toMatchObject({ scope: 'team', path: '/Studio/Raise letters' });
+    const macOf = async (person: Person) => (await person.agent.get(`/v1/workspaces/${ws}/agent-files`).expect(200)).body as Json;
+    const before = await macOf(sam);
+    expect(JSON.stringify(before)).toContain('raise for Quinn');
+
+    await moveInto(riley, folder.id, await privateOf(riley));
+    expect(await waitFor(riley, 'Raise letters', (skill) => skill.scope === 'personal')).toMatchObject({ id: folder.id, path: '/Private/Raise letters' });
+    expect(JSON.stringify(await parts(sam))).not.toContain('Raise letters');
+    await sam.agent.get(`/v1/workspaces/${ws}/skills/${folder.id}`).expect(404);
+    // Sam's Mac hears of it, and its next read leaves the skill out.
+    const after = await eventually(async () => {
+      const files = await macOf(sam);
+      return files.generation > before.generation ? files : undefined;
+    });
+    expect(JSON.stringify(after)).not.toContain('raise for Quinn');
+
+    // A row left behind before moves were followed goes once the next start reads the workspace again.
+    const { SkillIndexService } = await import('../src/skills/services/skill-index.service.js');
+    const index = t.app.get(SkillIndexService);
+    await t.db.query(`UPDATE skills SET scope = 'team', team_id = $2, user_id = NULL, root_id = $3, path = '/Studio/Raise letters' WHERE id = $1`, [folder.id, studio.id, studio.rootId]);
+    await t.db.query(`INSERT INTO skill_index_workspaces (workspace_id, version) VALUES ($1, 1)`, [ws]);
+    expect(JSON.stringify(await parts(sam))).toContain('Raise letters');
+    expect(await index.pendingWorkspaces()).toEqual([ws]);
+    await index.reindex(ws);
+    expect(await index.pendingWorkspaces()).toEqual([]);
+    expect(JSON.stringify(await parts(sam))).not.toContain('Raise letters');
+
+    await moveInto(riley, folder.id, studio.rootId);
+    expect(await waitFor(sam, 'Raise letters')).toMatchObject({ id: folder.id, scope: 'team' });
+  });
+
+  it('lists a skill where its folder is when that had gone on before the index read of its move', async () => {
+    const { SkillIndexService } = await import('../src/skills/services/skill-index.service.js');
+    // Teams of their own: with no other skill in them, nothing else has the index look there.
+    const team = async (name: string) => (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color: 'violet' }).expect(201)).body as Json;
+    const [depot, garage, harbor] = [await team('Depot'), await team('Garage'), await team('Harbor')];
+    const mine = await privateOf(alex);
+    // Sam sees every team folder, and nothing of Alex's Private.
+    const trips: Array<{ title: string; to: string[]; deleted?: boolean; sam: string[]; alex: string[] }> = [
+      { title: 'Packing list', to: [garage.rootId, mine], sam: [], alex: ['/Private/Packing list'] },
+      { title: 'Night shift', to: [mine, depot.rootId], sam: ['/Depot/Night shift'], alex: ['/Depot/Night shift'] },
+      { title: 'Crane check', to: [garage.rootId, harbor.rootId], sam: ['/Harbor/Crane check'], alex: ['/Harbor/Crane check'] },
+      { title: 'Old forms', to: [mine], deleted: true, sam: [], alex: [] },
+    ];
+    for (const trip of trips) {
+      const token = await tokenOf(alex);
+      const folder = await mkdir(token, depot.rootId, trip.title);
+      await put(token, folder.id, 'SKILL.md', `---\nname: ${trip.title.toLowerCase().replace(' ', '-')}\ndescription: Use this at the depot.\n---\n\nKeep it short.\n`);
+      await waitFor(sam, trip.title);
+      const [first] = await behind(async () => {
+        for (const rootId of trip.to) await moveInto(alex, folder.id, rootId);
+        if (trip.deleted) await remove(alex, folder.id);
+      });
+      const paths = async (person: Person) => (await skillsOf(person)).filter((skill) => skill.title === trip.title).map((skill) => skill.path as string);
+      expect.soft([await paths(sam), await paths(alex)], trip.title).toEqual([trip.sam, trip.alex]);
+      // The first move once more, after the others: a change that failed is tried again later.
+      await t.app.get(SkillIndexService).applyEvent(first!);
+      expect.soft([await paths(sam), await paths(alex)], `${trip.title}, the first move again`).toEqual([trip.sam, trip.alex]);
+      if (!trip.deleted) await remove(alex, folder.id);
+      await t.db.query(`DELETE FROM skills WHERE id = $1`, [folder.id]);
+      await quiet();
+    }
+  });
+
+  it("keeps a project's skill the project's when its folder moves, also when the task index is slower", async () => {
+    const { TaskIndexService } = await import('../src/tasks/services/task-index.service.js');
+    const tasks = t.app.get(TaskIndexService);
+    const team = async (name: string) => (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color: 'violet' }).expect(201)).body as Json;
+    const [plant, annex] = [await team('Plant'), await team('Annex')];
+    const token = await tokenOf(alex);
+    const project = await mkdir(token, plant.rootId, 'Night line');
+    await put(token, project.id, 'project.md', '---\nstatus: active\n---\n');
+    const folder = await mkdir(token, project.id, 'Shift notes');
+    await put(token, folder.id, 'SKILL.md', '---\nname: shift-notes\ndescription: Use this at the end of a shift.\n---\n\nKeep it short.\n');
+    await waitFor(sam, 'Shift notes', (skill) => skill.scope === 'project');
+    // Which project a folder is in, the skills index asks the task index.
+    const apply = tasks.applyEvent.bind(tasks);
+    const slower = vi.spyOn(tasks, 'applyEvent').mockImplementation(async (event) => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await apply(event);
+    });
+    try {
+      await moveInto(alex, project.id, await privateOf(alex));
+      await waitFor(alex, 'Shift notes', (skill) => skill.scope === 'personal');
+      await moveInto(alex, project.id, annex.rootId);
+      await waitFor(sam, 'Shift notes', (skill) => skill.path === '/Annex/Night line/Shift notes');
+      expect(await waitFor(sam, 'Shift notes', (skill) => skill.scope === 'project')).toMatchObject({ id: folder.id, path: '/Annex/Night line/Shift notes' });
+    } finally {
+      slower.mockRestore();
+    }
+  });
+
+  it('takes nothing out that it could not read, or that came back, when it reads a workspace again', async () => {
+    const { SkillIndexService } = await import('../src/skills/services/skill-index.service.js');
+    const index = t.app.get(SkillIndexService);
+    const yard = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Yard', color: 'violet' }).expect(201)).body as Json;
+    const [mine, token] = [await privateOf(alex), await tokenOf(alex)];
+    const make = async (title: string) => {
+      const folder = await mkdir(token, yard.rootId, title);
+      const file = await put(token, folder.id, 'SKILL.md', `---\nname: ${title.toLowerCase().replace(' ', '-')}\ndescription: Use this in the yard.\n---\n\nKeep it short.\n`);
+      await waitFor(sam, title);
+      return { id: folder.id as string, content: `/v1/nodes/${file.id}/content` };
+    };
+    const [gate, forklift, keys] = [await make('Gate log'), await make('Fork lift'), await make('Spare keys')];
+    const listed = async (person: Person) => (await skillsOf(person)).filter((skill) => /Gate log|Fork lift|Spare keys/.test(skill.title)).map((skill) => skill.path as string).sort();
+    const busy = async () => {
+      throw new Error('The disk is busy');
+    };
+    const waits = async () => (await index.pendingWorkspaces()).includes(ws);
+
+    // One that can't be read now is still there.
+    await t.db.query(`UPDATE skill_index_workspaces SET version = 1 WHERE workspace_id = $1`, [ws]);
+    meanwhile(gate.content, busy);
+    await index.reindex(ws);
+    expect.soft(await listed(sam)).toEqual(['/Yard/Fork lift', '/Yard/Gate log', '/Yard/Spare keys']);
+    expect.soft(await waits(), 'the workspace is read again later').toBe(true);
+
+    // One comes back from Private after its team's folder was looked through, and before Private is.
+    await moveInto(alex, forklift.id, mine);
+    await quiet();
+    meanwhile(`/v1/tree?under=${yard.rootId}`, async () => {
+      await moveInto(alex, forklift.id, yard.rootId);
+      await quiet();
+    });
+    await index.reindex(ws);
+    expect.soft(await listed(sam)).toEqual(['/Yard/Fork lift', '/Yard/Gate log', '/Yard/Spare keys']);
+    expect.soft(await waits(), 'the workspace is read').toBe(false);
+
+    // One that an older version left on the team's list, and that can't be read where it is now, leaves the list all the same.
+    await behind(async () => moveInto(alex, keys.id, mine));
+    await t.db.query(`UPDATE skills SET scope = 'team', team_id = $2, user_id = NULL, root_id = $3, path = '/Yard/Spare keys' WHERE id = $1`, [keys.id, yard.id, yard.rootId]);
+    meanwhile(keys.content, busy);
+    await index.reindex(ws);
+    expect.soft(await listed(sam)).toEqual(['/Yard/Fork lift', '/Yard/Gate log']);
+    await index.reindex(ws);
+    expect.soft(await listed(alex)).toEqual(['/Private/Spare keys', '/Yard/Fork lift', '/Yard/Gate log']);
+  });
+
+  it("keeps a team's skill when one of its files goes into someone's Private", async () => {
+    const token = await tokenOf(dana);
+    const folder = await mkdir(token, studio.rootId, 'Invoice check');
+    await put(token, folder.id, 'SKILL.md', '---\nname: invoice-check\ndescription: Use this when checking an invoice.\n---\n\nAdd up the lines.\n');
+    const rates = await put(token, folder.id, 'rates.md', '- Design: 120\n');
+    await waitFor(sam, 'Invoice check', (skill) => skill.files.length === 1);
+    await moveInto(dana, rates.id, await privateOf(dana));
+    const skill = await waitFor(sam, 'Invoice check', (one) => one.files.length === 0);
+    expect(skill).toMatchObject({ id: folder.id, scope: 'team', path: '/Studio/Invoice check' });
   });
 
   it("drops a skill whose folder is deleted in Files from everything at once, and turns skills off with the rule", async () => {

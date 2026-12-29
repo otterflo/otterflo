@@ -274,12 +274,12 @@ export class MemoryService {
        ORDER BY "created_at" DESC LIMIT 1000`,
       [ctx.workspaceId, span],
     );
-    const seen = notes.filter((note) => this.views.seesNote(ctx, note));
+    const seen = (await this.views.placed(ctx, notes)).filter((note) => this.views.seesNote(ctx, note));
     const memoryIds = [...new Set(seen.map((note) => note.memory_id).filter((id): id is string => !!id))];
     const rows = memoryIds.length ? await this.index.facts(this.views.reader(ctx), { memoryIds, section: 'both' }) : [];
     const memories = new Map((await this.views.memories(ctx, rows)).map((memory) => [memory.id, memory]));
     const suggestionRows = await Promise.all(
-      [...new Set(seen.filter((note) => note.action === 'suggested' && note.suggestion_id).map((note) => note.suggestion_id!))].map((id) => this.suggestionsService.row(ctx.workspaceId, id)),
+      [...new Set(seen.filter((note) => note.action === 'suggested' && note.suggestion_id).map((note) => note.suggestion_id!))].map((id) => this.suggestionsService.row(ctx, id)),
     );
     const pending = suggestionRows.filter((row) => row && row.status === 'pending' && row.expires_at > new Date());
     const suggestions = new Map((await this.views.suggestions(ctx, pending as NonNullable<(typeof pending)[number]>[])).map((suggestion) => [suggestion.id, suggestion]));
@@ -697,7 +697,7 @@ export class MemoryService {
       { workspaceId: ctx.workspaceId, person: this.person(actor), agent: null, source, from: 'share' },
     );
     await dropPersonal();
-    const suggestion = await this.suggestionsService.row(ctx.workspaceId, suggestionId);
+    const suggestion = await this.suggestionsService.row(ctx, suggestionId);
     return { status: 'suggested', suggestion: (await this.views.suggestions(ctx, [suggestion!]))[0]! };
   }
 

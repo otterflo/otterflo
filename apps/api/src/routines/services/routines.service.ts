@@ -45,6 +45,7 @@ import { defaultDeadlineZone, LANE_TASK_ACTION, LaneError, normalizeKeeper, norm
 import { type Action, type Keeper, type Lane, type RoutineAgent, type RoutineBudget, LIMITS, type Trigger } from '../lib/routine-types.js';
 import { newHookId, newWebhookSecret } from '../lib/signature.js';
 import { hasWebhook, nextRunOf, normalizeTriggers, TriggerError, type TriggerInput, withNextSlots } from '../lib/triggers.js';
+import { nodeOf, RoutineChangesService } from './routine-changes.service.js';
 import { RoutineFoldersService, type FolderRef, type Reach, type TeamFolder } from './routine-folders.service.js';
 import { RoutineNoticesService } from './routine-notices.service.js';
 import { RoutinePluginsService } from './routine-plugins.service.js';
@@ -71,6 +72,10 @@ export interface RoutineView {
   /** Its owner, or an owner or admin of the workspace. */
   canManage: boolean;
 }
+
+/** What changed, of a firing: without each change's key, and without the files in `gone`. */
+const changesOf = (row: RoutineFiring, gone: ReadonlySet<string> = new Set()): FiringDto['changes'] =>
+  row.changes ? row.changes.filter((change) => !gone.has(nodeOf(change))).map(({ key: _key, ...change }) => change) : null;
 
 /** The routine and what goes with it once saved: the webhook secret, shown once. */
 interface Saved {
@@ -118,6 +123,7 @@ export class RoutinesService implements OnModuleInit {
     private readonly runLocations: RunLocationSettingsService,
     private readonly lanes: RoutineLanesService,
     private readonly helperLimits: RoutineHelperLimits,
+    private readonly changes: RoutineChangesService,
   ) {
     this.sealer = keyring.sealer('routine-webhook-secret');
     this.publicUrl = env.API_PUBLIC_URL;
@@ -205,7 +211,7 @@ export class RoutinesService implements OnModuleInit {
       order: { createdAt: 'DESC', id: 'DESC' },
       take: Math.min(Math.max(query.limit ?? 50, 1), 200),
     });
-    return this.firingDtos(rows, view);
+    return this.firingsFor(actor, view, rows);
   }
 
   /** One firing, as its list shows it: a run's "Started by" (W155). */
@@ -213,7 +219,18 @@ export class RoutinesService implements OnModuleInit {
     const view = await this.view(actor, routineId);
     const row = isUuid(firingId) ? await this.firings.findOneBy({ id: firingId, routineId: view.routine.id }) : null;
     if (!row) throw notFound('Firing not found.');
-    return (await this.firingDtos([row], view))[0]!;
+    return (await this.firingsFor(actor, view, [row]))[0]!;
+  }
+
+  /**
+   * A routine's firings as this person sees them, without the names of what has left its team folder since. Whether
+   * one was in a folder they can't open goes by all its changes, so what has left is taken out only after that.
+   */
+  private async firingsFor(actor: Actor, view: RoutineView, rows: RoutineFiring[]): Promise<FiringDto[]> {
+    const { routine } = view;
+    const gone = await this.changes.goneFor(actor, routine, rows.flatMap((row) => row.changes ?? []));
+    const shown = (await this.firingDtos(rows, view)).map((firing, i) => (firing.changes ? { ...firing, changes: changesOf(rows[i]!, gone) } : firing));
+    return this.changes.withoutPlacesGone(routine.teamId, shown);
   }
 
   /**
@@ -245,7 +262,7 @@ export class RoutinesService implements OnModuleInit {
       error: row.error,
       run: row.runId ? { id: row.runId, status: runStatus.get(row.runId) ?? row.runStatus ?? 'queued' } : null,
       summary: row.summary,
-      changes: row.changes ? row.changes.map(({ key: _key, ...change }) => change) : null,
+      changes: changesOf(row),
       total: row.total,
       payload: isOwner ? row.payload : null,
       by: row.byUserId ? { userId: row.byUserId, name: names.get(row.byUserId) ?? 'Former member' } : null,
@@ -752,7 +769,9 @@ export class RoutinesService implements OnModuleInit {
     const lastFiring = new Map(last.map((row) => [row.routine_id, row]));
     return rows.map((row) => {
       const team = teams.get(row.teamId);
-      const project = row.projectId ? projects.get(row.projectId) : null;
+      const known = row.projectId ? projects.get(row.projectId) : null;
+      // In another team's folder now, its name and place are for those who open that one.
+      const project = known?.rootId === team?.rootId ? known : null;
       const isOwner = row.ownerId === actor.userId;
       const latest = lastFiring.get(row.id);
       return {

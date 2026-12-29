@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type ChangeEvent, isHiddenPath, parseChangeEvent, sinceVisit, visibleEvents, withoutHidden } from '../changes.js';
+import { type ChangeEvent, isHiddenPath, mayHaveGone, parseChangeEvent, sinceVisit, visibleEvents, withoutHidden } from '../changes.js';
 
 const GENERAL = '11111111-1111-4111-8111-111111111111';
 const DESIGN = '22222222-2222-4222-8222-222222222222';
@@ -112,6 +112,42 @@ describe('visibleEvents', () => {
       event(1, { node: 1, rootId: DESIGN, path: '/Design/file-1.md' }),
     ];
     expect(visibleEvents(events, reader).map((each) => each.seq)).toEqual([3, 2]);
+  });
+});
+
+describe('mayHaveGone', () => {
+  const reader = { userId: SAM, roots: new Set([GENERAL]) };
+  const EVENTS = node(90);
+  /** A folder that goes from General to Design, which the reader can't open. */
+  const goes = (seq: number, patch: Parameters<typeof event>[1] = {}) =>
+    event(seq, { node: 91, kind: 'move', nodeKind: 'folder', rootId: DESIGN, fromRootId: GENERAL, parentId: DESIGN, name: 'Raises', path: '/Design/Raises', version: null, ...patch });
+  const inDoubt = (events: ChangeEvent[]) => [...mayHaveGone(visibleEvents(events, reader), events, reader)];
+
+  it("is what last changed before a folder went where the reader can't follow, with the folder each was in", () => {
+    const events = [
+      // Changed since: it's there.
+      event(7, { node: 1, parentId: EVENTS }),
+      goes(6),
+      event(5, { node: 1, parentId: EVENTS }),
+      event(4, { node: 2, parentId: EVENTS }),
+      event(3, { node: 3, parentId: node(91), kind: 'delete' }),
+      // Right in General: only a move of its own takes it from there.
+      event(2, { node: 4 }),
+      event(1, { node: 2, parentId: GENERAL }),
+    ];
+    expect(inDoubt(events)).toEqual([
+      [node(2), EVENTS],
+      [node(3), node(91)],
+    ]);
+  });
+
+  it('is nothing while no folder went out of view', () => {
+    const file = event(1, { node: 2, parentId: EVENTS });
+    expect(inDoubt([file])).toEqual([]);
+    // One that came into view, one that moved inside Design, and a file that went alone.
+    expect(inDoubt([goes(2, { rootId: GENERAL, fromRootId: DESIGN, parentId: GENERAL }), file])).toEqual([]);
+    expect(inDoubt([goes(2, { fromRootId: null }), file])).toEqual([]);
+    expect(inDoubt([goes(2, { node: 3, nodeKind: 'file' }), file])).toEqual([]);
   });
 });
 

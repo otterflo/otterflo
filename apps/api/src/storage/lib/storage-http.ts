@@ -90,6 +90,12 @@ export interface StorageRequest {
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
+/** The service couldn't be asked, or its answer broke off: neither says anything about what was asked. */
+function outOfReach(error: unknown): StorageError {
+  const reason = error instanceof Error && error.name === 'TimeoutError' ? 'timed out' : 'is not reachable';
+  return new StorageError(503, 'storage_unavailable', `The storage service ${reason}.`);
+}
+
 /** Calls the storage service. Resolves with the response for 2xx; throws StorageError otherwise. */
 export async function storageFetch(baseUrl: string, path: string, request: StorageRequest): Promise<Response> {
   const url = new URL(path, `${baseUrl}/`);
@@ -125,8 +131,7 @@ export async function storageFetch(baseUrl: string, path: string, request: Stora
       signal: AbortSignal.timeout(request.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     });
   } catch (error) {
-    const reason = error instanceof Error && error.name === 'TimeoutError' ? 'timed out' : 'is not reachable';
-    throw new StorageError(503, 'storage_unavailable', `The storage service ${reason}.`);
+    throw outOfReach(error);
   }
   if (response.ok) return response;
 
@@ -151,6 +156,8 @@ export async function storageFetch(baseUrl: string, path: string, request: Stora
 export async function storageJson<T>(baseUrl: string, path: string, request: StorageRequest): Promise<T> {
   const response = await storageFetch(baseUrl, path, request);
   if (response.status === 204) return undefined as T;
-  const text = await response.text();
+  const text = await response.text().catch((error: unknown) => {
+    throw outOfReach(error);
+  });
   return (text ? JSON.parse(text) : undefined) as T;
 }

@@ -100,6 +100,28 @@ export function visibleEvents(events: readonly ChangeEvent[], reader: Reader): C
   return events.filter((event) => reader.roots.has(event.rootId) && reader.roots.has(newest.get(event.nodeId)!.rootId));
 }
 
+/**
+ * The nodes among `visible` that may have left the reader's sight with a folder, each with the
+ * folder it was in. A folder that goes where they can't follow is one change, of that folder
+ * alone: what is in it goes along without a change of its own. So everything last changed before
+ * the newest such move is in doubt, until the storage service says whether its folder is still
+ * there for the reader. What sits right in a share root isn't: only its own move takes it away.
+ */
+export function mayHaveGone(visible: readonly ChangeEvent[], scanned: readonly ChangeEvent[], reader: Reader): Map<string, string> {
+  const inDoubt = new Map<string, string>();
+  const left = scanned.find(
+    (event) => event.kind === 'move' && event.nodeKind === 'folder' && event.fromRootId && reader.roots.has(event.fromRootId) && !reader.roots.has(event.rootId),
+  );
+  if (!left) return inDoubt;
+  const seen = new Set<string>();
+  for (const event of visible) {
+    if (seen.has(event.nodeId)) continue;
+    seen.add(event.nodeId);
+    if (event.seq < left.seq && event.parentId && event.parentId !== event.rootId) inDoubt.set(event.nodeId, event.parentId);
+  }
+  return inDoubt;
+}
+
 /** A dotfile, or anything in a dot-folder (`/My files/.otterflo-demo`, `/General/.cache/x`): the tree's hidden files. */
 export const isHiddenPath = (path: string) => path.split('/').some((segment) => segment.startsWith('.'));
 

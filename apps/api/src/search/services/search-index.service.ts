@@ -168,18 +168,34 @@ export class SearchIndexService {
     return true;
   }
 
+  /** The database's clock, as the rows' `indexed_at`: as text, since a Date would lose its microseconds. */
+  async now(): Promise<string> {
+    const [{ now }] = (await this.dataSource.query(`SELECT now()::text AS now`)) as [{ now: string }];
+    return now;
+  }
+
+  /** A change event found a file's rows right: they count as written now. False when it has none (they went meanwhile). */
+  async seen(nodeId: string, eventSeq: number | null): Promise<boolean> {
+    const updated: [unknown[], number] = await this.dataSource.query(
+      `UPDATE search_documents SET indexed_at = now(), event_seq = GREATEST(event_seq, $3::bigint) WHERE node_id = $1 AND kind = ANY($2::text[])`,
+      [nodeId, NODE_KINDS, eventSeq],
+    );
+    return Number(updated[1] ?? 0) > 0;
+  }
+
   /**
    * A file's new name, path or folder, when its content didn't change (a rename or a move): every
-   * part's title, path and words are rewritten from the text already stored.
+   * part's title, path and words are rewritten from the text already stored. False when it has no
+   * rows (they went meanwhile).
    */
-  async repath(change: { nodeId: string; rootId: string; path: string; title: string; eventSeq?: number | null }): Promise<void> {
-    await this.dataSource.transaction(async (tx) => {
+  async repath(change: { nodeId: string; rootId: string; path: string; title: string; eventSeq?: number | null }): Promise<boolean> {
+    return this.dataSource.transaction(async (tx) => {
       await lock(tx, lockKey('file', change.nodeId));
       const rows: Array<{ id: string; body: string; task_id: string | null }> = await tx.query(
         `SELECT id, body, task_id FROM search_documents WHERE node_id = $1 AND kind = 'file'`,
         [change.nodeId],
       );
-      if (!rows.length) return;
+      if (!rows.length) return false;
       const title = cleanText(change.title, MAX_TITLE_CHARS);
       const path = cleanText(change.path, MAX_TITLE_CHARS);
       await tx.query(
@@ -197,6 +213,7 @@ export class SearchIndexService {
           rows.map((row) => wordsOf(row.body)),
         ],
       );
+      return true;
     });
   }
 
@@ -221,6 +238,19 @@ export class SearchIndexService {
   }
 
   /**
+   * Forgets a team folder's files that aren't in `live`: what was in it at `since` or later. Rows a
+   * later change event wrote stay, and so do rows written since (the file may have come back).
+   */
+  async removeLeft(workspaceId: string, rootId: string, live: string[], seq: number | null, since: string): Promise<void> {
+    await this.dataSource.query(
+      `DELETE FROM search_documents
+       WHERE workspace_id = $1 AND root_id = $2 AND kind = ANY($5::text[]) AND NOT (node_id = ANY($3::uuid[]))
+         AND ($4::bigint IS NULL OR event_seq IS NULL OR event_seq < $4::bigint) AND indexed_at < $6`,
+      [workspaceId, rootId, live, seq, NODE_KINDS, since],
+    );
+  }
+
+  /**
    * Forgets the file rows of a workspace that aren't in `live`, except rows written at or after
    * `since` (by a change event while a backfill read the tree). Returns how many went.
    */
@@ -233,17 +263,39 @@ export class SearchIndexService {
     return Number(result[1] ?? 0);
   }
 
-  /** What is indexed of a file: its node kind, version, path, folder and grep state (null: indexed before grep's columns). */
-  async known(
-    nodeId: string,
-  ): Promise<{ kind: 'file' | 'task'; version: number | null; path: string | null; rootId: string | null; grepState: GrepState | null } | null> {
-    const rows: Array<{ kind: 'file' | 'task'; version: number | null; path: string | null; root_id: string | null; grep_state: GrepState | null }> =
-      await this.dataSource.query(
-        `SELECT kind, version, path, root_id, grep_state FROM search_documents WHERE node_id = $1 AND kind = ANY($2::text[]) ORDER BY part LIMIT 1`,
-        [nodeId, NODE_KINDS],
-      );
+  /**
+   * What is indexed of a file: its node kind, version, path, folder, grep state (null: indexed before
+   * grep's columns) and the last change event it took (null: none yet).
+   */
+  async known(nodeId: string): Promise<{
+    kind: 'file' | 'task';
+    version: number | null;
+    path: string | null;
+    rootId: string | null;
+    grepState: GrepState | null;
+    eventSeq: number | null;
+  } | null> {
+    const rows: Array<{
+      kind: 'file' | 'task';
+      version: number | null;
+      path: string | null;
+      root_id: string | null;
+      grep_state: GrepState | null;
+      event_seq: string | null;
+    }> = await this.dataSource.query(
+      `SELECT kind, version, path, root_id, grep_state, event_seq FROM search_documents WHERE node_id = $1 AND kind = ANY($2::text[]) ORDER BY part LIMIT 1`,
+      [nodeId, NODE_KINDS],
+    );
     const row = rows[0];
-    return row ? { kind: row.kind, version: row.version, path: row.path, rootId: row.root_id, grepState: row.grep_state } : null;
+    if (!row) return null;
+    return {
+      kind: row.kind,
+      version: row.version,
+      path: row.path,
+      rootId: row.root_id,
+      grepState: row.grep_state,
+      eventSeq: row.event_seq === null ? null : Number(row.event_seq),
+    };
   }
 
   // --- grep (contracts/search.md, "grep_files and the index") -------------------------------

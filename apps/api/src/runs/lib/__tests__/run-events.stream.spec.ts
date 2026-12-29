@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { StoredRunEvent } from '../run-events.js';
 import { streamRunEvents } from '../run-events.stream.js';
 
@@ -135,5 +135,42 @@ describe('run event streams', () => {
     expect(loads).toBe(loaded);
     table.push({ runId: 'r1', seq: 4, type: 'run.finished', data: { status: 'finished' } });
     push(table[3]!);
+  });
+
+  it("end, with nothing more sent, once the reader can't see the run any more", async () => {
+    const table: StoredRunEvent[] = [{ runId: 'r1', seq: 1, type: 'message.delta', data: { text: 'Hi' } }];
+    const { res, written } = fakeResponse();
+    const { hub, push } = fakeHub();
+    let may = true;
+    let asked = 0;
+    let closed = false;
+    await streamRunEvents({
+      req: {} as never,
+      res: { ...res, end: () => (closed = true) } as never,
+      runId: 'r1',
+      since: 0,
+      load: async (after) => table.filter((event) => event.seq > after),
+      isEnded: async () => false,
+      hub: hub as never,
+      allowed: async () => {
+        asked++;
+        return may;
+      },
+      pingMs: 5,
+    });
+    await vi.waitFor(() => expect(asked).toBeGreaterThan(1));
+    table.push({ runId: 'r1', seq: 2, type: 'message.delta', data: { text: ' there' } });
+    push(table[1]!);
+    await vi.waitFor(() => expect(frames(written)).toHaveLength(2));
+    expect(closed).toBe(false);
+    may = false;
+    await vi.waitFor(() => expect(closed).toBe(true));
+    table.push({ runId: 'r1', seq: 3, type: 'message.delta', data: { text: ', only for Alex' } });
+    push(table[2]!);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(frames(written)).toEqual([
+      { seq: 1, text: 'Hi' },
+      { seq: 2, text: ' there' },
+    ]);
   });
 });
