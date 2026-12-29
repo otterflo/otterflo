@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.34.0](https://github.com/otterflo/otterflo/compare/v0.33.3...v0.34.0) (2026-12-29)
+
+
+### Features
+
+* a History of what people and agents changed ([8adaf86](https://github.com/otterflo/otterflo/commit/8adaf86fa7910d8c515e9305fa2a0c5a060f0f8d))
+* a new logo, on the web, in the desktop app and in the Mac's menu bar ([8adaf86](https://github.com/otterflo/otterflo/commit/8adaf86fa7910d8c515e9305fa2a0c5a060f0f8d))
+* an agent's changes land when they are made ([8adaf86](https://github.com/otterflo/otterflo/commit/8adaf86fa7910d8c515e9305fa2a0c5a060f0f8d))
+* Code, where a change in a repository is read, checked and merged ([8adaf86](https://github.com/otterflo/otterflo/commit/8adaf86fa7910d8c515e9305fa2a0c5a060f0f8d))
+* Home, Inbox, Chats, Tasks, Designs, Code, Apps, Routines, History and Plugins as pages of one shape ([8adaf86](https://github.com/otterflo/otterflo/commit/8adaf86fa7910d8c515e9305fa2a0c5a060f0f8d))
+* More detail, a switch that has pages show more ([8adaf86](https://github.com/otterflo/otterflo/commit/8adaf86fa7910d8c515e9305fa2a0c5a060f0f8d))
+* plain pages to sign in, set up a company and take an invitation ([8adaf86](https://github.com/otterflo/otterflo/commit/8adaf86fa7910d8c515e9305fa2a0c5a060f0f8d))
+* routines are made and changed by asking ([8adaf86](https://github.com/otterflo/otterflo/commit/8adaf86fa7910d8c515e9305fa2a0c5a060f0f8d))
+
 ## [0.33.3](https://github.com/otterflo/otterflo/compare/v0.33.2...v0.33.3) (2026-12-29)
 
 
