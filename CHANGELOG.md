@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.33.2](https://github.com/otterflo/otterflo/compare/v0.33.1...v0.33.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **api:** names in a shared chat show only to people who can open them ([#204](https://github.com/otterflo/otterflo/issues/204)) ([9d246f5](https://github.com/otterflo/otterflo/commit/9d246f5c9fb41b59888e770e84504ac4bc5e16aa))
+* **api:** what goes into someone's Private leaves the team's search, tasks and skills ([#205](https://github.com/otterflo/otterflo/issues/205)) ([95d6e70](https://github.com/otterflo/otterflo/commit/95d6e70ac6245ea1d627799a7168987c887d7afc))
+
 ## [0.33.1](https://github.com/otterflo/otterflo/compare/v0.33.0...v0.33.1) (2026-12-27)
 
 
