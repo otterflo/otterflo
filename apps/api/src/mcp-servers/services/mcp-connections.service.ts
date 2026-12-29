@@ -54,7 +54,8 @@ export interface SignInView {
 /** What a listing or a call met: a connection that needs a new sign-in is marked so on the way. */
 export class ConnectionProblem extends Error {
   constructor(
-    readonly kind: 'needs_sign_in' | 'unreachable' | 'refused',
+    /** `unanswered`: a tool was called and no answer came back, so nobody can tell whether it was done. */
+    readonly kind: 'needs_sign_in' | 'unreachable' | 'refused' | 'unanswered',
     message: string,
   ) {
     super(message);
@@ -202,7 +203,7 @@ export class McpConnectionsService {
 
   private problemOf(error: unknown, server: Pick<ServerRow, 'name'>): Error {
     if (error instanceof ConnectionProblem) return error;
-    if (error instanceof RemoteError) return new ConnectionProblem(error.kind === 'refused_address' ? 'refused' : 'unreachable', error.message.replace(/^\S+ /, `${server.name} `));
+    if (error instanceof RemoteError) return new ConnectionProblem(error.kind === 'refused_address' ? 'refused' : error.kind === 'unanswered' ? 'unanswered' : 'unreachable', error.message.replace(/^\S+ /, `${server.name} `));
     return error instanceof Error ? error : new Error(String(error));
   }
 

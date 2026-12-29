@@ -2,6 +2,7 @@ import { memo, useLayoutEffect, useRef, type CSSProperties } from "react";
 import type { BuildPhase } from "../activity/build-state";
 import type { CanvasController } from "./canvas-controller";
 import { applyBuild, drawnOids, registerBuildProperty, shadowContent } from "./artboard-html";
+import { textKey } from "./keys";
 
 /** A text layer being edited in place: committing hands back its new text. */
 export interface TextEditing {
@@ -108,27 +109,32 @@ export const ArtboardHost = memo(function ArtboardHost({
     } catch {
       element.contentEditable = "true";
     }
+    // Safari takes the keyboard from a button with the first letter typed in it, unless it is marked as one to focus.
+    element.tabIndex = -1;
     element.focus({ preventScroll: true });
     const selection = (ref.current?.shadowRoot as ShadowRoot & { getSelection?: () => Selection | null })?.getSelection?.() ?? document.getSelection();
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    selection?.removeAllRanges();
-    selection?.addRange(range);
+    // Not as a range: Safari takes none in a shadow root, and without a selection nothing typed is written.
+    selection?.selectAllChildren(element);
 
     let done = false;
     const finish = (keep: boolean) => {
       if (done) return;
       done = true;
       const text = element.innerText.replace(/\n$/, "");
+      // A key ended the edit: the next one is the canvas's again. After a press the keyboard is with what was pressed.
+      if (ref.current?.shadowRoot?.activeElement === element) ref.current.closest<HTMLElement>("[tabindex]")?.focus({ preventScroll: true });
       element.contentEditable = "false";
       onCommitText(id, editing, keep && text !== before ? text : null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       event.stopPropagation();
-      if (event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) {
-        event.preventDefault();
-        finish(true);
-      }
+      // The key that ends or drops a word an input method is making is the method's own. Safari tells it by the key code only.
+      if (event.isComposing || event.keyCode === 229) return;
+      const action = textKey(event, element.closest("button") !== null);
+      if (!action) return;
+      event.preventDefault();
+      if (action.type === "write") document.execCommand("insertText", false, action.text);
+      else finish(true);
     };
     const onBlur = () => finish(true);
     element.addEventListener("keydown", onKeyDown);

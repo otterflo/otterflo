@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allowedIn, applyPolicy, isPolicyKey, keysToSeed, mergeTools, permits, PolicyInputError, PolicySnapshot, readTools, sharedPolicy, toolCounts } from '../policy.js';
+import { allowedIn, applyPolicy, isPolicyKey, keysToSeed, mergeTools, permits, policyOf, PolicyInputError, PolicySnapshot, readTools, sharedPolicy, toolCounts, type PolicyTools } from '../policy.js';
 
 describe('which apps teams can use', () => {
   it('allows every app in any mode unless a row says no', () => {
@@ -38,6 +38,24 @@ describe("a call's rule under the policy", () => {
 
   it('keeps the account’s rule with no policy', () => {
     expect(applyPolicy('needs_approval', null)).toBe('needs_approval');
+  });
+
+  it('lets no lock move money without a person, however it came to be there', () => {
+    const tools: PolicyTools = { 'ads.budget.update': { kind: 'lock', rule: 'allowed' }, 'ads.bids.update': { kind: 'lock', rule: 'needs_approval' }, 'ads.campaigns.stop': { kind: 'lock', rule: 'off' } };
+    const asks = { kind: 'lock', rule: 'ask' };
+    expect(policyOf(tools, 'ads.budget.update', 'spend')).toEqual(asks);
+    expect(policyOf(tools, 'ads.bids.update', 'spend')).toEqual(asks);
+    expect(policyOf(tools, 'ads.campaigns.stop', 'spend')).toEqual({ kind: 'lock', rule: 'off' });
+    // What isn't money goes by its lock.
+    expect(policyOf(tools, 'ads.budget.update', 'change')).toEqual({ kind: 'lock', rule: 'allowed' });
+    const snapshot = new PolicySnapshot('any', [{ key: 'google-ads', allowed: true, tools }]);
+    expect(snapshot.apply('google-ads', 'ads.budget.update', 'ask', 'spend')).toEqual({ rule: 'ask', policy: asks });
+    expect(snapshot.apply('google-ads', 'ads.budget.update', 'ask', 'change').rule).toBe('allowed');
+  });
+
+  it('has none for a tool named like something every object has', () => {
+    const snapshot = new PolicySnapshot('any', [{ key: 'google-ads', allowed: true, tools: {} }]);
+    for (const name of ['constructor', 'toString', 'valueOf', '__proto__']) expect(snapshot.apply('google-ads', name, 'off')).toEqual({ rule: 'off', policy: null });
   });
 
   it('never lets an account change a locked tool, nor loosen a floor', () => {

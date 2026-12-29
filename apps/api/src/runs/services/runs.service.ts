@@ -42,7 +42,6 @@ import {
   OPENS_EVERY_FOLDER,
   type Reader,
   RunEventsView,
-  runFor,
   SEES_EVERY_SOURCE,
   type SourceContext,
   unplacedNews,
@@ -833,7 +832,7 @@ export class RunsService {
       const folders = new Map((await readMountEntries(this.dataSource, run.workspaceId)).map((mount) => [mount.id, mount.rootId]));
       Object.assign(dto, { fallback: { ...placed!.fallback, notPushed: left.filter((repo) => view.opensRepoIn(folders.get(repo.mountId))) } });
     }
-    return runFor(dto, view.usedRoots(), await this.shareRoots.reader(run.workspaceId, actor.userId, undefined, run.chatId), view.contentHidden());
+    return view.run(dto);
   }
 
   /**

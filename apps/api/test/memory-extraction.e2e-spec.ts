@@ -481,6 +481,30 @@ describe('memory extraction (e2e)', () => {
     expect(told.sort()).toEqual([['Alex Morgan', true, true, true], ['Casey Foster', false, false, false]]);
   });
 
+  it("learns for a person from what their own agent said of a file somebody shared with them, and only for them", async () => {
+    const { token, myFilesRootId } = (await dana.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body;
+    const made = await fetch(`${process.env.STORAGE_INTERNAL_URL}/v1/files?parentId=${myFilesRootId}&name=prices.md`, { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: 'Candles: nine.' });
+    await dana.agent.put(`/v1/workspaces/${ws}/shares`).send({ nodeId: ((await made.json()) as Json).node.id, userId: alex.userId, level: 'view' }).expect(200);
+    // Coppervale's audience reads the chat, Dana among them.
+    const chatId = await newChat(alex, 'Candle prices', [
+      [sam, 'reply'],
+      [dana, 'reply'],
+      [casey, 'reply'],
+    ]);
+    const { runId } = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'What do the candles cost?', agent: { id: 'otterflo', myFiles: true } }).expect(201)).body as Json;
+    await finishRun(runId, { paths: ['/Shared with you/prices.md'], answer: 'Coppervale sells candles at nine dollars.' });
+    const next = await say(casey, chatId, 'I label the candles by scent.');
+    await finishRun(next.runId, { answer: 'Noted.' });
+    const fact = 'Coppervale sells candles at nine dollars.';
+    model.set((prompt) => (prompt.includes(fact) ? [candidate(fact, 'team', { team: 'Coppervale', evidence: ['m2'] })] : []));
+    await fire(`chat:${chatId}`);
+    const told = model.calls.map((call) => call.prompt).filter((prompt) => prompt.includes('label the candles by scent'));
+    expect(told.map((prompt) => [/<person>([^·]+) ·/.exec(prompt)?.[1], prompt.includes(fact)]).sort()).toEqual([['Alex Morgan', true], ['Casey Foster', false]]);
+    // Kept as Alex's own, not offered to the team: it came from somebody's own file.
+    expect((await personal(alex)).filter((each) => each.text === fact).map((each) => each.share_to)).toEqual([null]);
+    expect((await teamFacts(coppervale)).map((each) => each.text)).not.toContain(fact);
+  });
+
   it("shows the model a person's own memories only in a chat nobody else reads", async () => {
     const chatId = await newChat(jordan, 'My week');
     const { runId } = await say(jordan, chatId, 'Note for me: Fernway partner payouts are held until the audit closes.');

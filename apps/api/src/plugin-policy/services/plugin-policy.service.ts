@@ -13,6 +13,7 @@ import {
   keysToSeed,
   mergeTools,
   PolicyInputError,
+  policyOf,
   type PolicyMode,
   type PolicyRow,
   PolicySnapshot,
@@ -141,7 +142,7 @@ export class PluginPolicyService {
   }
 
   async toolPolicy(workspaceId: string, key: string, api: string): Promise<ToolPolicy | null> {
-    return (await this.row(workspaceId, key))?.tools[api] ?? null;
+    return policyOf((await this.row(workspaceId, key))?.tools, api);
   }
 
   /** A call's rule under the policy: a lock's rule, or the stricter of the account's and a floor's (then settleRule as before). */

@@ -28,7 +28,7 @@ import {
   type ServerSharing,
 } from '../lib/servers.js';
 import { checkTool } from '../lib/poisoning.js';
-import { looserTool, startingRule, toolKind, type ListedTool, type ToolAnnotations, type ToolKind } from '../lib/tools.js';
+import { looserTool, ruleUnder, startingRule, toolKind, type ListedTool, type ToolAnnotations, type ToolKind } from '../lib/tools.js';
 import { ConnectionProblem, McpConnectionsService, SERVER_COLUMNS, SERVER_FROM } from './mcp-connections.service.js';
 import { McpToolsService, parseToolRules, type ToolView } from './mcp-tools.service.js';
 
@@ -287,7 +287,7 @@ export class McpServersService {
     const tools: ToolJson[] = [];
     for (const tool of await this.tools.views(server.id)) {
       const applied = await this.gate.apply(server.workspace_id, policyKey(server.id), tool.name, tool.rule);
-      tools.push({ ...tool, rule: applied.rule, policy: applied.policy });
+      tools.push({ ...tool, rule: ruleUnder(tool, applied.policy), policy: applied.policy });
     }
     return {
       server: await this.json(server, entries),

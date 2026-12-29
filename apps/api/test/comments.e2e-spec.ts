@@ -239,6 +239,78 @@ describe('comments (e2e)', () => {
     await sam.agent.get(commentsPath(brief.id)).expect(404);
   });
 
+  it("works on a file in one's own Private, and for the people it is shared with, as long as it is: for nobody else, owners and admins included", async () => {
+    const riley = await join(await t.signUp('Riley Moore'), 'admin');
+    const session = async (person: Person) => (await person.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body as Json;
+    const { token, myFilesRootId } = await session(dana);
+    const make = async (path: string, body: string) => {
+      const res = await fetch(`${storageUrl}${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body });
+      expect(res.status, await res.clone().text()).toBeLessThan(300);
+      return (await res.json()) as Json;
+    };
+    const offer = await make('/v1/nodes', JSON.stringify({ parentId: myFilesRootId, name: 'Offer', kind: 'folder' }));
+    await make(`/v1/files?parentId=${offer.id}&name=design.json`, '{"format":1,"order":[]}');
+
+    // Dana's own design, where a new one starts.
+    const root = (await post(dana, offer.id, { body: 'Shorter headline?', anchor: { artboard: 'k3f9x2ab', x: 8, y: 8 } })).body;
+    expect(root).toMatchObject({ nodeId: offer.id, author: { id: dana.userId }, anchor: { artboard: 'k3f9x2ab' } });
+    expect((await list(dana, offer.id)).threads.map((thread: Json) => thread.root.id)).toEqual([root.id]);
+    expect((await dana.agent.patch(`/v1/comments/${root.id}`).send({ body: 'A shorter headline?' }).expect(200)).body.body).toBe('A shorter headline?');
+
+    const nobodyElse = async (people: Person[]) => {
+      for (const person of people) {
+        expect((await person.agent.get(commentsPath(offer.id)).expect(404)).body.error.message).toBe('File not found.');
+        await post(person, offer.id, { body: 'Hello?' }, 404);
+        await post(person, offer.id, { body: 'Hello?', parentId: root.id }, 404);
+        expect((await person.agent.patch(`/v1/comments/${root.id}`).send({ resolved: true }).expect(404)).body.error.message).toBe('Comment not found.');
+        await person.agent.delete(`/v1/comments/${root.id}`).expect(404);
+      }
+    };
+    // Alex owns the workspace, and Riley is an admin.
+    await nobodyElse([alex, riley, sam]);
+    // Nor an API key, Dana's own included: keys never reach a Private.
+    for (const person of [dana, alex]) {
+      const byKey = { authorization: `Bearer ${person.key}` };
+      await t.browser().get(commentsPath(offer.id)).set(byKey).expect(404);
+      await t.browser().post(commentsPath(offer.id)).set(byKey).send({ body: 'Hello?' }).expect(404);
+      await t.browser().patch(`/v1/comments/${root.id}`).set(byKey).send({ resolved: true }).expect(404);
+    }
+
+    // Shared with Sam: he reads and answers. Still nobody else.
+    const { id: shareId } = (await dana.agent.put(`/v1/workspaces/${ws}/shares`).send({ nodeId: offer.id, userId: sam.userId, level: 'view' }).expect(200)).body as Json;
+    const answer = (await post(sam, offer.id, { body: 'Yes, please.', parentId: root.id })).body;
+    expect((await list(sam, offer.id)).threads[0]).toMatchObject({ root: { id: root.id }, replies: [{ id: answer.id, author: { id: sam.userId } }] });
+    await t.browser().get(commentsPath(offer.id)).set({ authorization: `Bearer ${sam.key}` }).expect(404);
+    await nobodyElse([alex, riley]);
+
+    // While both have it, neither asks an agent there: the other would read what it finds in their own Private. Nothing is saved.
+    const before = (await list(dana, offer.id)).threads[0].replies.length;
+    for (const person of [dana, sam]) {
+      expect((await post(person, offer.id, { body: 'Shorter, please. <@agent:otterflo>', parentId: root.id }, 403)).body.error.message).toContain('Ask it in a chat instead');
+    }
+    expect((await list(dana, offer.id)).threads[0].replies).toHaveLength(before);
+
+    // No longer shared: gone for Sam, his own answer with it. Dana keeps both.
+    await dana.agent.delete(`/v1/workspaces/${ws}/shares/${shareId}`).expect(204);
+    await nobodyElse([alex, riley, sam]);
+    await sam.agent.patch(`/v1/comments/${answer.id}`).send({ body: 'No.' }).expect(404);
+    await sam.agent.delete(`/v1/comments/${answer.id}`).expect(404);
+    expect((await list(dana, offer.id)).threads[0].replies.map((comment: Json) => comment.body)).toEqual(['Yes, please.']);
+
+    // An agent Dana asks there reads her Private for it, never writes in it, and answers in the thread.
+    const asked = (await post(dana, offer.id, { body: 'Say it in five words. <@agent:otterflo>', parentId: root.id })).body;
+    const [message] = (await dana.agent.get(`/v1/chats/${asked.chatId}/messages`).expect(200)).body as Json[];
+    const internal = async (path: string, method = 'GET') => (await (await fetch(`${t.url}/internal/runs/${message.runId}${path}`, { method, headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
+    const run = await internal('/storage-token', 'POST');
+    expect(JSON.parse(Buffer.from(run.token.split('.')[1], 'base64url').toString('utf8')).roots[myFilesRootId]).toEqual(['list', 'read']);
+    await emit(message.runId, 'run.started', {});
+    await eventually(async () => ((await dana.agent.get(`/v1/runs/${message.runId}`).expect(200)).body.status === 'running' ? true : undefined));
+    const client = await connect((await internal('/context')).mcp.token);
+    expect(json(await call(client, 'reply_comment', { comment: root.id, text: 'Ready when you are, now.' })).comment.by).toBe('Otterflo for Dana Brooks');
+    expect((await list(dana, offer.id)).threads[0].replies.map((comment: Json) => comment.body)).toContain('Ready when you are, now.');
+    await emit(message.runId, 'run.finished', { status: 'failed', error: 'No model key in the tests.', usage: { inputTokens: 0, outputTokens: 0, costCents: 0 }, changedFiles: [] });
+  });
+
   it('gives agents list_comments, add_comment, reply_comment and resolve_comment, as the person and agent', async () => {
     const client = await connect(alex.key);
     const added = json(await call(client, 'add_comment', { path: '/General/Spring launch/social-posts.design', text: 'The headline wraps badly.', artboard: 'k3f9x2ab', oid: 'd4e5f6' }));

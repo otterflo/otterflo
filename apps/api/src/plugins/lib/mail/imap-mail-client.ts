@@ -6,6 +6,7 @@
 // loggers are off (a LOGIN line carries the password), and neither passwords nor message bodies
 // are ever written anywhere. Framework-free.
 import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { ImapFlow, type FetchMessageObject, type FetchQueryObject, type ListResponse, type MailboxObject, type MessageStructureObject, type SearchObject } from 'imapflow';
 import { simpleParser, type AddressObject, type EmailAddress, type ParsedMail } from 'mailparser';
 import nodemailer, { type Transporter } from 'nodemailer';
@@ -79,6 +80,8 @@ export const SESSION_IDLE_MS = 60_000;
 const MAX_SOURCE_BYTES = 16 * 1024 * 1024;
 /** The thread search's message ids (the newest References). */
 const MAX_THREAD_IDS = 10;
+/** How much of a message's text goes to the SMTP library at a time. */
+const TEXT_PIECE = 64 * 1024;
 
 const SUMMARY_QUERY: FetchQueryObject = { uid: true, flags: true, envelope: true, internalDate: true, size: true, bodyStructure: true };
 const noop = () => undefined;
@@ -279,6 +282,10 @@ class Call {
   private broken = false;
   /** Which server the call last talked to, for its error's sentence. */
   server: MailServer = 'imap';
+  /** What an email that went out answers, from the moment the server took it: what follows can't make it a failure. */
+  sent: MailResult | null = null;
+  /** Raised once the server has all it needs to do what was asked: from here, a lost answer leaves nobody able to tell. */
+  mayBeDone = false;
 
   constructor(
     private readonly owner: ImapMailClient,
@@ -421,12 +428,15 @@ export class ImapMailClient implements MailClient {
       if (controller.signal.aborted) {
         call.stop();
         if (controller.signal.reason === 'timeout') {
+          // It went out, and only filing its copy took too long.
+          if (call.sent) return call.sent;
           const { host } = serverOf(login, call.server);
-          throw new MailError('unreachable', `${host} took too long to answer (more than ${Math.round(this.callTimeoutMs / 1000)} seconds).`);
+          throw new MailError('unreachable', `${host} took too long to answer (more than ${Math.round(this.callTimeoutMs / 1000)} seconds).`, call.mayBeDone);
         }
         throw canceledError();
       }
-      throw mailErrorOf(error, call.server, login);
+      const failure = mailErrorOf(error, call.server, login);
+      throw call.mayBeDone ? new MailError(failure.code, failure.message, true) : failure;
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
@@ -694,16 +704,34 @@ export async function composeMessage(login: MailLogin, mail: Outgoing): Promise<
 const addressText = (entry: unknown): string =>
   typeof entry === 'string' ? entry : entry && typeof entry === 'object' && 'address' in entry ? String((entry as { address: unknown }).address) : String(entry);
 
+/** A message's text as it is sent, in pieces, so that `done` runs at its end and not while most of it still waits. */
+async function* piecesOf(text: AsyncIterable<Buffer>, done: () => void): AsyncGenerator<Buffer> {
+  for await (const chunk of text) {
+    for (let at = 0; at < chunk.length; at += TEXT_PIECE) yield chunk.subarray(at, at + TEXT_PIECE);
+  }
+  done();
+}
+
 /** Submits over SMTP. Refused recipients and size are answers (misses); anything else throws. */
 async function submit(call: Call, mail: Outgoing, wire: Buffer): Promise<{ accepted: string[]; rejected: string[] } | MailResult> {
   const recipients = [...new Set([...mail.to, ...(mail.cc ?? []), ...(mail.bcc ?? [])].map((a) => a.toLowerCase()))];
   try {
-    const info = await call.smtp((transport) => transport.sendMail({ envelope: { from: call.login.email, to: recipients }, raw: wire }));
+    // The signal ends a sending that is under way: closing the transport alone doesn't, and the email could go out after the call had failed.
+    const info = await call.smtp((transport) => {
+      // The text is read only once the server has agreed to take it. Until its end, the server has no email to send on.
+      transport.use('stream', (message, done) => {
+        message.message.processFunc((text) => Readable.from(piecesOf(text as AsyncIterable<Buffer>, () => (call.mayBeDone = true))));
+        done();
+      });
+      return transport.sendMail({ envelope: { from: call.login.email, to: recipients }, raw: wire, signal: call.signal });
+    });
     const accepted = (info.accepted ?? []).map(addressText);
     if (!accepted.length) return miss('recipients_rejected');
     return { accepted, rejected: (info.rejected ?? []).map(addressText) };
   } catch (error) {
     const e = error as { code?: string; responseCode?: number };
+    // The server answered, and it said no.
+    if (e.responseCode && e.responseCode >= 400) call.mayBeDone = false;
     if (e.responseCode === 552 || e.responseCode === 523) return miss('too_large');
     if (e.code === 'EENVELOPE') return miss('recipients_rejected');
     if (e.code === 'EMESSAGE') return miss('message_rejected');
@@ -742,10 +770,11 @@ async function sendAndFile(call: Call, mail: Outgoing, saveToSent: boolean, afte
   const { wire, copy, messageId, date } = await composeMessage(call.login, mail);
   const result = await submit(call, mail, wire);
   if ('found' in result) return result;
+  const answer = (filing: Pick<SentMail, 'filed' | 'sentId'>): MailResult =>
+    found({ sent: true, messageId, accepted: result.accepted, rejected: result.rejected, ...filing } satisfies SentMail, 1);
+  call.sent = answer({ filed: false, sentId: null });
   if (after) await after();
-  const filing = saveToSent ? await fileInSent(call, copy, date) : { filed: false, sentId: null };
-  const data: SentMail = { sent: true, messageId, accepted: result.accepted, rejected: result.rejected, ...filing };
-  return found(data, 1);
+  return saveToSent ? answer(await fileInSent(call, copy, date)) : call.sent;
 }
 
 /* ───────────────────────────── the APIs ───────────────────────────── */
@@ -882,7 +911,11 @@ const HANDLERS: { [S in MailSku]: Handler<S> } = {
     const drafts = await folderWithRole(client, 'drafts');
     if (!drafts) return miss('folder_not_found');
     const { copy, messageId, date } = await composeMessage(call.login, { ...input, attachments });
-    const appended = await client.append(drafts, copy, ['\\Draft', '\\Seen'], date);
+    call.mayBeDone = true;
+    const appended = await client.append(drafts, copy, ['\\Draft', '\\Seen'], date).catch((error: unknown) => {
+      if (isRefusal(error)) call.mayBeDone = false;
+      throw error;
+    });
     if (!appended) return miss('append_refused');
     const id = appended.uid && appended.uidValidity !== undefined ? formatMessageId(appended.destination || drafts, appended.uidValidity, appended.uid) : null;
     return found({ id, folder: appended.destination || drafts, messageId }, 1);
@@ -975,11 +1008,13 @@ const HANDLERS: { [S in MailSku]: Handler<S> } = {
           moved.push(...here.map((e) => ({ id: e.id, newId: e.id })));
           return;
         }
+        call.mayBeDone = true;
         const result = await client.messageMove(here.map((e) => e.ref.uid).join(','), destination, { uid: true }).catch((error: unknown) => {
           if (isRefusal(error)) return false as const;
           throw error;
         });
         if (!result) {
+          if (!client.usable) throw new Error('The connection was lost.');
           refused = true;
           missing.push(...here.map((e) => e.id));
           return;
@@ -1011,10 +1046,13 @@ const HANDLERS: { [S in MailSku]: Handler<S> } = {
         missing.push(...entries.filter((e) => !here.includes(e)).map((e) => e.id));
         if (!here.length) return;
         const range = here.map((e) => e.ref.uid).join(',');
+        call.mayBeDone = true;
         try {
           const added = add.length ? await client.messageFlagsAdd(range, add, { uid: true, silent: true }) : true;
           const removed = remove.length ? await client.messageFlagsRemove(range, remove, { uid: true, silent: true }) : true;
           if (!added || !removed) {
+            // Refused, unless the connection was lost: that answers the same.
+            if (!client.usable) throw new Error('The connection was lost.');
             refused = true;
             return;
           }

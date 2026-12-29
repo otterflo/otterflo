@@ -425,11 +425,11 @@ export class PluginAccountsService {
   async view(account: AccountRow, entries: readonly AccessEntry[], reach: Reach, whole: boolean, snapshot?: PolicySnapshot): Promise<AccountView> {
     const policy = snapshot ?? (await this.policy.snapshot(account.workspace_id));
     const apis = whole ? await this.apisOf(account) : null;
-    const toolPolicy = (api: string) => policy.toolPolicy(account.provider, api);
+    const toolPolicy = (api: ConnectApi) => policy.toolPolicy(account.provider, api.api, abilityOf(api));
     // An ability's policy: the one every API of it shares, else none.
     const abilities = this.abilities(account, apis).map((ability) => ({
       ...ability,
-      policy: sharedPolicy((apis ?? []).filter((api) => abilityOf(api) === ability.id).map((api) => toolPolicy(api.api))),
+      policy: sharedPolicy((apis ?? []).filter((api) => abilityOf(api) === ability.id).map(toolPolicy)),
     }));
     const canManage = this.manages(account, reach);
     let cantSee: AccountView['cantSee'] = null;
@@ -456,7 +456,7 @@ export class PluginAccountsService {
               writes: api.writes,
               rule: this.ruleOfApi(account, api.api, ability),
               own: isPluginRule(account.api_rules?.[api.api]),
-              policy: toolPolicy(api.api),
+              policy: toolPolicy(api),
             };
           })
         : [],
@@ -563,7 +563,7 @@ export class PluginAccountsService {
         if (!isPluginRule(rule) || !abilityTakes(ability).includes(rule)) {
           throw invalid(`${ability} takes ${abilityTakes(ability).join(' or ')}.`, { field: 'rules' });
         }
-        const held = sharedPolicy(catalog.filter((api) => abilityOf(api) === ability).map((api) => policy?.toolPolicy(account.provider, api.api) ?? null));
+        const held = sharedPolicy(catalog.filter((api) => abilityOf(api) === ability).map((api) => policy?.toolPolicy(account.provider, api.api, ability) ?? null));
         if (!permits(held, rule)) throw invalid(policyWords(this.abilities(account, catalog).find((one) => one.id === ability)?.label ?? ability, held!), { field: 'rules', reason: 'policy' });
         setRules[ability] = rule;
       }
@@ -582,7 +582,7 @@ export class PluginAccountsService {
         if (!isPluginRule(rule) || !abilityTakes(ability).includes(rule)) {
           throw invalid(`${api.title} takes ${abilityTakes(ability).join(' or ')}.`, { field: 'apiRules' });
         }
-        const held = policy?.toolPolicy(account.provider, sku) ?? null;
+        const held = policy?.toolPolicy(account.provider, sku, ability) ?? null;
         if (!permits(held, rule)) throw invalid(policyWords(api.title, held!), { field: 'apiRules', reason: 'policy' });
         setApiRules[sku] = rule;
       }

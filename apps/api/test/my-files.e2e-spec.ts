@@ -265,6 +265,54 @@ describe('My files and From chats (e2e)', () => {
     }).then((text) => expect(text).not.toContain('Roadmap secret'));
   });
 
+  it("saves a design's export in the person's own Private, or in a folder shared with them to edit, and nowhere else that is private", async () => {
+    const mine = await sessionToken(sam);
+    const folder = async (parentId: string, name: string) => {
+      const res = await store(mine.token, '/v1/nodes', { method: 'POST', body: JSON.stringify({ parentId, name, kind: 'folder' }), headers: { 'content-type': 'application/json' } });
+      expect(res.status, await res.clone().text()).toBe(201);
+      return (await res.json()) as Json;
+    };
+    const newDesign = async (person: Person, path: string) =>
+      (await person.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: path, name: 'Offer', template: 'social-posts' }).expect(201)).body as Json;
+    const save = (person: Person, design: Json, saveTo: string) =>
+      person.agent.post(`/v1/workspaces/${ws}/designs/${design.nodeId}/export`).send({ format: 'svg', artboards: [design.artboards[0].id], saveTo });
+    const no = (path: string) => `No folder at ${path} that you can see.`;
+
+    // Sam's own design, and `exports` beside it, as the app makes it on the first save.
+    const pitch = await folder(mine.myFilesRootId, 'Pitch');
+    await folder(pitch.id, 'exports');
+    const offer = await newDesign(sam, '/Private/Pitch');
+    const saved = (await save(sam, offer, '/Private/Pitch/exports').expect(201)).body.files as Json[];
+    expect(saved).toEqual([{ path: '/Private/Pitch/exports/Instagram post.svg', nodeId: expect.any(String) }]);
+    expect(await (await store(mine.token, `/v1/nodes/${saved[0]!.nodeId}/content`)).text()).toContain('<title>Instagram post</title>');
+
+    // Alex owns the workspace, and Dana is an admin: Sam's design isn't there for them, and "/Private" is their own.
+    const teamDesign = await newDesign(alex, '/General');
+    for (const person of [alex, dana]) {
+      expect((await save(person, offer, '/General').expect(404)).body.error.message).toBe('Design not found.');
+      expect((await save(person, teamDesign, '/Private/Pitch/exports').expect(404)).body.error.message).toBe(no('/Private/Pitch/exports'));
+    }
+    // Nor for an API key, Sam's own included.
+    const byKey = (design: Json, saveTo: string) =>
+      t.browser().post(`/v1/workspaces/${ws}/designs/${design.nodeId}/export`).set('authorization', `Bearer ${sam.key}`).send({ format: 'svg', saveTo });
+    await byKey(offer, '/General').expect(404);
+    expect((await byKey(teamDesign, '/Private/Pitch/exports').expect(404)).body.error.message).toBe(no('/Private/Pitch/exports'));
+
+    // Shared with Dana to view: she can't save there, though an admin may in every team folder. To edit: she can.
+    const shareWith = async (level: 'view' | 'edit') =>
+      (await sam.agent.put(`/v1/workspaces/${ws}/shares`).send({ nodeId: pitch.id, userId: dana.userId, level }).expect(200)).body as Json;
+    await shareWith('view');
+    expect((await save(dana, offer, '/Shared with you/Pitch/exports').expect(403)).body.error.message).toBe("You can't save files in /Shared with you/Pitch/exports.");
+    const { id: shareId } = await shareWith('edit');
+    expect((await save(dana, offer, '/Shared with you/Pitch/exports').expect(201)).body.files[0].path).toBe('/Shared with you/Pitch/exports/Instagram post 2.svg');
+    expect((await save(alex, offer, '/Shared with you/Pitch/exports').expect(404)).body.error.message).toBe('Design not found.');
+
+    // No longer shared: gone again.
+    await sam.agent.delete(`/v1/workspaces/${ws}/shares/${shareId}`).expect(204);
+    expect((await save(dana, offer, '/General').expect(404)).body.error.message).toBe('Design not found.');
+    expect((await save(dana, teamDesign, '/Shared with you/Pitch/exports').expect(404)).body.error.message).toBe(no('/Shared with you/Pitch/exports'));
+  });
+
   it("archives someone's My files when they leave, and gives them an empty one if they come back", async () => {
     const casey = await join(await t.signUp('Casey Carter'), 'member');
     const before = await sessionToken(casey);

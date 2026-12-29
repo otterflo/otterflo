@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { designKeyAction, type KeyInput } from "../keys";
+import { designKeyAction, textKey, type KeyInput } from "../keys";
 
 const key = (value: string, modifiers: Partial<KeyInput> = {}): KeyInput => ({
   key: value,
@@ -64,5 +64,21 @@ describe("the canvas's keys elsewhere", () => {
     expect(designKeyAction(key("z", { ctrlKey: true }), false)).toEqual({ type: "undo" });
     expect(designKeyAction(key("y", { ctrlKey: true }), false)).toEqual({ type: "redo" });
     expect(designKeyAction(key("z", { metaKey: true }), false)).toBeNull();
+  });
+});
+
+describe("the keys in a text edited where it stands", () => {
+  it("leaves it with Esc and ⌘↵, and keeps ↵ for a new line", () => {
+    expect(textKey(key("Escape"), false)).toEqual({ type: "leave" });
+    expect(textKey(key("Enter", { metaKey: true }), false)).toEqual({ type: "leave" });
+    expect(textKey(key("Enter", { ctrlKey: true }), true)).toEqual({ type: "leave" });
+    expect(textKey(key("Enter"), false)).toBeNull();
+    expect(textKey(key(" "), false)).toBeNull();
+  });
+
+  it("writes the space and the new line that a drawn button would take as a press", () => {
+    expect(textKey(key(" "), true)).toEqual({ type: "write", text: " " });
+    expect(textKey(key("Enter"), true)).toEqual({ type: "write", text: "\n" });
+    expect(textKey(key("a"), true)).toBeNull();
   });
 });

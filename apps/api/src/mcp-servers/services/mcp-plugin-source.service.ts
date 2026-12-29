@@ -4,13 +4,14 @@ import type { DataSource } from 'typeorm';
 import { customPluginUrl } from '../../common/lib/app-links.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
+import { ToolError } from '../../mcp/lib/paths.js';
 import type { PluginRule } from '../../plugins/lib/abilities.js';
-import { type McpPluginServer, type McpPluginSource, PluginCallsService } from '../../plugins/services/plugin-calls.service.js';
+import { type McpPluginServer, type McpPluginSource, type McpPluginTool, PluginCallsService } from '../../plugins/services/plugin-calls.service.js';
 import { entriesReach, type Reach } from '../../plugins/services/plugin-accounts.service.js';
 import type { RunPluginScope } from '../../runs/services/run-storage.service.js';
 import { type McpPolicyGate, MCP_POLICY_GATE, policyKey } from '../lib/policy-gate.js';
 import type { ServerRow } from '../lib/servers.js';
-import { toolKind } from '../lib/tools.js';
+import { ruleUnder, toolKind } from '../lib/tools.js';
 import { ConnectionProblem, McpConnectionsService, SERVER_COLUMNS, SERVER_FROM } from './mcp-connections.service.js';
 import { McpServersService } from './mcp-servers.service.js';
 import { McpToolsService } from './mcp-tools.service.js';
@@ -91,26 +92,30 @@ export class McpPluginSourceService implements McpPluginSource, OnModuleInit {
     });
   }
 
-  async policyRule(workspaceId: string, serverId: string, tool: string, rule: PluginRule): Promise<PluginRule> {
-    return (await this.gate.apply(workspaceId, policyKey(serverId), tool, rule)).rule;
+  async policyRule(workspaceId: string, serverId: string, tool: Pick<McpPluginTool, 'name' | 'state' | 'rule'>): Promise<PluginRule> {
+    return ruleUnder(tool, (await this.gate.apply(workspaceId, policyKey(serverId), tool.name, tool.rule)).policy);
   }
 
   /** Calls a tool with the person's connection (the shared one, or none); a refused sign-in says who must sign in again. */
   async call(serverId: string, userId: string, tool: string, input: Record<string, unknown>, signal?: AbortSignal) {
     const server = await this.connections.server(serverId);
-    if (!server || server.status !== 'active') throw new Error('This custom plugin is no longer there.');
+    if (!server || server.status !== 'active') throw new ToolError('This custom plugin is no longer there.');
     const connection = server.auth === 'none' ? null : await this.connections.connectionFor(server, userId);
-    if (server.auth !== 'none' && (!connection || connection.status !== 'connected')) throw new Error(`Nobody is signed in to ${server.name} for this run. Sign in to it in Plugins.`);
+    if (server.auth !== 'none' && (!connection || connection.status !== 'connected')) throw new ToolError(`Nobody is signed in to ${server.name} for this run. Sign in to it in Plugins.`);
     try {
       const result = await this.connections.call(server, connection, tool, input, signal);
       return { isError: result.isError === true, content: Array.isArray(result.content) ? result.content : [], ...(result.structuredContent !== undefined ? { structuredContent: result.structuredContent } : {}) };
     } catch (error) {
       if (error instanceof ConnectionProblem && error.kind === 'needs_sign_in') {
         const who = server.sharing === 'shared' ? 'An owner or admin needs to' : 'The person you work for needs to';
-        throw new Error(`${error.message} ${who} sign in to ${server.name} again in Plugins. The call did not run.`);
+        throw new ToolError(`${error.message} ${who} sign in to ${server.name} again in Plugins. The call did not run.`);
       }
-      if (error instanceof ConnectionProblem) throw new Error(`${error.message} The call did not run. Try again shortly.`);
-      throw new Error(`${server.name} couldn’t run ${tool}: ${error instanceof Error ? error.message.slice(0, 300) : 'it failed'}.`);
+      if (error instanceof ConnectionProblem) {
+        const message = `${error.message} The call did not run. Try again shortly.`;
+        // For a tool that only reads. A change's caller hears that nobody can tell (lib/lost-answers.ts).
+        throw error.kind === 'unanswered' ? new Error(message) : new ToolError(message);
+      }
+      throw new ToolError(`${server.name} couldn’t run ${tool}: ${error instanceof Error ? error.message.slice(0, 300) : 'it failed'}.`);
     }
   }
 }

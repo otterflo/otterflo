@@ -1,14 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { brandCss, type BindingResult, type DesignManifest, designDisplayName, fillBindings, parseArtboard } from '@otterflo/design';
 import type { Actor } from '../../auth/lib/actor.js';
+import { isSignedIn } from '../../auth/lib/looser.js';
+import { isPrivateRootId } from '../../chats/lib/chat-files.js';
 import { AppError, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { DesignError, type DesignFiles, type DesignListing, type DesignRef, insideDesign, type LoadedArtboard } from '../../design/lib/design-files.js';
 import { DesignFilesService, httpError } from '../../design/services/design-files.service.js';
 import { DesignDataService } from '../../design-data/services/design-data.service.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
-import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
-import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
+import { StoragePublicClient, type StorageSession } from '../../storage/services/storage-public.client.js';
+import { type StorageAccess, StorageAccessService } from '../../tokens/services/storage-access.service.js';
 import { assetsUsed } from '../lib/assets-used.js';
 import { type ExportDesignDto, type ExportedFileDto, MAX_EXPORT_ARTBOARDS, MAX_EXPORT_BYTES } from '../dto/design-export.dto.js';
 import { EXTENSIONS, type ExportFormat, exportFileName, freeName, MEDIA_TYPES, safeName } from '../lib/export-names.js';
@@ -122,9 +124,14 @@ export class DesignExportService {
     return [...new Set(ids)].map((id) => byId.get(id)!);
   }
 
+  /** The caller's own access to the folders, their Private included when they are signed in themselves, as when they read the design. */
+  private access(actor: Actor, workspaceId: string): Promise<StorageAccess> {
+    return this.storageAccess.issue(actor, workspaceId, undefined, isSignedIn(actor) ? { myFiles: 'write' } : {});
+  }
+
   /** The `saveTo` folder, if the caller can write to it. */
   private async writableFolder(actor: Actor, workspaceId: string, path: string): Promise<StorageNode> {
-    const access = await this.storageAccess.issue(actor, workspaceId);
+    const access = await this.access(actor, workspaceId);
     const session = this.storage.withToken(access.token);
     const clean = `/${path.split('/').filter(Boolean).join('/')}`;
     if (clean.split('/').some((segment) => segment === '.' || segment === '..')) throw invalid('Give saveTo as a full path, such as /Marketing/exports.');
@@ -132,14 +139,28 @@ export class DesignExportService {
     if (!node) throw notFound(`No folder at ${clean} that you can see.`);
     if (node.kind !== 'folder') throw invalid(`${node.path} is a file: saveTo takes a folder.`);
     if (await insideDesign(session, node.path).catch(fail)) throw invalid(`${node.path} is a design or inside one: save the export in a folder beside it.`);
-    const actions = access.roots[node.rootId] ?? access.roots['*'] ?? [];
-    if (!actions.includes('write')) throw forbidden(`You can't save files in ${node.path}.`);
+    if (!(await this.mayWrite(session, access, node))) throw forbidden(`You can't save files in ${node.path}.`);
     return node;
+  }
+
+  /**
+   * Whether files can be added in a folder with this access: by its root, or by something shared with
+   * the caller to edit that is the folder or holds it. `*` is every team folder, never a Private.
+   */
+  private async mayWrite(session: StorageSession, { roots, items = [] }: StorageAccess, folder: StorageNode): Promise<boolean> {
+    const actions = roots[folder.rootId] ?? (isPrivateRootId(folder.rootId) ? undefined : roots['*']);
+    if (actions) return actions.includes('write');
+    for (const item of items) {
+      if (item.root !== folder.rootId || !item.actions.includes('write')) continue;
+      const shared = item.node === folder.id ? folder : await session.node(item.node).catch(() => null);
+      if (shared && `${folder.path}/`.startsWith(`${shared.path}/`)) return true;
+    }
+    return false;
   }
 
   /** Writes the files as the caller: a name in use gets " 2" (then " 3"…). */
   private async save(actor: Actor, workspaceId: string, folder: StorageNode, outputs: Array<{ name: string; bytes: Buffer }>): Promise<ExportedFileDto[]> {
-    const session = this.storage.withToken((await this.storageAccess.issue(actor, workspaceId)).token);
+    const session = this.storage.withToken((await this.access(actor, workspaceId)).token);
     const listing = await session.list({ under: folder.id, depth: 1, limit: 5000 }).catch(fail);
     const taken = new Set(listing.nodes.map((node) => node.name.toLowerCase()));
     const saved: ExportedFileDto[] = [];

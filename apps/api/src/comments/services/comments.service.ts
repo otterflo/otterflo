@@ -3,7 +3,9 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, In, IsNull, Not, type Repository } from 'typeorm';
 import { type Actor, actorAgent, displayName } from '../../auth/lib/actor.js';
-import { forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
+import { isSignedIn } from '../../auth/lib/looser.js';
+import { isPrivateRootId } from '../../chats/lib/chat-files.js';
+import { AppError, forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { findAgent } from '../../runs/lib/agents-catalog.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
@@ -23,6 +25,9 @@ import { CommentRunsService } from './comment-runs.service.js';
 
 /** Threads a list returns at most. */
 const MAX_THREADS = 1000;
+/** Asked in a comment on a file from somebody's Private that others open too: they would read what the agent finds in the asker's own files. */
+const OTHERS_READ_THIS = "Other people can read these comments, and an agent would use your Private to answer. Ask it in a chat instead, with this file attached.";
+
 /** People and agents one comment may mention. */
 const MAX_MENTIONS = 20;
 
@@ -96,10 +101,15 @@ export class CommentsService {
     private readonly runs: CommentRunsService,
   ) {}
 
-  /** A person's (or API key's) access over REST: their own storage token, minted once per request. */
+  /**
+   * A person's (or API key's) access over REST: their own storage token, minted once per request. A
+   * signed-in person's sees their own Private and what others shared with them, as they do in Files;
+   * an API key's never does.
+   */
   forRequest(actor: Actor, workspaceId: string): CommentAccess {
     let session: Promise<StorageSession> | null = null;
-    const open = () => (session ??= this.storageAccess.issue(actor, workspaceId).then(({ token }) => this.storage.withToken(token)));
+    const open = () =>
+      (session ??= this.storageAccess.issue(actor, workspaceId, undefined, isSignedIn(actor) ? { myFiles: 'read' } : {}).then(({ token }) => this.storage.withToken(token)));
     return {
       actor,
       workspaceId,
@@ -174,7 +184,10 @@ export class CommentsService {
     const mentions = await this.mentionsOf(access.workspaceId, body);
     // An agent asked in a person's comment answers in a chat run; comments agents write never start one.
     const asked = access.viaMcp ? undefined : mentions.find((mention) => mention.type === 'agent');
-    if (asked) await this.runs.check(access.actor, access.workspaceId, asked.id);
+    if (asked) {
+      if (isPrivateRootId(node.rootId) && (await this.othersOpen(access, node))) throw forbidden(OTHERS_READ_THIS);
+      await this.runs.check(access.actor, access.workspaceId, asked.id);
+    }
 
     const saved = await this.dataSource.transaction(async (tx) => {
       const comment = await tx.save(
@@ -320,6 +333,25 @@ export class CommentsService {
     }
     if (!node) throw notFound(missing);
     return node;
+  }
+
+  /**
+   * Whether a file in somebody's Private is open to more people than that person: it, or a folder it
+   * is in, is shared with someone (contracts/person-shares.md). A caller who has it by a share finds
+   * at least their own.
+   */
+  private async othersOpen(access: CommentAccess, node: StorageNode): Promise<boolean> {
+    const ids = [node.id];
+    for (let up = node.parentId; up && up !== node.rootId && !ids.includes(up); ) {
+      ids.push(up);
+      // Past the shared item, its owner's folders aren't the caller's to see.
+      up = (await this.visible(access, up).catch((error) => {
+        if (error instanceof AppError && error.getStatus() === 404) return null;
+        throw error;
+      }))?.parentId ?? null;
+    }
+    const shares: unknown[] = await this.dataSource.query(`SELECT 1 FROM "person_shares" WHERE "workspace_id" = $1 AND "node_id" = ANY($2::uuid[]) LIMIT 1`, [access.workspaceId, ids]);
+    return shares.length > 0;
   }
 
   /** Whether the node is a design (it holds design.json, or is a legacy `.design` folder), as the caller sees it. */

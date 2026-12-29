@@ -86,4 +86,19 @@ describe('the cloud client (contracts/cloud-services.md, "The wire")', () => {
     await expect(c.request({ method: 'GET', path: '/v1/accounts', workspaceId: WS })).resolves.toMatchObject({ status: 200 });
     expect(forced).toEqual([false, true, false]);
   });
+
+  it('says so when a request never left, and claims nothing when only its answer is missing', async () => {
+    const call = { method: 'POST' as const, path: '/v1/calls', workspaceId: WS, body: {} };
+    const failing = (facts: object) => client(async () => Promise.reject(Object.assign(new Error('fetch failed'), facts)));
+    await expect(failing({ cause: Object.assign(new Error('connect'), { code: 'ECONNREFUSED', syscall: 'connect' }) }).request(call)).rejects.toMatchObject({ code: 'unreachable', notSent: true });
+    await expect(failing({ cause: Object.assign(new Error('closed'), { code: 'UND_ERR_SOCKET' }) }).request(call)).rejects.toMatchObject({ code: 'unreachable', notSent: false });
+    const answers = (status: number, extra?: Parameters<typeof client>[1], details?: object) => client(async () => ({ status, headers: {}, text: JSON.stringify({ error: { code: 'x', message: 'No.', details } }) }), extra);
+    await expect(answers(503).request(call)).rejects.toMatchObject({ status: 503, notSent: false });
+    // The workspace is registered first: whatever happens to that, the call itself wasn't sent.
+    const ensure = async (_ws: string, force: boolean) => {
+      if (force) throw new CloudError(503, 'unavailable', 'No.');
+    };
+    await expect(answers(404, { ensure }, { workspace: 'not_registered' }).request(call)).rejects.toMatchObject({ status: 503, code: 'unavailable', notSent: true });
+    await expect(answers(200, { ensure: () => ensure(WS, true) }).request(call)).rejects.toMatchObject({ status: 503, notSent: true });
+  });
 });

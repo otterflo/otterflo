@@ -1,5 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Actor } from '../../auth/lib/actor.js';
+import { isSignedIn } from '../../auth/lib/looser.js';
+import { isPrivateRootId } from '../../chats/lib/chat-files.js';
 import { ChatsService } from '../../chats/services/chats.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { commentChatTitle, commentPrompt, type CommentPromptInput } from '../lib/comment-prompt.js';
@@ -33,12 +35,17 @@ export class CommentRunsService {
    * comment is saved already, so it isn't taken back. The message quotes the file's comments, so
    * it is kept with the folder the file is in (`rootId`): once the chat is shared, who can't open
    * that folder doesn't read it (contracts/chat-sharing.md, "Hidden parts").
+   *
+   * In the person's own Private, and for a file somebody shared with them, the run may read there, as
+   * when they attach that file to a message (contracts/product-api.md, "Runs and My files"): without
+   * it the agent would be asked about a file it can't find.
    */
   async start(actor: Actor, workspaceId: string, agentId: string, prompt: CommentPromptInput, rootId: string): Promise<string | null> {
     let chatId: string | null = null;
+    const reads = isPrivateRootId(rootId) && isSignedIn(actor) ? { myFiles: true } : {};
     try {
       chatId = (await this.chats.create(actor, workspaceId, { title: commentChatTitle(prompt.path) })).id;
-      await this.chats.postMessage(actor, chatId, { content: commentPrompt(prompt), agent: { id: agentId } }, { tellsOfRoots: [rootId] });
+      await this.chats.postMessage(actor, chatId, { content: commentPrompt(prompt), agent: { id: agentId, ...reads } }, { tellsOfRoots: [rootId] });
     } catch (error) {
       this.logger.warn(`The run asked for in a comment on ${prompt.path} didn't start: ${error instanceof Error ? error.message : String(error)}`);
     }

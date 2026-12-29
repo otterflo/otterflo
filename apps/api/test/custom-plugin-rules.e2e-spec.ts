@@ -3,9 +3,11 @@
 // change a plugin at the same moment, a save changes what it was asked to change and nothing else.
 // Its server is a real MCP server on a local port, whose tools start on every kind of rule.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startTestMcpServer, type TestMcpServer } from './setup/mcp-test-server.js';
-import { startTestApp, type TestApp } from './setup/test-app.js';
+import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 import { savedMeanwhile } from './setup/two-saves.js';
 
 type Json = Record<string, any>;
@@ -184,6 +186,108 @@ describe("a custom plugin's rules and who may use it (e2e)", () => {
         await withKey(alex, alex.agent.delete(`/v1/mcp-servers/${id}`)).expect(200);
       } finally {
         await keyed.close();
+      }
+    });
+  });
+
+  describe('while a tool waits for a review', () => {
+    let agent: Client;
+    const connect = async () => {
+      const client = new Client({ name: 'claude-code', version: '1' });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${keys.get(alex)}` } } }));
+      return client;
+    };
+    const setPolicy = (tool: string, policy: Json | null) => alex.agent.put(`/v1/workspaces/${ws}/plugin-policy/apps/mcp:${plugin}`).send({ tools: { [tool]: policy } }).expect(200);
+    const run = async (api: string, client = agent) => {
+      const answer = (await client.callTool({ name: 'run_plugin_api', arguments: { plugin: 'Acme CRM', api, input: {} } })) as { isError?: boolean; content: Array<{ text: string }> };
+      return { failed: answer.isError === true, said: answer.content[0]!.text };
+    };
+    const onPage = async (name: string) => ((await alex.agent.get(`/v1/mcp-servers/${plugin}`).expect(200)).body.tools as Json[]).find((tool) => tool.name === name);
+    const card = () =>
+      eventually(async () => (await t.db.query(`SELECT id FROM approvals WHERE status = 'pending' AND plugin->'mcp' = $1::jsonb`, [JSON.stringify({ serverId: plugin, tool: 'update_deal_stage' })])).rows[0]?.id as string | undefined);
+    const changedByItsServer = () => t.db.query(`UPDATE mcp_server_tools SET state = 'pending_changed' WHERE server_id = $1 AND name = 'update_deal_stage'`, [plugin]);
+    const yes = (id: string) => alex.agent.post(`/v1/approvals/${id}`).send({ decision: 'allow_once' }).expect(200);
+    const callOf = async (id: string) => (await t.db.query(`SELECT outcome, error_code AS "code" FROM plugin_calls WHERE approval_id = $1`, [id])).rows[0] as Json;
+
+    beforeAll(async () => {
+      agent = await connect();
+    });
+    afterAll(() => agent?.close());
+    // Kept to one folder, no agent outside it would have the plugin at all.
+    beforeEach(() => patch(alex, { usedBy: [{ teamId: sales.id }] }).expect(200));
+    afterEach(async () => {
+      for (const name of ['export_contacts', 'update_deal_stage']) await setPolicy(name, null);
+    });
+
+    it.each(['allowed', 'needs_approval', 'ask', 'off'])('it is off, also when the workspace locks it at %s', async (rule) => {
+      await setPolicy('export_contacts', { kind: 'lock', rule });
+      const reached = server.calls.length;
+      expect(await run('export_contacts')).toEqual({ failed: true, said: 'export_contacts on Acme CRM waits for an owner or admin to review it, so it is off for now. Carry on without it.' });
+      expect(server.calls).toHaveLength(reached);
+      expect(await onPage('export_contacts')).toMatchObject({ state: 'suspicious', rule: 'off', policy: { kind: 'lock', rule } });
+      // Read by someone, it has the rule it is locked at.
+      await alex.agent.post(`/v1/mcp-servers/${plugin}/tools/review`).send({ tools: { export_contacts: 'off' } }).expect(200);
+      expect(await onPage('export_contacts')).toMatchObject({ state: 'active', rule });
+    });
+
+    it('a yes to its card from before the server changed it sends nothing', async () => {
+      await setPolicy('update_deal_stage', { kind: 'lock', rule: 'ask' });
+      const reached = server.calls.length;
+      const held = run('update_deal_stage');
+      const id = await card();
+      await changedByItsServer();
+      await yes(id);
+      expect(await held).toEqual({ failed: true, said: "It didn't run: by the time it was approved, the account or its rule no longer let it. Carry on without it." });
+      expect(await callOf(id)).toEqual({ outcome: 'canceled', code: 'no_longer_allowed' });
+      expect(server.calls).toHaveLength(reached);
+    });
+
+    it('nor does a yes once its agent has gone', async () => {
+      await setPolicy('update_deal_stage', { kind: 'lock', rule: 'ask' });
+      const reached = server.calls.length;
+      const gone = await connect();
+      void run('update_deal_stage', gone).catch(() => undefined);
+      const id = await card();
+      await gone.close();
+      await eventually(async () => ((await t.db.query(`SELECT 1 FROM approvals WHERE id = $1 AND (plugin->>'waiting')::boolean`, [id])).rows.length ? true : undefined));
+      await changedByItsServer();
+      await yes(id);
+      expect(await eventually(async () => ((await callOf(id)).outcome === 'waiting' ? undefined : callOf(id)))).toEqual({ outcome: 'canceled', code: 'no_longer_allowed' });
+      expect(server.calls).toHaveLength(reached);
+    });
+
+    it('a yes still sends a tool nobody changed', async () => {
+      await setPolicy('update_deal_stage', { kind: 'lock', rule: 'ask' });
+      const reached = server.calls.length;
+      const held = run('update_deal_stage');
+      await yes(await card());
+      expect(await held).toMatchObject({ failed: false });
+      expect(server.calls).toHaveLength(reached + 1);
+    });
+  });
+
+  describe('with a tool named like something every object has', () => {
+    let agent: Client;
+    const named = (from: string, to: string) => t.db.query(`UPDATE mcp_server_tools SET name = $3 WHERE server_id = $1 AND name = $2`, [plugin, from, to]);
+    const run = async (api: string) => (await agent.callTool({ name: 'run_plugin_api', arguments: { plugin: 'Acme CRM', api, input: {} } })) as { content: Array<{ text: string }> };
+
+    beforeAll(async () => {
+      agent = new Client({ name: 'claude-code', version: '1' });
+      await agent.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${keys.get(alex)}` } } }));
+    });
+    afterAll(() => agent?.close());
+
+    it.each(['constructor', 'toString', 'valueOf'])('%s goes by its own rule', async (name) => {
+      await patch(alex, { usedBy: [{ teamId: sales.id }] }).expect(200);
+      await named('delete_contact', name);
+      try {
+        const reached = server.calls.length;
+        expect((await run(name)).content[0]!.text).toBe(`${name} is turned off for Acme CRM. Carry on without it.`);
+        expect(server.calls).toHaveLength(reached);
+        const shown = ((await alex.agent.get(`/v1/mcp-servers/${plugin}`).expect(200)).body.tools as Json[]).find((tool) => tool.name === name);
+        expect(shown).toMatchObject({ rule: 'off', policy: null });
+      } finally {
+        await named(name, 'delete_contact');
       }
     });
   });
