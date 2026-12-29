@@ -49,6 +49,7 @@ describe("Better Auth's answers", () => {
     expect(oauthNext(undefined, WEB)).toBeNull();
     expect(oauthNext({ redirect: true }, WEB)).toBeNull();
     expect(oauthNext({ url: "javascript:alert(1)" }, WEB)).toBeNull();
+    expect(oauthNext({ url: "vbscript:msgbox(1)" }, WEB)).toBeNull();
     expect(oauthNext({ url: "data:text/html,hi" }, WEB)).toBeNull();
   });
 });

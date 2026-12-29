@@ -37,7 +37,7 @@ export function oauthNext(answer: unknown, webOrigin: string): OAuthNext | null 
     return null;
   }
   if (url.origin === new URL(webOrigin).origin && url.pathname === "/authorize") return { kind: "consent" };
-  if (["javascript:", "data:", "blob:", "file:"].includes(url.protocol)) return null;
+  if (["javascript:", "vbscript:", "data:", "blob:", "file:"].includes(url.protocol)) return null;
   return { kind: "leave", url: url.toString() };
 }
 

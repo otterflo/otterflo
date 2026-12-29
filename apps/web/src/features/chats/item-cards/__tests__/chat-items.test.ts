@@ -64,6 +64,8 @@ describe("record rows in a chat answer", () => {
   });
 
   it("says each record's name, then what else matters, the fact that counts last", () => {
+    // A time names its zone only to someone whose own clock is in another one.
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone === "UTC" ? "" : " UTC";
     const html = text(
       render(
         [U.task, U["MKT-11"], U["MKT-4"], U["MKT-5"], U["MKT-6"], U.project, U.folder, U.chat, U.routine, U.plugin, U.table]
@@ -79,7 +81,7 @@ describe("record rows in a chat answer", () => {
       "Old banner draft MKT-6 · Canceled",
       "Spring launch Marketing · 3/7 tasks",
       "campaigns Marketing · 4 items",
-      "Weekly digest Mondays, 9:00 AM UTC · Next Mon",
+      `Weekly digest Mondays, 9:00 AM${zone} · Next Mon`,
       "Prod database Postgres · Connected",
       "public.contacts Prod database · 1,284 rows",
     ]) {
