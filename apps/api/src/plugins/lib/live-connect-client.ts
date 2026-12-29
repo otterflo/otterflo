@@ -110,6 +110,8 @@ function toSession(raw: Json): ConnectSession {
 }
 
 function callResult(status: number, body: Json): ConnectCallResult {
+  // Every answer names its call: one that doesn't can't be read, so it's no answer.
+  if (!str(body.callId)) throw new CloudError(status, 'unreachable', "Otterflo Cloud's answer can't be read right now.");
   if (status === 202 || body.status === 'running') return { status: 'running', callId: String(body.callId), retryAfterSeconds: num(body.retryAfterSeconds, 5) };
   const output = (body.output as Json | undefined) ?? { found: false, data: null };
   return {

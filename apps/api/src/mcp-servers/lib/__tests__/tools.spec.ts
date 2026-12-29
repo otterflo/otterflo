@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalJson, listedTool, listedTools, looserTool, planListing, startingRule, toolHash, toolKind, toolRule } from '../tools.js';
+import { createValidationPipe } from '../../../common/lib/validation.js';
+import { UpdateServerDto } from '../../dto/mcp-servers.dto.js';
+import { canonicalJson, listedTool, listedTools, looserTool, planListing, ruleUnder, startingRule, TOOL_STATES, toolHash, toolKind, toolRule } from '../tools.js';
 
 const tool = (name: string, extra: Record<string, unknown> = {}) => listedTool({ name, description: `Does ${name}.`, inputSchema: { type: 'object' }, ...extra })!;
 
@@ -31,6 +33,15 @@ describe('custom plugins: tools', () => {
     expect(listedTool({ name: 'x', annotations: { readOnlyHint: 'yes', destructiveHint: true } })!.annotations).toEqual({ destructiveHint: true });
   });
 
+  it('leaves out a tool that nobody could turn off: a request that sets its rule loses it', async () => {
+    const names = ['constructor', '__proto__', 'prototype', ...Object.getOwnPropertyNames(Object.prototype), 'construct', 'to_string'];
+    const sent = JSON.parse(`{ "toolRules": { ${[...new Set(names)].map((name) => `"${name}": "off"`).join(', ')} } }`) as object;
+    const read = (await createValidationPipe().transform(sent, { type: 'body', metatype: UpdateServerDto })) as UpdateServerDto;
+    // The names whose rule arrives are the ones a listing keeps.
+    expect(Object.keys(read.toolRules!)).toEqual(['construct', 'to_string']);
+    expect(listedTools(names.map((name) => ({ name }))).map((one) => one.name)).toEqual(['construct', 'to_string']);
+  });
+
   it('starts reads and changes on Runs, deletes on Asks first, and holds waiting tools Off', () => {
     expect(toolKind({ readOnlyHint: true })).toBe('read');
     expect(toolKind({ destructiveHint: true })).toBe('delete');
@@ -41,6 +52,18 @@ describe('custom plugins: tools', () => {
     expect(toolRule({ state: 'active', rule: null, annotations: { destructiveHint: true } })).toBe('ask');
     expect(toolRule({ state: 'active', rule: 'off', annotations: { readOnlyHint: true } })).toBe('off');
     for (const state of ['pending_new', 'pending_changed', 'suspicious'] as const) expect(toolRule({ state, rule: 'allowed', annotations: {} })).toBe('off');
+  });
+
+  it('keeps a tool that waits for a review Off, whatever the workspace’s policy says', () => {
+    const rules = ['allowed', 'needs_approval', 'ask', 'off'] as const;
+    for (const rule of rules) {
+      for (const kind of ['lock', 'floor'] as const) {
+        for (const state of TOOL_STATES.filter((one) => one !== 'active')) expect(ruleUnder({ state, rule: 'off' }, { kind, rule })).toBe('off');
+      }
+      // Reviewed, a lock says its rule, and with no policy it has its own.
+      expect(ruleUnder({ state: 'active', rule: 'off' }, { kind: 'lock', rule })).toBe(rule);
+      expect(ruleUnder({ state: 'active', rule }, null)).toBe(rule);
+    }
   });
 
   it('gives agents more with a looser rule, by what a call gets and by what waits behind a review', () => {

@@ -83,7 +83,7 @@ A reply's card says who gets it in words, since the agent only names the message
 
 An agent can also send a draft that is already in your mailbox. It only says which one, so the card says that the email itself isn't shown there: read it in your mail app first, or say **Not now** and ask for a new email with the same words, whose card shows all of it.
 
-You don't have to answer at once. The agent waits a few minutes, then carries on with the rest of its work, and the card stays in your Inbox for a day: say yes in that time and it goes out, or **Not now** and it doesn't. The agent has moved on by then, so if you want something else from it, tell it in the chat or on the task. Files of more than about 90 KB in all are too big to keep that long, so a card with such files ends when the agent stops waiting. The agent then hears that nothing went out, and can ask you again.
+You don't have to answer at once. The agent waits a few minutes, then carries on with the rest of its work, and the card stays in your Inbox for a day: say yes in that time and it goes out, or **Not now** and it doesn't. The agent has moved on by then, so if you want something else from it, tell it in the chat or on the task. If the account, or that tool, was turned off in the meantime, nothing goes out, even when you say yes. Files of more than about 90 KB in all are too big to keep that long, so a card with such files ends when the agent stops waiting. The agent then hears that nothing went out, and can ask you again.
 
 ## Custom plugins
 

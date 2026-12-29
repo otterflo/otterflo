@@ -170,6 +170,7 @@ export class DiscoverService {
       (request) => !request.connectedAt && (!request.declinedAt || request.requestedBy.userId === actor.userId),
     );
     const connected = (await this.connected(actor, ws)).rows.find((row) => row.provider === provider) ?? null;
+    const apis = await this.apiItems(ws, entry);
     let policy: AppPolicy | null = null;
     if (manager && entry.kind === 'account') {
       const snapshot = await this.policy.snapshot(ws);
@@ -177,7 +178,11 @@ export class DiscoverService {
         `SELECT count(*)::int AS "count" FROM "plugin_accounts" WHERE "workspace_id" = $1 AND "provider" = $2 AND "status" <> 'disconnected'`,
         [ws, provider],
       );
-      const tools = snapshot.tools(provider);
+      // What holds, for a lock saved while the app's tools couldn't be listed: a tool that spends asks.
+      const takes = new Map(apis.map((api) => [api.api, api.takes]));
+      const tools = Object.fromEntries(
+        Object.entries(snapshot.tools(provider)).map(([api, held]) => [api, takes.get(api)?.includes(held.rule) === false ? { ...held, rule: 'ask' as const } : held]),
+      );
       policy = { mode: snapshot.mode, allowed: snapshot.isAllowed(provider), tools, accounts: counted[0]?.count ?? 0, ...toolCounts(tools) };
     }
     return {
@@ -185,7 +190,7 @@ export class DiscoverService {
       summary: providerSummary(provider, entry.category),
       madeBy: providerMadeBy(provider, entry.name),
       connect: connectWays(entry),
-      apis: apiGroups(await this.apiItems(ws, entry), all),
+      apis: apiGroups(apis, all),
       canAnswer: answerableLookups(provider),
       requests,
       connectedSummary: connected,

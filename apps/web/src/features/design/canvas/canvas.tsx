@@ -62,7 +62,16 @@ type Gesture =
       flow: { parent: string; siblings: FlowSibling[]; axis: "x" | "y" } | null;
       select: DesignSelection | null;
     }
-  | { kind: "resize"; start: Point; artboard: string; handle: Handle; subject: DragSubject }
+  | {
+      kind: "resize";
+      start: Point;
+      artboard: string;
+      handle: Handle;
+      subject: DragSubject;
+      moved: boolean;
+      /** The style it is drawn with, for a drag that ends where it began. */
+      drawn: string;
+    }
   | { kind: "draw"; start: Point; tool: "frame" | "rectangle"; artboard: string | null; parent: string | null };
 
 type Preview =
@@ -128,6 +137,8 @@ export function Canvas(props: CanvasProps) {
   const { controller, artboards, view, setView, selection, select, tool, readOnly, editing, setEditing } = props;
   const viewportRef = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
+  /** What the last press was on, and where. A double click can't tell: by then the canvas holds the pointer and is its target. */
+  const pressed = useRef<{ artboard: string; chain: string[]; at: Point } | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [hover, setHover] = useState<{ artboard: string; oid: string } | null>(null);
   const [, remeasure] = useReducer((count: number) => count + 1, 0);
@@ -258,7 +269,19 @@ export function Canvas(props: CanvasProps) {
     if (created) select({ artboard, oids: [created] });
   }
 
+  /** Before anything on the canvas keeps a press for itself, as a comment's pin does: that one is on nothing of the design. */
+  function onPressStart(event: ReactPointerEvent<HTMLDivElement>) {
+    const last = pressed.current;
+    const at = controller.local(event);
+    // Once a small layer is selected its edges cover it, and the second press of a double click on it is on them.
+    const again = last && (event.target as HTMLElement).closest?.("[data-handle]") && Math.hypot(at.x - last.at.x, at.y - last.at.y) < 8;
+    if (!again) pressed.current = null;
+  }
+
   function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    // A press in the text being edited is the text's own: it moves the cursor.
+    if (editing && isPressIn(event.nativeEvent, editing.oid)) return;
+    // Anywhere else it ends the edit.
     props.onPointerDownCapture?.();
     if (editing) return;
     const point = controller.local(event);
@@ -276,7 +299,8 @@ export function Canvas(props: CanvasProps) {
     if (handle && selection.artboard && selection.oids.length === 1 && !readOnly) {
       const subject = subjectFor(selection.artboard, selection.oids[0]!);
       if (subject) {
-        gesture.current = { kind: "resize", start: point, artboard: selection.artboard, handle, subject };
+        const element = subject.artboard ? controller.root(selection.artboard) : controller.element(selection.artboard, subject.oid);
+        gesture.current = { kind: "resize", start: point, artboard: selection.artboard, handle, subject, moved: false, drawn: element?.getAttribute("style") ?? "" };
         capture(event.pointerId);
         event.preventDefault();
       }
@@ -286,6 +310,7 @@ export function Canvas(props: CanvasProps) {
     const label = target.closest?.("[data-label-artboard]")?.getAttribute("data-label-artboard");
     const labelRoot = label ? artboards.find((artboard) => artboard.id === label)?.tree.root.oid : undefined;
     const hit = label && labelRoot ? { artboard: label, chain: [labelRoot] } : hitAt(event.nativeEvent);
+    pressed.current = hit && { ...hit, at: point };
 
     if (tool === "comment") {
       if (!hit) return;
@@ -358,6 +383,15 @@ export function Canvas(props: CanvasProps) {
     capture(event.pointerId);
   }
 
+  /**
+   * The keyboard stays where the press put it. Left to itself, the browser would hand it to a button that is
+   * only drawn, and take it from the field that a new comment has just opened.
+   */
+  function onMouseDown(event: React.MouseEvent<HTMLDivElement>) {
+    if (editing || (event.target as HTMLElement).closest?.("button, input, textarea")) return;
+    event.preventDefault();
+  }
+
   function onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const current = gesture.current;
     const point = controller.local(event);
@@ -410,6 +444,8 @@ export function Canvas(props: CanvasProps) {
         return;
       }
       case "resize": {
+        if (!current.moved && Math.hypot(point.x - current.start.x, point.y - current.start.y) < 3) return;
+        current.moved = true;
         const { box, ops } = resizeOps(current.subject, current.handle, { x: dx, y: dy }, event.shiftKey);
         if (!current.subject.artboard) {
           const element = controller.element(current.artboard, current.subject.oid) as HTMLElement | SVGElement | null;
@@ -473,12 +509,14 @@ export function Canvas(props: CanvasProps) {
         return;
       }
       case "resize": {
+        // A click on an edge changes nothing.
+        if (!current.moved) return;
         const { ops } = resizeOps(current.subject, current.handle, { x: dx, y: dy }, event.shiftKey);
         if (ops.length > 0) props.apply(current.artboard, ops);
         // Nothing to save: draw it as it was.
         else {
           const element = current.subject.artboard ? controller.root(current.artboard) : (controller.element(current.artboard, current.subject.oid) as HTMLElement | null);
-          element?.removeAttribute("style");
+          element?.setAttribute("style", current.drawn);
           remeasure();
         }
         return;
@@ -495,10 +533,9 @@ export function Canvas(props: CanvasProps) {
     }
   }
 
-  function onDoubleClick(event: React.MouseEvent<HTMLDivElement>) {
-    if (tool !== "move" || editing) return;
-    const hit = hitAt(event.nativeEvent);
-    if (!hit) return;
+  function onDoubleClick() {
+    const hit = pressed.current;
+    if (tool !== "move" || editing || !hit) return;
     const current = selection.artboard === hit.artboard ? selection.oids : [];
     const target = deeperTarget(hit.chain, current, parentOf(hit.artboard));
     if (!target) return;
@@ -547,7 +584,9 @@ export function Canvas(props: CanvasProps) {
       aria-label="Canvas"
       className="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden bg-muted select-none dark:bg-sidebar"
       style={{ cursor }}
+      onPointerDownCapture={onPressStart}
       onPointerDown={onPointerDown}
+      onMouseDown={onMouseDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
@@ -674,6 +713,11 @@ export function Canvas(props: CanvasProps) {
       </div>
     </div>
   );
+}
+
+/** Whether an event happened in this layer: only its path says so, a drawing is in a shadow root. */
+function isPressIn(event: { composedPath(): EventTarget[] }, oid: string): boolean {
+  return event.composedPath().some((item) => item instanceof Element && item.getAttribute("data-oid") === oid);
 }
 
 function offsetBy(rect: Rect, place: Point | undefined): Rect {

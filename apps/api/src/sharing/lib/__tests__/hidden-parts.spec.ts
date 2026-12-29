@@ -15,6 +15,7 @@ import {
   OPENS_EVERY_FOLDER,
   type Reader,
   readerFor,
+  readerOfMessage,
   RunEventsView,
   runFor,
   SEES_EVERY_SOURCE,
@@ -394,6 +395,13 @@ describe('My files in a shared chat (contracts/chat-sharing.md, "My files")', ()
     expect(attachmentFor(attachment, withMyFiles(owner, { own: null, names }), false)).toEqual({ hidden: true, name: "Alex Morgan's files" });
   });
 
+  it('shows a file attached from what someone shared with its author to that author, and not to others', () => {
+    const attachment = { nodeId: 'n-1', rootId: samFiles };
+    expect(attachmentFor(attachment, alex, true)).toEqual({ nodeId: 'n-1' });
+    // Someone else attached it: hidden from Alex, and from an owner of the workspace.
+    for (const reader of [alex, withMyFiles(owner, { own: null, names })]) expect(attachmentFor(attachment, reader, false)).toEqual({ hidden: true, name: "Sam Taylor's files" });
+  });
+
   it("keeps no step's words and no answer from a run's own person over what others shared with them from theirs", () => {
     const search = event('step.started', { stepId: 's2', tool: { name: 'grep', server: 'sandbox' }, title: 'Search files for "raise"', roots: ['r-general'] });
     const card = event('approval.requested', { approval: { id: 'a1', tool: 'write_file', title: 'Save summary.md' }, roots: ['r-general'] });
@@ -412,6 +420,93 @@ describe('My files in a shared chat (contracts/chat-sharing.md, "My files")', ()
     expect(seen(alex, false, samFiles)).toEqual(plain);
     expect(seen(sam, false, samFiles)).toEqual(plain);
     expect(seen(withMyFiles(readerFor([general], { all: false, roots: new Set(['r-general']) }), { own: alexFiles, names }), true, FINANCE)).toEqual(plain);
+  });
+
+  it("leaves a run's own person all it did with what others shared with them from theirs, and nobody else a word of it", () => {
+    const run = { id: 'r1', summary: 'A raise of twelve.', error: null, changedFiles: ['/General/summary.md'], conflicts: [] } as unknown as RunDto;
+    const did = [
+      event('step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read raises.md', roots: [samFiles, alexFiles] }),
+      event('step.finished', { stepId: 's1', status: 'ok', summary: 'Version 1' }),
+      // A command counts as every folder it could reach.
+      event('step.started', { stepId: 's2', tool: { name: 'bash', server: 'sandbox' }, title: 'Run grep raise', roots: ['r-general', alexFiles, samFiles], unplaced: true }),
+      event('step.finished', { stepId: 's2', status: 'ok', summary: 'Exit 0' }),
+      event('thought.delta', { text: 'A raise, then.' }),
+      event('plan.updated', { entries: [{ content: 'Sum up the raise', status: 'pending' }] }),
+      event('message.delta', { text: 'The raise' }),
+      event('message.completed', { messageId: 'm1', text: 'The raise is twelve.' }),
+      event('approval.requested', { approval: { id: 'a1', tool: 'write_file', title: 'Save raise.md' }, roots: ['r-general'] }),
+      event('approval.resolved', { approvalId: 'a1', status: 'denied', decision: 'deny', by: { userId: 'u1', name: 'Alex Morgan' }, message: 'Leave the raise out.' }),
+      event('post.created', { messageId: 'm2', source: 'post', text: 'The raise, in short.', attachments: [{ nodeId: 'n-1', rootId: samFiles }], roots: [samFiles] }),
+      event('run.finished', { status: 'finished', summary: 'A raise of twelve.', changedFiles: ['/General/summary.md'], conflicts: [] }),
+    ];
+    const reads = (view: RunEventsView) => ({ events: did.map((each) => view.view(each).data), run: view.run(run) });
+    const readsAs = (reader: Reader, ownRun: boolean) => reads(new RunEventsView(reader, ['r-general'], undefined, undefined, ownRun));
+    const whole = { events: did.map(({ data }) => ({ ...withoutRoots(data), ...(data.attachments ? { attachments: [{ nodeId: 'n-1' }] } : {}) })), run };
+    expect(readsAs(alex, true)).toEqual(whole);
+    // Whoever shared it has left, so it isn't shared any more: on a stream that is open too.
+    const later = withMyFiles(owner, { own: alexFiles, names: new Map([[alexFiles, 'Alex Morgan']]) });
+    const open = new RunEventsView(alex, ['r-general'], undefined, undefined, true);
+    open.setReader(later);
+    for (const seen of [readsAs(later, true), reads(open)]) expect(seen).toEqual(whole);
+    // Anyone else: whose file it is, an owner, and Alex himself were it someone else's run.
+    for (const reader of [sam, withMyFiles(owner, { own: null, names }), alex]) {
+      const seen = readsAs(reader, false);
+      expect(seen.run).toEqual({ ...run, summary: null });
+      expect(JSON.stringify(seen.events)).not.toMatch(/raise|twelve/iu);
+    }
+  });
+
+  /** Alex, were he a member of General alone. */
+  const alexInGeneral = withMyFiles(readerFor([general], { all: false, roots: new Set(['r-general']) }), { own: alexFiles, names });
+
+  it("hides what a run's own person can't see for any other reason, as from anyone", () => {
+    const said = event('message.completed', { messageId: 'm1', text: 'The raise is twelve.' });
+    const ledger = { reader: { canSee: () => false, nameOf: () => 'Ledger' }, personUses: [], calls: [] };
+    const account = { canUse: () => false, nameOf: () => 'pay@acme.example' };
+    const after = (used: StoredRunEvent) => {
+      const view = new RunEventsView(alexInGeneral, ['r-general'], ledger, account, true);
+      view.view(used);
+      return view.view(said).data;
+    };
+    const hidden = { messageId: 'm1', hidden: true, sources: [], dataSources: [] };
+    // A team's folder they can't open any more, a data source, and an app account.
+    expect(after(event('view.roots', { roots: [samFiles, FINANCE] }))).toEqual({ ...hidden, sources: [GONE_FOLDER] });
+    expect(after(event('recall.used', { roots: [samFiles], sourceUses: [{ sourceId: 's-ledger', audienceId: null, levelsId: 'l-1' }], chats: [] }))).toEqual({ ...hidden, dataSources: ['Ledger'] });
+    expect(after(event('plugin.used', { accounts: ['acc-pay'] }))).toEqual({ ...hidden, plugins: ['pay@acme.example'] });
+    expect(after(event('view.roots', { roots: [samFiles] }))).toEqual(said.data);
+  });
+
+  it("takes an agent's message as a reader's own when a run of theirs said it, or it opened with the chats it quoted on record", () => {
+    const said = { role: 'assistant', authorUserId: 'u-alex', runId: 'r1', sourceChats: [] };
+    const opened = { role: 'assistant', authorUserId: 'u-alex', runId: null, sourceChats: ['c1'] };
+    const hides = (message: typeof said | typeof opened, readerId = 'u-alex') => hiddenRoots([samFiles, FINANCE], readerOfMessage(message, alexInGeneral, readerId));
+    for (const own of [said, opened]) {
+      // A team's folder stays closed.
+      expect(hides(own)).toEqual([FINANCE]);
+      expect(hides(own, 'u-sam')).toEqual([samFiles, FINANCE]);
+    }
+    // An answer opened before the chats it quoted were kept with it.
+    expect(hides({ ...opened, sourceChats: [] })).toEqual([samFiles, FINANCE]);
+  });
+
+  it("names the files a run read and changed in what only its person has to that person, and to nobody else", () => {
+    const files = ['/Private/week.md', '/my files/old.md', '/Shared with you/menu.md', '/General/summary.md'];
+    const step = { stepId: 's1', tool: { name: 'bash', server: 'sandbox' }, title: 'Run cat', roots: ['r-general'], paths: files };
+    const restored = { tool: 'restore_version', text: 'Restored week.md to version 2', path: '/Private/week.md', undo: null };
+    const names = (reader: Reader, ownRun: boolean) => {
+      const view = new RunEventsView(reader, ['r-general'], undefined, undefined, ownRun);
+      const seen = (type: string, data: Record<string, unknown>) => view.view(event(type, data)).data;
+      const [started, finished] = [seen('step.started', step), seen('step.finished', { stepId: 's1', status: 'ok', summary: 'Exit 0', paths: files })];
+      const [done, ended] = [seen('action.done', restored), seen('run.finished', { status: 'finished', summary: 'Done.', changedFiles: files, conflicts: files })];
+      const run = view.run({ summary: 'Done.', error: null, changedFiles: files, conflicts: files } as unknown as RunDto);
+      return { paths: [started.paths, finished.paths, ended.changedFiles, ended.conflicts, run.changedFiles, run.conflicts], done: done.text };
+    };
+    const all = (paths: string[]) => Array.from({ length: 6 }, () => paths);
+    expect(names(alexInGeneral, true)).toEqual({ paths: all(files), done: restored.text });
+    for (const reader of [alexInGeneral, sam, owner]) expect(names(reader, false)).toEqual({ paths: all(['/General/summary.md']), done: undefined });
+    // A team that had one of those names before they were kept: its folder goes by who is in it.
+    const taken = withMyFiles(readerFor([general, { id: 't-p', name: 'Private', key: 'PRI', rootId: FINANCE }], { all: false, roots: new Set(['r-general']) }), { own: alexFiles, names: new Map() });
+    expect(names(taken, true)).toEqual({ paths: all(files.slice(1)), done: undefined });
   });
 });
 

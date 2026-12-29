@@ -2,11 +2,13 @@
 // guarded fetch: connect, list its tools, call one. Each use opens a session and closes it, so no
 // connection outlives a request. A 401 or 403 from the server is told apart from a server that
 // can't be reached, so the caller can offer a sign-in or a reconnect. Framework-free.
-import { Client, type CallToolResult, ProtocolError, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { Client, type CallToolResult, ProtocolError, SdkHttpError, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { neverConnected } from '../../common/lib/never-connected.js';
 import { AddressRefusedError, type FetchLike } from './guarded-fetch.js';
 import { type ListedTool, listedTools } from './tools.js';
 
-export type RemoteErrorKind = 'unauthorized' | 'forbidden' | 'refused_address' | 'unreachable' | 'protocol';
+/** `unanswered`: a tool was called and no answer came back, so nobody can tell whether it was done. */
+export type RemoteErrorKind = 'unauthorized' | 'forbidden' | 'refused_address' | 'unreachable' | 'protocol' | 'unanswered';
 
 export class RemoteError extends Error {
   constructor(
@@ -64,6 +66,12 @@ function remoteErrorOf(error: unknown, refusal: Response | null, host: string): 
   return new RemoteError('protocol', `${host} didn’t answer as an MCP server does (${message.slice(0, 200)}).`);
 }
 
+/** Whether a tool's call surely didn't run: it never reached the server, or the server turned the request away. */
+function neverRan(error: unknown): boolean {
+  if (error instanceof SdkHttpError) return error.status >= 400 && error.status < 500 && error.status !== 408;
+  return error instanceof AddressRefusedError || neverConnected(error);
+}
+
 /** Opens a session, runs `work`, and closes the session whatever happens. */
 async function withSession<T>(target: RemoteTarget, work: (client: Client) => Promise<T>): Promise<T> {
   const host = new URL(target.url).host;
@@ -109,7 +117,9 @@ export async function callRemoteTool(target: RemoteTarget, name: string, args: R
     } catch (error) {
       // The server answered with an error (an unknown tool, input it refused): its words, as a tool error.
       if (error instanceof ProtocolError) return { isError: true, content: [{ type: 'text', text: error.message.slice(0, 2000) }] } as CallToolResult;
-      throw error;
+      if (neverRan(error)) throw error;
+      // Not a refused sign-in either, whatever the session's other requests met: that would call the tool again.
+      throw new RemoteError('unanswered', remoteErrorOf(error, null, new URL(target.url).host).message);
     }
   });
 }

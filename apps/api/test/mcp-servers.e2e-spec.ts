@@ -550,6 +550,23 @@ describe('custom plugins: remote MCP servers, their sign-ins, tools and agents (
       expect(open.calls.at(-1)).toMatchObject({ tool: 'delete_contact', args: { id: 'c-50' } });
     });
 
+    it("sends nothing for a yes once the server changed the tool, though the run still waits for it", async () => {
+      const before = open.calls.length;
+      const held = tool(client, 'run_plugin_api', { plugin: 'Run CRM', api: 'delete_contact', input: { id: 'c-45' } });
+      const card = await eventually(async () =>
+        ((await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === runId && one.plugin && !one.plugin.waiting),
+      );
+      const state = (value: string) => t.db.query(`UPDATE mcp_server_tools SET state = $2 WHERE server_id = $1 AND name = 'delete_contact'`, [crm.id, value]);
+      await state('pending_changed');
+      try {
+        await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
+        expect(await held).toMatchObject({ result: { isError: true, _meta: { otterflo: { approval: 'canceled' } } } });
+        expect(open.calls).toHaveLength(before);
+      } finally {
+        await state('active');
+      }
+    });
+
     it('cancels the cards waiting on a plugin that is removed', async () => {
       const { body } = await tool(client, 'run_plugin_api', { plugin: 'Run CRM', api: 'delete_contact', input: { id: 'c-60' } });
       expect(body).toMatchObject({ status: 'waiting' });

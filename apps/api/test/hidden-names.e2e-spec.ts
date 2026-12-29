@@ -589,7 +589,7 @@ describe("names a shared chat's other readers must not see (e2e)", () => {
     };
     const [after, reason] = ['Everyone knows of the raise.', 'Leave the raise out.'];
     expect(await words(alex)).toEqual({
-      first: ['Search files for "raise"', 'Save summary.md', reason, `Denied: ${reason}`],
+      first: ['Read raises.md', 'Version 1', 'Search files for "raise"', 'Save summary.md', reason, `Denied: ${reason}`],
       said: ['Tell them (on raise)', after],
       event: after,
       summary: after,

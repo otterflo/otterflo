@@ -9,7 +9,8 @@ export type LatelyTone = "working" | "waiting" | "success" | "muted" | "destruct
 
 /**
  * An item's outcome: "Working" while its run goes on, "Waiting for you", "Sam Taylor said yes",
- * "Ran on its own" (a change no one was asked about), "Off · didn't run".
+ * "Ran on its own" (a change no one was asked about), "Off · didn't run". A change that failed may
+ * have been made with only its answer lost, so its words leave that open.
  */
 export function latelyOutcome(item: Pick<LatelyItem, "outcome" | "live" | "effect" | "decidedBy" | "waitingFor">, viewerId: string): { text: string; tone: LatelyTone } {
   switch (item.outcome) {
@@ -26,7 +27,7 @@ export function latelyOutcome(item: Pick<LatelyItem, "outcome" | "live" | "effec
     case "expired":
       return { text: "Nobody answered", tone: "muted" };
     case "failed":
-      return { text: "Failed", tone: "destructive" };
+      return { text: item.effect === "change" ? "Failed or no answer" : "Failed", tone: "destructive" };
     case "canceled":
       return { text: "Canceled", tone: "muted" };
     default:

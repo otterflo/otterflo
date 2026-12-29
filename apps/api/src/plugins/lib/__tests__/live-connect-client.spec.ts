@@ -130,4 +130,13 @@ describe('the connect client against the fake connect service', () => {
     const { uploadId } = await client.upload(WS, { name: 'release.png', size: 4, contentType: 'image/png' }, new Uint8Array([1, 2, 3, 4]));
     expect(connect.uploads.get(uploadId)).toMatchObject({ name: 'release.png', received: 4 });
   });
+
+  it("doesn't take an answer it can't read for one that found nothing", async () => {
+    for (const text of ['<html>Welcome</html>', '', '{}']) {
+      const cloud = new CloudClient({ baseUrl: 'https://api.otterflo.example', transport: async () => ({ status: 200, headers: {}, text }), version: '2026.12.0', credentials: async () => ({ authorization: 'Bearer k', serverId: SERVER }) });
+      const client = new HttpConnectClient(cloud, async () => 'instance');
+      await expect(client.call(WS, { api: 'notion.pages.create', accountId: ACCOUNT, input: {} }, { idempotencyKey: 'of-1', waitSeconds: 25 })).rejects.toMatchObject({ code: 'unreachable' });
+      await expect(client.result(WS, 'call_1', {})).rejects.toMatchObject({ code: 'unreachable' });
+    }
+  });
 });

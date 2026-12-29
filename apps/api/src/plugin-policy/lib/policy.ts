@@ -2,7 +2,7 @@
 // can use, and per tool a rule no account can loosen. Keys are a catalog provider id (`hubspot`)
 // or a custom server's `mcp:<serverId>`: nothing here reads which. Framework-free.
 
-import { isPluginRule, type PluginRule, stricter } from '../../plugins/lib/abilities.js';
+import { type AbilityId, abilityTakes, isPluginRule, type PluginRule, stricter } from '../../plugins/lib/abilities.js';
 
 export const POLICY_MODES = ['any', 'approved'] as const;
 /** `any`: every app unless turned off. `approved`: only the apps an owner or admin approved. */
@@ -26,6 +26,17 @@ export interface PolicyRow {
   key: string;
   allowed: boolean;
   tools: PolicyTools;
+}
+
+/**
+ * A tool's lock or floor, null when it has none. A custom plugin names its own tools, and every
+ * object answers to "constructor". `ability`: what a call of the tool is, for a tool that has one.
+ * Money never moves without a person, so a lock that would let it counts as Ask first: one can be
+ * there, saved while the app's tools couldn't be listed or before the tool came to spend.
+ */
+export function policyOf(tools: PolicyTools | null | undefined, api: string, ability?: AbilityId): ToolPolicy | null {
+  const policy = tools && Object.hasOwn(tools, api) ? tools[api]! : null;
+  return policy && ability && !abilityTakes(ability).includes(policy.rule) ? { kind: policy.kind, rule: 'ask' } : policy;
 }
 
 /** The most tools one app's policy holds. */
@@ -163,16 +174,16 @@ export class PolicySnapshot {
     return allowedIn(this.mode, this.byKey.get(key));
   }
 
-  toolPolicy(key: string, api: string): ToolPolicy | null {
-    return this.byKey.get(key)?.tools[api] ?? null;
+  toolPolicy(key: string, api: string, ability?: AbilityId): ToolPolicy | null {
+    return policyOf(this.byKey.get(key)?.tools, api, ability);
   }
 
   tools(key: string): PolicyTools {
     return this.byKey.get(key)?.tools ?? {};
   }
 
-  apply(key: string, api: string, rule: PluginRule): { rule: PluginRule; policy: ToolPolicy | null } {
-    const policy = this.toolPolicy(key, api);
+  apply(key: string, api: string, rule: PluginRule, ability?: AbilityId): { rule: PluginRule; policy: ToolPolicy | null } {
+    const policy = this.toolPolicy(key, api, ability);
     return { rule: applyPolicy(rule, policy), policy };
   }
 }

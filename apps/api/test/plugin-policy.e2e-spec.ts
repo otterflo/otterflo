@@ -4,7 +4,8 @@
 // over a key refused or ruled by them.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ConnectService } from '../src/plugins/services/connect.service.js';
 import { CLOUD_KEY, cloudOf, linkWithKey, resetCloud, serverAdminEmail, signUpWith } from './setup/cloud.js';
 import { startTestApp, type TestApp } from './setup/test-app.js';
 
@@ -196,5 +197,40 @@ describe('workspace plugin policy (e2e)', () => {
     expect((await policy(sam).expect(200)).body).toMatchObject({ mode: 'approved', allowLocal: false });
     await alex.agent.put(`/v1/workspaces/${ws}/plugin-policy/mode`).send({ mode: 'any', allowLocal: true }).expect(200);
     await alex.agent.put(`/v1/workspaces/${ws}/plugin-policy/mode`).send({ mode: 'some' }).expect(400);
+  });
+
+  it('asks before money moves, also under a lock saved while the app’s tools couldn’t be listed', async () => {
+    const sample = (await dana.agent.post(`/v1/workspaces/${ws}/plugins/accounts/key`).send({ provider: 'sample-app', owner: 'workspace', usedBy: [{ teamId: general.id }], name: 'Acme ads', apiKey: 'sample-key-local-only-0002' }).expect(201)).body as Json;
+    const spend = async () => {
+      const account = (await dana.agent.get(`/v1/plugins/accounts/${sample.id}`).expect(200)).body as Json;
+      const app = (await dana.agent.get(`/v1/workspaces/${ws}/plugins/catalog/sample-app`).expect(200)).body as Json;
+      return [account.abilities.find((ability: Json) => ability.id === 'spend').policy, account.apis.find((api: Json) => api.api === 'sample-app.update_budget').policy, app.policy.tools['sample-app.update_budget'] ?? null];
+    };
+    const unlisted = async (body: Json) => {
+      const block = vi.spyOn(t.app.get(ConnectService), 'block').mockResolvedValue('cloud_unreachable');
+      try {
+        await setApp(dana, 'sample-app', body).expect(200);
+      } finally {
+        block.mockRestore();
+      }
+    };
+    const budget = () => tool('run_plugin_api', { api: 'sample-app.update_budget', plugin: 'Acme ads', input: { budgetId: '42', amountMicros: 5_000_000 } });
+    for (const rule of ['allowed', 'needs_approval']) {
+      const lock = { tools: { 'sample-app.update_budget': { kind: 'lock', rule } } };
+      expect((await setApp(dana, 'sample-app', lock).expect(400)).body.error).toMatchObject({ field: 'tools', message: 'Change a budget takes ask or off.' });
+      await unlisted(lock);
+      expect((await budget()).body, rule).toMatchObject({ status: 'waiting', approvalId: expect.any(String) });
+      // The account's page and the app's say what holds, not what was saved, and so does what its rules can't be.
+      expect(await spend()).toEqual(Array(3).fill({ kind: 'lock', rule: 'ask' }));
+      const refused = async (body: Json) => (await dana.agent.patch(`/v1/plugins/accounts/${sample.id}`).send(body).expect(400)).body.error.message as string;
+      expect(await refused({ apiRules: { 'sample-app.update_budget': 'off' } })).toMatch(/^Your workspace locked Change a budget at Asks first:/);
+      expect(await refused({ rules: { spend: 'off' } })).toMatch(/^Your workspace locked Change budgets and spend at Asks first:/);
+    }
+    // Blocked is stricter than asking, so it holds.
+    await unlisted({ tools: { 'sample-app.update_budget': { kind: 'lock', rule: 'off' } } });
+    expect((await budget()).result.content[0]!.text).toBe('Change a budget is turned off for Acme ads by your workspace. Carry on without it.');
+    expect(await spend()).toEqual(Array(3).fill({ kind: 'lock', rule: 'off' }));
+    await setApp(dana, 'sample-app', { tools: { 'sample-app.update_budget': null } }).expect(200);
+    expect(await spend()).toEqual([null, null, null]);
   });
 });

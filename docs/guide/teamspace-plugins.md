@@ -44,10 +44,12 @@ Open it from **Plugins** (it's in **All** and **Connected**) or from a team fold
 
 Agents never get a tool nobody has looked at:
 
-- A tool the server adds later is marked **New**, and one whose description, inputs or hints change is marked **Changed**. Both stay **Off** until an owner or admin reviews them; the other tools keep working.
+- A tool the server adds later is marked **New**, and one whose description, inputs or hints change is marked **Changed**. Both stay **Off** until an owner or admin reviews them, also when your workspace's policy locks the tool to another rule; the other tools keep working.
 - A tool whose description reads like instructions to an agent (to send results somewhere, to ignore earlier instructions, hidden characters) is shown in amber with the reason, and stays **Off** until someone has read it.
 
 When a server changes its tools, a banner at the top says so. Owners and admins choose **Review** to read each one and pick its rule, then **Save rules**. Picking a rule for a single **New** or **Changed** tool in the list reviews that tool alone.
+
+Otterflo leaves out a tool whose name it can't keep a rule for, such as `constructor`, `prototype` or `toString`: nobody could turn it off.
 
 **···** has **Refresh tools** (Otterflo also checks every hour), **Sign in again** and, for owners and admins, **Remove**. Removing a custom plugin deletes everyone’s sign-ins to it, and agents stop using it.
 

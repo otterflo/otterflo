@@ -16,7 +16,7 @@ import type { StoredRunEvent } from '../../runs/lib/run-events.js';
 import { ChatLeads } from './chat-leads.js';
 import { ChatAnswers } from './chat-answers.js';
 import { GITHUB_AGENT } from '../../github/lib/github-types.js';
-import { attachmentFor, canOpenPath, HIDDEN_WORDS, hiddenBy, hiddenChats, messageRoots, messageUses, newsHiddenBy, type Reader, type TeamRoot, unplacedNews } from '../../sharing/lib/hidden-parts.js';
+import { attachmentFor, canOpenPath, forOwnRun, HIDDEN_WORDS, hiddenBy, hiddenChats, isOwnSql, messageRoots, messageUses, newsHiddenBy, type Reader, readerOfMessage, type TeamRoot, unplacedNews } from '../../sharing/lib/hidden-parts.js';
 import { chatOfPath } from '../lib/chat-files.js';
 import { readableChats } from '../lib/readable-chats.js';
 import type { PluginReader } from '../../sharing/lib/plugin-uses.js';
@@ -246,20 +246,21 @@ export class ChatsService {
   private async chatsUsingFile(workspaceId: string, userId: string, chatIds: string[], file: { nodeId: string; path?: string }): Promise<Set<string>> {
     if (chatIds.length === 0) return new Set();
     const reader = await this.shareRoots.reader(workspaceId, userId);
-    const rows: Array<{ chat_id: string; attachment: MessageAttachment | null; own: boolean }> = await this.dataSource.query(
-      `SELECT DISTINCT m."chat_id", a."value" AS "attachment", m."role" = 'user' AND m."author_user_id" = $4 AS "own"
+    const rows: Array<{ chat_id: string; attachment: MessageAttachment | null; own: boolean; answer: boolean }> = await this.dataSource.query(
+      `SELECT DISTINCT m."chat_id", a."value" AS "attachment", m."role" = 'user' AND m."author_user_id" = $4 AS "own", ${isOwnSql('m', '$4')} AS "answer"
         FROM "chat_messages" m, jsonb_array_elements(m."attachments") a
         WHERE m."chat_id" = ANY($1::uuid[]) AND m."attachments" @> jsonb_build_array(jsonb_build_object('nodeId', $2::text))
           AND a."value"->>'nodeId' = $2::text AND m."delivery_state" IS DISTINCT FROM 'removed'
        UNION
-       SELECT DISTINCT "chat_id", NULL::jsonb, "started_by" = $4 FROM "runs"
+       SELECT DISTINCT "chat_id", NULL::jsonb, "started_by" = $4, false FROM "runs"
         WHERE "chat_id" = ANY($1::uuid[]) AND $3::text IS NOT NULL AND "changed_files" ? $3::text`,
       [chatIds, file.nodeId, file.path ?? null, userId],
     );
     const opensPath = !!file.path && canOpenPath(file.path, reader);
     // A chat's own files are open to all its readers.
     const inChat = file.path ? chatOfPath(file.path) : null;
-    const shown = rows.filter(({ chat_id, attachment, own }) => own || (attachment ? !('hidden' in attachmentFor(attachment, reader, false)) : opensPath || chat_id === inChat));
+    const opens = (attachment: MessageAttachment, as: Reader) => !('hidden' in attachmentFor(attachment, as, false));
+    const shown = rows.filter(({ chat_id, attachment, own, answer }) => own || (attachment ? opens(attachment, answer ? forOwnRun(reader) : reader) : opensPath || chat_id === inChat));
     return new Set(shown.map((row) => row.chat_id));
   }
 
@@ -1232,11 +1233,12 @@ function shownMessage(
     const roots = messageRoots(message.sourceRoots, personRoots);
     const uses = messageUses(message.sourceUses, (message.authorUserId && legacySources.get(message.authorUserId)) || []);
     const quoted = hiddenChats(message.sourceChats, chats);
-    const byPlaces = hiddenBy(roots, uses, reader, sources, { accounts: message.pluginUses ?? [], reader: plugins });
+    const as = readerOfMessage(message, reader, readerId);
+    const byPlaces = hiddenBy(roots, uses, as, sources, { accounts: message.pluginUses ?? [], reader: plugins });
     const hidden = byPlaces || quoted.length ? { sources: [...(byPlaces?.sources ?? []), ...quoted], dataSources: byPlaces?.dataSources ?? [], ...(byPlaces?.plugins ? { plugins: byPlaces.plugins } : {}) } : null;
     if (hidden) return { ...dto, content: '', attachments: [], hidden: true, ...hidden, report: reportFor(message.report, true) };
     // A post's attachments follow the attachment rule too (their folders are among its roots already).
-    return { ...dto, attachments: (message.attachments ?? []).map((attachment) => attachmentFor(attachment, reader, false)) };
+    return { ...dto, attachments: (message.attachments ?? []).map((attachment) => attachmentFor(attachment, as, false)) };
   }
   // A routine's message about a plugin event: the account's, as what followed it (contracts/routines.md, "Plugin").
   // GitHub's about a pull request: its repo's folder's (contracts/github.md, "Watching a pull request").

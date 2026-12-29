@@ -3,6 +3,7 @@
 // connection changes what is kept. Framework-free.
 import { createHash } from 'node:crypto';
 import { looserRule } from '../../auth/lib/looser.js';
+import { applyPolicy, type ToolPolicy } from '../../plugin-policy/lib/policy.js';
 import { isPluginRule, type PluginRule } from '../../plugins/lib/abilities.js';
 import { checkTool } from './poisoning.js';
 
@@ -50,6 +51,13 @@ export const MAX_TOOLS = 300;
 /** A tool's name as MCP allows it: 1 to 128 letters, digits, `_`, `-`, `.` and `/`. */
 export const TOOL_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.\-/]{0,127}$/;
 
+/**
+ * Names that no rule can be set for, "constructor" and "toString" among them: a request gives its
+ * rules by tool name, and these keys are taken out of every request before anything reads it. The
+ * save would be answered as done, with the tool as open as before.
+ */
+const takesNoRule = (name: string): boolean => name === 'prototype' || name in {};
+
 /** JSON with its keys sorted at every level, so the same tool hashes the same however a server orders it. */
 export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item ?? null)).join(',')}]`;
@@ -71,12 +79,12 @@ export function toolHash(tool: Pick<ListedTool, 'name' | 'description' | 'inputS
 
 const bool = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined);
 
-/** A listed tool, checked and cut to size; null for one without a usable name. */
+/** A listed tool, checked and cut to size; null for one without a usable name, or with one nobody could turn off. */
 export function listedTool(raw: unknown): ListedTool | null {
   if (!raw || typeof raw !== 'object') return null;
   const tool = raw as Record<string, unknown>;
   const name = typeof tool.name === 'string' ? tool.name : '';
-  if (!TOOL_NAME.test(name) || name.length > MAX_NAME) return null;
+  if (!TOOL_NAME.test(name) || name.length > MAX_NAME || takesNoRule(name)) return null;
   const rawAnnotations = (tool.annotations && typeof tool.annotations === 'object' ? tool.annotations : {}) as Record<string, unknown>;
   const annotations: ToolAnnotations = {};
   if (typeof rawAnnotations.title === 'string') annotations.title = rawAnnotations.title.slice(0, 200);
@@ -128,6 +136,12 @@ export function toolRule(tool: Pick<KeptTool, 'state' | 'rule' | 'annotations'>)
   if (tool.state !== 'active') return 'off';
   return tool.rule && isPluginRule(tool.rule) ? tool.rule : startingRule(tool.annotations);
 }
+
+/**
+ * The rule a call meets under the workspace's lock or floor. Off while the tool waits for a review,
+ * whatever a lock says: that one is for the tool someone has read.
+ */
+export const ruleUnder = (tool: { state: ToolState; rule: PluginRule }, policy: ToolPolicy | null): PluginRule => (tool.state === 'active' ? applyPolicy(tool.rule, policy) : 'off');
 
 type Ruled = Parameters<typeof toolRule>[0];
 

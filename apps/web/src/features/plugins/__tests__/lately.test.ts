@@ -16,6 +16,11 @@ describe("Lately's words (contracts/plugins.md, \"Activity\")", () => {
     expect(latelyOutcome({ ...LATELY[0]!, outcome: "denied" }, ME.id).text).toBe("Sam Taylor said no");
   });
 
+  it("doesn't claim that a change wasn't made when only its answer may be missing", () => {
+    expect(latelyOutcome({ ...LATELY[0]!, outcome: "failed", effect: "change" }, ME.id)).toEqual({ text: "Failed or no answer", tone: "destructive" });
+    expect(latelyOutcome({ ...LATELY[1]!, outcome: "failed", effect: "read" }, ME.id).text).toBe("Failed");
+  });
+
   it("says who did it where: the ability, the agent for its person, the place", () => {
     expect(latelyPlace(LATELY[0]!, ME.id)).toBe("Send email and replies · Claude Code for Sam Taylor · task SUP-41");
     expect(latelyPlace(LATELY[1]!, ME.id)).toBe("Read email and attachments · Routine · Sort the support inbox");

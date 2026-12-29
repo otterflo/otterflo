@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { isUuid } from '../../common/lib/ids.js';
-import { unplacedNewsSql } from '../../sharing/lib/hidden-parts.js';
+import { isOwnSql, unplacedNewsSql } from '../../sharing/lib/hidden-parts.js';
 import { ACCOUNT_USE_ROWS } from '../../sharing/lib/plugin-uses.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
@@ -74,8 +74,9 @@ interface BestRow {
  * In the query below: every folder a message drew on is one the reader opens now. Opening every
  * team folder (owners and admins) never opens a private root (someone's Private, an item shared
  * with someone, another chat's files), as in the chat itself (sharing/lib/hidden-parts.ts); their
- * own Private and this chat's files they do. With no folders on record: owners and admins, and its
- * own person.
+ * own Private and this chat's files they do, and every private root behind an answer of their own.
+ * That last not for an agent's search in its chat: what it says of a result others there may read.
+ * With no folders on record: owners and admins, and its own person.
  */
 const OPENS_ITS_FOLDERS = `(
                (cm.source_roots IS NOT NULL AND NOT EXISTS (
@@ -83,6 +84,7 @@ const OPENS_ITS_FOLDERS = `(
                  -- IS NOT TRUE: a root the check can't settle (a null) counts as one they don't open.
                  WHERE (
                    ($4::boolean AND sr."root"::text !~* '^[0-9a-f]{8}-[0-9a-f]{4}-8')
+                   OR ($7::uuid IS NULL AND ${isOwnSql('cm', '$8::uuid')} AND sr."root"::text ~* '^[0-9a-f]{8}-[0-9a-f]{4}-8')
                    OR sr."root" = ANY($5::uuid[])
                    OR (c.files_root_id IS NOT NULL AND sr."root" = c.files_root_id)
                    OR EXISTS (SELECT 1 FROM person_roots pr WHERE pr.workspace_id = $1::uuid AND pr.user_id = $8::uuid AND pr.root_id = sr."root")

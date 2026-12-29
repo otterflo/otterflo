@@ -77,6 +77,8 @@ export class MailError extends Error {
   constructor(
     readonly code: MailErrorCode,
     message: string,
+    /** No answer came back once the server had all it needed, so nobody can tell whether it was done. */
+    readonly mayBeDone = false,
   ) {
     super(message);
     this.name = 'MailError';

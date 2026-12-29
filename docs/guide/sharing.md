@@ -15,6 +15,7 @@ Only the people you add can open it. Owners and admins of the workspace can't, a
 | They can | With **Can view** | With **Can edit** |
 |---|---|---|
 | Open it, read it, see its history | Yes | Yes |
+| Read a design's comments, add one and answer | Yes | Yes |
 | Change a file's text, or a doc or design together with you | No | Yes |
 | Add, rename, move and delete what is inside a shared folder | No | Yes |
 | Rename, move or delete the item itself, or share it on | No | No |
@@ -38,6 +39,8 @@ It disappears from their Shared with you within a couple of minutes, and they ca
 ## Agents
 
 When you let an agent use your files in a chat (attach one of them, or switch on **Use Private files** in the message box's Tools menu), it can also read what others shared with you, at `/Shared with you`, and never change it there. Others in that chat don't see what it read there. Tasks' agents never reach shared items: the whole team sees what a task's agents do.
+
+In the comments of an item that is shared, you can't ask an agent: everyone who has the item reads its comments, and the agent would use your Private to answer. Ask it in a chat, with the item attached. On a design in your Private that only you have, you can ask one in a comment as anywhere else.
 
 ## On the Mac
 

@@ -39,6 +39,8 @@ export class CloudError extends Error {
     readonly retryAfterSeconds: number | null = null,
     /** The cloud's `Otterflo-Request-Id`, for support. */
     readonly requestId: string | null = null,
+    /** The request itself never left: no connection was made, or something before it failed. Nothing it asks for can have been done. */
+    readonly notSent = false,
   ) {
     super(message);
     this.name = 'CloudError';

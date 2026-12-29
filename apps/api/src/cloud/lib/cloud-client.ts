@@ -3,6 +3,7 @@
 // `Otterflo-Version`, `Otterflo-Workspace` on workspace routes and `Idempotency-Key` on writes;
 // times out after 30 seconds (55 with `Prefer: wait`); follows no redirects; and turns every
 // refusal into a CloudError. It never logs a key, a token, an input or an output. Framework-free.
+import { neverConnected } from '../../common/lib/never-connected.js';
 import { CLOUD_HEADERS, CloudError, notLinked } from './cloud-wire.js';
 import type { CloudTransport, TransportResponse } from './cloud-transport.js';
 
@@ -70,7 +71,7 @@ export class CloudClient {
     } catch (error) {
       // A workspace the cloud doesn't know yet (a new one, or the cloud lost it): register it and try once more.
       if (error instanceof CloudError && error.status === 404 && error.details?.workspace === 'not_registered' && request.workspaceId && this.options.ensureWorkspace) {
-        await this.options.ensureWorkspace(request.workspaceId, true);
+        await this.registered(request.workspaceId, true);
         return this.once<T>(request);
       }
       throw error;
@@ -99,7 +100,7 @@ export class CloudClient {
       return await attempt();
     } catch (error) {
       if (error instanceof CloudError && error.status === 404 && error.details?.workspace === 'not_registered' && request.workspaceId && this.options.ensureWorkspace) {
-        await this.options.ensureWorkspace(request.workspaceId, true);
+        await this.registered(request.workspaceId, true);
         return attempt();
       }
       throw error;
@@ -140,6 +141,16 @@ export class CloudClient {
     return parsed;
   }
 
+  /** Registers the workspace first. When that fails, the request that needed it was never sent, and its error says so. */
+  private async registered(workspaceId: string, force: boolean): Promise<void> {
+    try {
+      await this.options.ensureWorkspace?.(workspaceId, force);
+    } catch (error) {
+      if (!(error instanceof CloudError)) throw error;
+      throw new CloudError(error.status, error.code, error.message, error.details, error.retryAfterSeconds, error.requestId, true);
+    }
+  }
+
   /** Sends one request with the link's headers; throws CloudError `unreachable` when nothing answered. */
   private async send(
     request: CloudRequest,
@@ -148,7 +159,7 @@ export class CloudClient {
     const auth = request.auth ?? 'link';
     const credentials = auth === 'none' ? null : auth === 'link' ? await this.options.credentials() : auth.credentials;
     if (auth !== 'none' && !credentials) throw notLinked();
-    if (request.workspaceId && this.options.ensureWorkspace) await this.options.ensureWorkspace(request.workspaceId, false);
+    if (request.workspaceId) await this.registered(request.workspaceId, false);
 
     const headers: Record<string, string> = { accept: 'application/json', 'user-agent': `Otterflo/${this.options.version}`, [CLOUD_HEADERS.version]: this.options.version };
     for (const [name, value] of Object.entries(extra.headers ?? {})) if (name.toLowerCase() !== 'authorization') headers[name.toLowerCase()] = value;
@@ -194,7 +205,7 @@ export class CloudClient {
     } catch (error) {
       if (request.signal?.aborted) throw error;
       if (credentials && auth === 'link') this.options.observe?.({ status: 0, code: 'unreachable', requestId: null });
-      throw new CloudError(0, 'unreachable', "Otterflo Cloud can't be reached right now.");
+      throw new CloudError(0, 'unreachable', "Otterflo Cloud can't be reached right now.", null, null, null, neverConnected(error));
     }
     return { response, credentials, auth };
   }

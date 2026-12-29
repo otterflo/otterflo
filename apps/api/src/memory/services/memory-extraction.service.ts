@@ -13,7 +13,7 @@ import { describeRefusal, modelRequest, ModelStreamReader, type ModelTarget } fr
 import type { Prompt } from '../../search-answers/lib/prompt.js';
 import { type AnswerModel, AnswerModelsService } from '../../search-answers/services/answer-models.service.js';
 import { chargeFor, worstCase } from '../../search-answers/services/search-answers.service.js';
-import { type ChatWords, hiddenBy, hiddenChats, messageUses, newsHiddenBy, unplacedNews } from '../../sharing/lib/hidden-parts.js';
+import { type ChatWords, hiddenBy, hiddenChats, messageUses, newsHiddenBy, readerOfMessage, unplacedNews } from '../../sharing/lib/hidden-parts.js';
 import type { SourceUse } from '../../sharing/lib/source-uses.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
@@ -379,7 +379,8 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
             const readable = await readableChats((sql, params) => this.db.query(sql, params), workspaceId, userId, kept.flatMap((row) => row.source_chats ?? []));
             return (row: (typeof kept)[number]) => {
               if (row.role !== 'assistant') return !newsHiddenBy(wordsOf(row), legacyOf(row), reader, sourceReader, plugins);
-              if (hiddenBy(rootsOf(row), usesOf(row), reader, sourceReader, { accounts: row.plugin_uses ?? [], reader: plugins })) return false;
+              const as = readerOfMessage({ role: row.role, authorUserId: row.author_user_id, runId: row.run_id, sourceChats: row.source_chats }, reader, userId);
+              if (hiddenBy(rootsOf(row), usesOf(row), as, sourceReader, { accounts: row.plugin_uses ?? [], reader: plugins })) return false;
               return !hiddenChats(row.source_chats, readable).length;
             };
           })(),

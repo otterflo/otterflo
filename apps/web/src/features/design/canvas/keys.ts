@@ -86,6 +86,18 @@ export function designKeyAction(input: KeyInput, mac: boolean): DesignKeyAction 
   return null;
 }
 
+/**
+ * What a key does in a text that is edited where it stands, or null: the browser does what it always does.
+ * Esc and ⌘↵ leave the text. In a drawn button the browser would press it instead of writing a space or a
+ * new line, so they are written for it.
+ */
+export function textKey(input: Pick<KeyInput, "key" | "metaKey" | "ctrlKey">, inButton: boolean): { type: "leave" } | { type: "write"; text: string } | null {
+  if (input.key === "Escape" || (input.key === "Enter" && (input.metaKey || input.ctrlKey))) return { type: "leave" };
+  if (inButton && input.key === " ") return { type: "write", text: " " };
+  if (inButton && input.key === "Enter") return { type: "write", text: "\n" };
+  return null;
+}
+
 /** Whether a key went to something that takes typing, where the canvas's keys must not act. */
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!target || typeof (target as HTMLElement).closest !== "function") return false;

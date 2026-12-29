@@ -7,7 +7,7 @@ import { isPrivateRootId } from '../../chats/lib/chat-files.js';
 import { nameKey } from '../../common/lib/name-key.js';
 import { GITHUB_AGENT } from '../../github/lib/github-types.js';
 import { unnamedRepoNotice } from '../../github/lib/repo-skips.js';
-import { filesOf } from '../../my-files/lib/my-files.js';
+import { filesOf, MY_FILES, OLD_MY_FILES, SHARED_WITH_YOU } from '../../my-files/lib/my-files.js';
 import { ROUTINE_AGENT_ID } from '../../routines/lib/routine-types.js';
 import { STARTED_BY_CHANGES } from '../../routines/lib/trigger-text.js';
 import type { RunDto } from '../../runs/dto/runs.dto.js';
@@ -48,6 +48,8 @@ export const GONE_FOLDER = 'a deleted folder';
 export interface Reader {
   /** They open every team's folder: an owner or admin, and whoever sees a task's run (`OPENS_EVERY_FOLDER`). */
   opensAll?: boolean;
+  /** They read what a run of their own did (`forOwnRun`). */
+  ownRun?: boolean;
   canOpen(rootId: string): boolean;
   /** The folder's name, for "Hidden: used Finance". */
   nameOf(rootId: string): string;
@@ -121,6 +123,39 @@ export function withMyFiles(reader: Reader, people: PeopleFiles): Reader {
   };
 }
 
+/**
+ * A reader of what a run of their own did (contracts/chat-sharing.md, "My files"). A run reaches private files only with
+ * its person's rights: their own, what others shared with them (contracts/person-shares.md, "Agents") and its chat's. So
+ * none of them hides what it did from that person, nor does one that isn't shared with them any more. Team folders, and
+ * every other reader, stay as they are.
+ */
+export function forOwnRun(reader: Reader): Reader {
+  return { ...reader, ownRun: true, canOpen: (rootId) => isPrivateRootId(rootId) || reader.canOpen(rootId) };
+}
+
+/** A message of a chat, as far as whose it is goes. */
+export interface MessageOf {
+  role: string;
+  authorUserId: string | null;
+  runId: string | null;
+  sourceChats: readonly string[] | null;
+}
+
+/**
+ * Whether an agent's message is the reader's own: a run of theirs said it, or they opened the answer to a search as a
+ * chat, with the chats it quoted on record (`hiddenChats` still asks for those). One opened before they were recorded
+ * doesn't say whose words it quoted, so it isn't.
+ */
+const isOwn = (message: MessageOf, readerId: string): boolean =>
+  message.role === 'assistant' && message.authorUserId === readerId && (message.runId !== null || !!message.sourceChats?.length);
+
+/** `isOwn` in SQL, for a row of `chat_messages`. */
+export const isOwnSql = (row: string, readerId: string): string =>
+  `(${row}."role" = 'assistant' AND ${row}."author_user_id" = ${readerId} AND (${row}."run_id" IS NOT NULL OR cardinality(${row}."source_chats") > 0))`;
+
+/** A reader of a chat's message: `forOwnRun` when it is their own. */
+export const readerOfMessage = (message: MessageOf, reader: Reader, readerId: string): Reader => (isOwn(message, readerId) ? forOwnRun(reader) : reader);
+
 /** The roots of `roots` the reader can't open, each once, in order. */
 export function hiddenRoots(roots: Iterable<string>, reader: Reader): string[] {
   const hidden: string[] = [];
@@ -133,10 +168,18 @@ export function folderNames(roots: readonly string[], reader: Reader): string[] 
   return [...new Set(roots.map((root) => reader.nameOf(root)))];
 }
 
-/** Whether the reader can open the team folder a path is in. A path in no known folder is hidden. */
+/** What everyone has for themself at the top of a workspace: Private, by either of its names, and Shared with you. */
+const PERSONS_FOLDERS: ReadonlySet<string> = new Set([MY_FILES, OLD_MY_FILES, SHARED_WITH_YOU].map(folderKey));
+
+/**
+ * Whether the reader can open the team folder a path is in. A path in no team's folder is hidden, except one in
+ * `PERSONS_FOLDERS` from the person whose own run named it: it is theirs. In anyone else's run it is that person's.
+ */
 export function canOpenPath(path: string, reader: Reader): boolean {
   const roots = reader.rootsOfPath(path);
-  return roots.length > 0 && roots.every((root) => reader.canOpen(root));
+  if (roots.length) return roots.every((root) => reader.canOpen(root));
+  const folder = teamFolderOf(path);
+  return !!reader.ownRun && !!folder && PERSONS_FOLDERS.has(folderKey(folder));
 }
 
 /** An attachment as a reader sees it: `{ nodeId }`, or hidden with its folder's name. */
@@ -146,7 +189,8 @@ export type AttachmentView =
 
 /**
  * An attachment is hidden from a reader who can't open its folder. One attached before chats
- * could be shared has no folder on record: only its author sees it.
+ * could be shared has no folder on record: only its author sees it. Its author also sees one that
+ * someone had shared with them, as they see what a run of theirs did with it (`forOwnRun`).
  */
 export function attachmentFor(attachment: MessageAttachment, reader: Reader, readerIsAuthor: boolean): AttachmentView {
   // A chat file is the chat's own: every reader of the chat opens it (contracts/chat-sharing.md).
@@ -158,7 +202,8 @@ export function attachmentFor(attachment: MessageAttachment, reader: Reader, rea
       : { hidden: true, name: attachment.rootId ? reader.nameOf(attachment.rootId) : null };
   }
   if (attachment.rootId) {
-    return reader.canOpen(attachment.rootId) ? { nodeId: attachment.nodeId } : { hidden: true, name: reader.nameOf(attachment.rootId) };
+    const as = readerIsAuthor ? forOwnRun(reader) : reader;
+    return as.canOpen(attachment.rootId) ? { nodeId: attachment.nodeId } : { hidden: true, name: reader.nameOf(attachment.rootId) };
   }
   return readerIsAuthor ? { nodeId: attachment.nodeId } : { hidden: true, name: null };
 }
@@ -518,11 +563,13 @@ export class RunEventsView {
     private plugins: PluginReader = USES_NO_PLUGINS,
     /** The reader is the run's own person. */
     private readonly ownRun = false,
-  ) {}
+  ) {
+    this.setReader(reader);
+  }
 
   /** The reader's access as it is now, the data sources' rules and the run's calls, and the accounts they could use. What the run used is kept. */
   setReader(reader: Reader, sources?: SourceContext, plugins?: PluginReader): void {
-    this.reader = reader;
+    this.reader = this.ownRun ? forOwnRun(reader) : reader;
     if (sources) {
       this.sourceContext = sources;
       this.sourceUsesSoFar = null;
@@ -555,6 +602,11 @@ export class RunEventsView {
   /** Every share root the run used in the events seen so far. */
   usedRoots(): readonly string[] {
     return this.used;
+  }
+
+  /** The run itself, as the reader sees it after the events seen so far. */
+  run(run: RunDto): RunDto {
+    return runFor(run, this.used, this.reader, this.contentHidden());
   }
 
   /** Every data source use of the events seen so far, with the run's calls. */
@@ -600,26 +652,16 @@ export class RunEventsView {
     return this.reader.opensAll === true || (this.personRoots.length > 0 && !hiddenRoots(this.personRoots, this.reader).length);
   }
 
-  /**
-   * The reader, for words that only stand beside what the run used: a step's title, why it was refused, what was said
-   * with a card's answer. A run reaches someone's own files only as its person's, or as what others shared with them
-   * (contracts/person-shares.md, "Agents"), so those keep none of these words from that person.
-   */
-  private forWords(): Reader {
-    const { reader } = this;
-    return this.ownRun ? { ...reader, canOpen: (rootId) => isPrivateRootId(rootId) || reader.canOpen(rootId) } : reader;
-  }
-
   /** Hidden parts so far: the names of the folders, data sources and app accounts the reader may not see, or null when there are none. */
-  private sources(reader = this.reader): HiddenBy | null {
-    return hiddenBy(this.used, this.usedSources(), reader, this.sourceContext.reader, { accounts: this.usedAccounts, reader: this.plugins });
+  private sources(): HiddenBy | null {
+    return hiddenBy(this.used, this.usedSources(), this.reader, this.sourceContext.reader, { accounts: this.usedAccounts, reader: this.plugins });
   }
 
   /** What hides an approval card from the reader, or null: what its run used before it, and where the agents it is about work. */
-  private hidesCard(card: CardUse, reader = this.reader): HiddenBy | null {
+  private hidesCard(card: CardUse): HiddenBy | null {
     const uses = [...this.sourceParts.values()].slice(0, card.parts).flatMap((part) => this.usesOf(part));
     const roots = [...this.used.slice(0, card.roots), ...card.helpers.flatMap((path) => this.rootsAt(path))];
-    return hiddenBy(roots, uses, reader, this.sourceContext.reader, { accounts: this.usedAccounts.slice(0, card.accounts), reader: this.plugins });
+    return hiddenBy(roots, uses, this.reader, this.sourceContext.reader, { accounts: this.usedAccounts.slice(0, card.accounts), reader: this.plugins });
   }
 
   /**
@@ -673,7 +715,7 @@ export class RunEventsView {
     const data = withoutRoots(stored);
     const shown = 'paths' in data ? { ...data, paths: strings(data.paths).filter((path) => canOpenPath(path, this.reader)) } : data;
     const refused = data.status === 'denied' ? 'Denied' : data.status === 'error' ? 'Failed' : null;
-    if (!this.sources(this.forWords()) && !(refused && this.helperSteps.has(stepId) && !this.opensWhatItsPersonDoes())) return shown;
+    if (!this.sources() && !(refused && this.helperSteps.has(stepId) && !this.opensWhatItsPersonDoes())) return shown;
     if (refused) return { ...shown, summary: refused };
     const tool = toolOf(data.tool);
     return tool && typeof data.title === 'string' ? { ...shown, title: plainTitle(data.title, tool.name) } : shown;
@@ -781,7 +823,7 @@ export class RunEventsView {
         // What was said with the answer to a hidden card (a reason, how a plan was answered) is about what it
         // asked, so it is hidden with it, whether or not anything was said. That it was answered, how and by whom isn't.
         const card = this.cards.get(String(data.approvalId));
-        if (!(card ? this.hidesCard(card, this.forWords()) : this.sources(this.forWords()))) return event;
+        if (!(card ? this.hidesCard(card) : this.sources())) return event;
         return { ...event, data: { approvalId: data.approvalId, status: data.status, decision: data.decision, by: data.by, message: null, hidden: true } };
       }
       // The agent's thinking and its plan are its words too: hidden where its text would be.
@@ -854,7 +896,7 @@ export class RunEventsView {
         this.noteSources('r:', null, data);
         const run = data.run && typeof data.run === 'object' ? (data.run as RunDto) : null;
         const shown = withoutRoots(data);
-        return run ? { ...event, data: { ...shown, run: runFor(run, this.used, this.reader, this.contentHidden()) } } : { ...event, data: shown };
+        return run ? { ...event, data: { ...shown, run: this.run(run) } } : { ...event, data: shown };
       }
       // A lead's helpers (contracts/agent-swarms.md, "Who sees a helper"): a reader who can't open a
       // helper's task gets its row as `{ hidden: true, team }`, and nothing of what it brought back.

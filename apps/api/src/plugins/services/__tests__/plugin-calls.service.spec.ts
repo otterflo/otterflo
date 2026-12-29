@@ -6,6 +6,7 @@ import { workspaceLinks } from '../../../common/lib/app-links.js';
 import type { McpApprovalsService } from '../../../mcp/services/mcp-approvals.service.js';
 import type { RunStorageService } from '../../../runs/services/run-storage.service.js';
 import type { RunStreamsService } from '../../../runs/services/run-streams.service.js';
+import type { RunsService } from '../../../runs/services/runs.service.js';
 import type { LedgerService } from '../../../spend/services/ledger.service.js';
 import type { TasksService } from '../../../tasks/services/tasks.service.js';
 import type { SuspensionGate } from '../../../workspaces/services/suspension-gate.service.js';
@@ -58,6 +59,7 @@ function service(rows: object[] = [mailbox]) {
     {} as RunStorageService,
     {} as SuspensionGate,
     openPolicy,
+    {} as RunsService,
   );
 }
 
