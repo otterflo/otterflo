@@ -3,13 +3,22 @@
  * beyond lib/api. Fields the API is still adding are optional here: a screen leaves out the
  * column they feed until the API sends them, so nothing on screen is made up.
  */
-import { queryOptions, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  hashKey,
+  queryOptions,
+  useMutation,
+  useQueryClient,
+  type QueryClient,
+  type QueryKey,
+  type UseMutationOptions,
+} from "@tanstack/react-query";
 import type { AgentEntry } from "@/lib/agents";
 import type { Effort } from "@/lib/effort";
 import { api } from "@/lib/api";
 import { membersQuery, queryKeys, teamsQuery } from "@/lib/api/queries";
 import { isApiError } from "@/lib/http/errors";
 import { dictationQuery } from "@/features/chats/dictation/api";
+import { rulesAfter } from "./agent-rules";
 import { readDictationEngines, type DictationEngines, type SpeechProviderKind } from "./dictation-engines";
 import type {
   CreateInvitationInput,
@@ -151,6 +160,8 @@ export interface AgentSettings {
   runBudgetCaps?: Record<"member" | "admin" | "owner", number>;
   /** The permission modes a message may name besides Auto (contracts/agent-runs.md, "Permission mode"); older servers leave it out. */
   permissionModes?: string[];
+  /** The fields of a message the server knows besides the first ones: `about`, `answer`. Older servers leave it out, and refuse those fields. */
+  messageFields?: string[];
 }
 
 export type AgentSettingsInput = Partial<{
@@ -184,6 +195,8 @@ export interface ToolInfo {
   follows?: string;
   /** The section of Agent rules it belongs in; `tools` comes by group, in the page's order. */
   group?: { id: string; title: string };
+  /** What it is about, within a group of many: "Search & SEO" for a built-in lookup. */
+  category?: string;
   /** Its rule when nothing is set: no rule of its own, none it follows, no `*`. */
   default?: ToolRuleValue;
   /** The rules it can be set to (`webfetch`: Allowed or Off). */
@@ -287,6 +300,47 @@ export const workspaceAgentsQuery = (workspaceId: string) =>
  */
 export function refreshRoleOnForbidden(queryClient: QueryClient, error: unknown) {
   if (isApiError(error, "forbidden")) void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+}
+
+/**
+ * A setting without a Save button: the page shows the change at once (`change` says how the data looks
+ * then), changes are sent one after the other, and a refusal puts back what was there. `onSaved` hears
+ * the answer of the newest change only, so an earlier answer never undoes a later pick.
+ */
+export function saveAtOnce<Data, Input, Answer>(
+  queryClient: QueryClient,
+  {
+    queryKey,
+    change,
+    save,
+    onSaved,
+  }: {
+    queryKey: QueryKey;
+    change: (data: Data, input: Input) => Data;
+    save: (input: Input) => Promise<Answer>;
+    onSaved: (answer: Answer) => void;
+  },
+): UseMutationOptions<Answer, Error, Input, { before: Data | undefined }> {
+  const isNewest = () => queryClient.isMutating({ mutationKey: queryKey, exact: true }) === 1;
+  return {
+    mutationKey: queryKey,
+    scope: { id: hashKey(queryKey) },
+    mutationFn: save,
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      const before = queryClient.getQueryData<Data>(queryKey);
+      if (before !== undefined) queryClient.setQueryData<Data>(queryKey, change(before, input));
+      return { before };
+    },
+    onSuccess: (answer) => {
+      if (isNewest()) onSaved(answer);
+    },
+    onError: (error, _input, kept) => {
+      if (isNewest() && kept?.before !== undefined) queryClient.setQueryData(queryKey, kept.before);
+      void queryClient.invalidateQueries({ queryKey });
+      refreshRoleOnForbidden(queryClient, error);
+    },
+  };
 }
 
 /**
@@ -459,64 +513,81 @@ export function useRemoveProvider(workspaceId: string) {
 /** Picks the engine that transcribes first, or none (`null`) for the first in order. Owners and admins. */
 export function useSetDictationEngine(workspaceId: string) {
   const queryClient = useQueryClient();
-  return useMutation({
-    onError: (error) => refreshRoleOnForbidden(queryClient, error),
-    mutationFn: async (engine: string | null) =>
-      readDictationEngines(await api.request<unknown>("PUT", `${ws(workspaceId)}/dictation/engine`, { engine })),
-    onSuccess: (engines: DictationEngines) => {
-      queryClient.setQueryData(settingsKeys.dictationEngines(workspaceId), engines);
-      invalidateDictation(queryClient, workspaceId);
-    },
-  });
+  const queryKey = settingsKeys.dictationEngines(workspaceId);
+  return useMutation(
+    saveAtOnce(queryClient, {
+      queryKey,
+      // Which one is in use then is the server's to say.
+      change: (engines: DictationEngines, pick: string | null) => ({ ...engines, pick }),
+      save: async (engine) => readDictationEngines(await api.request<unknown>("PUT", `${ws(workspaceId)}/dictation/engine`, { engine })),
+      onSaved: (engines) => {
+        queryClient.setQueryData(queryKey, engines);
+        invalidateDictation(queryClient, workspaceId);
+      },
+    }),
+  );
 }
 
 /** Changes the agent defaults (owners and admins). `null` puts a field back to the built-in default. */
 export function useUpdateAgentSettings(workspaceId: string) {
   const queryClient = useQueryClient();
-  return useMutation({
-    onError: (error) => refreshRoleOnForbidden(queryClient, error),
-    mutationFn: (input: AgentSettingsInput) =>
-      api.request<AgentSettings>("PATCH", `${ws(workspaceId)}/agent-settings`, input),
-    onSuccess: (settings) => {
-      queryClient.setQueryData(settingsKeys.agentSettings(workspaceId), settings);
-      // Which provider serves the default model may have changed, and each agent's models with it.
-      invalidateAgentModels(queryClient, workspaceId, { settings: false });
-    },
-  });
+  const queryKey = settingsKeys.agentSettings(workspaceId);
+  return useMutation(
+    saveAtOnce(queryClient, {
+      queryKey,
+      change: (settings: AgentSettings, input: AgentSettingsInput) => ({ ...settings, ...input }) as AgentSettings,
+      save: (input) => api.request<AgentSettings>("PATCH", `${ws(workspaceId)}/agent-settings`, input),
+      onSaved: (settings) => {
+        queryClient.setQueryData(queryKey, settings);
+        // Which provider serves the default model may have changed, and each agent's models with it.
+        invalidateAgentModels(queryClient, workspaceId, { settings: false });
+      },
+    }),
+  );
 }
 
-/** Sets a workspace rule for a tool, or takes it away (`rule: null`), back to the default. */
 /**
  * Sets workspace rules for tools, or takes them away (`rule: null`), back to the default: one
  * request a tool, as a group's rule sets each of its tools.
  */
 export function useSetToolRules(workspaceId: string) {
   const queryClient = useQueryClient();
-  return useMutation({
-    onError: (error) => refreshRoleOnForbidden(queryClient, error),
-    mutationFn: async (changes: readonly { tool: string; rule: ToolRuleValue | null }[]): Promise<void> => {
-      await Promise.all(
-        changes.map(({ tool, rule }) =>
-          rule === null
-            ? api.request<void>("DELETE", `${ws(workspaceId)}/tool-rules/${encodeURIComponent(tool)}`)
-            : api.request<ToolRule>("PUT", `${ws(workspaceId)}/tool-rules`, { tool, rule }),
+  const queryKey = settingsKeys.toolRules(workspaceId);
+  return useMutation(
+    saveAtOnce(queryClient, {
+      queryKey,
+      change: (rules: ToolRules, changes: readonly { tool: string; rule: ToolRuleValue | null }[]) => ({
+        ...rules,
+        workspace: rulesAfter(rules.workspace, changes),
+      }),
+      save: (changes) =>
+        Promise.all(
+          changes.map(({ tool, rule }) =>
+            rule === null
+              ? api.request<void>("DELETE", `${ws(workspaceId)}/tool-rules/${encodeURIComponent(tool)}`)
+              : api.request<ToolRule>("PUT", `${ws(workspaceId)}/tool-rules`, { tool, rule }),
+          ),
         ),
-      );
-    },
-    onSettled: () => void queryClient.invalidateQueries({ queryKey: settingsKeys.toolRules(workspaceId) }),
-  });
+      onSaved: () => void queryClient.invalidateQueries({ queryKey }),
+    }),
+  );
 }
 
 /** Turns a task agent on or off for the workspace (owners and admins). */
 export function useSetAgentEnabled(workspaceId: string) {
   const queryClient = useQueryClient();
-  return useMutation({
-    onError: (error) => refreshRoleOnForbidden(queryClient, error),
-    mutationFn: ({ agentId, enabled }: { agentId: string; enabled: boolean }) =>
-      api.request<AgentEntry>("PATCH", `${ws(workspaceId)}/agents/${encodeURIComponent(agentId)}`, { enabled }),
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: settingsKeys.agents(workspaceId) });
-      void queryClient.invalidateQueries({ queryKey: settingsKeys.agentSettings(workspaceId) });
-    },
-  });
+  const queryKey = settingsKeys.agents(workspaceId);
+  return useMutation(
+    saveAtOnce(queryClient, {
+      queryKey,
+      change: (agents: AgentEntry[], { agentId, enabled }: { agentId: string; enabled: boolean }) =>
+        agents.map((agent) => (agent.id === agentId ? { ...agent, enabled } : agent)),
+      save: ({ agentId, enabled }) =>
+        api.request<AgentEntry>("PATCH", `${ws(workspaceId)}/agents/${encodeURIComponent(agentId)}`, { enabled }),
+      onSaved: () => {
+        void queryClient.invalidateQueries({ queryKey });
+        void queryClient.invalidateQueries({ queryKey: settingsKeys.agentSettings(workspaceId) });
+      },
+    }),
+  );
 }

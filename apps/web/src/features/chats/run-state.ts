@@ -26,7 +26,7 @@ import type { RoutedModel } from "@/lib/effort";
 import type { GitChangesEvent } from "@/features/github/changes/types";
 
 /**
- * One run as the chat shows it, built from its events (W04 to W06): what the agent wrote, its
+ * One run as the chat shows it, built from its events: what the agent wrote, its
  * tool steps grouped into lists, approval cards where it stopped to ask, and how it ended.
  * Plain data, rebuilt immutably on each event, so React can compare snapshots.
  */
@@ -44,7 +44,7 @@ export interface StepView {
   hidden?: string;
   /** What `hidden` names: a folder, or a data source queried as a more open audience. */
   hiddenKind?: HiddenKind;
-  /** A chat's `query_source` or `describe_source` step: what it returned (W40), as the reader may see it. */
+  /** A chat's `query_source` or `describe_source` step: what it returned, as the reader may see it. */
   answer?: StepAnswer;
   /** The workspace paths it acted on, when the runner said (only those the reader can open). */
   paths?: string[];
@@ -198,7 +198,9 @@ export function isTerminalStatus(status: RunStatus | null): boolean {
 
 /** Fills in what `GET /v1/runs/:runId` knows. Events win; the run fills the gaps. */
 export function withRun(state: RunState, run: Run): RunState {
-  const next: RunState = { ...state, run, hidden: state.hidden || run.contentHidden };
+  // A list of runs doesn't carry what each changed: what an earlier answer said of it stays.
+  const counted = run.fileChanges === undefined ? state.run?.fileChanges : undefined;
+  const next: RunState = { ...state, run: counted ? { ...run, fileChanges: counted } : run, hidden: state.hidden || run.contentHidden };
   const runRank = rank(run.status);
   const stateRank = rank(state.status);
   if (runRank > stateRank || (runRank === stateRank && state.lastSeq === 0)) next.status = run.status;
@@ -590,6 +592,7 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
             message: event.message ?? approval.message,
             // A plan card says how it was answered: approved, changes asked, or canceled (./plan.ts).
             ...(event.planAnswer && approval.plan ? { plan: { ...approval.plan, answer: event.planAnswer } } : {}),
+            ...(event.replacedBy && approval.plugin ? { plugin: { ...approval.plugin, replacedBy: event.replacedBy } } : {}),
           },
         };
       }
@@ -776,7 +779,7 @@ export function whoCanStop(personName: string | null | undefined, creatorName: s
 }
 
 /**
- * Who can stop a run a member can't (W31's popover): the person it works for and the chat's
+ * Who can stop a run a member can't: the person it works for and the chat's
  * creator, as one row when they are the same person. Owners and admins always can, on a row of
  * their own.
  */
@@ -824,9 +827,9 @@ export function hasText(state: RunState): boolean {
 }
 
 /**
- * What the end of a run shows (W04's finish). A run that failed shows the same parts as one that
- * finished (the summary when the agent wrote no text, files it couldn't save, the files it
- * changed with Keep or Rewind, what it used), with its error first.
+ * What the end of a run shows. A run that failed shows the same parts as one that finished (the
+ * summary when the agent wrote no text, files it couldn't save, the files it changed, what it
+ * used), with its error first.
  */
 export interface RunEndParts {
   error: string | null;

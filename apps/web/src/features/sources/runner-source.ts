@@ -90,7 +90,7 @@ export function runnerCheckRows(check: SourceCheck | null, context: RunnerCheckC
       later("read-only", "Read-only role"),
     ];
   }
-  const found: CheckRow = { id: "settings", label: "Runner has the settings", state: "ok", detail: `${runnerName} found ${id} in its sources file` };
+  const found: CheckRow = { id: "settings", label: "Runner has the settings", state: "ok", detail: `${runnerName} has them in its sources file` };
   const rest = checkRows(check, { user: context.user, schemas: context.schemas, enforcement: context.enforcement, running: false }).map((row) => {
     if (row.id === "reachable" && row.state === "ok") return { ...row, detail: `${row.detail} · from ${runnerName}` };
     if (row.id === "read-only") return { ...row, label: "Read-only role", detail: row.state === "ok" ? `${context.user} can only read` : row.detail };

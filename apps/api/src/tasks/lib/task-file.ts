@@ -37,7 +37,7 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 export const TASK_PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'] as const;
 export type TaskPriority = (typeof TASK_PRIORITIES)[number];
 
-/** A file without `status` is in Todo, like a task created without one. */
+/** A file without `status` is in To do, like a task created without one. */
 export const DEFAULT_TASK_STATUS: TaskStatus = 'todo';
 export const DEFAULT_TASK_PRIORITY: TaskPriority = 'none';
 
@@ -121,7 +121,7 @@ const EXAMPLE: Record<TaskField, string> = {
   rank: 'rank: a0',
 };
 
-const STATUS_NAMES = 'Backlog, Todo, In progress, In review, Done or Canceled';
+const STATUS_NAMES = 'Backlog, To do, In progress, In review, Done or Canceled';
 const PRIORITY_NAMES = 'Urgent, High, Medium, Low or None';
 
 /** The error for a file without the task's details Otterflo could find. */

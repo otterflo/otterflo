@@ -1,5 +1,5 @@
 /*
- * W123's form as plain functions (contracts/plugins.md, "IMAP mailboxes"): what it sends, the
+ * The IMAP form as plain functions (contracts/plugins.md, "IMAP mailboxes"): what it sends, the
  * sending server it guesses, and its three checks in words.
  */
 import { isApiError } from "@/lib/http/errors";
@@ -56,7 +56,7 @@ export function imapProblems(draft: ImapDraft): Partial<Record<"host" | "port" |
   if (!/^[^\s@]+@[^\s@]+$/.test(draft.username.trim())) problems.username = "The mailbox's email address, such as sales@acme.example.";
   if (!draft.password) problems.password = "Paste the app password.";
   else if (draft.password.length > 512 || /[^\x20-\x7e]/.test(draft.password)) problems.password = "That doesn't look like an app password.";
-  if (draft.owner === "workspace" && draft.usedBy.length === 0) problems.usedBy = "Pick a team.";
+  if (draft.owner === "workspace" && draft.usedBy.length === 0) problems.usedBy = "Pick a team folder.";
   if (draft.smtp && !draft.smtp.host.trim()) problems.smtp = "Add the sending server.";
   return problems;
 }

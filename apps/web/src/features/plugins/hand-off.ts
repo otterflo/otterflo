@@ -1,5 +1,5 @@
 /*
- * The hand-off to a provider and the return (W121b; contracts/plugins.md, "Through the connect service"):
+ * The hand-off to a provider and the return (contracts/plugins.md, "Through the connect service"):
  * a tab opened on the click, pointed at the flow's address once the API answers; the tab that
  * comes back tells this one on a BroadcastChannel and closes itself.
  */
@@ -61,5 +61,5 @@ export function announceReturn(flow: string, status: string): boolean {
   return true;
 }
 
-/** "Waiting for Notion" turns to "Open again" advice after this long (W121b's foot). */
+/** "Waiting for Notion" turns to "Open again" advice after this long. */
 export const STALE_AFTER_MS = 10 * 60_000;

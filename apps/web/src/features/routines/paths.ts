@@ -45,38 +45,56 @@ export function parseRoutinesPath(pathname: string): RoutinesLocation {
   return { view: "elsewhere" };
 }
 
-/** The templates a new routine can start from (W48's empty state). */
-export type TemplateId = "morning-brief" | "watch-folder" | "webhook-task";
-export const TEMPLATE_IDS: readonly TemplateId[] = ["morning-brief", "watch-folder", "webhook-task"];
+/** The routine whose page or settings are open. */
+export const openRoutineId = (location: RoutinesLocation): string | null => (location.view === "routine" || location.view === "edit" ? location.routineId : null);
 
-/** A new routine's query: its folder, and a template or an agent's proposal to start from. */
+/** The routines a new one can start as. */
+export type TemplateId = "morning-brief" | "watch-folder" | "webhook-task";
+const STARTS: readonly (TemplateId | "blank")[] = ["morning-brief", "watch-folder", "webhook-task", "blank"];
+
+/** A new routine's query: its folder, and what its settings start with. Without a start, its page asks what it should do. */
 export interface NewRoutineSearch {
+  /** Also what the side panel is filtered by (features/side-panel/team-filter.ts). */
   team?: string;
   project?: string;
-  template?: TemplateId;
-  /** A routine an agent proposed in a chat (W53's "Edit in full"), held in ./proposal-store.ts. */
+  /** A routine whose folder it goes in, when nothing says which: the one on screen as the person asked for a new one. */
+  from?: string;
+  /** `blank`: nothing filled in yet. */
+  template?: TemplateId | "blank";
+  /** A routine an agent proposed in a chat, to change before it is made; held in ./secret-store.ts. */
   proposal?: string;
 }
 
 const uuid = (value: unknown) => (typeof value === "string" ? (expandId(value) ?? undefined) : undefined);
 
 export function validateNewRoutineSearch(search: Record<string, unknown>): NewRoutineSearch {
-  const template = TEMPLATE_IDS.includes(search.template as TemplateId) ? (search.template as TemplateId) : undefined;
+  const template = STARTS.find((start) => start === search.template);
   const proposal = typeof search.proposal === "string" && /^[a-z0-9-]{1,64}$/i.test(search.proposal) ? search.proposal : undefined;
   return {
     ...(uuid(search.team) ? { team: uuid(search.team) } : {}),
     ...(uuid(search.project) ? { project: uuid(search.project) } : {}),
+    ...(uuid(search.from) ? { from: uuid(search.from) } : {}),
     ...(template ? { template } : {}),
     ...(proposal ? { proposal } : {}),
   };
 }
 
-/** A routine's page query: the firings tab. A webhook secret never goes in an address (./secret-store.ts). */
+/** Which of its starts a routine's page lists. */
+export type StartsTab = "all" | "started" | "skipped" | "failed";
+const STARTS_TABS: readonly StartsTab[] = ["all", "started", "skipped", "failed"];
+
+/** A routine's page query. A webhook secret never goes in an address (./secret-store.ts). */
 export interface RoutineSearch {
-  tab?: "all" | "started" | "skipped" | "failed";
+  /** What the side panel is filtered by (features/side-panel/team-filter.ts). */
+  team?: string;
+  /** Its page lists every start, or those of a kind. Without it, only the newest few. */
+  tab?: StartsTab;
+  /** The start whose run is shown, in place of the newest. */
+  run?: string;
 }
 
 export function validateRoutineSearch(search: Record<string, unknown>): RoutineSearch {
-  const tab = search.tab;
-  return tab === "started" || tab === "skipped" || tab === "failed" ? { tab } : {};
+  const [team, run] = [uuid(search.team), uuid(search.run)];
+  const tab = STARTS_TABS.find((each) => each === search.tab);
+  return { ...(team ? { team } : {}), ...(tab ? { tab } : {}), ...(run ? { run } : {}) };
 }

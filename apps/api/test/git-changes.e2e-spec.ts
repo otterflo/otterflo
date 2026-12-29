@@ -507,7 +507,8 @@ describe('code changes: what agents changed, and Undo this turn (e2e)', () => {
     const done = (await alex.agent.get(`/v1/runs/${runId}/turns/1/undo?mountId=${app.id}`).expect(200)).body.undo;
     expect(done).toMatchObject({ id: started.id, mode: 'revert', state: 'done', sha: expect.stringMatching(/^[0-9a-f]{40}$/) });
     expect(double.jobs.at(-1)).toMatchObject({ op: 'revert_turn', repo: 'acme/api', branch, startSha: first.start, endSha: first.end, author: { name: 'Otterflo for Alex Morgan' } });
-    expect(double.jobs.at(-1)!.message).toMatch(/^Undo "Add a Retry-After header to 429 answers"\n\nReverts the changes OpenCode made for Alex Morgan in http/);
+    // GitHub hears the commit it takes back, not what Alex asked in the chat, nor what the chat is called.
+    expect(double.jobs.at(-1)!.message).toMatch(new RegExp(`^Undo "Add Retry-After"\\n\\nReverts the changes OpenCode made for Alex Morgan in http\\S+/chats/${chatId.replaceAll('-', '')}\\.$`));
     // GitHub has the reverting commit on top: the branch is back where it started, history kept.
     const tip = git(work, ['ls-remote', 'origin', `refs/heads/${branch}`]).split('\t')[0];
     expect(tip).toBe(done.sha);

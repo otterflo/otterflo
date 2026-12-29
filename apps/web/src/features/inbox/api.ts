@@ -2,9 +2,10 @@ import { api } from "@/lib/api";
 import type { RunKind, RunStatus } from "@/features/chats/run-types";
 
 /*
- * The Inbox's own endpoints (contracts/product-api.md, "Inbox"): the person's reviews, one per run
- * of theirs that changed files (a fix run's included) or put a task in review, and Mark all done with its undo. Their
- * approvals come from the approvals list (features/chats/api.ts).
+ * The Inbox's own endpoints (contracts/product-api.md, "Inbox"): the results of routines the person was
+ * named to check, one per run, and that they checked them, with its undo. The API calls them reviews, and
+ * keeps those of every other run of theirs too. Their approvals come from the approvals list
+ * (features/chats/api.ts).
  */
 
 const ws = (workspaceId: string) => `/v1/workspaces/${encodeURIComponent(workspaceId)}`;
@@ -22,6 +23,8 @@ export interface InboxReview {
   kind: RunKind;
   taskId: string | null;
   chatId: string | null;
+  /** Its task's or chat's title as it is now; null when it has none, or the person can't open it any more. */
+  title: string | null;
   /** A fix run's file (contracts/agent-runs.md, "Fix with agent"): it opens in the run sheet. Null for other runs. */
   path: string | null;
   agent: { id: string; name: string };
@@ -52,7 +55,15 @@ export interface InboxReviewRoutine {
   lane: string | null;
   dueAt: string | null;
   late: boolean;
+  /** Who holds it now: the backup, once the first person let the deadline pass. */
+  holder: { userId: string; name: string } | null;
   backup: { userId: string; name: string } | null;
+}
+
+function parsePerson(value: unknown): { userId: string; name: string } | null {
+  const data = value && typeof value === "object" ? (value as Data) : null;
+  const userId = str(data?.userId);
+  return userId ? { userId, name: str(data?.name) ?? "" } : null;
 }
 
 function parseReviewRoutine(value: unknown): InboxReviewRoutine | null {
@@ -61,15 +72,14 @@ function parseReviewRoutine(value: unknown): InboxReviewRoutine | null {
   const id = str(data.id);
   const name = str(data.name);
   if (!id || !name) return null;
-  const backup = data.backup && typeof data.backup === "object" ? (data.backup as Data) : null;
-  const backupId = str(backup?.userId);
   return {
     id,
     name,
     lane: str(data.lane),
     dueAt: str(data.dueAt),
     late: data.late === true,
-    backup: backupId ? { userId: backupId, name: str(backup?.name) ?? "" } : null,
+    holder: parsePerson(data.holder),
+    backup: parsePerson(data.backup),
   };
 }
 
@@ -92,6 +102,7 @@ export function parseInboxReview(value: unknown): InboxReview | null {
     kind: data.kind === "task" ? "task" : data.kind === "fix" ? "fix" : "chat",
     taskId: str(data.taskId),
     chatId: str(data.chatId),
+    title: str(data.title),
     path: str(data.path),
     agent: { id: str(agent.id) ?? "", name: str(agent.name) ?? "" },
     status: (str(data.status) ?? "finished") as RunStatus,
@@ -113,59 +124,22 @@ export function parseInboxReviews(value: unknown): InboxReview[] {
 }
 
 export const inboxApi = {
-  /** The person's reviews, newest first: open (Needs you), handled, or all; handled at or after `since`. */
-  listReviews: async (workspaceId: string, query: { status?: ReviewStatus; since?: string; limit?: number } = {}): Promise<InboxReview[]> => {
+  /**
+   * The person's reviews, newest first: open, handled, or all; handled at or after `since`. `only: "routines"`:
+   * the results of routines they were named to check, without what else their agents changed.
+   */
+  listReviews: async (workspaceId: string, query: { status?: ReviewStatus; only?: "routines"; since?: string; limit?: number } = {}): Promise<InboxReview[]> => {
     const params = new URLSearchParams({ status: query.status ?? "all" });
+    if (query.only) params.set("only", query.only);
     if (query.since) params.set("since", query.since);
     if (query.limit) params.set("limit", String(query.limit));
     return parseInboxReviews(await api.request<unknown>("GET", `${ws(workspaceId)}/inbox/reviews?${params}`));
   },
-  /** Marks reviews done: these runs, or `all` still open. Answers the runs it marked. */
-  markDone: async (workspaceId: string, which: { runIds: string[] } | { all: true }): Promise<string[]> => {
-    const answer = await api.request<{ runIds?: unknown }>("POST", `${ws(workspaceId)}/inbox/done`, which);
+  /** Marks these runs' reviews done, and never "all" that are open: what an agent changed besides is among those. Answers the runs it marked. */
+  markDone: async (workspaceId: string, runIds: readonly string[]): Promise<string[]> => {
+    const answer = await api.request<{ runIds?: unknown }>("POST", `${ws(workspaceId)}/inbox/done`, { runIds });
     return Array.isArray(answer?.runIds) ? answer.runIds.filter((id): id is string => typeof id === "string") : [];
   },
   /** Back to open (unless every file is reviewed). */
   undoDone: (workspaceId: string, runId: string) => api.request<void>("DELETE", `${ws(workspaceId)}/inbox/done/${encodeURIComponent(runId)}`),
 };
-
-/** Local midnight, as the API's `since`: "Handled today". */
-export function startOfToday(now: Date = new Date()): string {
-  const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
-  return today.toISOString();
-}
-
-/** The mark beside each part of a review's outcome (W30): ✓ kept, ↩ rewound, ✓✓ marked done. */
-export type ReviewMark = "kept" | "rewound" | "done";
-
-/**
- * How a handled review ended, from the person's side (W30): "You kept all 4", "2 kept" and
- * "1 rewound", "You rewound all 3"; marked done before every file was reviewed, "Done, kept 1 of 3"
- * or "Done, not reviewed".
- */
-export function reviewOutcomeParts(review: Pick<InboxReview, "files" | "kept" | "rewound">): Array<{ mark: ReviewMark; text: string }> {
-  const files = review.files ?? 0;
-  const kept = review.kept ?? 0;
-  const rewound = review.rewound ?? 0;
-  if (files > 0 && kept + rewound >= files) {
-    if (kept >= files) return [{ mark: "kept", text: files === 1 ? "You kept it" : `You kept all ${files}` }];
-    if (rewound >= files) return [{ mark: "rewound", text: files === 1 ? "You rewound it" : `You rewound all ${files}` }];
-    return [
-      { mark: "kept", text: `${kept} kept` },
-      { mark: "rewound", text: `${rewound} rewound` },
-    ];
-  }
-  if (files === 0) return [{ mark: "done", text: "Marked done" }];
-  if (kept && rewound) return [{ mark: "done", text: `Done, kept ${kept}, rewound ${rewound} of ${files}` }];
-  if (kept) return [{ mark: "done", text: `Done, kept ${kept} of ${files}` }];
-  if (rewound) return [{ mark: "done", text: `Done, rewound ${rewound} of ${files}` }];
-  return [{ mark: "done", text: "Done, not reviewed" }];
-}
-
-/** The outcome in one line, for places with room for text only. */
-export function reviewOutcome(review: Pick<InboxReview, "files" | "kept" | "rewound">): string {
-  return reviewOutcomeParts(review)
-    .map((part) => part.text)
-    .join(", ");
-}

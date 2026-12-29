@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { WorkspaceIcon } from "@otterflo/ui/components/workspace-icon";
@@ -8,24 +8,28 @@ import {
   Cancel01Icon,
   Copy01Icon,
   HugeiconsIcon,
-  SquareLock02Icon,
   Tick02Icon,
   ViewIcon,
   ViewOffSlashIcon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import type { Level, SourceStatus } from "./api";
+import { usePageKey } from "@/lib/page-keys";
+import { ROLE_DRAWINGS } from "@/features/icons/drawings";
+import type { AudienceRef, Level, SourceStatus } from "./api";
 import type { CheckRow, CheckState } from "./connect";
 import { statusLabel, statusTone } from "./connect";
 import { relationIconKind } from "./relation-icon-kind";
 
 /*
- * Small pieces the source screens share (W37 to W40): the database tile, the masked mark, the
- * read-only chip, level icons, the connection checks and a copy button.
+ * Small pieces the screens about databases share: the drawing of one, the masked mark, the signs of the
+ * three levels, how its connection stands, the checks and a copy button.
  */
 
-export function DatabaseTile({ size = 16, className }: { size?: 16 | 20 | 28 | 36; className?: string }) {
-  return <WorkspaceIcon kind="connection" size={size} className={className} />;
+/** A database's page is one thing, so its words keep to a column in the middle. Only a table goes past it. */
+export const COLUMN = "mx-auto w-full max-w-[760px]";
+
+export function DatabaseTile({ size = 16, className }: { size?: number; className?: string }) {
+  return <ColorIcon name={ROLE_DRAWINGS.database} size={size} className={className} />;
 }
 
 const RELATION_LABELS = { table: "Table", view: "View", materialized: "Materialized view", foreign: "Foreign table" };
@@ -66,34 +70,15 @@ export function LevelIcon({ level, className }: { level: Level; className?: stri
   );
 }
 
+/** Which columns this person gets: their team's view, or the columns that everyone may see. */
+export const viewWords = (audience: AudienceRef): string => (audience.id ? `You see the ${audience.name} view` : "You see what everyone sees");
+
 export const LEVEL_LABELS: Record<Level, string> = { visible: "Visible", masked: "Masked", hidden: "Hidden" };
-
-/** A small gray chip: "Read-only", "Optional". */
-export function Chip({ icon, children, tone = "muted", className }: { icon?: ReactNode; children: ReactNode; tone?: "muted" | "tint"; className?: string }) {
-  return (
-    <span
-      className={cn(
-        "inline-flex h-[18px] shrink-0 items-center gap-1 rounded-sm pr-1.5 pl-[5px] text-2xs font-medium whitespace-nowrap",
-        tone === "muted" ? "border border-border bg-muted text-foreground" : "bg-tint text-tint-foreground",
-        !icon && "pl-1.5",
-        className,
-      )}
-    >
-      {icon}
-      {children}
-    </span>
-  );
-}
-
-export function ReadOnlyChip() {
-  return (
-    <Chip icon={<HugeiconsIcon icon={SquareLock02Icon} strokeWidth={2} aria-hidden className="size-3" />}>Read-only</Chip>
-  );
-}
 
 const TONE_DOT = {
   success: "bg-success",
-  warning: "bg-warning",
+  // It works. What the warning is about stands on the database's page.
+  warning: "bg-success",
   destructive: "bg-destructive",
   muted: "border border-border-focus",
 } as const;
@@ -110,18 +95,19 @@ export function StatusDot({ status, withLabel = false, className }: { status: So
 }
 
 /** Copies text, with a key on the button when one is given. */
-export function CopyButton({ text, shortcut, label = "Copy", className }: { text: string; shortcut?: string; label?: string; className?: string }) {
+export function CopyButton({ text, shortcut, label = "Copy", what = "text", className }: { text: string; shortcut?: string; label?: string; /** What it copies, for the words afterwards: "script". */ what?: string; className?: string }) {
+  const keys = usePageKey(shortcut);
   return (
     <Button
       variant="outline"
       size="sm"
-      shortcut={shortcut}
+      shortcut={keys}
       className={className}
       onClick={() => {
         void navigator.clipboard
           .writeText(text)
           .then(() => toast.success("Copied"))
-          .catch(() => toast.error("Couldn't copy. Select the text instead."));
+          .catch(() => toast.error(`Couldn’t copy the ${what}. Select it instead.`));
       }}
     >
       <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} data-icon="inline-start" />
@@ -130,76 +116,45 @@ export function CopyButton({ text, shortcut, label = "Copy", className }: { text
   );
 }
 
-/** A check's mark: a filled square for done and failed, the warning triangle, a spinner, or a dashed square. */
+const CHECKS: Record<CheckState, string> = { ok: "Passed", warning: "Passed, with a warning", failed: "Failed", running: "Checking", waiting: "Not checked yet" };
+
+/** How a check went: a tick, a triangle, a cross, a spinner, or an empty ring while it waits for those before it. */
 export function CheckMark({ state }: { state: CheckState }) {
-  switch (state) {
-    case "ok":
-      return (
-        <span role="img" aria-label="Passed" className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-success text-background">
-          <HugeiconsIcon icon={Tick02Icon} strokeWidth={3} className="size-[11px]" />
-        </span>
-      );
-    case "warning":
-      return <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} role="img" aria-label="Warning" className="size-4 shrink-0 text-warning" />;
-    case "failed":
-      return (
-        <span role="img" aria-label="Failed" className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-destructive text-background">
-          <HugeiconsIcon icon={Cancel01Icon} strokeWidth={3} className="size-[11px]" />
-        </span>
-      );
-    case "running":
-      return (
-        <span className="flex size-4 shrink-0 items-center justify-center">
-          <Spinner variant="current" className="size-3.5 text-primary" aria-label="Checking" />
-        </span>
-      );
-    case "waiting":
-      return <span aria-label="Not checked yet" role="img" className="size-4 shrink-0 rounded-[4px] border border-dashed border-border-focus" />;
-  }
+  const sign = { role: "img", "aria-label": CHECKS[state] } as const;
+  if (state === "running") return <Spinner variant="current" className="size-4 shrink-0 text-muted-foreground" aria-label={CHECKS.running} />;
+  if (state === "waiting") return <span {...sign} className="m-px size-3.5 shrink-0 rounded-full border border-dashed border-border-focus" />;
+  const icon = { ok: Tick02Icon, warning: Alert02Icon, failed: Cancel01Icon }[state];
+  return <HugeiconsIcon {...sign} icon={icon} strokeWidth={2} className={cn("size-4 shrink-0", state === "ok" ? "text-success" : state === "failed" ? "text-destructive" : "text-foreground")} />;
 }
 
-/** The connection checks (W37, step 2): one 36px row each, warnings opening into their notes. */
-export function CheckList({ rows, action }: { rows: readonly CheckRow[]; action?: ReactNode }) {
+/** The checks of a connection, one row each. What to do about one stands under it, with the SQL for the database's owner. */
+export function CheckList({ rows }: { rows: readonly CheckRow[] }) {
   return (
-    <ul aria-label="Checks" className="flex flex-col overflow-hidden rounded-xl border border-border">
+    <ul aria-label="Checks" className="flex flex-col overflow-hidden rounded-xl border border-line-raised bg-background">
       {rows.map((row) => (
-        <li
-          key={row.id}
-          className={cn(
-            "flex flex-col border-b border-border last:border-b-0",
-            row.state === "warning" && "bg-warning/6",
-            row.state === "failed" && "bg-destructive/5",
-          )}
-        >
-          <div className="flex min-h-9 items-center gap-2.5 px-3 py-2">
+        <li key={row.id} className="flex items-start gap-3 border-b border-line-subtle px-4 py-3 text-sm last:border-b-0">
+          <span className="flex h-5 items-center">
             <CheckMark state={row.state} />
-            <span className="w-35 shrink-0 text-sm text-foreground">{row.label}</span>
-            <span
-              className={cn(
-                "min-w-0 flex-1 text-xs",
-                row.state === "warning" ? "font-medium text-warning" : row.state === "failed" ? "font-medium text-destructive" : "text-muted-foreground",
-              )}
-            >
-              {row.detail}
-            </span>
-            {row.state === "warning" || row.state === "failed" ? action : null}
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <p className="flex flex-wrap gap-x-4 gap-y-0.5">
+              <span className="w-44 text-foreground">{row.label}</span>
+              <span className={cn("min-w-0 flex-[1_1_220px] wrap-anywhere", row.state === "failed" ? "text-destructive" : row.state === "warning" ? "text-foreground" : "text-muted-foreground")}>{row.detail}</span>
+            </p>
+            {row.sql ? (
+              <div className="flex items-start gap-2 rounded-lg bg-muted py-2 pr-2 pl-3">
+                <pre tabIndex={0} aria-label="SQL to run" className="min-w-0 flex-1 overflow-x-auto py-0.5 font-mono text-[12px] leading-[18px] text-foreground outline-none">
+                  {row.sql}
+                </pre>
+                <CopyButton text={row.sql} what="SQL" shortcut="shift+mod+c" />
+              </div>
+            ) : null}
+            {row.notes?.map((note) => (
+              <p key={note} className="text-xs text-muted-foreground">
+                {note}
+              </p>
+            ))}
           </div>
-          {row.notes?.length || row.sql ? (
-            <div className="flex flex-col gap-2 pr-3 pb-3 pl-[38px]">
-              {row.sql ? (
-                <div className="flex items-start gap-3 rounded-md border border-border bg-background py-2.5 pr-1.5 pl-3">
-                  <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-xs leading-[18px] text-foreground">{row.sql}</pre>
-                  <CopyButton text={row.sql} shortcut="shift+mod+c" />
-                </div>
-              ) : null}
-              {row.notes?.map((note) => (
-                <p key={note} className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  {row.sql ? <HugeiconsIcon icon={SquareLock02Icon} strokeWidth={2} aria-hidden className="size-3 shrink-0" /> : null}
-                  {note}
-                </p>
-              ))}
-            </div>
-          ) : null}
         </li>
       ))}
     </ul>

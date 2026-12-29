@@ -3,9 +3,11 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
 import type { Actor } from '../../auth/lib/actor.js';
+import type { MessageAboutInput } from '../../chats/lib/message-about.js';
 import { ChatsService } from '../../chats/services/chats.service.js';
 import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
+import { safeJson } from '../../common/lib/safe-text.js';
 import { type PermissionMode, type RunBudget, type RunMode, type RunModel, type RunSandbox, type RunWhere, whereOf } from '../../runs/lib/run-types.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { TaskRunsService } from '../../runs/services/task-runs.service.js';
@@ -82,12 +84,14 @@ type Draft =
       where: RunWhere | null;
       planFirst: boolean;
       permissionMode: PermissionMode | null;
+      note: string | null;
     }
   | {
       kind: 'chat';
       chatId: string;
       content: string;
       attachments: Array<{ nodeId: string }>;
+      about?: MessageAboutInput;
       agent: string | null;
       model: RunModel | null;
       effort: Effort | null;
@@ -155,6 +159,7 @@ export class SpendRequestsService {
       draft = await this.chatDraft(actor, workspaceId, input.chat!);
     }
     const { start, refusal } = await this.check(actor, workspaceId, draft);
+    if (actor.apiKey) start.apiKey = { id: actor.apiKey.id, name: actor.apiKey.name };
     if (!refusal) throw conflict('No budget stops this run now, so there is nothing to ask for. Start it again.');
 
     const result = await this.dataSource.transaction(async (tx) => {
@@ -228,8 +233,8 @@ export class SpendRequestsService {
       if (!run.task_id) throw invalid('This run has no task to carry on.');
       return {
         stoppedRunId: run.id,
-        // On Auto again when it was, at its effort (contracts/model-routing.md).
-        draft: { kind: 'task', taskId: run.task_id, agent: run.agent.id, model: startModel(run), effort: run.effort, budget: run.budget, mode: run.mode, where: whereOf(run.sandbox), planFirst, permissionMode },
+        // On Auto again when it was, at its effort (contracts/model-routing.md). What it was asked for goes on with it (`startRun`).
+        draft: { kind: 'task', taskId: run.task_id, agent: run.agent.id, model: startModel(run), effort: run.effort, budget: run.budget, mode: run.mode, where: whereOf(run.sandbox), planFirst, permissionMode, note: null },
       };
     }
     if (!run.chat_id) throw invalid('This run has no chat to carry on.');
@@ -247,6 +252,8 @@ export class SpendRequestsService {
       chatId: input.chatId,
       content: input.content,
       attachments: (input.attachments ?? []).map((attachment) => ({ nodeId: attachment.nodeId })),
+      // As plain JSON, for the request's `jsonb`.
+      ...(input.about ? { about: safeJson(JSON.parse(JSON.stringify(input.about)) as MessageAboutInput) } : {}),
       agent: input.agent?.id ?? null,
       model: input.agent?.model ?? null,
       effort: input.agent?.effort ?? null,
@@ -304,6 +311,7 @@ export class SpendRequestsService {
           where: draft.where,
           ...(draft.planFirst ? { planFirst: true } : {}),
           ...(draft.permissionMode ? { permissionMode: draft.permissionMode } : {}),
+          ...(draft.note ? { note: draft.note } : {}),
         },
       };
     }
@@ -322,6 +330,7 @@ export class SpendRequestsService {
         title: chat.title,
         content: draft.content,
         attachments: draft.attachments,
+        ...(draft.about ? { about: draft.about } : {}),
         agent: { id: prepared.agent.id, name: prepared.agent.name },
         model: prepared.model,
         ...(prepared.routing ? { auto: true } : {}),
@@ -448,8 +457,10 @@ export class SpendRequestsService {
     );
     const user = users[0];
     if (!user) throw conflict('The person who asked is no longer in this workspace.');
-    const asker: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: row.workspace_id };
     const start = row.start;
+    // Asked for with an API key, it stays the key's: its message isn't what the person typed, and it goes nowhere only a person may send a run.
+    const apiKey = start.apiKey ? { ...start.apiKey, workspaceId: row.workspace_id } : null;
+    const asker: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey, activeWorkspaceId: row.workspace_id };
     if (start.kind === 'task') {
       const run = await this.taskRuns.start(
         asker,
@@ -463,14 +474,17 @@ export class SpendRequestsService {
           planFirst: start.planFirst === true,
           ...(start.permissionMode ? { permissionMode: start.permissionMode } : {}),
           ...(start.where ? { where: start.where } : {}),
+          ...(start.note ? { note: start.note } : {}),
         },
         row.workspace_id,
+        row.stopped_run_id ? { carriesOn: row.stopped_run_id } : {},
       );
       return run.id;
     }
     const message = await this.chats.postMessage(asker, start.chatId, {
       content: start.content,
       attachments: start.attachments,
+      ...(start.about ? { about: start.about } : {}),
       agent: { id: start.agent.id, model: startModel(start), ...(start.effort ? { effort: start.effort } : {}), ...(start.planFirst ? { planFirst: true } : {}),
         ...(start.permissionMode ? { permissionMode: start.permissionMode } : {}),
       },
@@ -626,8 +640,8 @@ export class SpendRequestsService {
           stoppedRunId: row.stopped_run_id,
           planFirst: start.planFirst === true,
           permissionMode: start.permissionMode ?? null,
-          // The message it sends once allowed: the asker's own, like the chat it goes to.
-          content: start.kind === 'chat' && asker ? start.content : null,
+          // What it says once allowed, in the chat or on the task: the asker's own.
+          content: !asker ? null : start.kind === 'chat' ? start.content : (start.note ?? null),
         },
         allowCents: row.allowed_cents ?? caps.get(row.asked_by) ?? 0,
         spenders: asker ? [] : (spenders.get(row.budget_id) ?? []),
@@ -722,5 +736,6 @@ function taskDraft(input: AskTaskRunDto): Draft {
     where: input.where ?? null,
     planFirst: input.planFirst === true,
     permissionMode: input.permissionMode ?? null,
+    note: input.note ?? null,
   };
 }

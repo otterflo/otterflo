@@ -20,6 +20,7 @@ import { FieldError } from "@otterflo/ui/components/field";
 import { Label } from "@otterflo/ui/components/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { toast } from "@otterflo/ui/components/sonner";
+import { composing } from "@otterflo/ui/lib/composing";
 import { Cancel01Icon, HugeiconsIcon, UnfoldMoreIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { InvitationRole } from "@/lib/api/types";
@@ -186,6 +187,7 @@ export function InviteDialog({
                   addTyped(`${typed} ${pasted}`);
                 }}
                 onKeyDown={(event) => {
+                  if (composing(event.nativeEvent)) return;
                   if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && typed.trim()) {
                     event.preventDefault();
                     addTyped();
@@ -235,7 +237,7 @@ export function InviteDialog({
                         setTeamIds((ids) => (checked ? [...ids, team.id] : ids.filter((id) => id !== team.id)))
                       }
                     >
-                      <TeamFolderSquare team={team} size={12} plain />
+                      <TeamFolderSquare team={team} size={14} />
                       <span className="truncate">{team.name}</span>
                     </DropdownMenuCheckboxItem>
                   ))}

@@ -249,8 +249,23 @@ export function createStorageClient({ tokens, fetch: fetchImpl, xhr }: StorageCl
         signal: options.signal,
       }),
 
-    /** Rewinds a file to an earlier version. This adds a new version with the old content. */
-    restore: (nodeId: string, version: number) => commit(`${node(nodeId)}/restore`, jsonBody("POST", { version })),
+    /**
+     * Rewinds a file to an earlier version. This adds a new version with the old content. With
+     * `baseVersion` (the version the client last saw), a save in between throws `ConflictError`
+     * with the current version, as for `saveContent`; without it, the old content covers that too.
+     */
+    restore: (nodeId: string, version: number, options: { baseVersion?: number } = {}) =>
+      commit(`${node(nodeId)}/restore`, jsonBody("POST", { version, baseVersion: options.baseVersion })),
+
+    /**
+     * Brings back a deleted file or folder, with everything that went with it, and answers it as
+     * it is now: in the folder it was in, under its name or, if that was taken, with a number.
+     *
+     * Fails with `409 parent_gone` when that folder is deleted too (bring it back first),
+     * `409 too_large` for more than 2,000 files, `409 repo_folder` when it is a GitHub repo now,
+     * and `404 not_found` when nothing is deleted under this id or the person may not bring it back.
+     */
+    undelete: (nodeId: string) => json<StorageNode>(`${node(nodeId)}/undelete`, { method: "POST" }),
   };
 }
 

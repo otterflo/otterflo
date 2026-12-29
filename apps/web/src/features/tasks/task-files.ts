@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "@otterflo/ui/components/sonner";
 import { useCallback, useMemo } from "react";
+import { useTaskTeams } from "@/lib/api/use-teams";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, listFiles, nodeAtPath, type TreeNode } from "@/lib/tree/tree-state";
@@ -10,6 +11,7 @@ import { currentPath, isProjectFilePath, isTaskFilePath } from "@/features/files
 import { fileTextQuery } from "@/features/files/content";
 import { filesStore } from "@/features/files/files-store";
 import { nodeDelta } from "@/features/files/tree-ops";
+import { useCanWrite } from "@/features/files/use-teams";
 import { projectsQuery, useWorkspaceTasks } from "./queries";
 import type { TaskSummary } from "./types";
 
@@ -89,6 +91,39 @@ export function useTaskNode(task: Pick<TaskSummary, "nodeId" | "path"> | null | 
   const tree = useTreeState();
   if (!task) return undefined;
   return (task.nodeId ? getNode(tree, task.nodeId) : undefined) ?? nodeAtPath(tree, task.path);
+}
+
+/**
+ * Whether the person may change a task: move it, start an agent on it, mark it done. It is the right to
+ * change its file. What can't be known yet counts as yes, and the API has the last word.
+ */
+export function useCanChangeTask(): (task: Pick<TaskSummary, "teamId" | "nodeId" | "path">) => boolean {
+  const tree = useTreeState();
+  const canWrite = useCanWrite();
+  const { byId } = useTaskTeams();
+  return useCallback(
+    (task) => {
+      const node = (task.nodeId ? getNode(tree, task.nodeId) : undefined) ?? nodeAtPath(tree, task.path);
+      const rootId = node?.rootId ?? (task.teamId ? byId.get(task.teamId)?.rootId : undefined);
+      return rootId ? canWrite(rootId, node?.id) : true;
+    },
+    [tree, canWrite, byId],
+  );
+}
+
+/** Whether the person may add tasks to a team folder, or to any of theirs where the page is of all of them. */
+export function useCanAddTasks(): (teamId?: string) => boolean {
+  const canWrite = useCanWrite();
+  const { teams, byId, loading } = useTaskTeams();
+  return useCallback(
+    (teamId) => {
+      if (loading) return true;
+      if (!teamId) return teams.some((team) => canWrite(team.rootId));
+      const team = byId.get(teamId);
+      return team ? canWrite(team.rootId) : false;
+    },
+    [canWrite, teams, byId, loading],
+  );
 }
 
 /** A project's progress by its folder, for the project.md row in the files tree ("8/14"). Asked for only when the tree has a project.md. */

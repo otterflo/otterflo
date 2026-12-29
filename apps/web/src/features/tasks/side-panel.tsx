@@ -1,59 +1,67 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo } from "react";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
-import { CheckmarkSquare02Icon, Folder01Icon, FolderOpenIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { RowButton } from "@otterflo/ui/components/panel-row";
+import { Tag } from "@otterflo/ui/components/tag";
+import { TeamBoxRow } from "@otterflo/ui/components/team-box";
+import {
+  Add01Icon,
+  Calendar03Icon,
+  CheckListIcon,
+  Folder01Icon,
+  FolderAddIcon,
+  FolderOpenIcon,
+  HugeiconsIcon,
+  KanbanIcon,
+  UserCheck01Icon,
+} from "@otterflo/ui/lib/icons";
+import { useTaskTeams, type TaskTeam } from "@/lib/api/use-teams";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
+import { at, type Target } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode, pathOf } from "@/lib/tree/tree-state";
+import { useNow } from "@/lib/use-now";
 import { fileRole } from "@/features/files/display-name";
-import { ActivitySidePanel, MetaCount, NewRow, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
+import { ActivitySidePanel, NewRow, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
 import { FavoritesRows, type FavoritesFilter } from "@/features/side-panel/favorites-section";
 import { useFavorites, type Favorite } from "@/features/side-panel/favorites";
-import { expandableKeys, PanelTree, usePanelOpen, type PanelNode } from "@/features/side-panel/panel-tree";
+import { usePanelOpen } from "@/features/side-panel/panel-tree";
 import type { SidePanelSection } from "@/features/side-panel/registry";
-import { defaultOpenKeys, projectKey, teamKey, teamspaceNodes } from "@/features/side-panel/teamspace-tree";
+import { TeamFolders, useHasTeamFolders } from "@/features/side-panel/team-folders";
+import { teamKey } from "@/features/side-panel/teamspace-tree";
 import { RefreshMenuItem } from "@/shell/refresh-menu-item";
-import { useMyTasks } from "./my-tasks-data";
-import { isActiveProject, panelSelection, tasksPanelGroups, yourProjects, type PanelSelection } from "./panel-groups";
+import { countText, isOpenTask, leftOut } from "./counts";
+import { isDueThisWeek } from "./due-week";
+import { myTasksCount, useMyTasks } from "./my-tasks-data";
+import { isActiveProject, markedFolder, panelFolders, panelSelection, type PanelFolder, type PanelSelection } from "./panel-groups";
 import { projectsQuery, taskQuery, useWorkspaceTasks } from "./queries";
-import { useTaskFiles } from "./task-files";
-import { useTaskTeams } from "./task-bits";
-import { parseTasksPath, type TasksLocation } from "./task-paths";
+import { newTaskDefaults } from "./quick-create";
+import { useCanAddTasks, useTaskFiles } from "./task-files";
+import { NO_PROJECT, parseTasksPath, type TasksLocation } from "./task-paths";
 import { tasksUi, type ComposerDefaults } from "./tasks-ui";
-import type { Project } from "./types";
-import { ProjectIcon, ProjectsIcon, TasksIcon } from "./work-icons";
-import { OPEN_STATUSES } from "./board";
-
-const OPEN = new Set<string>(OPEN_STATUSES);
+import { ProjectIcon, TasksIcon } from "./work-icons";
 
 /**
- * Tasks' side panel (W13; 2026-12-08 the frame every activity has): + New task, + New project, My
- * tasks, All tasks and All projects pinned (the last three with their counts), then Your projects (those the person leads), Favorites (starred
- * projects and tasks) and Teamspaces: each teamspace's projects under a "Projects" label, each
- * opening its board, then under "Not in a project" its own Tasks board. Rows are boards and
- * projects, never single tasks.
+ * Tasks' side panel: + New task, then My tasks, Due this week, All tasks and Projects with their numbers,
+ * Favorites (starred projects and tasks) while there are some, and Team Folders. A team folder leads to
+ * its board and opens to its projects and to what is in none. Rows are lists and projects, never
+ * single tasks, and each says how much its page shows.
  */
 export function TasksSidePanel() {
-  const { workspace } = useActiveWorkspace();
-  const location = useTasksLocation();
-  const selection = usePanelSelection(location);
-  const nodes = useTeamspaceNodes(selection);
-  const defaults = useMemo(() => defaultOpenKeys(nodes), [nodes]);
-  const [, , setOpen] = usePanelOpen("tasks", workspace.id, defaults);
-
+  const { folders } = usePanelFolders();
+  const { setAll } = useOpenFolders(folders);
   return (
     <ActivitySidePanel
       activity="tasks"
       title={<span className="truncate">Tasks</span>}
       menu={(sectionItems) => (
         <>
-          <DropdownMenuItem onClick={() => setOpen(expandableKeys(nodes))}>
+          <DropdownMenuItem onClick={() => setAll(true)}>
             <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
             Expand all team folders
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => setOpen([])}>
+          <DropdownMenuItem onClick={() => setAll(false)}>
             <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
             Collapse all team folders
           </DropdownMenuItem>
@@ -62,7 +70,7 @@ export function TasksSidePanel() {
           <RefreshMenuItem />
         </>
       )}
-      pinned={<TasksPinnedRows location={location} />}
+      pinned={<TasksPinnedRows />}
       sections={TASKS_SECTIONS}
     />
   );
@@ -70,35 +78,12 @@ export function TasksSidePanel() {
 
 function useTasksLocation(): TasksLocation {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  return parseTasksPath(pathname);
+  return useMemo(() => parseTasksPath(pathname), [pathname]);
 }
 
-/**
- * What + New task starts with: the teamspace and project in view (a board's teamspace, a project
- * and its teamspace, a task's), as C does on these pages. Nothing elsewhere: the composer asks.
- */
-export function newTaskDefaults(
-  location: TasksLocation,
-  known: { project?: Pick<Project, "id" | "teamId"> | null; task?: { teamId: string | null; projectId: string | null } | null },
-): ComposerDefaults {
-  const from = (teamId: string | null | undefined, projectId?: string | null): ComposerDefaults => ({
-    ...(teamId ? { teamId } : {}),
-    ...(projectId ? { projectId } : {}),
-  });
-  switch (location.view) {
-    case "team":
-    case "team-projects":
-      return from(location.teamId);
-    case "project":
-      return from(known.project?.teamId, location.projectId);
-    case "task":
-      return from(known.task?.teamId, known.task?.projectId);
-    default:
-      return {};
-  }
-}
+export { newTaskDefaults };
 
-/** + New task and + New project open the composer and the new project dialog, in the teamspace and project in view. */
+/** + New task and New project open the composer and the new project dialog, in the team folder and project in view. */
 export function openNewTask(defaults: ComposerDefaults): void {
   tasksUi.openQuickCreate(defaults);
 }
@@ -107,135 +92,178 @@ export function openNewProject(defaults: ComposerDefaults): void {
   tasksUi.openCreateProject(defaults.teamId ? { teamId: defaults.teamId } : {});
 }
 
-function useNewTaskDefaults(location: TasksLocation): ComposerDefaults {
+/** A row's link. Only its own page is the one a screen reader hears as open: My tasks is `/tasks`, which every other address starts with. */
+const rowLink = (target: Target, search?: Record<string, unknown>) => <Link {...target} search={search as never} activeOptions={{ exact: true }} />;
+
+/** The project and the task the page in view is about, as far as they are known. */
+function useViewed(location: TasksLocation) {
   const { workspace } = useActiveWorkspace();
   const projects = useQuery(projectsQuery(workspace.id));
-  const viewedTask = useQuery({ ...taskQuery(workspace.id, location.view === "task" ? location.taskId : ""), enabled: location.view === "task" });
+  const task = useQuery({ ...taskQuery(workspace.id, location.view === "task" ? location.taskId : ""), enabled: location.view === "task" });
   const project = location.view === "project" ? projects.data?.find((candidate) => candidate.id === location.projectId) : null;
-  return newTaskDefaults(location, { project, task: viewedTask.data ?? null });
+  return { projects, project, task: location.view === "task" ? (task.data ?? null) : null };
 }
 
-/** The rows the page in view highlights (./panel-groups.ts): a task's is its project's, or its teamspace's board when it's in none. */
-function usePanelSelection(location: TasksLocation): PanelSelection {
+function TasksPinnedRows() {
   const { workspace } = useActiveWorkspace();
-  const projects = useQuery(projectsQuery(workspace.id));
-  const viewedTask = useQuery({ ...taskQuery(workspace.id, location.view === "task" ? location.taskId : ""), enabled: location.view === "task" });
-  return useMemo(
-    () => panelSelection(location, projects.data ?? [], location.view === "task" ? viewedTask.data : null),
-    [location, projects.data, viewedTask.data],
-  );
-}
-
-function TasksPinnedRows({ location }: { location: TasksLocation }) {
-  const { workspace } = useActiveWorkspace();
-  const navigate = useNavigate();
+  const now = useNow();
+  const location = useTasksLocation();
   const mine = useMyTasks(workspace.id);
-  const allTasks = useWorkspaceTasks(workspace.id);
-  const projects = useQuery(projectsQuery(workspace.id));
-  const allOpen = (allTasks.data ?? []).filter((task) => task.status && OPEN.has(task.status)).length;
-  const activeProjects = (projects.data ?? []).filter(isActiveProject).length;
-  const defaults = useNewTaskDefaults(location);
+  const { data: tasks } = useWorkspaceTasks(workspace.id);
+  const { projects, project, task } = useViewed(location);
+  const defaults = newTaskDefaults(location, { project, task }, now);
+  const canAdd = useCanAddTasks()();
+  const more = tasks ? leftOut(tasks).open : false;
+  /** A number once it is known. Nothing shows for none. */
+  const count = (value: number | undefined) => (value ? countText(value, more) : null);
   return (
     <PinnedRows>
       {/* C does the same on any page. */}
-      <NewRow label="New task" onOpen={() => openNewTask(defaults)} />
-      <NewRow label="New project" onOpen={() => openNewProject(defaults)} />
+      {canAdd ? <NewRow label="New task" onOpen={() => openNewTask(defaults)} /> : null}
       <PinnedRow
+        className={canAdd ? "mt-3.5" : undefined}
         label="My tasks"
-        icon={CheckmarkSquare02Icon}
+        icon={UserCheck01Icon}
         selected={location.view === "my-tasks"}
-        trailing={mine.count > 0 ? <MetaCount value={mine.count} /> : null}
-        onOpen={() => void navigate(at.tasks())}
+        trailing={count(mine.groups ? myTasksCount(mine.groups) : undefined)}
+        render={rowLink(at.tasks())}
+      />
+      <PinnedRow
+        label="Due this week"
+        icon={Calendar03Icon}
+        selected={location.view === "due"}
+        trailing={count(tasks?.filter((each) => isDueThisWeek(each, now)).length)}
+        render={rowLink(at.dueTasks())}
       />
       <PinnedRow
         label="All tasks"
-        icon={<TasksIcon />}
+        icon={CheckListIcon}
         selected={location.view === "all-tasks"}
-        trailing={allTasks.data ? <MetaCount value={allOpen} /> : null}
-        onOpen={() => void navigate(at.allTasks())}
+        trailing={count(tasks?.filter(isOpenTask).length)}
+        render={rowLink(at.allTasks())}
       />
       <PinnedRow
-        label="All projects"
-        icon={<ProjectsIcon />}
+        label="Projects"
+        icon={KanbanIcon}
         selected={location.view === "all-projects"}
-        trailing={projects.data ? <MetaCount value={activeProjects} /> : null}
-        onOpen={() => void navigate(at.allProjects())}
+        trailing={projects.data?.filter(isActiveProject).length || null}
+        render={rowLink(at.allProjects())}
+        menu={canAdd ? <RowButton label="New project" icon={Add01Icon} onClick={() => openNewProject(defaults)} /> : null}
       />
     </PinnedRows>
   );
 }
 
-function projectRow(project: Project, selection: PanelSelection, open: () => void): PanelNode {
+/** The team folders whose tasks the person can see, with what is open in each. No numbers until the tasks are known. */
+function usePanelFolders() {
+  const { workspace } = useActiveWorkspace();
+  const { teams, byId } = useTaskTeams();
+  const projects = useQuery(projectsQuery(workspace.id)).data;
+  const tasks = useWorkspaceTasks(workspace.id).data;
+  const folders = useMemo(() => panelFolders(teams, projects ?? [], tasks ?? []), [teams, projects, tasks]);
+  const byTeam = useMemo(() => new Map(folders.map((folder) => [folder.team.id, folder])), [folders]);
+  return { teams, byId, folders, byTeam, counted: Boolean(tasks), more: tasks ? leftOut(tasks).open : false };
+}
+
+/** Which folders are open, on this device: at first the ones with a project in them. */
+function useOpenFolders(folders: readonly PanelFolder<TaskTeam>[]) {
+  const { workspace } = useActiveWorkspace();
+  const defaults = useMemo(() => folders.filter(hasRows).map((folder) => teamKey(folder.team.id)), [folders]);
+  const [keys, set, setAll] = usePanelOpen("tasks", workspace.id, defaults);
+  const open = useMemo(() => new Set(folders.filter((folder) => keys.has(teamKey(folder.team.id))).map((folder) => folder.team.id)), [folders, keys]);
   return {
-    key: projectKey(project.id),
-    label: project.name,
-    icon: <ProjectIcon project={project} />,
-    meta: project.progress.total > 0 ? <MetaCount value={`${project.progress.done}/${project.progress.total}`} /> : null,
-    selected: selection.projectId === project.id,
-    onOpen: open,
+    open,
+    set: (teamId: string, value: boolean) => set(teamKey(teamId), value),
+    setAll: (value: boolean) => setAll(value ? folders.map((folder) => teamKey(folder.team.id)) : []),
   };
 }
 
-function useTeamspaceNodes(selection: PanelSelection): PanelNode[] {
-  const { workspace } = useActiveWorkspace();
+const hasRows = (folder: PanelFolder<unknown>) => folder.projects.length > 0;
+
+function TeamFolderRows() {
   const navigate = useNavigate();
-  const { teams } = useTaskTeams();
-  const projects = useQuery(projectsQuery(workspace.id));
-  const tasks = useWorkspaceTasks(workspace.id);
-  const groups = useMemo(() => tasksPanelGroups(teams, projects.data ?? [], tasks.data ?? []), [teams, projects.data, tasks.data]);
-  return useMemo(
-    () =>
-      teamspaceNodes(
-        // Rows are boards and projects: the open tasks only count.
-        groups.teams.map((group) => ({ ...group, items: [] })),
-        {
-          item: () => ({ key: "", label: "", icon: null }),
-          project: ({ project }) => projectRow(project, selection, () => void navigate(at.project(project))),
-          teamMeta: (group) => (tasks.data ? <MetaCount value={group.count} /> : null),
-          hasAny: (group) => group.count > 0 || group.projects.length > 0,
-          extra: (group) => [
-            {
-              key: `board:${group.team.id}`,
-              label: "Tasks",
-              icon: <TasksIcon />,
-              meta: tasks.data ? <MetaCount value={groups.openOnBoard.get(group.team.id) ?? 0} /> : null,
-              selected: selection.boardTeamId === group.team.id,
-              onOpen: () => void navigate(at.team(group.team)),
-            },
-          ],
+  const location = useTasksLocation();
+  const search = useSearch({ strict: false }) as { project?: string };
+  const { teams, byId, folders, byTeam, counted, more } = usePanelFolders();
+  const { open, set } = useOpenFolders(folders);
+  const { projects, task } = useViewed(location);
+  const selection = panelSelection(location, search.project, projects.data ?? [], task);
+  const canAdd = useCanAddTasks();
+  const count = (value: number) => (counted && value ? countText(value, more) : null);
+
+  // The folder of the page in view opens by itself.
+  useEffect(() => {
+    if (selection.teamId && !open.has(selection.teamId)) set(selection.teamId, true);
+  }, [selection.teamId]);
+
+  return (
+    <TeamFolders
+      folders={teams}
+      filter={{
+        chosen: markedFolder(selection, folders, open),
+        link: (teamId) => {
+          const team = teamId ? byId.get(teamId) : undefined;
+          return { ...(team ? at.team(team) : at.allTasks()), activeOptions: { exact: true } };
         },
-      ),
-    [groups, selection, tasks.data],
+      }}
+      count={(team) => count(byTeam.get(team.id)?.open ?? 0)}
+      open={open}
+      opens={(team) => hasRows(byTeam.get(team.id)!)}
+      onToggle={set}
+      rows={(team) => <FolderRows folder={byTeam.get(team.id)!} selection={selection} count={count} />}
+      menuItems={(team) => (
+        <>
+          <DropdownMenuItem onClick={() => void navigate(at.teamProjects(team))}>
+            <HugeiconsIcon icon={KanbanIcon} strokeWidth={1.5} />
+            Projects
+          </DropdownMenuItem>
+          {canAdd(team.id) ? (
+            <DropdownMenuItem onClick={() => openNewProject({ teamId: team.id })}>
+              <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.5} />
+              New project
+            </DropdownMenuItem>
+          ) : null}
+        </>
+      )}
+    />
   );
 }
 
-function TeamspacesRows() {
-  const { workspace } = useActiveWorkspace();
-  const { loading } = useTaskTeams();
-  const location = useTasksLocation();
-  const selection = usePanelSelection(location);
-  const nodes = useTeamspaceNodes(selection);
-  const defaults = useMemo(() => defaultOpenKeys(nodes), [nodes]);
-  const [open, toggle] = usePanelOpen("tasks", workspace.id, defaults);
-  // Opening a team's screen opens its teamspace in the panel.
-  const viewedTeamId = selection.teamId;
-  useEffect(() => {
-    if (viewedTeamId && !open.has(teamKey(viewedTeamId))) toggle(teamKey(viewedTeamId), true);
-  }, [viewedTeamId]);
-  return <PanelTree label="Team Folders" nodes={nodes} open={open} onToggle={toggle} loading={loading} />;
+/** What is in an open team folder: its projects, each leading to its tasks, then its tasks in none. */
+function FolderRows({ folder, selection, count }: { folder: PanelFolder<TaskTeam>; selection: PanelSelection; count: (value: number) => string | null }) {
+  const { team, projects, loose } = folder;
+  return (
+    <>
+      {projects.map(({ project, open }) => (
+        <TeamBoxRow
+          key={project.id}
+          label={project.name}
+          icon={<ProjectIcon project={project} />}
+          tag={
+            project.error ? (
+              <Tag tone="red" size="row">
+                Needs fixing
+              </Tag>
+            ) : null
+          }
+          count={count(open)}
+          selected={selection.projectId === project.id}
+          render={rowLink(at.project(project), { tab: "tasks" })}
+        />
+      ))}
+      {loose === null ? null : (
+        <TeamBoxRow
+          label="Tasks"
+          icon={<TasksIcon />}
+          count={count(loose)}
+          selected={selection.teamId === team.id && selection.loose}
+          title={`Tasks of ${team.name} in no project`}
+          render={rowLink(at.team(team), { project: NO_PROJECT })}
+        />
+      )}
+    </>
+  );
 }
-
-function YourProjectsRows() {
-  const { workspace, me } = useActiveWorkspace();
-  const navigate = useNavigate();
-  const selection = usePanelSelection(useTasksLocation());
-  const projects = useQuery(projectsQuery(workspace.id));
-  const nodes = yourProjects(projects.data ?? [], me.user.id).map((project) => projectRow(project, selection, () => void navigate(at.project(project))));
-  const [open, toggle] = usePanelOpen("tasks-yours", workspace.id, NONE);
-  return <PanelTree label="Your projects" nodes={nodes} open={open} onToggle={toggle} />;
-}
-
-const NONE: readonly string[] = [];
 
 /** Favorites of Tasks' kind: projects (their folders or project.md) and task files. */
 function isTasksFavorite(item: Favorite, role: string | null): boolean {
@@ -288,16 +316,6 @@ function TasksFavorites() {
 
 const TASKS_SECTIONS: readonly SidePanelSection[] = [
   {
-    id: "yours",
-    label: "Your projects",
-    Body: YourProjectsRows,
-    useVisible: () => {
-      const { workspace, me } = useActiveWorkspace();
-      const projects = useQuery(projectsQuery(workspace.id));
-      return yourProjects(projects.data ?? [], me.user.id).length > 0;
-    },
-  },
-  {
     id: "favorites",
     label: "Favorites",
     Body: TasksFavorites,
@@ -313,7 +331,8 @@ const TASKS_SECTIONS: readonly SidePanelSection[] = [
   {
     id: "teamspaces",
     label: "Team Folders",
-    Body: TeamspacesRows,
+    Body: TeamFolderRows,
+    useVisible: useHasTeamFolders,
     useLatest: () => {
       const { workspace } = useActiveWorkspace();
       const tasks = useWorkspaceTasks(workspace.id);

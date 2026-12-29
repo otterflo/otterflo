@@ -1,7 +1,7 @@
 // Sample plugins for the tests (contracts/plugins.md), with Acme's sample people and teams. IMAP
 // mailboxes and Notion are real providers; `sample-*` ones are made up, standing in for any
 // provider the connect service adds (as the fake connect service's are).
-import type { Account, AskedProvider, CatalogEntry, EmailPreview, LatelyItem, Plugin, PluginAction, PluginActivity, PluginApproval, PluginCatalog } from "../types";
+import type { Account, AccountApi, AskedProvider, CatalogEntry, EmailPreview, LatelyItem, Plugin, PluginAction, PluginActivity, PluginApproval, PluginCatalog, Rule } from "../types";
 
 export const ME = { id: "u-alex", name: "Alex Morgan" };
 
@@ -163,6 +163,46 @@ export const HELLO_ACCOUNT: Account = {
     { api: "imap.move", title: "Move to a folder", ability: "organize", writes: "always" },
   ],
   triggers: [],
+};
+
+const EVERY_RULE: Rule[] = ["allowed", "needs_approval", "ask", "off"];
+const slackTool = (api: string, title: string, ability: string, writes: AccountApi["writes"], rule: Rule): AccountApi => ({ api, title, ability, writes, rule, own: false, policy: null });
+
+/** An account as the API answers it with all it knows: whose rule each one is, what the workspace holds, and what changed. Nobody set a rule yet. */
+export const SLACK_ACCOUNT: Account = {
+  ...base,
+  kind: "account",
+  id: "acc-slack",
+  provider: "slack",
+  providerName: "Slack",
+  group: "dev_and_chat",
+  name: "Acme Slack",
+  handle: "acme",
+  accountKind: "workspace",
+  owner: { kind: "workspace" },
+  usedBy: [{ teamId: TEAMS.support.id, name: "Support", folder: null }],
+  rules: { reads: "allowed", changes: { ability: "post", label: "posting", rule: "ask" }, readOnly: false },
+  detail: { accountKind: "workspace" },
+  abilities: [
+    { id: "read", label: "Read", effect: "read", rule: "allowed", default: "allowed", own: false, takes: EVERY_RULE, apis: 2, policy: null },
+    { id: "draft", label: "Write drafts", effect: "write", rule: "allowed", default: "allowed", own: false, takes: EVERY_RULE, apis: 1, policy: null },
+    { id: "post", label: "Post and reply", effect: "write", rule: "ask", default: "ask", own: false, takes: EVERY_RULE, apis: 2, policy: null },
+  ],
+  apis: [
+    slackTool("slack.search", "Search messages", "read", "never", "allowed"),
+    slackTool("slack.history", "Read a channel", "read", "never", "allowed"),
+    slackTool("slack.draft", "Save a draft", "draft", "always", "allowed"),
+    slackTool("slack.post", "Post a message", "post", "always", "ask"),
+    slackTool("slack.reply", "Reply in a thread", "post", "always", "ask"),
+  ],
+  canManage: true,
+  cantSee: [],
+  routinesUsing: [],
+  connectedAt: "2026-11-20T10:00:00Z",
+  mail: null,
+  triggers: [],
+  ruleChanges: [],
+  changedAt: null,
 };
 
 export const ACTIONS: PluginAction[] = [

@@ -52,6 +52,8 @@ export function pageLines(text: string, max = 12): PageLine[] {
   let paragraph = false;
   for (const raw of withoutFrontMatter(text).split(/\r?\n/)) {
     const line = raw.trim();
+    // Markdown's hard break, `\` or two spaces at the end: the next line starts anew, as on the page.
+    const breaks = raw.endsWith("\\") || raw.endsWith("  ");
     const continues = paragraph && line !== "" && !/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\||```|~~~|<)/.test(line);
     paragraph = false;
     if (!continues && lines.length >= max) break;
@@ -65,23 +67,47 @@ export function pageLines(text: string, max = 12): PageLine[] {
     const heading = /^#{1,6}\s+(.*)$/.exec(line);
     // A glance shows a few hundred characters of a line at most; a cut keeps the tag removal short.
     const shown = (heading ? heading[1]! : line).slice(0, MAX_GLANCE_LINE);
-    const plain = withoutTags(tableCells(shown).replace(/<br\s*\/?>/gi, " "))
-      .replace(/^>\s?/, "")
-      .replace(/^\[![a-z]+\]\s*/i, "")
-      .replace(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "")
-      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/(\*\*|__|`|~~)/g, "")
-      .replace(/(^|\W)[*_]([^*_]+)[*_](?=\W|$)/g, "$1$2")
-      .replace(/\s+/g, " ")
-      .trim();
+    const plain = pastKept(tableCells(shown), (words) =>
+      withoutTags(words.replace(/<br\s*\/?>/gi, " "))
+        .replace(/^>\s?/, "")
+        .replace(/^\[![a-z]+\]\s*/i, "")
+        .replace(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "")
+        .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+        .replace(/(\*\*|__|`|~~)/g, "")
+        .replace(/(^|\W)[*_]([^*_]+)[*_](?=\W|$)/g, "$1$2")
+        .replace(/\s+/g, " ")
+        .replace(/\\$/, ""),
+    ).trim();
     if (!plain) continue;
     const last = lines[lines.length - 1];
     if (continues && last && last.text.length < MAX_GLANCE_PARAGRAPH) last.text = `${last.text} ${plain}`;
     else if (lines.length >= max) break;
     else lines.push({ kind: heading ? "heading" : "text", text: plain });
-    paragraph = !heading && !/^([-*+]\s|\d+[.)]\s|>|\|)/.test(line);
+    paragraph = !heading && !breaks && !/^([-*+]\s|\d+[.)]\s|>|\|)/.test(line);
   }
   return lines;
+}
+
+/**
+ * The start of a text file that isn't Markdown, or of code, as its editor shows it: every line on its
+ * own, and a `# comment` is no heading. A card has room for nine lines.
+ */
+export function textStart(text: string, maxLines = 9): string {
+  return text
+    .slice(0, MAX_GLANCE_LINE)
+    .replace(/^\uFEFF?(?:[ \t]*\r?\n)*/, "")
+    .split(/\r?\n/, maxLines)
+    .join("\n")
+    .trimEnd();
+}
+
+/**
+ * Drops marks from a line without touching what Markdown keeps as it is (`\*` is a star, and code
+ * keeps its backslashes): that waits in letters nobody types, and comes back as itself.
+ */
+function pastKept(line: string, dropMarks: (line: string) => string): string {
+  const aside = line.replace(/`[^`]*`|\\([!-/:-@[-`{-~])/g, (all, kept?: string) => (kept ? String.fromCharCode(0xe000 + kept.charCodeAt(0)) : all));
+  return dropMarks(aside).replace(/[\ue021-\ue07e]/g, (kept) => String.fromCharCode(kept.charCodeAt(0) - 0xe000));
 }
 
 /** Text without HTML tags, removed until none is left: taking one out can join another (`<scr<b>ipt>`). */
@@ -120,8 +146,8 @@ export function withoutFrontMatter(text: string): string {
   return match ? text.slice(match[0].length) : text;
 }
 
-/** A sheet's top-left corner: its first rows and columns, each row as long as the widest. */
-export function sheetCorner(rows: readonly (readonly string[])[], maxRows = 8, maxColumns = 4): string[][] {
+/** A sheet's top-left corner: its first rows and columns, each row as long as the widest. A card has room for six rows. */
+export function sheetCorner(rows: readonly (readonly string[])[], maxRows = 6, maxColumns = 3): string[][] {
   const top = rows.slice(0, maxRows);
   const width = Math.min(maxColumns, Math.max(0, ...top.map((row) => row.length)));
   return top.map((row) => Array.from({ length: width }, (_, index) => row[index] ?? ""));

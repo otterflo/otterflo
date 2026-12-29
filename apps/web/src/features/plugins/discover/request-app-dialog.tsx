@@ -1,14 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { ChoiceButton } from "@otterflo/ui/components/choice-button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
 import { FieldError } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { Label } from "@otterflo/ui/components/label";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Textarea } from "@otterflo/ui/components/textarea";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { failureText } from "@/lib/http/failure-text";
 import { useRequestApp, useRequestNewApp } from "../api";
 import type { CatalogEntry } from "../types";
 
@@ -16,7 +20,7 @@ import type { CatalogEntry } from "../types";
 export const REASON_MAX = 280;
 
 /**
- * Request an app (P12's link, for an app not in the catalog): its name and why, sent to the
+ * Request an app that isn't in the catalog: its name and why, sent to the
  * Otterflo team as hosted feedback of the kind `app_request`.
  */
 export function RequestAppDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -41,13 +45,13 @@ export function RequestAppDialog({ open, onClose }: { open: boolean; onClose: ()
           setWhy("");
           onClose();
         },
-        onError: (error) => toast.error("Couldn't send it", { description: error instanceof Error ? error.message : undefined }),
+        onError: (error) => toast.error("Couldn’t send it", { description: failureText(error, "Try again in a moment.") }),
       },
     );
   };
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="sm:max-w-[460px]">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>Request an app</DialogTitle>
           <DialogDescription>Tell us which app your team needs. We add apps people ask for.</DialogDescription>
@@ -95,7 +99,7 @@ export function RequestAppDialog({ open, onClose }: { open: boolean; onClose: ()
 }
 
 /**
- * A member asking for an app of the catalog (P13's Ask an admin): the team folder it is for and
+ * A member asking for an app of the catalog: the team folder it is for and
  * why. Owners and admins get it in their Inbox and on the app's page.
  */
 export function AskForAppDialog({ entry, open, onClose }: { entry: Pick<CatalogEntry, "provider" | "name">; open: boolean; onClose: () => void }) {
@@ -107,6 +111,8 @@ export function AskForAppDialog({ entry, open, onClose }: { entry: Pick<CatalogE
   const [reason, setReason] = useState("");
   const reasonId = useId();
   const chosen = teamId ?? mine.find((team) => !team.isGeneral)?.id ?? mine[0]?.id ?? null;
+  const team = mine.find((each) => each.id === chosen);
+  const teamPick = useId();
   const submit = () =>
     ask.mutate(
       { provider: entry.provider, teamId: chosen, reason },
@@ -115,15 +121,15 @@ export function AskForAppDialog({ entry, open, onClose }: { entry: Pick<CatalogE
           toast.success("Asked the owners and admins", { description: `They get an Inbox item to connect ${entry.name}.` });
           onClose();
         },
-        onError: (error) => toast.error("Couldn't ask", { description: error instanceof Error ? error.message : undefined }),
+        onError: (error) => toast.error("Couldn’t ask", { description: failureText(error, "Try again in a moment.") }),
       },
     );
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="sm:max-w-[460px]">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>Ask for {entry.name}</DialogTitle>
-          <DialogDescription>An owner or admin connects it for the team folder you pick.</DialogDescription>
+          <DialogDescription>An owner or admin gets it in their Inbox, and connects it for the team folder you pick.</DialogDescription>
         </DialogHeader>
         <form
           noValidate
@@ -134,19 +140,27 @@ export function AskForAppDialog({ entry, open, onClose }: { entry: Pick<CatalogE
           }}
         >
           {mine.length ? (
-            <div role="radiogroup" aria-label="For which team folder" className="flex flex-wrap gap-1.5">
-              {mine.map((team) => (
-                <button
-                  key={team.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={team.id === chosen}
-                  onClick={() => setTeamId(team.id)}
-                  className={`h-7 rounded-md border px-2.5 text-xs outline-none ${team.id === chosen ? "border-primary bg-tint text-primary" : "border-border text-foreground hover:bg-sidebar focus-visible:bg-accent"}`}
-                >
-                  {team.name}
-                </button>
-              ))}
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor={teamPick}>For</Label>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <ChoiceButton id={teamPick} size="lg" icon={team ? <TeamFolderSquare team={team} size={16} /> : undefined} className="self-start">
+                      {team?.name}
+                    </ChoiceButton>
+                  }
+                />
+                <DropdownMenuContent className="w-60">
+                  <DropdownMenuRadioGroup value={chosen} onValueChange={(next: string) => setTeamId(next)}>
+                    {mine.map((each) => (
+                      <DropdownMenuRadioItem key={each.id} value={each.id} label={each.name} closeOnClick>
+                        <TeamFolderSquare team={each} size={16} />
+                        <span className="min-w-0 truncate">{each.name}</span>
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           ) : null}
           <div className="flex flex-col gap-1.5">

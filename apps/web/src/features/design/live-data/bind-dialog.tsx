@@ -14,6 +14,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { at } from "@/lib/links";
 import { runQuery, sourcesQuery } from "@/features/sources/api";
+import { DatabaseTile } from "@/features/sources/source-bits";
 import type { DesignApi } from "../extensions";
 import {
   bindingFromDraft,
@@ -29,7 +30,6 @@ import {
   type FormatStyle,
 } from "./binding-form";
 import { labelFieldName, needsLabel, plural, REFRESH_OPTIONS, refreshLabel, SHAPE_OPTIONS, shapeLabel, type Refresh, type Shape } from "./labels";
-import { SourceTile } from "./live-bits";
 
 const STYLE_LABELS: Record<FormatStyle, string> = { number: "Number", currency: "Currency", percent: "Percent" };
 const NO_LABEL = "__none";
@@ -166,7 +166,7 @@ export function BindDialog({
                 <SelectContent>
                   {queryable.map((source) => (
                     <SelectItem key={source.id} value={source.id}>
-                      <SourceTile kind={source.kind} />
+                      <DatabaseTile />
                       <span className="truncate">{source.name}</span>
                       <span className="ml-auto text-xs text-muted-foreground">{source.folder.name}</span>
                     </SelectItem>

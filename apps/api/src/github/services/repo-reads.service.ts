@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
+import { readableChats } from '../../chats/lib/readable-chats.js';
 import { AppError, invalid, notFound, unavailable } from '../../common/lib/errors.js';
 import type { RepoMountDto, TaskBranchDto } from '../dto/github.dto.js';
 import type {
@@ -39,6 +40,7 @@ import {
 } from '../lib/git-reads.js';
 import { type CheckInfo, GITHUB_PROVIDER, type GithubLink, type GithubProvider, type GithubReads, ProviderError, type PullDetails, readsOf } from '../lib/github-provider.js';
 import type { PullRequestState } from '../lib/github-types.js';
+import { fromFork } from '../lib/merge-cards.js';
 import { providerProblem } from '../lib/provider-errors.js';
 import { GithubInstallationsService, linkOf } from './github-installations.service.js';
 import { RepoMirrorClient } from './repo-mirror.client.js';
@@ -62,6 +64,8 @@ interface TaskRow {
   starter: string | null;
   agent: { id: string; name: string } | null;
   createdAt: Date;
+  /** It reached GitHub, though it may be gone from there since. */
+  pushed: boolean;
   pr: RepoPullRequestDto | null;
 }
 
@@ -112,7 +116,10 @@ export class RepoReadsService {
       this.openPulls(ctx).catch(() => [] as PullDetails[]),
     ]);
     const rowOf = new Map(rows.map((row) => [row.branch, row]));
-    const pullOf = new Map(open.map((pull) => [pull.headRef, pull]));
+    const pullOf = new Map(open.filter((pull) => !fromFork(pull)).map((pull) => [pull.headRef, pull]));
+    // The branch of a chat the caller can't open is here as GitHub has it: not which chat, and not what waits to go there.
+    const readable = await readableChats((sql, params) => this.dataSource.query(sql, params), mount.workspaceId, actor.userId, rows.flatMap((row) => row.chat?.id ?? []));
+    const closed = (row: TaskRow | undefined) => !!row?.chat && !readable.has(row.chat.id);
     let listed: MirrorBranch[];
     if (mirrored) listed = mirrored;
     else {
@@ -147,10 +154,10 @@ export class RepoReadsService {
         ahead: isDefault ? 0 : branch.ahead,
         behind: isDefault ? 0 : branch.behind,
         updatedAt: branch.date,
-        waitingPush: waiting.has(branch.name),
-        waitingCommits: waiting.get(branch.name) ?? null,
+        waitingPush: !closed(row) && waiting.has(branch.name),
+        waitingCommits: closed(row) ? null : (waiting.get(branch.name) ?? null),
         task,
-        chat: this.chatOf(row, actor),
+        chat: closed(row) ? null : this.chatOf(row, actor),
         by: row ? this.madeBy(row) : pull?.author ? { name: pull.author, agent: null } : branch.author ? { name: branch.author, agent: null } : null,
         pullRequest: pull ? this.pullRequestOf(pull) : (row?.pr ?? null),
         order: isDefault ? 0 : task || row?.chat ? 1 : 2,
@@ -159,18 +166,19 @@ export class RepoReadsService {
     }
     // A task's or a chat's branch that isn't on GitHub yet: its first push may be waiting for a person.
     for (const row of rows) {
-      if (named.has(row.branch)) continue;
+      if (named.has(row.branch) || (closed(row) && !row.pushed)) continue;
+      const waits = closed(row) ? null : (waiting.get(row.branch) ?? null);
       out.push({
         name: row.branch,
         default: false,
         sha: null,
-        ahead: waiting.get(row.branch) ?? null,
+        ahead: waits,
         behind: null,
         updatedAt: null,
-        waitingPush: waiting.has(row.branch),
-        waitingCommits: waiting.get(row.branch) ?? null,
+        waitingPush: !closed(row) && waiting.has(row.branch),
+        waitingCommits: waits,
         task: row.taskId ? { id: row.taskId, title: row.title ?? titles.get(row.taskId.toUpperCase()) ?? '' } : null,
-        chat: this.chatOf(row, actor),
+        chat: closed(row) ? null : this.chatOf(row, actor),
         by: this.madeBy(row),
         pullRequest: row.pr,
         order: 1,
@@ -195,7 +203,9 @@ export class RepoReadsService {
     pulls = pulls.slice(0, READ_LIMITS.pulls);
     const rows = await this.taskRows(mount);
     const rowOf = new Map(rows.map((row) => [row.branch, row]));
-    const titles = await this.taskTitles(mount, pulls.flatMap((pull) => taskIdFromBranch(pull.headRef) ?? []));
+    // A fork's is nobody's here, whatever its branch is called.
+    const branchOf = (pull: PullDetails) => (fromFork(pull) ? '' : pull.headRef);
+    const titles = await this.taskTitles(mount, pulls.flatMap((pull) => taskIdFromBranch(branchOf(pull)) ?? []));
     const checks = await eachAtMost(pulls, READ_LIMITS.checksAtOnce, async (pull) => {
       if (pull.state !== 'open' || !pull.headSha) return null;
       try {
@@ -205,7 +215,7 @@ export class RepoReadsService {
       }
     });
     return pulls.map((pull, index) => {
-      const row = rowOf.get(pull.headRef);
+      const row = rowOf.get(branchOf(pull));
       const read = checks[index];
       return {
         number: pull.number,
@@ -217,7 +227,7 @@ export class RepoReadsService {
         baseBranch: pull.baseRef,
         headSha: pull.headSha || null,
         by: row ? this.madeBy(row) : pull.author ? { name: pull.author, agent: null } : null,
-        task: this.taskOf(row, pull.headRef, titles),
+        task: this.taskOf(row, branchOf(pull), titles),
         checks: read ?? [],
         checkSummary: read ? summarizeChecks(read) : null,
         createdAt: pull.createdAt,
@@ -556,6 +566,7 @@ export class RepoReadsService {
       chat_title: string | null;
       chat_owner: string | null;
       created_at: Date;
+      pushed_at: Date | null;
       starter_name: string | null;
       starter_email: string | null;
       agent: { id?: string; name?: string } | null;
@@ -567,7 +578,7 @@ export class RepoReadsService {
       head_sha: string | null;
       merged_at: Date | null;
     }> = await this.dataSource.query(
-      `SELECT b."branch", b."task_id", b."chat_id", c."title" AS "chat_title", c."created_by" AS "chat_owner", b."created_at",
+      `SELECT b."branch", b."task_id", b."chat_id", c."title" AS "chat_title", c."created_by" AS "chat_owner", b."created_at", b."pushed_at",
               u."name" AS "starter_name", u."email" AS "starter_email", r."agent",
               b."pr_number", b."pr_url", b."pr_title", b."pr_state", b."pr_draft", b."head_sha", b."merged_at"
        FROM "github_task_branches" b
@@ -589,6 +600,7 @@ export class RepoReadsService {
       starter: row.starter_name?.trim() || row.starter_email || null,
       agent: row.agent?.name ? { id: row.agent.id ?? row.agent.name, name: row.agent.name } : null,
       createdAt: new Date(row.created_at),
+      pushed: !!row.pushed_at || row.pr_number !== null,
       pr:
         row.pr_number !== null && row.pr_state
           ? { number: row.pr_number, url: row.pr_url ?? '', title: row.pr_title ?? '', state: row.pr_state, draft: row.pr_draft, headSha: row.head_sha, mergedAt: row.merged_at }

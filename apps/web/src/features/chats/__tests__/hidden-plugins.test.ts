@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { approvalLabel } from "../approval-text";
-import { HiddenLine } from "../hidden-line";
+import { HiddenAnswer } from "../hidden-line";
 import { hiddenReason, hiddenPlaces } from "../hidden-text";
 import { applyRunEvents, emptyRunState, runEndParts } from "../run-state";
 import { parseApproval, parseRunEvent } from "../run-types";
@@ -20,7 +20,7 @@ const parse = (events: ReadonlyArray<readonly [string, Record<string, unknown>]>
 
 describe("parts hidden by an app account", () => {
   it("name the account, with the Plugins mark and their own words", () => {
-    const html = renderToStaticMarkup(createElement(HiddenLine, { sources: [], dataSources: [], plugins: ["sam@acme.example"] }));
+    const html = renderToStaticMarkup(createElement(HiddenAnswer, { sources: [], dataSources: [], plugins: ["sam@acme.example"] }));
     expect(html).toContain("sam@acme.example");
     expect(html).toContain("It used");
     expect(hiddenReason(hiddenPlaces([], [], ["sam@acme.example"]))).toEqual({ lead: "It used", tail: "which you can't use" });

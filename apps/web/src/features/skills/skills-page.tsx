@@ -1,84 +1,46 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useMemo, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
-import { ShortcutScope } from "@otterflo/ui/components/kbd";
-import { toast } from "@otterflo/ui/components/sonner";
-import {
-  Add01Icon,
-  BubbleChatIcon,
-  Calculator01Icon,
-  ChartLineData01Icon,
-  CodeIcon,
-  CustomerSupportIcon,
-  DashboardSquare01Icon,
-  GithubIcon,
-  HugeiconsIcon,
-  type IconSvgElement,
-  MagicWand01Icon,
-  Megaphone01Icon,
-  PaintBoardIcon,
-  PencilEdit02Icon,
-  Search01Icon,
-  WorkflowSquare01Icon,
-} from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
+import { ChoiceButton } from "@otterflo/ui/components/choice-button";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { EmptyState } from "@otterflo/ui/components/empty-state";
+import { PageBody } from "@otterflo/ui/components/page-body";
+import { HeaderButton } from "@otterflo/ui/components/page-header";
+import { PageTitle, SectionTitle } from "@otterflo/ui/components/page-title";
+import { Segmented } from "@otterflo/ui/components/segmented";
+import { BookOpen01Icon, HugeiconsIcon, PlusSignIcon, Settings02Icon } from "@otterflo/ui/lib/icons";
+import { usePageAbout } from "@/features/chats/beside/about";
+import { AskFirst } from "@/features/empty/ask-first";
+import { ROLE_DRAWINGS } from "@/features/icons/drawings";
+import { catalogQuery } from "@/features/plugins/api";
+import { FindField } from "@/features/plugins/discover/page-bits";
+import { LoadingRows } from "@/features/tools/loading-rows";
+import { ToolPage, type PagePlace } from "@/features/tools/tool-page";
+import { useFind } from "@/features/tools/use-find";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
-import { catalogQuery } from "@/features/plugins/api";
-import { CategoryNav } from "@/features/plugins/discover/category-list";
-import { BrowseHeader, CardSkeletons, cardGrid, DiscoverBody, PluginsCrumbs, SearchField, sectionTitle, TabLink, TabsRow } from "@/features/plugins/discover/page-bits";
-import { KindBadge } from "@/features/plugins/kind-badge";
-import { skillCatalogQuery, skillPartsQuery, skillsClient, useSkillsSettle } from "./api";
-import {
-  byLine,
-  type SkillCategoryFilter,
-  catalogMatches,
-  categoryRows,
-  categoryWord,
-  notAdded,
-  placeWords,
-  skillCategory,
-  skillInCategory,
-  skillKind,
-  skillMatches,
-  usesLine,
-  worksWithLine,
-} from "./catalog";
-import { ImportDialog, type ImportWay } from "./import-dialog";
-import type { SkillPlace } from "./places";
+import { AddedSkills } from "./added-skills";
+import { skillCatalogQuery, skillPartsQuery } from "./api";
+import { catalogMatches, categoryRows, categoryTitle, notAdded, type SkillCategoryFilter, skillInCategory, skillMatches } from "./catalog";
+import { ImportDialog } from "./import-dialog";
+import { allSkills } from "./model";
 import { type SkillsPageSearch, skillsAt } from "./routes";
-import { useSkillPlaces } from "./skill-bits";
-import type { CatalogSkill, Skill, SkillCategory } from "./types";
+import { VerifiedSkills } from "./verified-skills";
 
-/** How many added skills the All tab shows before "See all". */
+/** The page in its own top row. */
+export const SKILLS: PagePlace = { icon: BookOpen01Icon, label: "Skills" };
+
+/** How many added skills show before "See all", while the verified ones stand under them. */
 const ADDED_SHOWN = 6;
 
-/** Each category's mark and color: the icon tile on an added skill's card, and the category list's icon. */
-const CATEGORY_LOOK: Record<SkillCategory, { icon: IconSvgElement; color: string }> = {
-  sales: { icon: BubbleChatIcon, color: "#1559E8" },
-  marketing: { icon: Megaphone01Icon, color: "#C2410C" },
-  writing: { icon: PencilEdit02Icon, color: "#C2410C" },
-  research: { icon: Search01Icon, color: "#4F46E5" },
-  engineering: { icon: CodeIcon, color: "#6D28D9" },
-  support: { icon: CustomerSupportIcon, color: "#0E7490" },
-  design: { icon: PaintBoardIcon, color: "#B4235A" },
-  finance: { icon: Calculator01Icon, color: "#925508" },
-  operations: { icon: WorkflowSquare01Icon, color: "#475569" },
-  data: { icon: ChartLineData01Icon, color: "#15803D" },
-};
-
-function categoryIcon(category: SkillCategoryFilter): IconSvgElement {
-  if (category === "all") return DashboardSquare01Icon;
-  if (category === "other") return MagicWand01Icon;
-  return CATEGORY_LOOK[category].icon;
-}
+const count = (skills: number) => `${skills.toLocaleString("en-US")} ${skills === 1 ? "skill" : "skills"}`;
 
 /**
- * Skills (P17; contracts/skills-catalog.md): the skills the person can open ("Added in Acme
- * Studio"), then Otterflo's verified skills not added yet, each with Add. By category, with All and
- * Added tabs and a search. Import a skill opens the import dialog (GitHub or a file).
+ * Skills (contracts/skills-catalog.md): the ones the person can open, and Otterflo's verified ones that
+ * nobody here has added yet. All or only the added ones, by category, with one search over both. New ones
+ * come in with Import a skill, from GitHub or a file.
  */
 export function SkillsPage() {
   const { workspace } = useActiveWorkspace();
@@ -87,225 +49,177 @@ export function SkillsPage() {
   const parts = useQuery(skillPartsQuery(workspace.id));
   const catalog = useQuery(skillCatalogQuery(workspace.id));
   const plugins = useQuery({ ...catalogQuery(workspace.id), retry: false });
-  const tab = search.tab === "added" ? "added" : "all";
-  const category: SkillCategoryFilter = search.category ?? "all";
-  const [query, setQuery] = useState(search.q ?? "");
-  const [importing, setImporting] = useState<ImportWay | null>(null);
-  useEffect(() => setQuery(search.q ?? ""), [search.q]);
+  const go = (next: Partial<SkillsPageSearch>) => void navigate({ ...skillsAt.page(), search: (previous: SkillsPageSearch) => ({ ...previous, ...next }), replace: true });
+  const [query, setQuery] = useFind(search.q, (text) => go({ q: text || undefined }));
+  const [importing, setImporting] = useState(false);
+  // A list is about no one thing.
+  usePageAbout(null);
 
-  const skills = useMemo(() => (parts.data?.parts ?? []).flatMap((part) => part.skills), [parts.data]);
+  const onlyAdded = search.tab === "added";
+  const category: SkillCategoryFilter = search.category ?? "all";
+  const searching = query.trim().length > 0;
+  const filtered = searching || category !== "all";
+
+  const skills = useMemo(() => allSkills(parts.data?.parts), [parts.data]);
   const ready = useMemo(() => notAdded(catalog.data?.skills ?? [], skills), [catalog.data, skills]);
   const names = useMemo(() => new Map((plugins.data?.entries ?? []).map((entry) => [entry.provider, entry.name])), [plugins.data]);
   const found = skills.filter((skill) => skillMatches(skill, query));
   const foundReady = ready.filter((entry) => catalogMatches(entry, query));
-  const addedShown = found.filter((skill) => skillInCategory(skill, category));
-  const readyShown = category === "other" ? [] : foundReady.filter((entry) => category === "all" || entry.category === category);
-  const total = skills.length + ready.length;
-  const capped = tab === "all" && category === "all" && !query.trim() && addedShown.length > ADDED_SHOWN;
-  const go = (next: Partial<SkillsPageSearch>) => void navigate({ ...skillsAt.page(), search: (previous: SkillsPageSearch) => ({ ...previous, ...next }), replace: true });
+  const added = found.filter((skill) => skillInCategory(skill, category));
+  const verified = onlyAdded || category === "other" ? [] : foundReady.filter((entry) => category === "all" || entry.category === category);
+
+  const isRead = parts.isSuccess && (onlyAdded || !catalog.isPending);
+  const nothing = isRead && added.length === 0 && verified.length === 0 && (onlyAdded || !catalog.isError);
 
   return (
-    <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <PluginsCrumbs trail={[{ label: "Skills" }]} />
-      <DiscoverBody>
-        <BrowseHeader
-          title="Skills"
-          description="How your team does its work, written down for agents. See the skills you have and add new ones."
-          action={
-            <Button onClick={() => setImporting("github")}>
-              <HugeiconsIcon icon={Add01Icon} strokeWidth={2.2} data-icon="inline-start" />
+    <ToolPage places={[SKILLS]} actions={<PageMenu />}>
+      <PageBody width="list">
+        <PageTitle
+          count={isRead ? count(onlyAdded ? skills.length : skills.length + ready.length) : null}
+          actions={
+            <Button variant="outline" size="page" onClick={() => setImporting(true)}>
               Import a skill
             </Button>
           }
-        />
-        <TabsRow>
-          <TabLink label="All" count={parts.isPending || catalog.isPending ? null : total} selected={tab === "all"} onSelect={() => go({ tab: undefined })} />
-          <TabLink label="Added" count={parts.isPending ? null : skills.length} selected={tab === "added"} onSelect={() => go({ tab: "added" })} />
-          <SearchField label="Search skills" placeholder={`Search ${total.toLocaleString("en-US")} skills`} value={query} onChange={setQuery} />
-        </TabsRow>
-        <div className="flex min-w-0 items-start gap-7">
-          <div className="hidden @3xl:block">
-            <CategoryNav
-              rows={categoryRows(found, tab === "added" ? [] : foundReady)}
-              selected={category}
-              onSelect={(next) => go({ category: next === "all" ? undefined : next })}
-              icon={(id, on) => <HugeiconsIcon icon={categoryIcon(id)} strokeWidth={1.75} aria-hidden className={cn("size-[13px] shrink-0", on ? "text-primary" : "text-muted-foreground")} />}
-              action={{ label: "Import from GitHub", icon: GithubIcon, onClick: () => setImporting("github") }}
-            />
-          </div>
-          <div className="flex min-w-0 flex-1 flex-col gap-7">
-            <section aria-label={`Added in ${workspace.name}`} className="flex min-w-0 flex-col gap-3">
-              <div className="flex flex-wrap items-baseline gap-2">
-                <h2 className={sectionTitle}>Added in {workspace.name}</h2>
-                <span className="flex-1 text-[12px] leading-4 text-muted-foreground">{parts.isPending ? "" : `${addedShown.length.toLocaleString("en-US")} ${addedShown.length === 1 ? "skill" : "skills"}`}</span>
-                {capped ? (
-                  <button type="button" onClick={() => go({ tab: "added" })} className="text-xs font-medium text-primary outline-none hover:text-primary-hover focus-visible:underline">
-                    See all {addedShown.length.toLocaleString("en-US")} ›
-                  </button>
-                ) : null}
-              </div>
-              {parts.isPending ? (
-                <CardSkeletons count={3} />
-              ) : parts.isError ? (
-                <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-                  Can’t load the skills.
-                  <Button size="sm" variant="outline" onClick={() => void parts.refetch()}>
-                    Try again
-                  </Button>
-                </div>
-              ) : addedShown.length === 0 ? (
-                <p role="status" className="text-sm text-muted-foreground">
-                  {query.trim() ? "No added skill by that name." : skills.length === 0 ? "No skills yet. Add a verified one, or import your own from GitHub or a file." : "No added skills in this category."}
-                </p>
-              ) : (
-                <div className={cardGrid}>
-                  {(capped ? addedShown.slice(0, ADDED_SHOWN) : addedShown).map((skill) => (
-                    <AddedSkillCard key={skill.id} skill={skill} />
-                  ))}
-                </div>
-              )}
-            </section>
-            {tab === "all" && category !== "other" ? (
-              <section aria-label="Verified skills" className="flex min-w-0 flex-col gap-3">
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <h2 className={sectionTitle}>Verified skills</h2>
-                  <span className="flex-1 text-[12px] leading-4 text-muted-foreground">Written and checked by Otterflo · add one and make it yours</span>
-                </div>
-                {catalog.isPending ? (
-                  <CardSkeletons count={3} />
-                ) : catalog.isError ? (
-                  <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-                    Can’t load the verified skills.
-                    <Button size="sm" variant="outline" onClick={() => void catalog.refetch()}>
-                      Try again
-                    </Button>
-                  </div>
-                ) : readyShown.length === 0 ? (
-                  <p role="status" className="text-sm text-muted-foreground">
-                    {query.trim() ? "No verified skill by that name." : ready.length === 0 ? "Every verified skill is added already." : "Every verified skill in this category is added already."}
-                  </p>
-                ) : (
-                  <div className={cardGrid}>
-                    {readyShown.map((entry) => (
-                      <VerifiedSkillCard key={entry.id} entry={entry} worksWith={worksWithLine(entry.worksWith, names)} />
-                    ))}
-                  </div>
-                )}
-              </section>
-            ) : null}
-          </div>
+        >
+          Skills
+        </PageTitle>
+        <p className="pt-1 text-sm text-muted-foreground">How your team does its work, written down for agents.</p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-5">
+          <Segmented
+            label="What shows"
+            value={onlyAdded ? "added" : "all"}
+            onChange={(next) => go({ tab: next === "added" ? "added" : undefined })}
+            items={[
+              { value: "all", label: "All" },
+              { value: "added", label: "Added" },
+            ]}
+          />
+          <FindField label="Search skills" placeholder="Search skills" value={query} onChange={setQuery} />
+          <CategoryChoice value={category} rows={categoryRows(found, onlyAdded ? [] : foundReady)} onChange={(next) => go({ category: next === "all" ? undefined : next })} />
         </div>
-      </DiscoverBody>
-      <ImportDialog open={importing !== null} way={importing ?? "github"} onOpenChange={(open) => (open ? null : setImporting(null))} />
-    </ShortcutScope>
+
+        {nothing && searching ? (
+          <NothingFound
+            title={category === "all" ? "No skill by that name" : `No skill by that name in ${categoryTitle(category)}`}
+            clear={category === "all" ? "Clear search" : "Search all categories"}
+            onClear={() => (category === "all" ? setQuery("") : go({ category: undefined }))}
+          />
+        ) : nothing && category !== "all" ? (
+          <NothingFound title={onlyAdded ? `No added skills in ${categoryTitle(category)}` : `No skills in ${categoryTitle(category)}`} clear="Show all categories" onClear={() => go({ category: undefined })} />
+        ) : onlyAdded && nothing ? (
+          <NoSkills onSeeVerified={() => go({ tab: undefined })} />
+        ) : (
+          <>
+            {parts.isPending ? (
+              <LoadingRows label="Loading the skills" className="pt-14" />
+            ) : parts.isError ? (
+              <DidNotRead onRetry={() => void parts.refetch()}>Can’t load the skills.</DidNotRead>
+            ) : added.length ? (
+              <AddedSkills skills={added} most={onlyAdded || filtered ? undefined : ADDED_SHOWN} onSeeAll={() => go({ tab: "added" })} />
+            ) : filtered ? null : (
+              <section aria-label={`Added in ${workspace.name}`} className="pt-6">
+                <SectionTitle>Added in {workspace.name}</SectionTitle>
+                <p className="pt-1 text-sm text-muted-foreground">No skills yet. Add a verified one, or import your own from GitHub or a file.</p>
+              </section>
+            )}
+            {onlyAdded || category === "other" ? null : catalog.isPending ? (
+              <LoadingRows label="Loading the verified skills" className="pt-14" />
+            ) : catalog.isError ? (
+              <DidNotRead onRetry={() => void catalog.refetch()}>Can’t load the verified skills.</DidNotRead>
+            ) : verified.length ? (
+              <VerifiedSkills entries={verified} names={names} />
+            ) : filtered || ready.length ? null : (
+              <p role="status" className="pt-7 text-sm text-muted-foreground">
+                Every verified skill is added already.
+              </p>
+            )}
+          </>
+        )}
+      </PageBody>
+      <ImportDialog open={importing} onOpenChange={setImporting} />
+    </ToolPage>
   );
 }
 
-/** The 32px tile: the category's mark on its tint; the workspace's own skills have the skill's wand. */
-function SkillTile({ category, plain = false }: { category: SkillCategory | null; plain?: boolean }) {
-  if (plain) {
-    return (
-      <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-subtle text-muted-foreground">
-        <HugeiconsIcon icon={category ? CATEGORY_LOOK[category].icon : MagicWand01Icon} strokeWidth={1.6} className="size-[18px]" />
-      </span>
-    );
-  }
-  const look = category ? CATEGORY_LOOK[category] : null;
-  const style: CSSProperties | undefined = look ? { color: look.color, backgroundColor: `color-mix(in srgb, ${look.color} 10%, transparent)` } : undefined;
+/** Which kind of work: one control for every width, with how many of each there are. */
+function CategoryChoice({ value, rows, onChange }: { value: SkillCategoryFilter; rows: ReturnType<typeof categoryRows>; onChange: (next: SkillCategoryFilter) => void }) {
   return (
-    <span aria-hidden style={style} className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", !look && "bg-file-skill/10 text-file-skill")}>
-      <HugeiconsIcon icon={look?.icon ?? MagicWand01Icon} strokeWidth={1.6} className="size-[18px]" />
-    </span>
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<ChoiceButton aria-label={`Category: ${value === "all" ? "all of them" : categoryTitle(value)}`} />}>{value === "all" ? "All categories" : categoryTitle(value)}</DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-60">
+        <DropdownMenuRadioGroup value={value} onValueChange={(next: SkillCategoryFilter) => onChange(next)}>
+          {rows.map((row) => (
+            <DropdownMenuRadioItem key={row.id} value={row.id} label={row.title} closeOnClick>
+              <span className="min-w-0 flex-1 truncate">{row.id === "all" ? "All categories" : row.title}</span>
+              <span className="text-xs text-muted-foreground tabular-nums">{row.count.toLocaleString("en-US")}</span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
-/**
- * An added skill (P17): its tile, name, "Sales · by Sam Taylor" (or "from Otterflo"), Verified or
- * Custom, where it lives and how often it was used this week. A verified copy someone edited is
- * theirs now: Custom, "based on" the skill it came from. Opens the skill's page.
- */
-export function AddedSkillCard({ skill }: { skill: Skill }) {
-  const kind = skillKind(skill);
-  const basedOn = kind === "custom" && skill.catalog ? skill.catalog.title : null;
+/** ···: writing one, and how agents and imports may make them. */
+function PageMenu() {
+  const navigate = useNavigate();
   return (
-    <Link
-      {...at.skill(skill)}
-      data-skill={skill.id}
-      data-kind={kind}
-      className={cn("flex min-w-0 flex-col gap-3 rounded-[10px] border border-border bg-background p-3.5 outline-none hover:bg-sidebar focus-visible:bg-accent", skill.state !== "on" && "opacity-70")}
-    >
-      <span className="flex min-w-0 items-center gap-2.5">
-        <SkillTile category={skillCategory(skill)} />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm font-semibold text-foreground">{skill.title}</span>
-          <span className="truncate text-[12px] leading-4 text-muted-foreground">
-            {byLine(skill)}
-            {basedOn ? ` · based on ${basedOn}` : ""}
-          </span>
-        </span>
-      </span>
-      <span className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4">
-        <span className="max-w-[60%] shrink-0 truncate font-medium text-foreground">{placeWords(skill)}</span>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground">· {skill.state === "off" ? "off" : skill.state === "held" ? "needs a look" : usesLine(skill)}</span>
-        <KindBadge kind={kind} />
-      </span>
-    </Link>
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<HeaderButton label="More" />} />
+      <DropdownMenuContent align="end" className="w-48">
+        {/* Yours to begin with. Its page moves it to a team folder once it is ready. */}
+        <DropdownMenuItem onClick={() => void navigate({ ...at.newSkill(), search: { scope: "personal" } as never })}>
+          <HugeiconsIcon icon={PlusSignIcon} strokeWidth={1.5} />
+          New skill
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => void navigate(at.settings("skills"))}>
+          <HugeiconsIcon icon={Settings02Icon} strokeWidth={1.5} />
+          Skill settings
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
-/** A verified skill not added yet (P17): what it does, what it works with, Verified, and Add at the bottom right, into a place the person picks. */
-export function VerifiedSkillCard({ entry, worksWith }: { entry: CatalogSkill; worksWith: string | null }) {
-  const category = categoryWord(entry.category);
+function DidNotRead({ onRetry, children }: { onRetry: () => void; children: ReactNode }) {
   return (
-    <div data-catalog-skill={entry.id} className="flex min-w-0 flex-col gap-2.5 rounded-[10px] border border-border bg-background p-3.5">
-      <span className="flex min-w-0 items-center gap-2.5">
-        <SkillTile category={(category ? entry.category : null) as SkillCategory | null} plain />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm font-semibold text-foreground">{entry.title}</span>
-          <span className="truncate text-[12px] leading-4 text-muted-foreground">{[category, worksWith].filter(Boolean).join(" · ")}</span>
-        </span>
-      </span>
-      <p className="flex-1 text-[13px] leading-[18px] text-muted-foreground">{entry.summary}</p>
-      <span className="flex items-center justify-between gap-2">
-        <KindBadge kind="verified" />
-        <AddSkillMenu entry={entry} />
-      </span>
+    <div role="alert" className="flex flex-wrap items-center gap-3 pt-8 text-sm text-muted-foreground">
+      {children}
+      <Button size="sm" variant="outline" onClick={onRetry}>
+        Try again
+      </Button>
     </div>
   );
 }
 
-/** Add: copies the verified skill into the place picked (the workspace's for owners and admins, a team folder, Private). */
-function AddSkillMenu({ entry }: { entry: CatalogSkill }) {
-  const { workspace } = useActiveWorkspace();
-  const navigate = useNavigate();
-  const places = useSkillPlaces();
-  const settle = useSkillsSettle(workspace.id);
-  const add = useMutation({
-    mutationFn: (place: SkillPlace) => skillsClient().addFromCatalog(workspace.id, entry.id, place.target),
-    onSuccess: (skill, place) =>
-      toast.success(`Added ${entry.title}`, {
-        description: `In ${place.label}. Agents can use it now.`,
-        action: { label: "Open", onClick: () => void navigate(at.skill(skill)) },
-      }),
-    onError: (error) => toast.error("Couldn't add it", { description: error instanceof Error ? error.message : undefined }),
-    onSettled: settle,
-  });
+function NothingFound({ title, clear, onClear }: { title: string; clear: string; onClear: () => void }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="outline" disabled={add.isPending} aria-label={`Add ${entry.title}`} />}>
-        <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" />
-        {add.isPending ? "Adding…" : "Add"}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Add to</DropdownMenuLabel>
-          {places.map((place) => (
-            <DropdownMenuItem key={place.key} onClick={() => add.mutate(place)}>
-              {place.label}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <EmptyState
+      title={title}
+      action={
+        <Button variant="outline" size="page" onClick={onClear}>
+          {clear}
+        </Button>
+      }
+      className="flex-none pt-24"
+    />
+  );
+}
+
+function NoSkills({ onSeeVerified }: { onSeeVerified: () => void }) {
+  return (
+    <EmptyState
+      icon={<ColorIcon name={ROLE_DRAWINGS.skill} size={72} />}
+      title="No skills yet"
+      note="A skill tells agents how to do one kind of job, step by step."
+      ask={<AskFirst words="Write a skill for how we follow up after a call" />}
+      action={
+        <Button variant="outline" size="page" onClick={onSeeVerified}>
+          See the verified ones
+        </Button>
+      }
+      className="flex-none pt-16"
+    />
   );
 }

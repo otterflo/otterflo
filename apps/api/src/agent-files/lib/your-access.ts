@@ -70,7 +70,7 @@ export const MODE_MEANING: Record<RunMode, string> = {
   ask_before_changes: 'every change asks first',
   accept_edits: 'file, task and code edits run; other changes ask first',
   auto: 'changes that can be undone run; deleting, sending, spending and access changes ask first. Go ahead with steps that can be undone without asking the person',
-  full_access: 'everything that is not off runs',
+  full_access: 'everything that is not off runs, except what asks every time',
 };
 
 const RULE_NAMES: Record<AbilityRule, string> = { allowed: 'Allowed', needs_approval: 'Needs approval (runs in Auto, asks first in other modes)', ask: 'Asks first', off: 'Off' };

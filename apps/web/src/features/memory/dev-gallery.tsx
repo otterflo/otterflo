@@ -11,14 +11,14 @@ import { MemoryChipView } from "./comment-chip";
 /*
  * Development only (`/dev/memory-skills`): skills and memory files where Files shows them (Paper
  * "Skills · In the tree and in Finder", 3YSN-0, and "Memory · MEMORY.md in the editor", 3X9H-0),
- * light and dark, on fixtures: a skill folder as one item with the wand, MEMORY.md with the
- * bookmark, the bars above the files, and a memory file's page with its chips.
+ * light and dark, on fixtures: a skill folder as one item with the skill's icon, MEMORY.md with
+ * Memory's, the bars above the files, and a memory file's page with its chips.
  */
 
 type Row = { depth: number; name: string; icon: ReactNode; expanded?: boolean; selected?: boolean; strong?: boolean };
 
 const ROWS: Row[] = [
-  { depth: 0, name: "Fernway", icon: <TeamFolderSquare team={{ name: "Fernway", color: "orange" }} size={16} />, expanded: true, strong: true },
+  { depth: 0, name: "Fernway", icon: <TeamFolderSquare team={{ color: "orange" }} size={16} />, expanded: true, strong: true },
   { depth: 1, name: "Projects", icon: <NodeIcon name="Projects" role="projects" />, expanded: true },
   { depth: 2, name: "Spring launch", icon: <NodeIcon name="Spring launch" role="projectFolder" />, expanded: true },
   { depth: 3, name: "App screens", icon: <DesignIcon /> },
@@ -29,7 +29,7 @@ const ROWS: Row[] = [
   { depth: 2, name: "App Store screenshots", icon: <NodeIcon name="App Store screenshots" role="skill" /> },
   { depth: 1, name: "AGENTS.md", icon: <FileIcon name="AGENTS.md" /> },
   { depth: 1, name: "MEMORY.md", icon: <NodeIcon name="MEMORY.md" role="memory" /> },
-  { depth: 0, name: "Hearth & Co.", icon: <TeamFolderSquare team={{ name: "Hearth & Co.", color: "red" }} size={16} />, strong: true, expanded: false },
+  { depth: 0, name: "Hearth & Co.", icon: <TeamFolderSquare team={{ color: "red" }} size={16} />, strong: true, expanded: false },
 ];
 
 function SampleTree() {
@@ -93,7 +93,7 @@ function Side({ dark }: { dark: boolean }) {
   return (
     <div className={cn(dark ? "dark" : "light", "flex flex-col gap-6 rounded-lg border border-border bg-background p-5 text-foreground")}>
       <div className="flex gap-6">
-        <div className="rounded-lg bg-sidebar py-2">
+        <div className="rounded-lg bg-muted py-2">
           <SampleTree />
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-3">

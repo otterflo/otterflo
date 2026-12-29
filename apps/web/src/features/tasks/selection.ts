@@ -77,7 +77,7 @@ function inField(target: EventTarget | null): boolean {
 }
 
 /** What a key on a task card means for the selection, or null to leave it alone. */
-export function selectionKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "target">): "toggle" | "all" | "clear" | null {
+export function selectionKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & { target: EventTarget | null }): "toggle" | "all" | "clear" | null {
   if (inField(event.target) || event.altKey) return null;
   if (event.key === "Escape") return "clear";
   if (isMod(event) && !event.shiftKey && event.key.toLowerCase() === "a") return "all";

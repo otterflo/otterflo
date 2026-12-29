@@ -158,13 +158,16 @@ const task = (fields: Partial<Task> & Pick<Task, "id" | "title" | "status">): Ta
   ...fields,
 });
 
-const AGENT = { type: "agent" as const, id: "agent-otterflo", name: "Otterflo" };
+const AGENT = { type: "agent" as const, id: "otterflo", name: "Otterflo" };
 const SAM_REF = { type: "user" as const, id: "user-sam", name: "Sam Taylor" };
 const DANA_REF = { type: "user" as const, id: "user-dana", name: "Dana Brooks" };
 const ALEX_REF = { type: "user" as const, id: "user-alex", name: "Alex Morgan" };
 const SWARM = "Swarm test (retry): check the product overview";
 
-/** Tasks in each state, beside MKT-1: to do, in review, a failed run, done, canceled, working, and a run of four (MKT-7 to MKT-10). */
+/**
+ * Tasks in each state, beside MKT-1: to do, in review, a failed run, done, canceled, working, and a run of
+ * four (MKT-7 to MKT-10). MKT-12 is late and has a name that doesn't break; MKT-13 is due today, in Arabic.
+ */
 export const TASKS: Task[] = [
   task({ id: "MKT-2", title: "Draft the launch-week emails", status: "todo", assignee: ALEX_REF, due: "2026-12-19" }),
   task({ id: "MKT-3", title: "Render print-quality views of the Acme sensor", status: "in_review", assignee: DANA_REF, due: "2026-12-20", lastRun: { status: "finished", changedFiles: 3 } }),
@@ -176,6 +179,8 @@ export const TASKS: Task[] = [
   task({ id: "MKT-9", title: `${SWARM}: Support`, status: "in_review", assignee: AGENT }),
   task({ id: "MKT-10", title: `${SWARM}: Product`, status: "in_progress", assignee: AGENT, running: { runId: "run-10", agentName: "Otterflo", startedFor: "Alex Morgan", startedAt: "2026-12-03T09:50:00.000Z" } }),
   task({ id: "MKT-11", title: "Draft the sensor install guide", status: "in_progress", assignee: SAM_REF, running: { runId: "run-11", agentName: "Otterflo", startedFor: "Sam Taylor", startedAt: "2026-12-03T09:40:00.000Z" } }),
+  task({ id: "MKT-12", title: "spring-launch-2027-customer-list-export-with-every-field-we-have-and-then-some.csv has the wrong header", status: "todo", assignee: SAM_REF, due: "2026-11-30" }),
+  task({ id: "MKT-13", title: "ترجمة صفحة الإطلاق إلى العربية (Acme)", status: "todo", assignee: ALEX_REF, due: "2026-12-03" }),
 ];
 
 /** A run on a task, as its activity lists it. */
@@ -190,7 +195,7 @@ function runItem(taskId: string, status: "finished" | "failed", fields: { error?
       kind: "task",
       chatId: null,
       taskId,
-      agent: { id: "agent-otterflo", name: "Otterflo", harness: "builtin" },
+      agent: { id: "otterflo", name: "Otterflo", harness: "builtin" },
       model: { provider: "acme", id: "acme-1" },
       startedBy: { userId: "user-alex", name: "Alex Morgan" },
       status,

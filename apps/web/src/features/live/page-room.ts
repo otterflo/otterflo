@@ -31,7 +31,8 @@ import { contentOf, type PageText } from "./page-text";
  * - Seeding: asked to (`role: "seed"`), this tab reads the room's version and builds the document
  *   with the markdown model, then fetches it back from the room, so a seed the server ignored can
  *   never fork the page.
- * - The writer serializes the document 800 ms after edits settle (at once when the tab hides),
+ * - The writer serializes the document 800 ms after edits settle, and at the latest 5 s after the first
+ *   of them (at once when the tab hides),
  *   keeping untouched blocks byte for byte, and sends `flush`; nothing when the text is the room's
  *   version's.
  * - An outside version is merged three ways by block into the document as one change, sent as
@@ -104,6 +105,8 @@ export interface PageRoomOptions {
   onLeftover?: (text: string, baseVersion: number) => void;
   user?: { userId: string; name: string; color: string; session: string | null };
   flushDelayMs?: number;
+  /** The longest somebody who writes without a pause waits for a save: Undo and agents work on what is saved. */
+  flushAtLatestMs?: number;
   seedBudgetMs?: number;
   syncBatchMs?: number;
   /** How long a new writer waits for re-announced outside writes before asking the tree. */
@@ -122,6 +125,7 @@ export class PageRoom implements RoomListener {
   readonly #latestVersion: () => number | null;
   readonly #onLeftover: ((text: string, baseVersion: number) => void) | undefined;
   readonly #flushDelay: number;
+  readonly #flushAtLatest: number;
   readonly #seedBudget: number;
   readonly #syncBatch: number;
   readonly #writerSettle: number;
@@ -166,6 +170,8 @@ export class PageRoom implements RoomListener {
   #merging = false;
   #pendingOutside: { version: number; kind: "update" | "restore"; by: LiveAuthor } | null = null;
   #changes = 0;
+  /** When the oldest edit came that no save was tried for yet. */
+  #waitingSince: number | null = null;
   #lastLocalEdit = 0;
   /** Local edits the room may not have: made offline, or never sent. */
   #unsentLocal = false;
@@ -187,6 +193,7 @@ export class PageRoom implements RoomListener {
     this.#latestVersion = options.latestVersion ?? (() => null);
     this.#onLeftover = options.onLeftover;
     this.#flushDelay = options.flushDelayMs ?? 800;
+    this.#flushAtLatest = options.flushAtLatestMs ?? 5_000;
     this.#seedBudget = options.seedBudgetMs ?? 8_000;
     this.#syncBatch = options.syncBatchMs ?? 50;
     this.#writerSettle = options.writerSettleMs ?? 2_000;
@@ -211,6 +218,12 @@ export class PageRoom implements RoomListener {
   }
 
   getSnapshot = (): PageRoomSnapshot => this.#snapshot;
+
+  /** Whether words written here would be lost with this page: the room may not have them. */
+  holdsUnsent(): boolean {
+    const { phase, unsaved } = this.#snapshot;
+    return phase !== "closed" && (this.#unsentLocal || (unsaved && phase !== "ready"));
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
@@ -334,6 +347,7 @@ export class PageRoom implements RoomListener {
   /** Saves now if this tab is the writer and the page changed: ⌘S, the tab hiding, the page closing. */
   async flushNow(): Promise<void> {
     this.#clearTimer("flush");
+    this.#waitingSince = null;
     const snapshot = this.#snapshot;
     if (!snapshot.writer || snapshot.readOnly || snapshot.phase !== "ready" || snapshot.version === null || !snapshot.generation) return;
     if (this.#pendingFlush || this.#merging || this.#flushing) {
@@ -387,13 +401,16 @@ export class PageRoom implements RoomListener {
     if (this.#snapshot.draft) this.#update({ draft: null });
   }
 
-  /** Leaves the room. Edits that never reached it are handed to `onLeftover`. */
-  dispose(): void {
+  /**
+   * Leaves the room. Edits that never reached it are handed to `onLeftover`, and so is what the room had but
+   * no version has yet when the page is `gone`: deleted, and the room with it.
+   */
+  dispose({ gone = false }: { gone?: boolean } = {}): void {
     if (this.#disposed) return;
     // The last keystrokes go out now, not 50 ms later.
     this.#clearTimer("outbox");
     this.#sendOutbox();
-    this.#offerLeftover();
+    this.#offerLeftover(gone);
     this.#disposed = true;
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.#onVisibility);
     // The writer saves what's left before going.
@@ -610,7 +627,9 @@ export class PageRoom implements RoomListener {
       this.#unsentLocal = true;
       if (this.#snapshot.phase === "ready") this.#armOutbox();
     }
-    if (this.#snapshot.writer) this.#scheduleFlush();
+    if (!this.#snapshot.writer) return;
+    this.#waitingSince ??= this.#now();
+    this.#scheduleFlush(Math.max(0, Math.min(this.#flushDelay, this.#waitingSince + this.#flushAtLatest - this.#now())));
   }
 
   /** Local updates go out together, at most every 50 ms (the server allows 60 sync frames a second). */

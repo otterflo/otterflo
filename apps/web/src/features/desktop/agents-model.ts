@@ -120,15 +120,21 @@ export function lastUsedAgo(iso: string | null | undefined, now: Date = new Date
   return ago(Math.floor(hours / 24), "day");
 }
 
+/** What a connected agent's line says of its use: "last used 2 minutes ago", "not used yet". Null when the app doesn't say. */
+export function agentUse(agent: DesktopAgent, now: Date = new Date()): string | null {
+  if (agent.state === "waiting") return "not used yet";
+  const ago = agent.state === "signedIn" ? lastUsedAgo(agent.lastUsedAt, now) : null;
+  return ago ? `last used ${ago}` : null;
+}
+
 /** The row's state, as the contract's table words it. */
 export function agentStateLine(agent: DesktopAgent, now: Date = new Date()): { text: string; tone: AgentTone } {
   switch (agent.state) {
-    case "signedIn": {
-      const ago = lastUsedAgo(agent.lastUsedAt, now);
-      return { text: ago ? `Connected · last used ${ago}` : "Connected", tone: "ok" };
+    case "signedIn":
+    case "waiting": {
+      const use = agentUse(agent, now);
+      return { text: use ? `Connected · ${use}` : "Connected", tone: agent.state === "waiting" ? "waiting" : "ok" };
     }
-    case "waiting":
-      return { text: "Connected · not used yet", tone: "waiting" };
     case "failed":
       return { text: agent.message ?? "It couldn’t be connected. Try again.", tone: "failed" };
     default:

@@ -82,7 +82,7 @@ export function NumberField({
     <label
       className={cn(
         "flex h-6 min-w-0 flex-1 items-center gap-2 rounded-sm border border-transparent bg-muted px-2 focus-within:border-border-focus",
-        disabled && "opacity-60",
+        disabled && "faded",
         className,
       )}
     >
@@ -142,7 +142,7 @@ export function Swatch({ color, className }: { color: string; className?: string
   return (
     <span
       aria-hidden
-      className={cn("size-3.5 shrink-0 rounded-[4px] shadow-[inset_0_0_0_1px_rgb(14_15_18/0.1)]", className)}
+      className={cn("size-3.5 shrink-0 rounded-[4px] shadow-[inset_0_0_0_1px_rgb(14_15_18/0.1)] dark:shadow-[inset_0_0_0_1px_var(--border)]", className)}
       style={{ background: color }}
     />
   );
@@ -226,7 +226,7 @@ export function ColorPicker({ value, kit, onPick }: { value: string; kit: BrandK
                       aria-label={color.name}
                       onClick={() => onPick(colorVar(color))}
                       className={cn(
-                        "size-5.5 rounded-sm shadow-[inset_0_0_0_1px_rgb(14_15_18/0.08)] outline-none",
+                        "size-5.5 rounded-sm shadow-[inset_0_0_0_1px_rgb(14_15_18/0.08)] outline-none dark:shadow-[inset_0_0_0_1px_var(--border)]",
                         value.includes(`--brand-color-${color.id}`) && "ring-[1.5px] ring-primary ring-offset-[1.5px] ring-offset-popover",
                       )}
                       style={{ background: color.value }}
@@ -259,7 +259,7 @@ export function ColorPicker({ value, kit, onPick }: { value: string; kit: BrandK
             }
           }}
           spellCheck={false}
-          className="h-6 min-w-0 flex-1 rounded-sm border border-border bg-background px-2 text-xs text-foreground uppercase outline-none focus-visible:border-border-focus"
+          className="h-6 min-w-0 flex-1 rounded-sm border border-input bg-field px-2 text-xs text-foreground uppercase outline-none focus-visible:border-border-focus"
         />
       </div>
     </div>

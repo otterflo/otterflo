@@ -1,8 +1,8 @@
 import { parseArtboard } from "@otterflo/design";
 import { describe, expect, it } from "vitest";
-import { changedLayers, layerPhrase, reviewSentence, type LayerChange } from "../review-sentence";
+import { changedLayers, layerPhrase } from "../review-sentence";
 
-// The launch post (First Light, "Design canvas"), before and after the agent's changes.
+// A launch post, before and after somebody's changes.
 const ID = "lnchpost";
 const post = (inner: string, style = "width: 1080px; height: 675px; background: #23392f;") =>
   parseArtboard(`<div data-artboard data-oid="${ID}" data-name="01 Launch post" style="${style}">${inner}</div>`, { id: ID });
@@ -14,7 +14,7 @@ const star = '<img data-oid="star01" data-name="Folded star" src="star.png" alt=
 
 const BEFORE = post(brand + headline("Gifts for everyone") + footer + star);
 
-describe("the layers an agent changed in an artboard", () => {
+describe("the layers that changed in an artboard", () => {
   it("finds a layer whose words changed, and only that one", () => {
     const after = post(brand + headline("Home for the holidays") + footer + star);
     expect(changedLayers(BEFORE, after)).toEqual([{ oid: "head01", change: "updated", phrase: "the headline" }]);
@@ -75,31 +75,5 @@ describe("what the sentence calls a layer", () => {
     expect(layerPhrase({ kind: "text", name: null, label: "Text" })).toBe("the text");
     expect(layerPhrase({ kind: "image", name: null, label: "Image" })).toBe("the image");
     expect(layerPhrase({ kind: "artboard", name: "03 Story", label: "03 Story" })).toBe("“03 Story”");
-  });
-});
-
-describe("the Keep bar's sentence for a design", () => {
-  const layer = (change: LayerChange["change"], phrase: string): LayerChange => ({ oid: phrase, change, phrase });
-
-  it("says what one change was", () => {
-    expect(reviewSentence({ agent: "Otterflo", created: [], layers: [layer("updated", "the headline")] })).toBe("Otterflo updated the headline");
-    expect(reviewSentence({ agent: "Claude Code", created: [], layers: [layer("removed", "the folded star")] })).toBe("Claude Code removed the folded star");
-    expect(reviewSentence({ agent: "Otterflo", created: ["03 Story"], layers: [] })).toBe("Otterflo added “03 Story”");
-    expect(reviewSentence({ agent: "Otterflo", created: [null], layers: [] })).toBe("Otterflo added an artboard");
-  });
-
-  it("counts several", () => {
-    const three = [layer("updated", "the headline"), layer("added", "the badge"), layer("updated", "the footer")];
-    expect(reviewSentence({ agent: "Otterflo", created: [], layers: three })).toBe("Otterflo updated 3 layers");
-    expect(reviewSentence({ agent: "Otterflo", created: [], layers: [layer("added", "a"), layer("added", "b")] })).toBe("Otterflo added 2 layers");
-    expect(reviewSentence({ agent: "Otterflo", created: ["03 Story", "04 Gifts"], layers: [] })).toBe("Otterflo added 2 artboards");
-    expect(reviewSentence({ agent: "Otterflo", created: ["03 Story"], layers: [layer("updated", "the headline")] })).toBe(
-      "Otterflo added “03 Story” and updated the headline",
-    );
-  });
-
-  it("falls back when it can't tell", () => {
-    expect(reviewSentence({ agent: "Otterflo", created: [], layers: null })).toBe("Otterflo changed this design");
-    expect(reviewSentence({ agent: "Otterflo", created: [], layers: [] })).toBe("Otterflo changed this design");
   });
 });

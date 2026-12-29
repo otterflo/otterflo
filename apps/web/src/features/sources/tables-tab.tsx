@@ -1,350 +1,293 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { ShortcutScope } from "@otterflo/ui/components/kbd";
+import { EmptyState } from "@otterflo/ui/components/empty-state";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { Textarea } from "@otterflo/ui/components/textarea";
-import {
-  ArrowLeft01Icon,
-  ArrowRight01Icon,
-  CodeIcon,
-  HugeiconsIcon,
-  ViewOffSlashIcon,
-} from "@otterflo/ui/lib/icons";
+import { ArrowLeft01Icon, ArrowRight01Icon, CodeIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { rowsQuery, rulesQuery, runQuery, schemaQuery, type QueryResult, type SchemaTable, type Source } from "./api";
+import { usePageAbout, usePointedAt } from "@/features/chats/beside/about";
+import { bringChat } from "@/features/chats/beside/moves";
+import { useView } from "@/lib/theme/view";
+import { rowsQuery, rulesQuery, runQuery, schemaQuery, type AudienceRef, type QueryResult, type SchemaTable, type Source } from "./api";
 import { isQueryable } from "./connect";
+import { DataGrid } from "./data-grid";
 import { describeError, queryErrorText } from "./errors";
-import { AnswerChips, AnswerTable } from "./query-result";
-import { MaskedIcon, ReadOnlyChip, RelationIcon } from "./source-bits";
+import { RowDialog } from "./row-dialog";
 import { RunnerFixCard, useSourceRunner } from "./runner-source-bits";
 import type { SourceTab } from "./search";
-import { browseSql, cellText, findTable, isNumeric, PAGE_SIZE, pageLabel, rowsLabel, tableId } from "./table-query";
+import { MaskedIcon, viewWords } from "./source-bits";
+import { SqlBox } from "./sql-box";
+import { TablePicker } from "./table-picker";
+import { answerLabel, browseSql, findTable, maskedSummary, PAGE_SIZE, pageLabel, rowName, rowText, tableId } from "./table-query";
 
 /**
- * Tables (W39): a table's rows as the person's audience gets them, a page at a time. Masked
- * columns carry the tint; columns hidden for them never come back. "Write SQL" runs a query of
- * their own, read-only, through the same check. Opened as a tab in Files, the table's bar shows
- * where it is (`crumbs`) instead of its name, also above a notice.
+ * A table's rows as this person's team gets them, a page at a time: masked columns say so, and columns
+ * that are hidden from them never come back. "Write SQL" runs a query of their own, read-only, through the
+ * same check. On the database's page it is a card with a list of the tables; in Files it is the whole tab,
+ * and the row over it names the table (`named={false}`).
  */
 export function TablesTab({
   source,
   tableId: wanted,
   manage,
   onManage,
-  crumbs,
+  onTable,
+  named = true,
 }: {
   source: Source;
   tableId: string | undefined;
   manage: boolean;
   onManage: (tab: SourceTab) => void;
-  crumbs?: ReactNode;
+  /** Another table was picked from the list. */
+  onTable?: (table: string) => void;
+  named?: boolean;
 }) {
-  const barred = (node: ReactNode) =>
-    crumbs ? (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-4">{crumbs}</div>
-        {node}
-      </div>
-    ) : (
-      node
-    );
   const queryable = isQueryable(source.status);
   const schema = useQuery({ ...schemaQuery(source.id), enabled: queryable });
   const rules = useQuery({ ...rulesQuery(source.id), enabled: manage && source.tables > 0 });
-  const table = schema.data ? (findTable(schema.data.tables, wanted) ?? (wanted ? undefined : schema.data.tables[0])) : undefined;
-  const ruled = rules.data ? findTable(rules.data.tables, wanted ?? (table ? tableId(table) : undefined)) : undefined;
+  const tables = schema.data?.tables ?? [];
+  const table = findTable(tables, wanted) ?? (wanted ? undefined : tables[0]);
+  // Only owners and admins get the rules, so only they can know what they don't see themselves.
+  const ruled = manage && rules.data ? findTable(rules.data.tables, wanted ?? (table ? tableId(table) : undefined)) : undefined;
 
-  if (!queryable && source.runner) {
-    return barred(
-      <RunnerNotice source={source}>
-        <Notice
-          title={source.status === "untested" ? "Test the connection first" : "This database can't be queried"}
-          body={
-            source.status === "untested"
-              ? manage
-                ? "Nothing is read until a connection test passes."
-                : "An owner or admin needs to test its connection first."
-              : (source.statusMessage ?? "Its last connection test failed.")
-          }
-          action={manage ? <Button size="sm" variant="outline" onClick={() => onManage("access")}>Open Access</Button> : null}
-        />
-      </RunnerNotice>,
-    );
-  }
   if (!queryable) {
-    return barred(
-      <Notice
-        title={source.status === "untested" ? "Test the connection first" : "This database can't be queried"}
-        body={
-          source.status === "untested"
-            ? manage
-              ? "Nothing is read until a connection test passes."
-              : "An owner or admin needs to test its connection first."
-            : (source.statusMessage ?? "Its last connection test failed.")
-        }
-        action={manage ? <Button size="sm" variant="outline" onClick={() => onManage("access")}>Open Access</Button> : null}
-      />,
-    );
-  }
-  if (schema.isPending) return barred(<GridSkeleton />);
-  if (schema.isError) return barred(<Notice title="Can't read the tables" body={queryErrorText(schema.error)} action={<Button size="sm" variant="outline" onClick={() => void schema.refetch()}>Try again</Button>} />);
-  if (!table) {
-    if (wanted && ruled) {
-      return barred(
-        <Notice
-          title={`${ruled.name} is hidden for you`}
-          body={`Your view (${schema.data.audience.name}) has no columns of it. Owners and admins set what each audience sees under Masking.`}
-          action={<Button size="sm" variant="outline" onClick={() => onManage("masking")}>Open Masking</Button>}
-        />,
-      );
-    }
-    return barred(
-      <Notice
-        title={schema.data.tables.length === 0 ? "No tables you can read" : "This table isn't here"}
-        body={
-          schema.data.tables.length === 0
-            ? manage
-              ? "Every column starts hidden. Choose what each audience sees under Masking."
-              : "Every column is hidden for your view. Ask an owner or admin."
-            : "Pick a table on the left."
-        }
-        action={manage && schema.data.tables.length === 0 ? <Button size="sm" variant="outline" onClick={() => onManage("masking")}>Open Masking</Button> : null}
-      />,
-    );
+    // The page says over its tabs what is wrong, and what helps.
+    if (named) return <p className="mx-auto w-full max-w-[760px] pt-2 text-sm text-muted-foreground">Its tables show here once its connection works.</p>;
+    return <CannotBeRead source={source} manage={manage} onManage={onManage} />;
   }
 
-  // Columns hidden for this person: owners and admins can know them from the rules.
-  const hidden =
-    ruled && manage
-      ? ruled.columns
-          .filter((column) => !table.columns.some((seen) => seen.name === column.name))
-          .map((column) => column.name)
-      : [];
-  return <TableBrowser key={`${source.id}:${tableId(table)}`} source={source} table={table} audience={schema.data.audience.name} hidden={hidden} crumbs={crumbs} />;
+  const picker = named ? <TablePicker tables={tables} value={table ? tableId(table) : wanted} onPick={(next) => onTable?.(next)} /> : null;
+  if (table && schema.data) {
+    const hidden = (ruled?.columns ?? []).filter((column) => !table.columns.some((seen) => seen.name === column.name)).map((column) => column.name);
+    return <Browser key={tableId(table)} source={source} table={table} audience={schema.data.audience} hidden={hidden} picker={picker} framed={named} onRefused={() => void schema.refetch()} />;
+  }
+  const masking = (
+    <Button variant="outline" onClick={() => onManage("masking")}>
+      Open Masking
+    </Button>
+  );
+  return (
+    <Frame framed={named}>
+      {named && tables.length > 0 ? <Bar>{picker}</Bar> : null}
+      {schema.isPending ? (
+        <RowsSkeleton />
+      ) : schema.isError ? (
+        <Notice title="The tables didn’t load" note={queryErrorText(schema.error)} action={<Button variant="outline" onClick={() => void schema.refetch()}>Try again</Button>} />
+      ) : ruled ? (
+        <Notice title={`${ruled.name} is hidden from you`} note={`${viewWords(schema.data.audience)}, and that has none of its columns. Masking says who sees what.`} action={masking} />
+      ) : tables.length === 0 ? (
+        <Notice
+          title="No tables you can read"
+          note={manage ? "Every column starts hidden. Masking says who sees what." : "All of its columns are hidden from you. An owner or admin can change that."}
+          action={manage ? masking : undefined}
+        />
+      ) : (
+        <Notice title="This table isn’t here" note={named ? "Pick another one from the list." : undefined} />
+      )}
+    </Frame>
+  );
 }
 
-function TableBrowser({
+function Browser({
   source,
   table,
   audience,
   hidden,
-  crumbs,
+  picker,
+  framed,
+  onRefused,
 }: {
   source: Source;
   table: SchemaTable;
-  audience: string;
-  hidden: string[];
-  crumbs?: ReactNode;
+  audience: AudienceRef;
+  hidden: readonly string[];
+  picker: ReactNode;
+  framed: boolean;
+  /** What this person may see of it has changed since the table was read. */
+  onRefused: () => void;
 }) {
+  const detailed = useView() === "detailed";
   const [page, setPage] = useState(0);
-  const [sqlOpen, setSqlOpen] = useState(false);
-  const sql = browseSql(table, { page, schemas: source.schemas, enforcement: source.enforcement });
-  const rows = useQuery({ ...rowsQuery(source.id, sql, PAGE_SIZE), placeholderData: keepPreviousData });
-  const masked = table.columns.filter((column) => column.access === "masked");
-  const result = rows.data;
+  const [writing, setWriting] = useState(false);
+  const [written, setWritten] = useState<string | null>(null);
+  const [opened, setOpened] = useState<number | null>(null);
+  const [asked, setAsked] = useState<{ label: string; id?: string; text?: string } | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const writeButton = useRef<HTMLButtonElement>(null);
+  const run = useMutation({ mutationFn: (sql: string) => runQuery(source.id, sql, 100) });
+  const start = (options: { page: number; pageSize?: number }) => browseSql(table, { ...options, schemas: source.schemas, enforcement: source.enforcement });
+  const rows = useQuery({ ...rowsQuery(source.id, start({ page }), PAGE_SIZE), placeholderData: keepPreviousData });
+
+  const answer = writing ? run.data : undefined;
+  const result = answer ?? rows.data;
+  const loading = !answer && rows.isPlaceholderData;
+
+  // Another page starts at its top.
+  useEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [result]);
+  // The check refuses a column that was there a moment ago: someone hid it meanwhile.
+  const refused = rows.isError && describeError(rows.error).kind === "check" ? rows.error : null;
+  useEffect(() => {
+    if (refused) onRefused();
+    // Once for each refusal, and not again when the page is drawn anew.
+  }, [refused]);
+
+  const about = { kind: "table", id: `${source.id}/${tableId(table)}`, label: table.name } as const;
+  usePageAbout(framed ? { ...about, placeholder: "Ask about this table" } : null, framed ? source.folder.rootId : null);
+  usePointedAt(asked && { ...about, label: asked.label, parts: [{ kind: "row", ...asked }], placeholder: "Ask about this row", onClear: () => setAsked(null) });
+
+  const place = (row: number) => (answer ? 0 : page * PAGE_SIZE) + row + 1;
+  const named = (row: number) => (answer ? { name: `Row ${place(row)} of the answer`, key: null } : rowName(table, result?.columns ?? [], result?.rows[row] ?? [], place(row)));
+  function ask(row: number) {
+    const { name, key } = named(row);
+    // The agent looks a row up by its key. One without gets its values along, as this person sees them.
+    setAsked({ label: name, ...(key && /^\S{1,100}$/.test(key) ? { id: key } : { text: rowText(result?.columns ?? [], result?.rows[row] ?? []) }) });
+    setOpened(null);
+    bringChat();
+  }
+  function close() {
+    setWriting(false);
+    run.reset();
+    writeButton.current?.focus();
+  }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-8 shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
-        {crumbs ?? (
-          <>
-            <RelationIcon kind={table.kind} />
-            <span className="text-sm font-medium">{table.name}</span>
-          </>
-        )}
-        {crumbs ? <span className="flex-1" /> : null}
-        <span className="shrink-0 text-xs text-muted-foreground">
-          {[rowsLabel(table.rows), `${table.columns.length} ${table.columns.length === 1 ? "column" : "columns"} for you`].filter(Boolean).join(" · ")}
+    <Frame framed={framed}>
+      <Bar>
+        {picker}
+        <span className="min-w-0 flex-1 truncate pl-0.5 text-xs text-muted-foreground">
+          {table.columns.length} {table.columns.length === 1 ? "column" : "columns"}
         </span>
-        {crumbs ? null : <span className="flex-1" />}
-        <Button variant={sqlOpen ? "secondary" : "ghost"} size="sm" aria-pressed={sqlOpen} onClick={() => setSqlOpen((open) => !open)}>
+        <Button ref={writeButton} variant="ghost" size="sm" className="aria-pressed:bg-selected" aria-pressed={writing} onClick={() => (writing ? close() : setWriting(true))}>
           <HugeiconsIcon icon={CodeIcon} strokeWidth={1.75} data-icon="inline-start" />
           Write SQL
         </Button>
-      </div>
-      {masked.length > 0 || hidden.length > 0 ? (
-        <div className="flex h-[34px] shrink-0 items-center gap-2 overflow-hidden border-b border-border bg-tint px-4">
-          <MaskedIcon className="size-[15px] text-tint-foreground" />
-          <span className="text-xs font-semibold whitespace-nowrap text-tint-foreground">Masked for you</span>
-          {masked.map((column) => (
-            <span key={column.name} className="flex h-5 shrink-0 items-center gap-1 rounded-sm bg-background px-1.5 text-xs font-medium text-foreground">
-              <MaskedIcon className="size-[11px]" />
-              {column.name}
-            </span>
-          ))}
-          {hidden.map((name) => (
-            <span key={name} className="flex h-5 shrink-0 items-center gap-1 rounded-sm bg-background px-1.5 text-xs font-medium text-foreground">
-              <HugeiconsIcon icon={ViewOffSlashIcon} strokeWidth={2} aria-hidden className="size-[11px]" />
-              {name} hidden
-            </span>
-          ))}
-          <span className="truncate text-xs text-muted-foreground">{audience} view</span>
-        </div>
-      ) : null}
-      {sqlOpen ? <SqlRunner source={source} initial={browseSql(table, { page: 0, pageSize: 20, schemas: source.schemas, enforcement: source.enforcement })} onClose={() => setSqlOpen(false)} /> : null}
-      <div className="min-h-0 flex-1 overflow-auto">
-        {rows.isPending ? (
-          <GridSkeleton />
-        ) : rows.isError && !result ? (
+      </Bar>
+      {writing ? <SqlBox sql={written ?? start({ page: 0, pageSize: 20 })} onSql={setWritten} run={run} onClose={close} /> : null}
+      <ViewNote audience={audience} masked={table.columns.filter((column) => column.access === "masked").map((column) => column.name)} hidden={hidden} />
+      <div ref={scroller} className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain">
+        {result ? (
+          <>
+            <DataGrid result={result} table={answer ? undefined : table} onOpen={setOpened} dimmed={loading || run.isPending} />
+            {result.rowCount === 0 ? <p className="px-4 py-3 text-sm text-muted-foreground">{page > 0 && !answer ? "No more rows." : "No rows."}</p> : null}
+          </>
+        ) : rows.isPending ? (
+          <RowsSkeleton />
+        ) : (
           <Notice
-            title={describeError(rows.error).kind === "check" ? "This table can't be read as it is" : "The rows didn't load"}
-            body={queryErrorText(rows.error)}
-            action={describeError(rows.error).retry ? <Button size="sm" variant="outline" onClick={() => void rows.refetch()}>Try again</Button> : null}
+            title={refused ? "This table can’t be read as it is" : "The rows didn’t load"}
+            note={queryErrorText(rows.error)}
+            action={<Button variant="outline" loading={rows.isFetching} onClick={() => void rows.refetch()}>Try again</Button>}
           />
-        ) : result ? (
-          <DataGrid result={result} table={table} />
-        ) : null}
+        )}
       </div>
-      <div className="flex h-8 shrink-0 items-center gap-2.5 border-t border-border bg-sidebar px-4">
-        <span className="text-xs text-foreground">{result ? pageLabel(page, PAGE_SIZE, result.rowCount, table.rows) : "Loading rows"}</span>
-        <div className="flex items-center gap-0.5">
-          <Button variant="ghost" size="icon-sm" aria-label="Previous rows" disabled={page === 0 || rows.isFetching} onClick={() => setPage((p) => Math.max(0, p - 1))}>
-            <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.75} />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Next rows"
-            disabled={!result || result.rowCount < PAGE_SIZE || rows.isFetching}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} />
-          </Button>
-        </div>
-        {rows.isError && result ? <span className="truncate text-xs text-destructive">{queryErrorText(rows.error)}</span> : null}
-        <span className="flex-1" />
-        <ReadOnlyChip />
-        {result ? <span className="text-xs text-muted-foreground">Query {Math.round(result.elapsedMs)} ms</span> : null}
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-line-subtle px-2 py-1.5 text-xs text-muted-foreground">
+        {answer ? (
+          <>
+            <span className="px-2 text-foreground">{answerLabel(answer.rowCount, answer.truncated, answer.elapsedMs)}</span>
+            <span className="ml-auto min-w-0 truncate px-2">{maskedSummary(answer.columns).label}</span>
+          </>
+        ) : (
+          <>
+            <span className="flex items-center gap-0.5">
+              <Button variant="ghost" size="icon-sm" aria-label="Rows before these" disabled={page === 0 || rows.isFetching} onClick={() => setPage(page - 1)}>
+                <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.75} />
+              </Button>
+              <Button variant="ghost" size="icon-sm" aria-label="Rows after these" disabled={!rows.data || rows.data.rowCount < PAGE_SIZE || rows.isFetching} onClick={() => setPage(page + 1)}>
+                <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} />
+              </Button>
+            </span>
+            <span role="status">{rows.data && !loading ? pageLabel(page, PAGE_SIZE, rows.data.rowCount, table.rows) : rows.isError ? "" : "Loading"}</span>
+            {rows.isError && rows.data ? <span className="min-w-0 truncate text-destructive">{queryErrorText(rows.error)}</span> : null}
+            {detailed && rows.data && !loading ? <span className="ml-auto px-2">{Math.round(rows.data.elapsedMs).toLocaleString("en-US")} ms</span> : null}
+          </>
+        )}
       </div>
-    </div>
+      {result ? <RowDialog result={result} row={opened} nameOf={(row) => named(row).name} onRow={setOpened} onClose={() => setOpened(null)} onAsk={ask} /> : null}
+    </Frame>
   );
 }
 
-/** Keep the labels in view while scrolling. Masked columns retain their tint. */
-function DataGrid({ result, table }: { result: QueryResult; table: SchemaTable }) {
-  const types = useMemo(() => new Map(table.columns.map((column) => [column.name, column.type])), [table.columns]);
+/** A card on the database's page, as high as the page leaves it room for; all of the tab in Files. */
+function Frame({ framed, children }: { framed: boolean; children: ReactNode }) {
   return (
-    <table className="w-max min-w-full border-collapse text-sm">
-      <thead className="sticky top-0 z-10">
-        <tr className="h-9 bg-sidebar shadow-[inset_0_-1px_0_var(--color-border)]">
-          {result.columns.map((column, index) => (
-            <th
-              key={index}
-              scope="col"
-              className={cn(
-                "min-w-24 px-3 text-left text-xs font-medium whitespace-nowrap text-muted-foreground",
-                column.masked && "bg-tint text-tint-foreground",
-                isNumeric(column.type ?? types.get(column.name ?? "")) && "text-right",
-              )}
-            >
-              <span className="inline-flex items-center gap-1.5">
-                {column.name}
-                {column.masked ? <MaskedIcon className="size-3" label="Masked for you" /> : null}
-              </span>
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {result.rows.map((row, rowIndex) => (
-          <tr key={rowIndex} className="h-9 border-b border-border hover:bg-accent">
-            {row.map((value, index) => {
-              const column = result.columns[index];
-              const text = cellText(value);
-              return (
-                <td
-                  key={index}
-                  title={column?.masked ? "Masked for you" : (text ?? undefined)}
-                  className={cn(
-                    "max-w-80 truncate px-3 whitespace-nowrap",
-                    column?.masked || text === null ? "text-muted-foreground" : "text-foreground",
-                    isNumeric(column?.type) && "text-right tabular-nums",
-                  )}
-                >
-                  {text ?? "null"}
-                </td>
-              );
-            })}
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <section aria-label="Rows" className={cn("flex min-w-0 flex-col overflow-hidden", framed ? "flex-[1_0_440px] rounded-xl border border-line-raised bg-background" : "@container/page min-h-0 flex-1")}>
+      {children}
+    </section>
   );
 }
 
-/** A query of the person's own: ⌘↵ runs it read-only, as their audience. */
-function SqlRunner({ source, initial, onClose }: { source: Source; initial: string; onClose: () => void }) {
-  const [sql, setSql] = useState(initial);
-  const run = useMutation({ mutationFn: (text: string) => runQuery(source.id, text, 100) });
-  useEffect(() => run.reset(), [source.id]);
+function Bar({ children }: { children: ReactNode }) {
+  return <div className="flex min-h-11 shrink-0 items-center gap-2 border-b border-line-subtle py-1.5 pr-2 pl-2">{children}</div>;
+}
+
+/** So many names stand in the note before "more". */
+const NAMED = 4;
+
+/** Which view of the table this is, and what is masked in it. Owners and admins also read what is hidden from them. */
+function ViewNote({ audience, masked, hidden }: { audience: AudienceRef; masked: readonly string[]; hidden: readonly string[] }) {
+  const [all, setAll] = useState(false);
+  if (!masked.length && !hidden.length) return null;
+  const some = (names: readonly string[]) => (all || names.length <= NAMED + 1 ? names.join(", ") : `${names.slice(0, NAMED).join(", ")} and ${names.length - NAMED} more`);
+  const long = masked.length > NAMED + 1 || hidden.length > NAMED + 1;
   return (
-    <ShortcutScope className="flex max-h-[55%] shrink-0 flex-col gap-2 overflow-auto border-b border-border bg-background px-4 py-3">
-      <Textarea
-        value={sql}
-        onChange={(event) => setSql(event.target.value)}
-        aria-label="SQL"
-        spellCheck={false}
-        rows={5}
-        className="min-h-24 font-mono text-xs leading-[18px]"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") onClose();
-        }}
-      />
-      <div className="flex items-center gap-2">
-        <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          One SELECT, read-only. Name the columns you want; masked ones can only be selected as they are.
-        </p>
-        <Button variant="ghost" size="sm" shortcut="escape" onClick={onClose}>
-          Close
-        </Button>
-        <Button size="sm" shortcut="mod+enter" loading={run.isPending} disabled={!sql.trim()} onClick={() => run.mutate(sql)}>
-          Run
-        </Button>
-      </div>
-      {run.isError ? <p className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">{queryErrorText(run.error)}</p> : null}
-      {run.data ? (
-        <div className="flex flex-col gap-2">
-          <AnswerChips result={run.data} />
-          <AnswerTable result={run.data} />
-        </div>
+    <div className="flex shrink-0 items-start gap-2 border-b border-line-subtle bg-tint px-4 py-2 text-xs text-tint-foreground">
+      <MaskedIcon className="mt-0.5 size-3.5" />
+      <p className={cn("min-w-0 flex-1 wrap-anywhere", all && "max-h-28 overflow-y-auto")}>
+        {viewWords(audience)}.{masked.length ? ` Masked: ${some(masked)}.` : null}
+        {hidden.length ? ` Hidden: ${some(hidden)}.` : null}
+      </p>
+      {long ? (
+        <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="shrink-0 rounded-sm outline-none hover:underline focus-visible:underline">
+          {all ? "Show less" : "Show all"}
+        </button>
       ) : null}
-    </ShortcutScope>
-  );
-}
-
-function Notice({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 pb-16 text-center">
-      <h2 className="text-md font-semibold">{title}</h2>
-      <p className="max-w-[420px] text-xs text-muted-foreground">{body}</p>
-      {action}
     </div>
   );
 }
 
-function GridSkeleton() {
+function Notice({ title, note, action }: { title: string; note?: string; action?: ReactNode }) {
+  return <EmptyState title={title} note={note} action={action} />;
+}
+
+/** In Files, a table of a database that can't be used now. */
+function CannotBeRead({ source, manage, onManage }: { source: Source; manage: boolean; onManage: (tab: SourceTab) => void }) {
+  const { state } = useSourceRunner(source);
+  if (state === "removed" || state === "offline") {
+    return (
+      <div className="flex flex-1 items-start justify-center overflow-y-auto px-6 pt-16 pb-10">
+        <RunnerFixCard source={source} />
+      </div>
+    );
+  }
+  const untested = source.status === "untested";
+  return (
+    <Notice
+      title={untested ? "Its connection isn’t checked yet" : "This database can’t be used now"}
+      note={untested ? (manage ? "Nothing is read until it is." : "An owner or admin has to check it first.") : (source.statusMessage ?? "Its last check didn’t pass.")}
+      action={
+        manage ? (
+          <Button variant="outline" onClick={() => onManage("access")}>
+            Open Access
+          </Button>
+        ) : undefined
+      }
+    />
+  );
+}
+
+function RowsSkeleton() {
   return (
     <div aria-busy="true" aria-label="Loading rows" className="flex flex-col">
       {Array.from({ length: 8 }, (_, index) => (
-        <div key={index} className="flex h-9 items-center gap-6 border-b border-border px-4">
+        <div key={index} className="flex h-9 shrink-0 items-center gap-8 border-b border-line-subtle px-4">
           <Skeleton className="h-2.5 w-10" />
           <Skeleton className="h-2.5 w-32" />
           <Skeleton className="h-2.5 w-40" />
           <Skeleton className="h-2.5 w-24" />
         </div>
       ))}
-    </div>
-  );
-}
-
-/** A database whose runner was removed or is offline (W103): the fix, in place of the notice. */
-function RunnerNotice({ source, children }: { source: Source; children: ReactNode }) {
-  const { state } = useSourceRunner(source);
-  if (state !== "removed" && state !== "offline") return <>{children}</>;
-  return (
-    <div className="flex flex-1 items-start justify-center overflow-y-auto px-6 pt-16 pb-10">
-      <RunnerFixCard source={source} />
     </div>
   );
 }

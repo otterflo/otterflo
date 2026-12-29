@@ -7,6 +7,7 @@ import {
   agentsStale,
   agentStateLine,
   agentSwitchProblem,
+  agentUse,
   baseName,
   cantSyncLine,
   cantSyncOf,
@@ -76,6 +77,11 @@ describe("the Agents card", () => {
     expect(agentStateLine(agent({ on: true, state: "signedIn" }), now)).toEqual({ text: "Connected", tone: "ok" });
     expect(agentStateLine(agent({ state: "failed", message: "The file couldn't be written: disk full" })).text).toBe("The file couldn't be written: disk full");
     expect(agentStateLine(agent({ state: "failed" })).tone).toBe("failed");
+    // The part after "Connected", for a row that shows the state as a tag.
+    expect(agentUse(agent({ on: true, state: "waiting" }), now)).toBe("not used yet");
+    expect(agentUse(agent({ on: true, state: "signedIn", lastUsedAt: "2026-12-03T09:58:00Z" }), now)).toBe("last used 2 minutes ago");
+    expect(agentUse(agent({ on: true, state: "signedIn" }), now)).toBeNull();
+    expect(agentUse(agent({ lastUsedAt: "2026-12-03T09:58:00Z" }), now)).toBeNull();
   });
 
   it("says when an agent last used its entry", () => {

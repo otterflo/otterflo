@@ -2,39 +2,39 @@ import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode }
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@otterflo/ui/components/context-menu";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
 import { toast } from "@otterflo/ui/components/sonner";
-import { AiChat02Icon, Cancel01Icon, Copy01Icon, HistoryIcon, HugeiconsIcon, PinIcon, Link01Icon, SidebarLeftIcon, StarIcon, StarOffIcon, CancelSquareIcon, ArrowRightDoubleIcon, CancelCircleIcon } from "@otterflo/ui/lib/icons";
+import { AiChat02Icon, Cancel01Icon, Copy01Icon, HistoryIcon, HugeiconsIcon, PinIcon, Link01Icon, SidebarLeftIcon, StarIcon, StarOffIcon, CancelSquareIcon, ArrowDownDoubleIcon, CancelCircleIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode } from "@/lib/tree/tree-state";
 import { currentLayout } from "@/shell/layout-store";
-import { requestAttach } from "@/features/chats/attach-requests";
 import { favoriteTarget } from "@/features/side-panel/favorite-target";
 import { useFavoriteActions, useFavorites } from "@/features/side-panel/favorites";
 import { currentPath, displayName, isDesignNode } from "../display-name";
 import { fileLink } from "../explorer";
 import { filesStore } from "../files-store";
 import { otherTabs, tabsToTheRight, type TabsState } from "../tabs";
+import { askAboutFile } from "./ask-about-file";
 
 /*
- * A file tab's menu (right click, or the menu key / ⇧F10 on a focused tab), as in editors: close
- * it, the others, those to its right or all of them; add it to the chat; star it; copy its link
- * or its path in the workspace; show it in the side panel's tree; its version history. Items that
- * don't apply are left out: a database table's or a repo file's tab only closes.
+ * An open file's menu (right click, or the menu key / ⇧F10 on its row), in the list of open files and
+ * on the header of the one in view: close it, the others, those below it or all of them; add it to the
+ * chat; star it; copy its link or its path in the workspace; show it in the side panel's tree; its
+ * version history. Items that don't apply are left out: a database table or a repo's file only closes.
  */
 
-/** The wrapper around the tabs that opens the menu of the tab under the pointer (each tab sits in a `data-tab-id` span). */
+/** The wrapper that opens the menu of the file under the pointer: whatever sits in an element with its `data-tab-id`. */
 export function FileTabsMenu({
   tabs,
   children,
   onClose,
-  onAddToChat,
+  onLeave,
 }: {
   tabs: TabsState;
   children: ReactNode;
-  /** Closes these tabs, asking first about unsaved changes. */
+  /** Closes these files, asking first about unsaved changes. */
   onClose: (ids: string[]) => void;
-  /** Shows the chat column, if it's hidden, so the composer is there to take the file. */
-  onAddToChat: () => void;
+  /** Something was picked that shows elsewhere: a list this menu opened from can go. */
+  onLeave?: () => void;
 }) {
   const [tabId, setTabId] = useState<string | null>(null);
   // "Add to chat" hands focus to the composer: the menu mustn't take it back as it closes.
@@ -46,7 +46,7 @@ export function FileTabsMenu({
       <ContextMenuTrigger
         className="contents"
         onContextMenuCapture={(event: MouseEvent) => {
-          // Only a tab has a menu: the bar's buttons and its empty end keep the browser's.
+          // Only a file has a menu: what is around it keeps the browser's.
           const id = tabOf(event.target);
           if (!id) {
             event.stopPropagation();
@@ -57,11 +57,12 @@ export function FileTabsMenu({
         }}
         onKeyDown={(event: KeyboardEvent) => {
           const menuKey = event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
-          const tab = event.target instanceof HTMLElement && event.target.getAttribute("role") === "tab" ? event.target : null;
-          if (!menuKey || !tab || !tabOf(tab)) return;
+          // The row in the list, or the name in the header.
+          const from = event.target instanceof HTMLElement ? event.target : null;
+          if (!menuKey || !from || !tabOf(from)) return;
           event.preventDefault();
-          const rect = tab.getBoundingClientRect();
-          tab.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: rect.left, clientY: rect.bottom }));
+          const rect = from.getBoundingClientRect();
+          from.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: rect.left, clientY: rect.bottom }));
         }}
       >
         {children}
@@ -72,9 +73,11 @@ export function FileTabsMenu({
             id={tabId}
             tabs={tabs}
             onClose={onClose}
-            onAddToChat={() => {
+            onLeave={onLeave}
+            onAddToChat={(nodeId) => {
               toChat.current = true;
-              onAddToChat();
+              onLeave?.();
+              askAboutFile(nodeId);
             }}
           />
         ) : null}
@@ -83,7 +86,7 @@ export function FileTabsMenu({
   );
 }
 
-function TabMenuItems({ id, tabs, onClose, onAddToChat }: { id: string; tabs: TabsState; onClose: (ids: string[]) => void; onAddToChat: () => void }) {
+function TabMenuItems({ id, tabs, onClose, onLeave, onAddToChat }: { id: string; tabs: TabsState; onClose: (ids: string[]) => void; onLeave?: () => void; onAddToChat: (nodeId: string) => void }) {
   const { workspace } = useActiveWorkspace();
   const state = useTreeState();
   const favorites = useFavorites(workspace.id);
@@ -102,6 +105,7 @@ function TabMenuItems({ id, tabs, onClose, onAddToChat }: { id: string; tabs: Ta
 
   const showInSidePanel = () => {
     if (!node) return;
+    onLeave?.();
     const store = filesStore(workspace.id);
     store.expand(ancestorsOf(state, node.id).map((ancestor) => ancestor.id));
     store.select(node.id);
@@ -114,7 +118,7 @@ function TabMenuItems({ id, tabs, onClose, onAddToChat }: { id: string; tabs: Ta
     <>
       {tabs.preview === id ? (
         <>
-          {/* The preview tab (italic): keep it, so the next single click in the tree doesn't replace it. */}
+          {/* Opened by a single click: keep it, so the next one in the tree doesn't replace it. */}
           <DropdownMenuItem onClick={() => filesStore(workspace.id).keepTab(id)}>
             <HugeiconsIcon icon={PinIcon} strokeWidth={1.5} />
             Keep open
@@ -134,8 +138,8 @@ function TabMenuItems({ id, tabs, onClose, onAddToChat }: { id: string; tabs: Ta
       ) : null}
       {right.length ? (
         <DropdownMenuItem onClick={() => onClose(right)}>
-          <HugeiconsIcon icon={ArrowRightDoubleIcon} strokeWidth={1.5} />
-          Close to the right
+          <HugeiconsIcon icon={ArrowDownDoubleIcon} strokeWidth={1.5} />
+          Close those below
         </DropdownMenuItem>
       ) : null}
       <DropdownMenuItem onClick={() => onClose([...tabs.tabs])}>
@@ -146,10 +150,7 @@ function TabMenuItems({ id, tabs, onClose, onAddToChat }: { id: string; tabs: Ta
         <>
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            onClick={() => {
-              onAddToChat();
-              requestAttach(node.id);
-            }}
+            onClick={() => onAddToChat(node.id)}
           >
             <HugeiconsIcon icon={AiChat02Icon} strokeWidth={1.5} />
             Add to chat
@@ -178,8 +179,9 @@ function TabMenuItems({ id, tabs, onClose, onAddToChat }: { id: string; tabs: Ta
             <DropdownMenuItem
               onClick={() => {
                 const store = filesStore(workspace.id);
+                onLeave?.();
                 store.activate(node.id);
-                store.setHistoryOpen(true);
+                store.openHistory(node.id);
               }}
             >
               <HugeiconsIcon icon={HistoryIcon} strokeWidth={1.5} />

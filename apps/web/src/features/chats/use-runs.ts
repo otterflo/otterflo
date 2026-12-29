@@ -11,13 +11,15 @@ import { workspaceAgentsQuery } from "@/features/settings/api";
 import { taskKeys } from "@/features/tasks/queries";
 import { chatKeys, chatsApi } from "./api";
 import { emptyRunState, type RunState } from "./run-state";
+import { RunStreamClient } from "./run-stream";
 import { RunsStore, type ActiveRun } from "./runs-store";
 import { flushQueued, messageQueue } from "./send";
+import { pageRefresh } from "./tool-refresh";
 
 /*
  * The runs store for the active workspace, and the hooks screens use to show runs. One store per
- * workspace lives for the page's life, so a run started in a chat keeps streaming (and keeps the
- * status bar honest) while the person looks at something else.
+ * workspace lives for the page's life, so a run started in a chat keeps streaming, and what shows
+ * that agents are at work stays true, while the person looks at something else.
  */
 
 const stores = new Map<string, RunsStore>();
@@ -28,15 +30,25 @@ let currentPerson: { userId: string; name: string } | null = null;
 export function runsStore(workspaceId: string, queryClient: QueryClient): RunsStore {
   let store = stores.get(workspaceId);
   if (!store) {
+    const page = pageRefresh(queryClient, workspaceId);
     const created: RunsStore = new RunsStore({
       apiUrl: env.apiUrl,
       api: chatsApi,
+      createStream: (options) =>
+        new RunStreamClient({
+          ...options,
+          onEvent: (event) => {
+            options.onEvent(event);
+            page.event(event, created.getRun(options.runId));
+          },
+        }),
       onChange: (change) => {
         if (change.type === "approvals") {
           // Pending and handled lists (the pending one is also the Inbox count's).
           void queryClient.invalidateQueries({ queryKey: chatKeys.allApprovals(workspaceId) });
         }
         if (change.type === "ended") {
+          page.ended(created.getRun(change.runId));
           if (change.chatId) void queryClient.invalidateQueries({ queryKey: queryKeys.messages(change.chatId) });
           // Its end-of-run push may have moved the chat's branches (contracts/github.md, "Chats").
           if (change.chatId) applyBranchUpdated(queryClient, { workspaceId, chatId: change.chatId });
@@ -100,10 +112,10 @@ export function useActiveRuns(): readonly ActiveRun[] {
 }
 
 /**
- * Keeps the status bar and the files' "agent at work" marks on real runs: the workspace's active
- * runs (everyone's for owners and admins, the person's own for members), polled, plus the runs
- * this tab follows live. Mounted once, from the Inbox's activity bar badge, which every shell
- * page shows.
+ * Keeps the running agents in the workspace row and the files' "agent at work" marks on real runs:
+ * the workspace's active runs (everyone's for owners and admins, the person's own for members),
+ * polled, plus the runs this tab follows live. Mounted once, from the Inbox's number in the left
+ * menu, which every page has.
  */
 export function useRunsActivitySync(): void {
   const { me, workspace } = useActiveWorkspace();

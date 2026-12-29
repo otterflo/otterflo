@@ -42,7 +42,7 @@ export const runModeHints: Record<RunMode, string> = {
   ask_before_changes: "Asks before every change",
   accept_edits: "Edits run, the rest asks",
   auto: "What you can undo runs, the rest asks",
-  full_access: "Nothing asks, except tools that are off",
+  full_access: "Everything runs, except what's off or always asks",
 };
 
 /** What each mode does, in a sentence or two: under a picker, where there's room. */
@@ -50,7 +50,7 @@ export const runModeDescriptions: Record<RunMode, string> = {
   ask_before_changes: "Asks before every change, even ones you can undo.",
   accept_edits: "File, task and code edits run on their own. Commands, restores and other changes ask.",
   auto: "Changes you can undo run on their own. Deleting, sending, spending and sharing access ask first.",
-  full_access: "Nothing asks, except tools that are off.",
+  full_access: "Everything that isn't off runs on its own. A few things always ask, such as deleting a whole artboard.",
 };
 
 /** Whether a mode is within the workspace's cap. */

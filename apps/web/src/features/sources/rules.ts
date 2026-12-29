@@ -166,6 +166,115 @@ export function rebase(draft: RulesDraft, rules: SourceRules): RulesDraft {
   return next;
 }
 
+/** One column of a database, with what each audience sees of it as it stands, saved or not: a line of the tables that show rules. */
+export interface RuleLine extends ColumnRef {
+  type: string;
+  audiences: Readonly<Record<string, Level>>;
+  default: "visible" | "hidden";
+  mask: Mask;
+  /** What of it was changed here and isn't saved. */
+  changes?: ColumnDraft;
+  /** No rule yet: hidden from everyone until someone sets one. */
+  unset?: boolean;
+  /** Its mask can be picked. By default while someone sees it masked. */
+  masks?: boolean;
+  /** Quiet, in place of its type: why it is recommended to be masked. */
+  note?: string;
+  /** Takes the changes back. */
+  onReset?: () => void;
+}
+
+/** A column's line, with its unsaved changes. One whose name looks like personal data offers a mask before anyone sees it masked. */
+export function lineOf(ref: ColumnRef, saved: Omit<RulesColumn, "name">, changes: ColumnDraft | undefined): RuleLine {
+  const column = withDraft({ ...saved, name: ref.column }, changes);
+  const masked = Object.values(column.audiences).includes("masked");
+  const suggested = saved.suggestion?.access === "masked" ? saved.suggestion : null;
+  return {
+    ...ref,
+    type: saved.type,
+    audiences: column.audiences,
+    default: column.default,
+    mask: masked || changes?.mask !== undefined || !suggested ? column.mask : suggested.mask,
+    changes,
+    unset: saved.set === false && !changes,
+    masks: masked || suggested !== null,
+  };
+}
+
+// Two people at once ---------------------------------------------------------------------------
+
+/** What each changed cell said when it was changed: kept for those that were there before, read from the rules for new ones. */
+export function startedFrom(draft: RulesDraft, before: RulesDraft, rules: SourceRules): RulesDraft {
+  return Object.fromEntries(
+    Object.entries(draft).flatMap(([key, change]): [string, ColumnDraft][] => {
+      const saved = findColumn(rules, parseKey(key));
+      const known = before[key];
+      if (!saved && !known) return [];
+      const audiences = Object.fromEntries(Object.keys(change.audiences ?? {}).map((id) => [id, known?.audiences?.[id] ?? saved?.audiences[id] ?? "hidden"]));
+      return [
+        [
+          key,
+          {
+            ...(change.audiences ? { audiences } : {}),
+            ...(change.default !== undefined ? { default: known?.default ?? saved?.default } : {}),
+            ...(change.mask !== undefined ? { mask: known?.mask ?? saved?.mask } : {}),
+          },
+        ],
+      ];
+    }),
+  );
+}
+
+/** One cell that someone else saved with another value while it was changed here. `yours` and `theirs` are a level or a mask. */
+export interface Clash extends ColumnRef {
+  /** The audience's id, `null` for everyone else, or the column's mask. */
+  part: { audienceId: string | null } | "mask";
+  yours: Level | Mask;
+  theirs: Level | Mask;
+}
+
+/** What someone else changed since: cells whose saved value is neither what they said when they were changed here nor what they are changed to. */
+export function clashes(draft: RulesDraft, from: RulesDraft, rules: SourceRules): Clash[] {
+  return Object.entries(draft).flatMap(([key, change]) => {
+    const ref = parseKey(key);
+    const saved = findColumn(rules, ref);
+    if (!saved) return [];
+    const before = from[key];
+    const found: Clash[] = [];
+    const compare = (part: Clash["part"], yours: Level | Mask | undefined, was: Level | Mask | undefined, theirs: Level | Mask | undefined) => {
+      if (yours === undefined || theirs === undefined || was === undefined) return;
+      if (theirs !== was && theirs !== yours) found.push({ ...ref, part, yours, theirs });
+    };
+    for (const [id, level] of Object.entries(change.audiences ?? {})) compare({ audienceId: id }, level, before?.audiences?.[id], saved.audiences[id]);
+    compare({ audienceId: null }, change.default, before?.default, saved.default);
+    compare("mask", change.mask, before?.mask, saved.mask);
+    return found;
+  });
+}
+
+/** The changes without those cells: theirs stay as they were saved. */
+export function withoutCells(draft: RulesDraft, cells: readonly Clash[]): RulesDraft {
+  const next: Record<string, ColumnDraft> = { ...draft };
+  for (const cell of cells) {
+    const key = columnKey(cell);
+    const change = next[key];
+    if (!change) continue;
+    if (cell.part === "mask") {
+      const { mask: _, ...rest } = change;
+      next[key] = rest;
+    } else if (cell.part.audienceId === null) {
+      const { default: _, ...rest } = change;
+      next[key] = rest;
+    } else {
+      const { [cell.part.audienceId]: _, ...audiences } = change.audiences ?? {};
+      next[key] = { ...change, audiences };
+    }
+    const left = next[key]!;
+    if (!Object.keys(left.audiences ?? {}).length && left.default === undefined && left.mask === undefined) delete next[key];
+  }
+  return next;
+}
+
 // Audiences ------------------------------------------------------------------------------------
 
 /** Moves an audience up (-1) or down (+1). The list stays most permissive first. */
@@ -179,8 +288,14 @@ export function moveAudience(audiences: readonly Audience[], id: string, by: -1 
   return next;
 }
 
-/** The list as `PUT /audiences` takes it. A new audience has no id. */
-export function audiencesInput(audiences: ReadonlyArray<Omit<Audience, "id"> & { id?: string }>): AudienceInput[] {
+/** Those no audience is for: everyone, while there is none. */
+export const restName = (audiences: readonly unknown[]): string => (audiences.length > 0 ? "Everyone else" : "Everyone");
+
+/** An audience of a list that is about to be saved. A new one has no id yet. */
+export type NewAudience = Omit<Audience, "id"> & { id?: string };
+
+/** The list as `PUT /audiences` takes it. */
+export function audiencesInput(audiences: readonly NewAudience[]): AudienceInput[] {
   return audiences.map((audience) => ({
     ...(audience.id ? { id: audience.id } : {}),
     name: audience.name,

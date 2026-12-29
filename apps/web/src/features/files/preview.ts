@@ -1,5 +1,4 @@
 import { extensionOf, OCTET_STREAM, previewKind } from "@/lib/files/media-types";
-import type { Version } from "@/lib/storage/types";
 
 export const PDF_MEDIA_TYPE = "application/pdf";
 export const SVG_MEDIA_TYPE = "image/svg+xml";
@@ -35,18 +34,4 @@ export function blobPreview(name: string, content: { blob: Blob; mediaType: stri
     return { kind, blob: content.blob };
   }
   return { kind: "none", mediaType: content.mediaType };
-}
-
-/**
- * The media type of the version in view: the latest's from the tree, or a past version's from
- * the history list. `undefined` while a past version's isn't known yet.
- */
-export function viewedMediaType(
-  latest: string | null | undefined,
-  viewing: number | null,
-  versions: readonly Pick<Version, "version" | "mediaType">[] | undefined,
-): string | null | undefined {
-  if (viewing === null) return latest ?? null;
-  const entry = versions?.find((item) => item.version === viewing);
-  return entry ? (entry.mediaType ?? null) : undefined;
 }

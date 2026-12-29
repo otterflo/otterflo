@@ -5,7 +5,8 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
 import * as Y from "yjs";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
-import { AGENT_FLAG_COLOR, withAlpha } from "@/lib/live/colors";
+import { withAlpha } from "@/lib/live/colors";
+import { pageInk } from "@/lib/page-ink";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
 import { useFollow, useNodePresence } from "./hooks";
 import { PAGE_FIELD, type PageRoom, type RoomPerson } from "./page-room";
@@ -34,7 +35,7 @@ export function liveExtensions(room: PageRoom): AnyExtension[] {
       selectionRender: (person) => ({
         nodeName: "span",
         class: "live-selection",
-        style: `background-color: ${withAlpha(String(person.color ?? "#6B6B74"), 0.2)}`,
+        style: `background-color: ${withAlpha(pageInk(String(person.color ?? "#6B6B74")), 0.2)}`,
       }),
     }),
     liveTyping(room),
@@ -188,13 +189,13 @@ export function LivePageLayer({
       {bars.map((bar) => (
         <div key={bar.key} className="absolute flex gap-0.5" style={{ top: bar.top, height: bar.height, left: 72 - 18 - (bar.colors.length - 1) * 5 }}>
           {bar.colors.map((color, index) => (
-            <span key={index} className="h-full w-[3px] rounded-[2px]" style={{ backgroundColor: color }} />
+            <span key={index} className="h-full w-[3px] rounded-[2px]" style={{ backgroundColor: pageInk(color) }} />
           ))}
         </div>
       ))}
       {agentMark && writer ? (
         <div className="absolute flex items-center gap-1.5" style={{ top: agentMark.top, right: agentMark.right }}>
-          <span className="flex h-4 items-center rounded-[4px] px-1.5 text-[11px] leading-[14px] font-medium text-white" style={{ backgroundColor: AGENT_FLAG_COLOR }}>
+          <span className="flex h-4 items-center rounded-[4px] bg-agent px-1.5 text-[11px] leading-[14px] font-medium text-primary-foreground">
             {writer.agent.name}
           </span>
           <span className="flex size-4 items-center justify-center rounded-[4px] bg-agent-tint">

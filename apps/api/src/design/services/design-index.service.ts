@@ -1,5 +1,6 @@
 import { type BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { isManifestName, MANIFEST_FILE } from '@otterflo/design';
 import type { DataSource, Repository } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { isUuid } from '../../common/lib/ids.js';
@@ -40,8 +41,8 @@ interface Pending {
  * that lists, reads and writes the design's team folder alone, and reads the brand kit only in
  * that team folder or General. A design in a private root (My files) is written as the person:
  * Otterflo never reaches private roots. A file renamed after its artboard is renamed as the author
- * of the artboard's last change (the person, and the agent when one wrote it), so an agent's edit
- * still shows for Keep and Rewind.
+ * of the artboard's last change (the person, and the agent when one wrote it), so the rename shows
+ * in the history with the change it came from.
  */
 @Injectable()
 export class DesignIndexService implements BeforeApplicationShutdown {
@@ -102,6 +103,29 @@ export class DesignIndexService implements BeforeApplicationShutdown {
       } else {
         this.pending.delete(key);
       }
+    }
+  }
+
+  /**
+   * A deleted folder came back, which is one event whatever is in it (contracts/change-events.md,
+   * "Restores"): refreshes the designs in it, and itself when it is one, as `userId`. Lists lost
+   * their icons when it was deleted, and its name may be another one now. One design at a time,
+   * since there may be hundreds. Never throws.
+   */
+  async cameBack(workspaceId: string, folderId: string, userId: string): Promise<void> {
+    const warn = (what: string, error: unknown) => this.logger.warn(`Could not refresh ${what}: ${error instanceof Error ? error.message : String(error)}`);
+    try {
+      const actor = await this.actorOf(workspaceId, userId);
+      const session = actor && (await this.session(actor, workspaceId, undefined));
+      if (!session) return;
+      const { nodes } = await session.list({ under: folderId, match: MANIFEST_FILE });
+      for (const node of nodes) {
+        if (this.closed) return;
+        if (node.kind !== 'file' || !isManifestName(node.name) || !node.parentId) continue;
+        await this.refresh(workspaceId, node.parentId, userId).catch((error) => warn(`the design of ${node.id}`, error));
+      }
+    } catch (error) {
+      warn(`the designs in ${folderId}, which came back`, error);
     }
   }
 

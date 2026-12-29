@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { composing } from "@otterflo/ui/lib/composing";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { useCommandPalette } from "@/shell/command-palette-state";
 import { SEARCH_HOTKEY } from "./search-state";
@@ -17,7 +18,7 @@ export function SearchHotkey() {
   const palette = useCommandPalette();
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || event.isComposing) return;
+      if (event.defaultPrevented || event.repeat || composing(event)) return;
       if (!matchesShortcut(event, SEARCH_HOTKEY) || somethingOpen()) return;
       event.preventDefault();
       palette.open("", { search: true });

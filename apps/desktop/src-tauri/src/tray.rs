@@ -183,19 +183,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn menu_bar_templates_keep_the_face_centered_and_the_mouth_visible() {
-        for (bytes, scale) in [(include_bytes!("../icons/tray.png").as_slice(), 1), (include_bytes!("../icons/tray@2x.png").as_slice(), 2)] {
+    fn menu_bar_templates_are_the_logo_in_one_color_with_its_eye_cut_out() {
+        for (bytes, scale, eye) in [(include_bytes!("../icons/tray.png").as_slice(), 1, (6, 3)), (include_bytes!("../icons/tray@2x.png").as_slice(), 2, (13, 6))] {
             let icon = Image::from_bytes(bytes).unwrap();
             assert_eq!((icon.width(), icon.height()), (20 * scale, 18 * scale));
-            let mut rows = icon.rgba().chunks_exact(4 * icon.width() as usize).map(|row| row.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0));
-            assert_eq!(rows.position(|visible| visible), Some(3 * scale as usize));
-            assert_eq!(rows.rev().position(|visible| visible), Some(3 * scale as usize));
+            let pixels = icon.rgba().as_chunks::<4>().0;
+            // The system colors a template by its alpha alone.
+            assert!(pixels.iter().all(|pixel| pixel[..3] == [0, 0, 0]));
 
-            // The mouth is a transparent cutout with solid face above and below.
-            let center_alpha = |y: u32| icon.rgba()[((y * scale * icon.width() + icon.width() / 2) * 4 + 3) as usize];
-            assert_eq!(center_alpha(12), 255);
-            assert_eq!(center_alpha(13), 0, "missing mouth at {scale}x");
-            assert_eq!(center_alpha(14), 255);
+            // The same room above it as below it.
+            let mut rows = pixels.chunks_exact(icon.width() as usize).map(|row| row.iter().any(|pixel| pixel[3] > 0));
+            assert_eq!(rows.position(|visible| visible), Some(scale as usize));
+            assert_eq!(rows.rev().position(|visible| visible), Some(scale as usize));
+
+            // The eye is a hole, with solid fur to its left.
+            let alpha = |x: u32, y: u32| pixels[(y * icon.width() + x) as usize][3];
+            assert!(alpha(eye.0, eye.1) == 0, "missing eye at {scale}x");
+            assert_eq!(alpha(eye.0 - 3 * scale, eye.1), 255);
         }
     }
 

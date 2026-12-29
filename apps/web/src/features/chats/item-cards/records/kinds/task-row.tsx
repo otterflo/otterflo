@@ -17,10 +17,9 @@ import { RecordPerson, RecordRow, RecordRowLocked, RecordRowSkeleton } from "../
 import { isForbidden, joinFacts, teamOfKey, type RecordKindProps } from "./common";
 
 /*
- * A task's row (Paper "Chat · Record cards library", 01 and 02): its status icon, key and title,
- * its assignee, and its due date or what its run is doing. Open: the agent's note, then for a task
- * in review the pictures its newest run changed, for one whose run failed the failure; then the
- * button that goes to it.
+ * A task's row: its status icon, title and key, when it is due or what its run is doing, and whose it
+ * is. Open: the agent's note, then for a task in review the pictures its newest run changed, for one
+ * whose run failed the failure; then the button that goes to it.
  */
 
 /** The most pictures a task in review shows. */
@@ -43,7 +42,7 @@ export function TaskRecord({ taskId, rowId, note, fallback }: RecordKindProps & 
       kind="task"
       href={go.href}
       onGo={go.onOpen}
-      icon={data.status ? <TaskStatusIcon status={data.status} /> : <FileIcon name="task.md" />}
+      icon={data.status ? <TaskStatusIcon status={data.status} className="size-3.5" /> : <FileIcon name="task.md" />}
       prefix={data.id}
       title={data.title}
       lane={<RecordPerson person={data.assignee} />}
@@ -89,8 +88,8 @@ function TaskPanel({ task, note, go }: { task: Task; note?: ReactNode; go: { hre
       );
     }
   }
-  // The task's page holds its runs and its review: each of these goes there.
-  const primary: RecordAction = { label: failed ? "See the run" : review ? "Review" : "Open task", ...go };
+  // The task's page holds its runs: both of these go there.
+  const primary: RecordAction = { label: failed ? "See the run" : "Open task", ...go };
   return (
     <RecordPanel note={note} primary={primary} meta={joinFacts(project?.name, changedLabel("Updated", task.updatedAt, items.now))}>
       {glance}

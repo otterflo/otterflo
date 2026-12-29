@@ -58,6 +58,19 @@ export function zoomAt(view: Viewport, zoom: number, anchor: Point): Viewport {
   return { zoom: next, x: anchor.x - canvas.x * next, y: anchor.y - canvas.y * next };
 }
 
+/** The view a part of the way (0 to 1) from one to another: what is in the middle of the canvas moves straight there. */
+export function viewBetween(from: Viewport, to: Viewport, part: number, size: { width: number; height: number }): Viewport {
+  const middle = { x: size.width / 2, y: size.height / 2 };
+  const start = toCanvas(from, middle);
+  const end = toCanvas(to, middle);
+  const zoom = from.zoom * (to.zoom / from.zoom) ** part;
+  return {
+    zoom,
+    x: middle.x - (start.x + (end.x - start.x) * part) * zoom,
+    y: middle.y - (start.y + (end.y - start.y) * part) * zoom,
+  };
+}
+
 /** The next step up from `zoom` (⌘+). */
 export function nextZoomStep(zoom: number): number {
   return ZOOM_STEPS.find((step) => step > zoom + 1e-6) ?? MAX_ZOOM;
@@ -111,6 +124,17 @@ export function fitView(
     x: (size.width - bounds.width * zoom) / 2 - bounds.x * zoom,
     y: (size.height - bounds.height * zoom) / 2 - bounds.y * zoom,
   };
+}
+
+/**
+ * A view worked out for the part of the canvas nothing lies over, which begins `left` from its edge: `next`
+ * gets the view as if that part were the whole canvas. The same view back means nothing has to move.
+ */
+export function viewIn<Space extends { left: number }>(space: Space, view: Viewport, next: (view: Viewport, space: Space) => Viewport): Viewport {
+  if (space.left === 0) return next(view, space);
+  const from = { ...view, x: view.x - space.left };
+  const to = next(from, space);
+  return to === from ? view : { ...to, x: to.x + space.left };
 }
 
 /** A wheel or trackpad event, as the canvas reads it. */
@@ -170,10 +194,25 @@ export function rectFromPoints(a: Point, b: Point): Rect {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
 }
 
+/** The room a new artboard gets to its left. */
+const ARTBOARD_GAP = 120;
+
 /** Where a new artboard goes: 120 px to the right of the rightmost one, at the top (contracts/design.md). */
-export function nextArtboardPlace(rects: readonly Rect[], gap = 120): Point {
+export function nextArtboardPlace(rects: readonly Rect[], gap = ARTBOARD_GAP): Point {
   if (rects.length === 0) return { x: 0, y: 0 };
   const right = Math.max(...rects.map((rect) => rect.x + rect.width));
   const top = Math.min(...rects.map((rect) => rect.y));
   return { x: Math.round(right + gap), y: Math.round(top) };
+}
+
+/** Where the copy of an artboard goes: the first place to its right, in its row, where it lies over nothing. */
+export function placeForCopy(rect: Rect, others: readonly Rect[], gap = ARTBOARD_GAP): Point {
+  let x = rect.x + rect.width + gap;
+  const row = others.filter((other) => other.y < rect.y + rect.height && rect.y < other.y + other.height).sort((a, b) => a.x - b.x);
+  for (const other of row) {
+    if (other.x + other.width + gap / 2 <= x) continue;
+    if (other.x >= x + rect.width + gap / 2) break;
+    x = other.x + other.width + gap;
+  }
+  return { x: Math.round(x), y: Math.round(rect.y) };
 }

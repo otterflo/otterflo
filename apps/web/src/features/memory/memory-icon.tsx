@@ -1,11 +1,10 @@
-import { Bookmark01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
+import { ROLE_DRAWINGS } from "@/features/icons/drawings";
 
 /**
- * Memory's mark (contracts/memory.md, "UI contract": "no icon beyond the Guide's memory mark"):
- * the bookmark, on a MEMORY.md in the tree, the Guide's "What Otterflo remembers", Recently
- * remembered and the chat lines. It takes the color around it.
+ * Memory's mark (contracts/memory.md, "UI contract": "no icon beyond the Guide's memory mark"), on
+ * a MEMORY.md in the tree, on the Guide itself, and on the chat lines.
  */
-export function MemoryIcon({ className, strokeWidth = 1.5 }: { className?: string; strokeWidth?: number }) {
-  return <HugeiconsIcon icon={Bookmark01Icon} strokeWidth={strokeWidth} aria-hidden data-memory-icon="" className={cn("size-4 shrink-0", className)} />;
+export function MemoryIcon({ className }: { className?: string }) {
+  return <ColorIcon name={ROLE_DRAWINGS.memory} className={className} />;
 }

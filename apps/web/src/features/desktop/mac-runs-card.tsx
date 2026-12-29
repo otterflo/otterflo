@@ -1,11 +1,15 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
-import { Spinner } from "@otterflo/ui/components/spinner";
 import { Switch } from "@otterflo/ui/components/switch";
-import { Alert02Icon, Download04Icon, HugeiconsIcon, LaptopProgrammingIcon, UserIcon } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
+import { Tag } from "@otterflo/ui/components/tag";
+import { Alert02Icon, Download04Icon, HugeiconsIcon, UserIcon } from "@otterflo/ui/lib/icons";
+import { KeepAwakeControl } from "@/features/run-locations/keep-awake";
+import type { KeepAwake } from "@/features/run-locations/types";
+import { saveAtOnce } from "@/features/settings/api";
+import { CardHead, CardStrip, SettingsCard, SettingsRow } from "@/features/settings/settings-page";
 import { AgentLogo } from "@/lib/agents";
 import { AntigravitySetupRow, type AntigravityActions } from "./antigravity-row";
 import { desktopMacRuns, type MacRuns, type WhenAway } from "./bridge";
@@ -23,8 +27,6 @@ import {
   whenAwayLabel,
 } from "./mac-runs";
 import { desktopKeys } from "./queries";
-import { KeepAwakeControl } from "@/features/run-locations/keep-awake";
-import type { KeepAwake } from "@/features/run-locations/types";
 
 /*
  * D19: "Run my tasks on this computer" on Settings › This computer. Tasks and chats the person starts can
@@ -39,10 +41,11 @@ import type { KeepAwake } from "@/features/run-locations/types";
  * asked of Anthropic, OpenAI or Google by Otterflo.
  */
 
-/** An agent's mark, its own tile. */
-function AgentMark({ id, size = 15 }: { id: string; size?: number }) {
-  return <AgentLogo agent={{ id, logo: id }} size={size} />;
+/** An agent's picture: its logo, or the plain face. */
+function AgentMark({ id }: { id: string }) {
+  return <AgentLogo agent={{ id, logo: id }} size={20} />;
 }
+
 export function MacRunsCard({
   macRuns,
   workspaceId,
@@ -68,6 +71,19 @@ export function MacRunsCard({
   const runsWith = runsWithLines(macRuns);
   const plans = planSections(macRuns);
 
+  // What the person sets shows at once, and goes back when the app refuses it.
+  const settings = useMutation(
+    saveAtOnce(queryClient, {
+      queryKey: key,
+      change: (data: MacRuns, { set }: { set: Partial<MacRuns>; call: () => Promise<MacRuns> }) => ({ ...data, ...set }),
+      save: ({ call }) => call(),
+      onSaved: (data) => queryClient.setQueryData(key, data),
+    }),
+  );
+  const set = (value: Partial<MacRuns>, call: () => Promise<MacRuns>) => {
+    setFailure(null);
+    void settings.mutateAsync({ set: value, call }).catch(setFailure);
+  };
   const act = async (call: () => Promise<MacRuns>) => {
     setBusy(true);
     setFailure(null);
@@ -81,7 +97,7 @@ export function MacRunsCard({
       setBusy(false);
     }
   };
-  const toggle = (on: boolean) => bridge && void act(() => bridge.setMacRuns(workspaceId, on, { userId }));
+  const toggle = (on: boolean) => bridge && set({ on }, () => bridge.setMacRuns(workspaceId, on, { userId }));
   const canInstall = (agent: string) => Boolean(bridge?.installAdapter || (agent === "claude-code" && bridge?.installClaudeAdapter));
   const install = async (agent: string) => {
     if (!bridge || !canInstall(agent)) return;
@@ -102,8 +118,8 @@ export function MacRunsCard({
       setBusy(false);
     }
   };
-  const setWhenAway = (whenAway: WhenAway) => bridge && void act(() => bridge.setWhenAway(workspaceId, whenAway, { userId }));
-  const setKeepAwake = bridge?.setKeepAwake ? (keepAwake: KeepAwake) => void act(() => bridge.setKeepAwake!(workspaceId, keepAwake, { userId })) : undefined;
+  const setWhenAway = (whenAway: WhenAway) => bridge && set({ whenAway }, () => bridge.setWhenAway(workspaceId, whenAway, { userId }));
+  const setKeepAwake = bridge?.setKeepAwake ? (keepAwake: KeepAwake) => set({ keepAwake }, () => bridge.setKeepAwake!(workspaceId, keepAwake, { userId })) : undefined;
 
   // Antigravity: each call is there only in an app that has it.
   const options = { userId };
@@ -126,123 +142,116 @@ export function MacRunsCard({
   const signOutAntigravity = bridge?.signOutAntigravity ? () => void act(() => bridge.signOutAntigravity!(workspaceId, options)) : undefined;
 
   return (
-    <div className={cn("flex flex-col rounded-lg bg-background", macRuns.on ? "border-[1.5px] border-primary" : "border border-border")}>
-      <div className="flex items-center gap-3 px-4 py-3.5">
-        <span aria-hidden className="flex size-[30px] shrink-0 items-center justify-center rounded-md bg-tint text-primary">
-          <HugeiconsIcon icon={LaptopProgrammingIcon} strokeWidth={1.6} className="size-[18px]" />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex items-center gap-2">
-            <span className="text-sm font-semibold text-foreground">Run my tasks on this computer</span>
-            <span className="flex h-[18px] items-center rounded-[4px] bg-tint px-1.5 text-[11px] font-medium text-primary">New</span>
-          </span>
-          <span className="text-xs text-muted-foreground">{macRunsDescription(macRuns.name ?? device, macRuns)}</span>
-        </div>
-        <Switch
-          checked={macRuns.on}
-          disabled={busy || installing || !bridge}
-          onCheckedChange={(on) => toggle(on)}
-          aria-label="Run my tasks on this computer"
+    <section aria-label="Run my tasks on this computer">
+      <SettingsCard>
+        <CardHead
+          mark={<ColorIcon name="computer" size={32} />}
+          title="Run my tasks on this computer"
+          status={<Tag tone="blue">New</Tag>}
+          line={macRunsDescription(macRuns.name ?? device, macRuns)}
+          textWidth={160}
+          action={
+            <Switch
+              checked={macRuns.on}
+              disabled={installing || !bridge}
+              aria-busy={settings.isPending || undefined}
+              onCheckedChange={toggle}
+              aria-label="Run my tasks on this computer"
+            />
+          }
         />
-      </div>
-      {offers.map((offer) => (
-        <div key={offer.agent} className="flex items-center gap-3 border-t border-border py-3 pr-4 pl-[58px]">
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-              {marks ? <AgentMark id={offer.agent} size={14} /> : null}
-              {offer.title}
-            </span>
-            <span className="text-xs text-muted-foreground">{offer.detail}</span>
-          </div>
-          <Button
-            size="sm"
-            variant={offer.problem ? "outline" : "default"}
-            disabled={busy || offer.installing || !canInstall(offer.agent)}
-            onClick={() => void install(offer.agent)}
-          >
-            {offer.installing ? (
-              <Spinner variant="current" data-icon="inline-start" className="size-3.5" />
-            ) : (
-              <HugeiconsIcon icon={Download04Icon} strokeWidth={1.75} data-icon="inline-start" />
-            )}
-            {offer.installing ? "Installing…" : offer.action}
-          </Button>
-        </div>
-      ))}
-      {antigravity ? <AntigravitySetupRow key={antigravity.step} row={antigravity} mark={marks} busy={busy} actions={antigravityActions} /> : null}
-      {macRuns.on ? (
-        <div className="flex flex-wrap gap-7 border-t border-border pt-3 pr-4 pb-3.5 pl-[58px]">
-          <div className="flex flex-col gap-[5px]">
-            <span className="text-xs text-muted-foreground">Who can send work here</span>
-            <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-              <HugeiconsIcon icon={UserIcon} strokeWidth={1.75} aria-hidden className="size-[13px] shrink-0" />
-              Only you
-            </span>
-          </div>
-          <div className="flex flex-col gap-[5px]">
-            <span className="text-xs text-muted-foreground">Runs with</span>
-            {runsWith.map((line) => (
-              <span key={line.id} className="flex flex-col gap-0.5">
-                <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                  <AgentMark id={line.id} />
-                  {line.text}
-                </span>
-                {line.note ? <span className="max-w-[260px] pl-[21px] text-xs text-muted-foreground">{line.note}</span> : null}
-                {line.quota ? <span className="pl-[21px] text-xs font-medium text-warning">{line.quota}</span> : null}
-                {line.id === ANTIGRAVITY_ID && (signOutAntigravity || turnOffAntigravity) ? (
-                  <span className="flex items-center gap-2.5 pl-[21px]">
-                    {signOutAntigravity ? (
-                      <Button variant="link" size="sm" disabled={busy} onClick={signOutAntigravity} className="h-auto px-0 font-normal text-muted-foreground hover:text-foreground">
-                        Sign out
-                      </Button>
-                    ) : null}
-                    {turnOffAntigravity ? (
-                      <Button variant="link" size="sm" disabled={busy} onClick={turnOffAntigravity} className="h-auto px-0 font-normal text-muted-foreground hover:text-foreground">
-                        Turn off
-                      </Button>
-                    ) : null}
-                  </span>
-                ) : null}
-              </span>
+        {offers.length > 0 || antigravity || macRuns.on ? (
+          <div className="border-t border-border">
+            {offers.map((offer) => (
+              <SettingsRow
+                key={offer.agent}
+                icon={marks ? <AgentMark id={offer.agent} /> : undefined}
+                label={offer.title}
+                description={offer.detail}
+                height={52}
+                controlWidth="auto"
+                textWidth={280}
+              >
+                <Button variant="outline" loading={offer.installing} disabled={busy || !canInstall(offer.agent)} onClick={() => void install(offer.agent)}>
+                  <HugeiconsIcon icon={Download04Icon} strokeWidth={1.75} data-icon="inline-start" />
+                  {offer.installing ? "Installing…" : offer.action}
+                </Button>
+              </SettingsRow>
             ))}
+            {antigravity ? <AntigravitySetupRow key={antigravity.step} row={antigravity} mark={marks} busy={busy} actions={antigravityActions} /> : null}
+            {macRuns.on ? (
+              <>
+                <SettingsRow label="Who can send work here" controlWidth="auto">
+                  <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                    <HugeiconsIcon icon={UserIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+                    Only you
+                  </span>
+                </SettingsRow>
+                {runsWith.length > 0 ? <div className="flex min-h-9 items-center border-b border-border px-5 text-xs text-muted-foreground">Runs with</div> : null}
+                {runsWith.map((line) => {
+                  const plan = plans.find((each) => each.id === line.id);
+                  return (
+                    <SettingsRow
+                      key={line.id}
+                      icon={<AgentMark id={line.id} />}
+                      label={line.text}
+                      description={
+                        line.note || line.quota || plan ? (
+                          <>
+                            {plan?.windows.map((window) => (
+                              <span key={window.window} title={plan.hint} className={window.status === "rejected" ? "block text-destructive" : "block"}>
+                                {planWindowText(window)}
+                              </span>
+                            ))}
+                            {line.quota ? <span className="block text-destructive">{line.quota}</span> : null}
+                            {line.note ? <span className="block">{line.note}</span> : null}
+                          </>
+                        ) : undefined
+                      }
+                      controlWidth="auto"
+                    >
+                      {line.id === ANTIGRAVITY_ID && (signOutAntigravity || turnOffAntigravity) ? (
+                        <span className="flex flex-wrap items-center gap-2">
+                          {signOutAntigravity ? (
+                            <Button variant="outline" size="sm" disabled={busy} onClick={signOutAntigravity}>
+                              Sign out
+                            </Button>
+                          ) : null}
+                          {turnOffAntigravity ? (
+                            <Button variant="outline" size="sm" disabled={busy} onClick={turnOffAntigravity}>
+                              Turn off
+                            </Button>
+                          ) : null}
+                        </span>
+                      ) : null}
+                    </SettingsRow>
+                  );
+                })}
+                <SettingsRow label="If this computer sleeps">
+                  <Select value={macRuns.whenAway} onValueChange={(value) => value && setWhenAway(value as WhenAway)}>
+                    <SelectTrigger aria-label="If this computer sleeps" className="w-full">
+                      <SelectValue>{(value: WhenAway) => whenAwayLabel(value)}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {WHEN_AWAY_OPTIONS.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </SettingsRow>
+                {macRuns.keepAwake ? <KeepAwakeControl value={macRuns.keepAwake} keepingAwake={macRuns.keepingAwake === true} onChange={setKeepAwake} /> : null}
+              </>
+            ) : null}
           </div>
-          <div className="flex flex-col gap-[5px]">
-            <span className="text-xs text-muted-foreground">If this computer sleeps</span>
-            <Select value={macRuns.whenAway} onValueChange={(value) => value && setWhenAway(value as WhenAway)} disabled={busy}>
-              <SelectTrigger aria-label="If this computer sleeps" className="h-[26px] rounded-sm text-sm">
-                <SelectValue>{(value: WhenAway) => whenAwayLabel(value)}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {WHEN_AWAY_OPTIONS.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          {macRuns.keepAwake ? <KeepAwakeControl value={macRuns.keepAwake} keepingAwake={macRuns.keepingAwake === true} disabled={busy} onChange={setKeepAwake} /> : null}
-          {plans.map((plan) => (
-            <div key={plan.id} className="flex flex-col gap-[5px]" title={plan.hint}>
-              <span className="text-xs text-muted-foreground">{plan.title}</span>
-              {plan.windows.map((window) => (
-                <span
-                  key={window.window}
-                  className={cn("text-sm font-medium", window.status === "rejected" ? "text-warning" : "text-foreground")}
-                >
-                  {planWindowText(window)}
-                </span>
-              ))}
-            </div>
-          ))}
-        </div>
-      ) : null}
-      {problem ? (
-        <p role="alert" className="flex items-center gap-1.5 border-t border-border px-4 py-2.5 text-xs text-muted-foreground">
-          <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-warning" />
-          <span className="min-w-0 flex-1">{problem}</span>
-        </p>
-      ) : null}
-    </div>
+        ) : null}
+        {problem ? (
+          <CardStrip role="alert" tone="red" icon={Alert02Icon}>
+            {problem}
+          </CardStrip>
+        ) : null}
+      </SettingsCard>
+    </section>
   );
 }

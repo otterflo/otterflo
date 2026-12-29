@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { CUT, showCutText } from "@otterflo/ui/lib/cut-text";
 import {
   Add01Icon,
   ArrowRight01Icon,
@@ -10,7 +11,6 @@ import {
   HugeiconsIcon,
   SecurityCheckIcon,
   Shield01Icon,
-  VaultIcon,
   ViewOffSlashIcon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
@@ -21,9 +21,9 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { useNow } from "@/features/chats/use-now";
 import { canManageWorkspace } from "@/features/settings/permissions";
-import { EmptyBox, LoadError, SettingsPage, SkeletonRows } from "@/features/settings/settings-page";
+import { EmptyBox, LINK_TABLE, LoadError, NarrowLine, PageNote, SettingsCard, SettingsPage, SkeletonRows } from "@/features/settings/settings-page";
 import { secretsQuery } from "./api";
-import { lastUsedLabel, savedLine } from "./format";
+import { lastUsedLabel, savedLine, scopeText, usesSummary } from "./format";
 import { ScopeChip, SecretTile, UseChips, type ScopeTeam } from "./secret-bits";
 import { SecretDialog, type SecretDialogState } from "./secret-dialog";
 import { SecretPanel } from "./secret-panel";
@@ -69,8 +69,8 @@ export function SecretsPage() {
       description="Keys and passwords that runs can use, kept out of every file."
       action={
         manage && list.length > 0 ? (
-          <Button onClick={add}>
-            <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
+          <Button size="page" onClick={add}>
+            <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" />
             Add secret
           </Button>
         ) : undefined
@@ -82,7 +82,6 @@ export function SecretsPage() {
         <LoadError error={secrets.error} onRetry={() => void secrets.refetch()} />
       ) : list.length === 0 ? (
         <EmptyBox
-          icon={VaultIcon}
           action={
             manage ? (
               <Button onClick={add}>
@@ -129,6 +128,10 @@ export function SecretsPage() {
 
 const teamIdOf = (secret: Secret): string | null => (secret.scope.kind === "workspace" ? null : secret.scope.teamId);
 
+const WORKS_COLUMN = "min-w-0 flex-1 @max-[760px]/page:hidden";
+const RUNS_COLUMN = "min-w-0 flex-1 @max-[760px]/page:hidden";
+const USED_COLUMN = "w-24 shrink-0 @max-[620px]/page:hidden";
+
 /** The strip of promises, the table and its footer (W117a). */
 export function SecretsList({
   secrets,
@@ -144,8 +147,8 @@ export function SecretsList({
   now: Date;
 }) {
   return (
-    <div className="-mt-3 flex flex-col gap-5">
-      <ul aria-label="How secrets work" className="flex flex-wrap items-center gap-x-[18px] gap-y-1 rounded-lg border border-border bg-sidebar px-3.5 py-2.5">
+    <div className="flex flex-col gap-4">
+      <ul aria-label="How secrets work" className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 rounded-xl bg-muted px-5 py-3">
         {FACTS.map((fact) => (
           <li key={fact.text} className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <HugeiconsIcon icon={fact.icon} strokeWidth={1.75} aria-hidden className="size-[15px] shrink-0" />
@@ -153,40 +156,37 @@ export function SecretsList({
           </li>
         ))}
       </ul>
-      <div role="table" aria-label="Secrets" className="flex flex-col rounded-lg border border-border">
-        <div role="row" className="flex h-8 shrink-0 items-center gap-4 rounded-t-lg border-b border-border bg-sidebar px-4 text-xs font-medium text-muted-foreground">
-          <span role="columnheader" className="min-w-0 flex-1">
-            Secret
-          </span>
-          <span role="columnheader" className="w-[200px] shrink-0">
-            Works in
-          </span>
-          <span role="columnheader" className="w-[190px] shrink-0">
-            Runs that may use it
-          </span>
-          <span role="columnheader" className="w-24 shrink-0">
-            Last used
-          </span>
-          <span role="columnheader" className="w-4 shrink-0">
-            <span className="sr-only">Open</span>
-          </span>
+      <SettingsCard className="overflow-hidden">
+        <div role="table" aria-label="Secrets">
+          <div role="row" className={LINK_TABLE.head}>
+            <span role="columnheader" className="min-w-0 flex-[1.5]">
+              Secret
+            </span>
+            <span role="columnheader" className={WORKS_COLUMN}>
+              Works in
+            </span>
+            <span role="columnheader" className={RUNS_COLUMN}>
+              Runs that may use it
+            </span>
+            <span role="columnheader" className={USED_COLUMN}>
+              Last used
+            </span>
+            <span aria-hidden className="w-4 shrink-0" />
+          </div>
+          {secrets.map((secret) => (
+            <SecretRow
+              key={secret.id}
+              secret={secret}
+              workspace={workspace}
+              team={teams.find((team) => team.id === teamIdOf(secret)) ?? null}
+              open={secret.id === openId}
+              now={now}
+            />
+          ))}
         </div>
-        {secrets.map((secret) => (
-          <SecretRow
-            key={secret.id}
-            secret={secret}
-            workspace={workspace}
-            team={teams.find((team) => team.id === teamIdOf(secret)) ?? null}
-            open={secret.id === openId}
-            now={now}
-          />
-        ))}
-      </div>
-      <div className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-          Only owners and admins add and change secrets. Runs get them when they start, never as text.
-        </span>
+      </SettingsCard>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <PageNote icon={Shield01Icon}>Only owners and admins add and change secrets. Runs get them when they start, never as text.</PageNote>
         <span className="shrink-0 tabular-nums">{secrets.length === 1 ? "1 secret" : `${secrets.length} secrets`}</span>
       </div>
     </div>
@@ -207,40 +207,46 @@ export function SecretRow({
   open: boolean;
   now: Date;
 }) {
+  const lastUsed = lastUsedLabel(secret.lastUsedAt, now);
   return (
-    <Link
-      {...at.settings("secrets")}
-      search={{ secret: secret.id }}
-      replace
-      role="row"
-      aria-current={open ? "true" : undefined}
-      className={cn(
-        "flex items-center gap-4 border-b border-border px-4 py-3 transition-colors outline-none last:rounded-b-lg last:border-b-0 hover:bg-accent/50 focus-visible:bg-accent",
-        open && "bg-tint hover:bg-tint focus-visible:bg-tint-hover",
-      )}
-    >
-      <span role="cell" className="flex min-w-0 flex-1 items-center gap-3">
+    <div role="row" className={cn(LINK_TABLE.row, open && "bg-selected hover:bg-selected")}>
+      <div role="cell" className="flex min-w-0 flex-[1.5] items-center gap-3">
         <SecretTile name={secret.name} />
-        <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="truncate text-sm font-medium text-foreground">{secret.name}</span>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <Link
+            {...at.settings("secrets")}
+            search={{ secret: secret.id }}
+            replace
+            aria-current={open ? "true" : undefined}
+            onPointerEnter={showCutText}
+            className="flex min-w-0 font-medium text-foreground outline-none after:absolute after:inset-0"
+          >
+            <span {...CUT} className="truncate">
+              {secret.name}
+            </span>
+          </Link>
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             <span aria-label="Value hidden" className="shrink-0 tracking-[0.1em]">
               ••••••••
             </span>
             <span className="truncate">{savedLine(secret, now)}</span>
           </span>
-        </span>
-      </span>
-      <span role="cell" className="flex w-[200px] shrink-0">
+          <NarrowLine under={760}>
+            {scopeText(secret.scope)} · {usesSummary(secret)}
+            <span className="hidden @max-[620px]/page:inline"> · {secret.lastUsedAt ? lastUsed : "Not used yet"}</span>
+          </NarrowLine>
+        </div>
+      </div>
+      <div role="cell" className={cn("flex", WORKS_COLUMN)}>
         <ScopeChip scope={secret.scope} workspace={workspace} team={team} />
-      </span>
-      <span role="cell" className="flex w-[190px] shrink-0">
+      </div>
+      <div role="cell" className={cn("flex", RUNS_COLUMN)}>
         <UseChips secret={secret} />
-      </span>
-      <span role="cell" className={cn("w-24 shrink-0 text-xs", secret.lastUsedAt ? "text-foreground" : "text-muted-foreground")}>
-        {lastUsedLabel(secret.lastUsedAt, now)}
-      </span>
+      </div>
+      <div role="cell" className={cn("text-xs", USED_COLUMN, secret.lastUsedAt ? "text-foreground" : "text-muted-foreground")}>
+        {lastUsed}
+      </div>
       <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-    </Link>
+    </div>
   );
 }

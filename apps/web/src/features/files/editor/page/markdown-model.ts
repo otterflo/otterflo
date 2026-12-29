@@ -36,7 +36,7 @@ export interface SourceSpan {
 export interface SourceBlock extends SourceSpan {
   /** What the block reads as. One node, or two for a list that mixes to-dos and bullets. */
   nodes: JSONContent[];
-  /** A list's items, when they could be told apart: for item-level writes and review marks. */
+  /** A list's items, when they could be told apart: for item-level writes and to mark what changed. */
   items?: SourceItems;
   /** A table's rows (header first, the delimiter row left out). */
   rows?: SourceSpan[];
@@ -822,7 +822,7 @@ export class PageSync {
     return value === this.#reported;
   }
 
-  /** Starts over from text that changed outside (an agent's save, "Show theirs", a rewind). */
+  /** Starts over from text that changed outside (an agent's save, "Show theirs", an undo). */
   reload(text: string): void {
     this.#reported = text;
     this.#baseline = null;

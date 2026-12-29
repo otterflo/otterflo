@@ -2,6 +2,7 @@
  * Words and numbers for the desktop pages: sizes, dates, sync states and what Claude Code runs.
  * Framework-free.
  */
+import { clockTime } from "@/lib/time";
 import type { ClaudeCodeStatus, DesktopDrive, DesktopOs, DriveSyncStatus, OpenApp, SyncState } from "./bridge";
 import { isWindowsPath } from "./platform";
 
@@ -27,12 +28,8 @@ export function shortDate(iso: string | null | undefined): string {
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-/** "9:41", the time of day. */
-export function timeOfDay(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: false });
-}
+/** "9:41 AM", the time of day. */
+export const timeOfDay = (iso: string): string => clockTime(iso);
 
 /** "3 changes", "1 change", "new file". */
 export function changesLabel(changes: number, newFile: boolean): string {
@@ -100,6 +97,13 @@ export function syncLine(status: DriveSyncStatus | undefined): { text: string; t
   return by[status.state];
 }
 
+/** The same as a tag. A conflict waits for the person; "Can't sync" went wrong. */
+export function syncTag(status: DriveSyncStatus | undefined): { text: string; tone: "green" | "blue" | "gray" | "amber" | "red" } {
+  const { text, tone } = syncLine(status);
+  const tones = { ok: "green", busy: "blue", muted: "gray", warn: status?.conflicts.length ? "amber" : "red" } as const;
+  return { text: text.charAt(0).toUpperCase() + text.slice(1), tone: tones[tone] };
+}
+
 /** The drives of one account, in its workspaces' order, for D17. */
 export function drivesByAccount(drives: readonly DesktopDrive[]): { userId: string; email: string; drives: DesktopDrive[] }[] {
   const groups: { userId: string; email: string; drives: DesktopDrive[] }[] = [];
@@ -121,6 +125,13 @@ export function spaceShares(drives: readonly DesktopDrive[]): { onThisMac: numbe
   const onThisMac = parts.reduce((sum, part) => sum + part.bytes, 0);
   const total = on.reduce((sum, drive) => sum + (drive.total ?? drive.onThisMac ?? 0), 0);
   return { onThisMac, total: Math.max(total, onThisMac), parts };
+}
+
+/** The drive once `path`, itself or one of its folders, is kept on this computer or not. */
+export function keptAfter(drive: DesktopDrive, path: string, keep: boolean): DesktopDrive {
+  if (path === drive.path) return { ...drive, keepOnThisMac: keep };
+  const others = drive.kept.filter((kept) => kept !== path);
+  return { ...drive, kept: keep ? [...others, path] : others };
 }
 
 /** The current workspace's drive for the active account, if it is one. */

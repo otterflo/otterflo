@@ -49,8 +49,8 @@ export function consentFailure(error: unknown): ConsentFailure {
   if (isApiError(error)) {
     const body = (error.body ?? {}) as { error?: unknown; error_description?: unknown; message?: unknown };
     if (body.error === "invalid_signature") return { kind: "expired" };
-    const text = [body.error_description, body.message, error.message].find(
-      (value): value is string => typeof value === "string" && value.length > 0 && !/^\d{3}\b/.test(value),
+    const text = [body.error_description, body.message, error.spoken && error.message].find(
+      (value): value is string => typeof value === "string" && value.length > 0,
     );
     if (text && /expired/i.test(text)) return { kind: "expired" };
     if (text) return { kind: "message", message: text };

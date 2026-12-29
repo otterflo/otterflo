@@ -39,7 +39,7 @@ export class RunsController {
     description:
       "The person a run works for sees it. A task's runs are also seen by owners, admins and anyone who can reach the task's team. " +
       "A chat's runs are seen by everyone who reads the chat, with the parts that used a folder they can't open hidden (contracts/chat-sharing.md): " +
-      'the summary and error once the run used such a folder, and changed files in such folders. ' +
+      'the summary and error once the run used such a folder, and changed files in such folders (`changedFiles`, and `fileChanges` with its totals). ' +
       'Owners and admins who don\'t read the chat see that a run exists, with its agent, status and cost (`contentHidden: true`), but not what it says. ' +
       "A task run that used someone's own app account shows its summary and error to that person only (contracts/plugins.md, \"Task runs\").",
   })
@@ -56,6 +56,7 @@ export class RunsController {
       'Every stored event after `since`, then new ones as they happen. Each has an `event:` name, an `id:` (its `seq`) ' +
       'and JSON `data:` with `seq`. The stream ends after `run.finished` or `run.failed`. Reconnect with ' +
       '`?since=<last seq>` or the Last-Event-ID header. Events are listed in contracts/agent-runs.md. ' +
+      'A card answered or replaced after the run ended comes as it ended, in its `approval.requested` (contracts/plugins.md, "Waiting actions"). ' +
       "In a shared chat, parts that used a folder the reader can't open arrive hidden (contracts/chat-sharing.md, \"Hidden parts\"). " +
       "In a task run, parts drawn from someone's own app account arrive hidden for everyone but that person (contracts/plugins.md, \"Task runs\").",
   })

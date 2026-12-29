@@ -1,180 +1,52 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Kbd } from "@otterflo/ui/components/kbd";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@otterflo/ui/components/button";
+import { SectionTitle } from "@otterflo/ui/components/page-title";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { TaskPriorityIcon, TaskStatusIcon } from "@otterflo/ui/components/task-icons";
-import {
-  Calendar03Icon,
-  HistoryIcon,
-  HugeiconsIcon,
-  AgentSparkleIcon,
-  PencilEdit02Icon,
-  Tag01Icon,
-  Tick02Icon,
-  UserIcon,
-  type IconSvgElement,
-} from "@otterflo/ui/lib/icons";
-import { TASK_PRIORITIES, TASK_STATUSES, taskPriorityLabels, taskStatusLabels, type TaskPriority, type TaskStatus } from "@otterflo/ui/lib/tasks";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
+import { growWithWords } from "@otterflo/ui/lib/grow-field";
+import { ArrowRight01Icon, Comment01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { agentDisplayName } from "@/lib/agents";
-import { useWaitingCards } from "@/features/chats/card-clicks";
-import { MentionMarkdown } from "@/features/chats/chat-markdown";
-import { KnowledgeNoteLine, useKnowledgeNotes, type KnowledgeNote } from "@/features/chats/knowledge-notes";
-import { PlanCard } from "@/features/chats/plan-card";
-import { readPlanCard, type PlanApproval } from "@/features/chats/plan-text";
-import type { ApprovalDecision } from "@/features/chats/run-types";
-import { useFollowEnd } from "./follow-end";
-import { firstName, formatDay, timeAgo } from "./format";
-import { activityQuery, taskKeys, useAddComment, useAnswerApproval } from "./queries";
-import { ApprovalCard, RunCard } from "./run-card";
-import { isGitPush } from "@/features/github/push-body";
-import { TaskGitPushCard, TaskRunGithub } from "@/features/github/task-code";
-import { PluginApprovalCard, type PluginDecision } from "@/features/plugins/approval-card";
-import { fixNote, wasFixed } from "./task-fixes";
-import { isTaskDecision, TaskDecisionCard } from "@/features/swarms/task-decision-card";
-import { agentWho, leadStartLine, readLead } from "@/features/swarms/activity";
-import { startedByText } from "@/features/swarms/words";
-import { useRunEvents, type RunApproval, type RunView } from "./run-events";
-import { AgentTile, PersonMark } from "./task-bits";
+import { ChatItemsProvider, MentionMarkdown } from "@/features/chats/chat-markdown";
+import { joinWords } from "@/features/chats/drafts";
+import { KnowledgeNoteLine, useKnowledgeNotes } from "@/features/chats/knowledge-notes";
+import type { Approval } from "@/features/chats/run-types";
+import { membersQuery } from "@/lib/api/queries";
+import { composing } from "@/lib/composing";
+import { tabWords, useTabWords } from "@/lib/tab-words";
+import { momentTitle, pageTime } from "@/lib/time";
+import { activityLines, filesChanged, nameAlone, type ActivityLine, type LineAuthor } from "./activity-lines";
+import { activityQuery, approvalsQuery, taskKeys, useAddComment } from "./queries";
+import { RunDetails } from "./run-details";
+import { isGoing, useRunEvents, type RunView } from "./run-events";
+import { cardsOf, runAbove, runNow, type RunAbove } from "./run-facts";
 import { latestRun } from "./task-display";
-import type { ActivityAuthor, ActivityItem, AuthorRef, Change, Run } from "./types";
+import { fixNote, wasFixed } from "./task-fixes";
+import { TaskFace } from "./task-look";
+import type { ActivityItem, Run, Task } from "./types";
 
 /*
- * A task's activity (W16–W18): who created it, comments, what changed in each version, and
- * agent runs as cards, oldest first. It sits under the task's description, Linear-style, on the
- * task page and in a task file in Files, with the comment box at its end.
+ * What happened on a task, under its description: a line each, the newest first, with a line to write a
+ * comment in at the end. The words are in ./activity-lines.ts. An agent at work, what it asks and what it
+ * did last stand above the description (./task-run.tsx). Its line here is one like any other, and the one
+ * of its end opens what it did.
  */
-
-const isStatus = (value: unknown): value is TaskStatus => typeof value === "string" && (TASK_STATUSES as readonly string[]).includes(value);
-const isPriority = (value: unknown): value is TaskPriority =>
-  typeof value === "string" && (TASK_PRIORITIES as readonly string[]).includes(value);
-
-function refName(value: unknown): string | null {
-  if (value && typeof value === "object" && "name" in value && typeof (value as { name: unknown }).name === "string") {
-    const ref = value as { type?: string; id?: string; name: string };
-    return ref.type === "agent" ? agentDisplayName(ref) : firstName(ref.name);
-  }
-  return null;
-}
-
-const labelList = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
-
-/** One sentence per changed field, in the order people care about. Rank moves say nothing. */
-export function describeChange(change: Change): { text: string; icon: ReactNode } | null {
-  switch (change.field) {
-    case "status":
-      return isStatus(change.to)
-        ? { text: `moved it to ${taskStatusLabels[change.to]}`, icon: <TaskStatusIcon status={change.to} className="size-3.5" /> }
-        : null;
-    case "priority":
-      if (!isPriority(change.to)) return null;
-      return change.to === "none"
-        ? { text: "removed the priority", icon: <TaskPriorityIcon priority="medium" className="size-3.5" /> }
-        : { text: `set priority to ${taskPriorityLabels[change.to]}`, icon: <TaskPriorityIcon priority={change.to} className="size-3.5" /> };
-    case "assignee": {
-      const name = refName(change.to);
-      return { text: name ? `assigned it to ${name}` : "unassigned it", icon: iconOf(UserIcon) };
-    }
-    case "labels": {
-      const before = labelList(change.from);
-      const after = labelList(change.to);
-      const added = after.filter((label) => !before.includes(label));
-      const removed = before.filter((label) => !after.includes(label));
-      const text =
-        added.length && !removed.length
-          ? `added ${added.length === 1 ? "the label" : "labels"} ${added.join(", ")}`
-          : removed.length && !added.length
-            ? `removed ${removed.length === 1 ? "the label" : "labels"} ${removed.join(", ")}`
-            : "changed the labels";
-      return { text, icon: iconOf(Tag01Icon) };
-    }
-    case "due":
-      return typeof change.to === "string"
-        ? { text: `set the due date to ${formatDay(change.to)}`, icon: iconOf(Calendar03Icon) }
-        : { text: "cleared the due date", icon: iconOf(Calendar03Icon) };
-    case "title":
-      return typeof change.to === "string" ? { text: `renamed it to “${change.to}”`, icon: iconOf(PencilEdit02Icon) } : null;
-    case "description":
-      return { text: "edited the description", icon: iconOf(PencilEdit02Icon) };
-    case "id":
-      return typeof change.to === "string" ? { text: `gave it the ID ${change.to}`, icon: iconOf(PencilEdit02Icon) } : null;
-    default:
-      return null;
-  }
-}
-
-function iconOf(icon: IconSvgElement) {
-  return <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />;
-}
-
-const FIELD_ORDER = ["status", "title", "assignee", "priority", "labels", "due", "description", "id"];
-
-/** A version made with "Fix it" (W73b): "fixed the file · status back to In progress". */
-function fixedLine(item: ActivityItem, note: string | null): { text: string; icon: ReactNode } {
-  const status = item.changes?.find((change) => change.field === "status")?.to;
-  const back = note
-    ? ` · ${note}`
-    : typeof status === "string" && status in taskStatusLabels
-      ? ` · status back to ${taskStatusLabels[status as TaskStatus]}`
-      : "";
-  return {
-    text: `fixed the file${back}`,
-    icon: <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-3.5 text-success" />,
-  };
-}
-
-/** What a version says. Agents' versions name the move only (the run card tells the rest). */
-function versionLine(item: ActivityItem, fixed: { note: string | null } | null = null): { text: string; icon: ReactNode } | null {
-  if (fixed) return fixedLine(item, fixed.note);
-  if (item.restoredFrom) return { text: `rewound it to version ${item.restoredFrom}`, icon: iconOf(HistoryIcon) };
-  if (item.changes === null || item.changes === undefined) return { text: "changed the task", icon: iconOf(PencilEdit02Icon) };
-  const changes = [...item.changes]
-    .filter((change) => change.field !== "rank")
-    .sort((a, b) => FIELD_ORDER.indexOf(a.field) - FIELD_ORDER.indexOf(b.field));
-  const shown = item.by.agent && changes.some((change) => change.field === "status") ? changes.filter((change) => change.field === "status") : changes;
-  const parts = shown.map(describeChange).filter((part): part is { text: string; icon: ReactNode } => part !== null);
-  if (parts.length === 0) return null;
-  const text = parts.length === 1 ? parts[0]!.text : `${parts.slice(0, -1).map((part) => part.text).join(", ")} and ${parts[parts.length - 1]!.text}`;
-  return { text, icon: parts[0]!.icon };
-}
-
-/** The move a run's start makes (In progress, assigned to the agent): the run line says it already. */
-function isRunStart(item: ActivityItem, runs: readonly ActivityItem[]): boolean {
-  if (item.type !== "version" || !item.by.agent || !item.changes?.length) return false;
-  if (!item.changes.every((change) => ["status", "assignee", "rank"].includes(change.field))) return false;
-  const startsWork = item.changes.some((change) => change.field === "status" && change.to === "in_progress");
-  if (!startsWork) return false;
-  const at = new Date(item.at).getTime();
-  return runs.some((run) => run.run?.agent.id === item.by.agent?.id && Math.abs(new Date(run.at).getTime() - at) < 60_000);
-}
-
-/** A fix run's version: "Fixed by Otterflo for Alex Morgan". */
-export function fixedByLine(by: AuthorRef): string {
-  return by.agent ? `Fixed by ${agentDisplayName(by.agent)} for ${by.name}` : `Fixed by ${by.name}`;
-}
-
-function actor(by: AuthorRef): string {
-  return by.agent ? agentDisplayName(by.agent) : firstName(by.name);
-}
-
-/** A comment's author: "OpenCode, started by Claude Code for Alex" for an agent another agent started (features/swarms). */
-function commentAuthor(by: ActivityAuthor): string {
-  if (!by.agent) return by.name;
-  const lead = readLead(by.lead);
-  return lead ? startedByText(actor(by), lead.name, firstName(by.name)) : `${actor(by)} for ${firstName(by.name)}`;
-}
 
 /**
- * A task's activity and the run to follow in it: the one running, else the newest, replayed for
- * its steps. A run that just started shows without waiting for the next refresh.
+ * A task's activity and the run to follow in it, with its events: the one at work, else the newest. One
+ * that has just started is there without waiting for the next refresh. And what of that run stands above
+ * the description: why it does, and the questions of its agent that wait for an answer.
  */
-export function useActivityFeed(workspaceId: string, taskId: string | null, runningId: string | null) {
+export function useActivityFeed(workspaceId: string, taskId: string | null, task: Pick<Task, "status" | "running"> | null) {
   const queryClient = useQueryClient();
   const activity = useQuery({ ...activityQuery(workspaceId, taskId ?? ""), enabled: Boolean(taskId) });
+  const runningId = task?.running?.runId ?? null;
   const latest = latestRun(activity.data);
   const followId = runningId ?? latest?.id ?? null;
+  const known = activity.data?.find((item) => item.run?.id === followId)?.run ?? null;
   const live = useRunEvents(followId, () => {
-    void queryClient.invalidateQueries({ queryKey: taskKeys.all(workspaceId) });
+    // The events of a run that had ended before are read here too. Nothing is new then.
+    if (!known || isGoing(known.status)) void queryClient.invalidateQueries({ queryKey: taskKeys.all(workspaceId) });
   });
 
   const seen = useRef<string | null>(null);
@@ -186,341 +58,294 @@ export function useActivityFeed(workspaceId: string, taskId: string | null, runn
     }
   }, [runningId, activity.data]);
 
-  return { activity, latest, followId, live };
+  const run = known ?? live.run;
+  const status = run && runNow(run, live).status;
+  const pending = useQuery({ ...approvalsQuery(workspaceId), enabled: Boolean(taskId) });
+  const cards = useMemo(() => {
+    if (!status) return NO_CARDS;
+    return cardsOf(live, isGoing(status), pending.data ? new Set(pending.data.map(({ id }) => id)) : null);
+  }, [live, status, pending.data]);
+  const above = task && run && status ? runAbove({ task, run, status, asks: cards.length > 0, items: activity.data ?? [] }) : null;
+  return { activity, run, live, cards, above };
 }
 
-/** A task's activity and the run it follows (`useActivityFeed`). */
-export type ActivityFeed = ReturnType<typeof useActivityFeed>;
+const NO_CARDS: readonly Approval[] = [];
 
-/**
- * The activity under a task's description: "Activity", then what happened, oldest first, then
- * the comment box. It scrolls with the page: `scroller` is the page's column, kept at its end
- * while the person is there, following an agent at work.
- */
+/** So many of the newest. The rest comes when it is asked for. */
+const SHOWN = 30;
+
 export function TaskActivity({
   items,
-  loading,
+  loading = false,
+  failed = false,
+  onTryAgain,
   taskId,
   workspaceId,
   me,
-  live,
-  liveRunId,
+  reviewer,
+  run = null,
+  view = null,
+  cards = NO_CARDS,
+  above = null,
+  own = null,
   now,
-  scroller,
-  onRetry,
-  onMoveBack,
-  onStartAgain,
-  starting,
   className,
 }: {
   items: readonly ActivityItem[] | undefined;
-  loading: boolean;
+  loading?: boolean;
+  /** It couldn't be read. */
+  failed?: boolean;
+  onTryAgain?: () => void;
   taskId: string;
   workspaceId: string;
   me: string;
-  /** Events of the run being followed (`liveRunId`). */
-  live: RunView | null;
-  liveRunId: string | null;
+  /** Who looks at the task now. */
+  reviewer: Task["reviewer"];
+  /** The run being followed, and its events. */
+  run?: Run | null;
+  view?: RunView | null;
+  /** The questions of its agent that wait for an answer. */
+  cards?: readonly Approval[];
+  /** Why its agent stands above the description, if it does. */
+  above?: RunAbove | null;
+  /** The task's own file: what an agent changed in it is the task's description. */
+  own?: string | null;
   now: Date;
-  /** The page's scrolling column. */
-  scroller: RefObject<HTMLElement | null>;
-  onRetry?: () => void;
-  onMoveBack?: () => void;
-  /** Starts the newest run again the same way, after its remote runner ended it (W103). */
-  onStartAgain?: (run: Run) => void;
-  /** Start again is on its way. */
-  starting?: boolean;
   className?: string;
 }) {
-  const runs = (items ?? []).filter((item) => item.type === "run");
-  // Only the oldest version is the task's creation; a later one can list no changes too (a slip
-  // that made a field unreadable, or a fix that rewrote only that).
-  const firstVersion = (items ?? []).find((item) => item.type === "version");
-  const latestRunId = runs[runs.length - 1]?.run?.id ?? null;
-  const count = items?.length ?? 0;
-  // What Otterflo remembered and the skills agents saved in this task's work (features/chats/knowledge-notes.tsx).
-  const notes = useKnowledgeNotes({ taskId, workspaceId }, Boolean(liveRunId));
-  const noteGroups = notesByItem(items ?? [], notes);
-
-  // New activity lands at the end, above the comment box: the page stays there if the person is.
-  useFollowEnd(scroller, `${count}:${live?.approvals.length ?? 0}:${live?.steps.length ?? 0}`);
-  // A click meant for one card never answers the one that takes its place.
-  const { onClickCapture } = useWaitingCards((live?.approvals ?? []).filter((approval) => !approval.resolved));
+  const id = useId();
+  const pictures = usePictures(workspaceId);
+  // What Otterflo remembered and the skills agents saved in this task's work.
+  const notes = useKnowledgeNotes({ taskId, workspaceId }, Boolean(run && isGoing(view?.status ?? run.status)));
+  const [all, setAll] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  const lines = items
+    ? activityLines({
+        items,
+        notes,
+        me,
+        reviewer: reviewer ?? null,
+        live: run && view ? { runId: run.id, view } : null,
+        cards,
+        // The files of the one in review have their cards up there.
+        above: above === "review" && run ? run.id : null,
+        fixOf: (version) => (wasFixed(workspaceId, taskId, version) ? { note: fixNote(workspaceId, taskId, version) } : null),
+      })
+    : [];
+  const shown = all ? lines : lines.slice(0, SHOWN);
+  const earlier = lines.length - shown.length;
 
   return (
-    <section aria-label="Activity" onClickCapture={onClickCapture} className={cn("flex flex-col gap-4", className)}>
-      <h2 className="text-sm font-semibold text-foreground">Activity</h2>
-      {loading ? (
-        <>
-          <Skeleton className="h-4 w-56" />
-          <Skeleton className="h-12 w-full" />
-          <Skeleton className="h-4 w-44" />
-        </>
+    <section aria-labelledby={id} className={cn("flex min-w-0 flex-col", className)}>
+      <SectionTitle id={id}>Activity</SectionTitle>
+      <ChatItemsProvider>
+        <ul ref={list} className="mt-0.5 flex min-w-0 flex-col empty:hidden">
+          {shown.map((line) => {
+            const followed = line.kind === "end" && line.run.id === run?.id;
+            return <Line key={line.key} line={line} now={now} pictures={pictures} me={me} workspaceId={workspaceId} view={followed ? view : null} above={followed ? above : null} own={own} />;
+          })}
+        </ul>
+      </ChatItemsProvider>
+      {loading ? <Loading /> : null}
+      {failed ? (
+        <p role="status" className="flex min-h-8 flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+          Can't show the activity
+          {onTryAgain ? (
+            <Button variant="link" size="sm" className="h-auto px-0" onClick={onTryAgain}>
+              Try again
+            </Button>
+          ) : null}
+        </p>
       ) : null}
-      {noteGroups.before.map((note) => (
-        <KnowledgeNoteLine key={note.key} workspaceId={workspaceId} item={note} />
-      ))}
-      {(items ?? []).map((item, index) => withLines(noteGroups.after.get(index), workspaceId, (() => {
-        if (item.type === "comment" && item.comment) {
-          return (
-            <div key={`comment-${item.comment.id}`} className="flex items-start gap-2">
-              <PersonMark name={item.by.name} size={20} />
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <div className="flex h-5 items-center gap-1.5">
-                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{commentAuthor(item.by)}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(item.at, now)}</span>
-                </div>
-                {/* Markdown, the files and tasks it names as links, with the line breaks people type (⇧↵) kept. */}
-                <MentionMarkdown
-                  text={item.comment.content}
-                  className="gap-2 rounded-lg border border-border bg-muted px-2.5 py-2 [overflow-wrap:anywhere] [&_p]:whitespace-pre-line"
-                />
-              </div>
-            </div>
-          );
-        }
-        if (item.type === "run" && item.run) {
-          return (
-            <RunItem
-              key={`run-${item.run.id}`}
-              item={item}
-              run={item.run}
-              live={item.run.id === liveRunId ? live : null}
-              me={me}
-              now={now}
-              workspaceId={workspaceId}
-              onRetry={item.run.id === latestRunId ? onRetry : undefined}
-              onMoveBack={item.run.id === latestRunId ? onMoveBack : undefined}
-              onStartAgain={item.run.id === latestRunId && onStartAgain ? () => onStartAgain(item.run!) : undefined}
-              starting={starting}
-              taskId={taskId}
-              latest={item.run.id === latestRunId}
-            />
-          );
-        }
-        if (item.type === "version") {
-          if (isRunStart(item, runs)) return null;
-          // A Fix with agent run's edit (contracts/agent-runs.md): "Fixed by Otterflo for Alex Morgan".
-          if (item.fixed && item.by.agent) {
-            return (
-              <EventLine
-                key={`version-${item.version ?? index}-${index}`}
-                mark={<HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} aria-hidden className="size-3.5 text-success" />}
-                who={fixedByLine(item.by)}
-                text=""
-                at={timeAgo(item.at, now)}
-              />
-            );
-          }
-          // A fix may list no changes (it rewrote only what didn't read): it isn't the first version.
-          const fixed = wasFixed(workspaceId, taskId, item.version) ? { note: fixNote(workspaceId, taskId, item.version) } : null;
-          const unchanged = item.changes !== null && item.changes !== undefined && item.changes.length === 0 && !item.restoredFrom;
-          const created = !fixed && unchanged && item === firstVersion;
-          const line = created
-            ? { text: "created the task", icon: null }
-            : !fixed && unchanged
-              ? { text: "edited the file", icon: iconOf(PencilEdit02Icon) }
-              : versionLine(item, fixed);
-          if (!line) return null;
-          return (
-            <EventLine
-              key={`version-${item.version ?? index}-${index}`}
-              mark={line.icon ?? (item.by.agent ? <AgentTile size="sm" /> : <PersonMark name={item.by.name} size={20} />)}
-              who={item.by.agent ? agentWho(actor(item.by), readLead(item.by.lead)) : actor(item.by)}
-              text={line.text}
-              at={timeAgo(item.at, now)}
-            />
-          );
-        }
-        return null;
-      })(), index))}
-      {!loading && count === 0 && notes.length === 0 ? <p className="text-xs text-muted-foreground">Nothing yet.</p> : null}
-      <CommentComposer workspaceId={workspaceId} taskId={taskId} />
+      {items && lines.length === 0 ? <p className="flex min-h-8 items-center text-sm text-muted-foreground">Nothing yet.</p> : null}
+      {earlier > 0 ? (
+        <Button variant="link" size="sm" className="my-1.5 ml-[30px] h-5 self-start px-0 text-sm" onClick={() => setAll(true)}>
+          Show {earlier} earlier
+        </Button>
+      ) : null}
+      <CommentLine
+        workspaceId={workspaceId}
+        taskId={taskId}
+        onPosted={(commentId) => list.current?.querySelector(`[data-comment="${CSS.escape(commentId)}"]`)?.scrollIntoView({ block: "nearest" })}
+      />
     </section>
   );
 }
 
-/** Each line placed after the last activity item that came before it (or before them all). */
-export function notesByItem<N extends { at: string }>(items: readonly { at: string }[], notes: readonly N[]): { before: N[]; after: Map<number, N[]> } {
-  const before: N[] = [];
-  const after = new Map<number, N[]>();
-  for (const note of [...notes].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
-    let index = -1;
-    for (let i = 0; i < items.length; i++) if (Date.parse(items[i]!.at) <= Date.parse(note.at)) index = i;
-    if (index === -1) before.push(note);
-    else after.set(index, [...(after.get(index) ?? []), note]);
-  }
-  return { before, after };
+/** People's pictures, by user id. */
+function usePictures(workspaceId: string): ReadonlyMap<string, string | null> {
+  const members = useQuery(membersQuery(workspaceId));
+  return useMemo(() => new Map((members.data ?? []).map(({ userId, image }) => [userId, image])), [members.data]);
 }
 
-/** An activity item, then its memory and skill lines. */
-function withLines(lines: readonly KnowledgeNote[] | undefined, workspaceId: string, node: ReactNode, index: number): ReactNode {
-  if (!lines?.length) return node;
+function Loading() {
   return (
-    <Fragment key={`with-lines-${index}`}>
-      {node}
-      {lines.map((note) => (
-        <KnowledgeNoteLine key={note.key} workspaceId={workspaceId} item={note} />
+    <div role="status" aria-label="Loading the activity" className="mt-0.5 flex flex-col">
+      {["w-56", "w-40", "w-48"].map((width) => (
+        <div key={width} className="flex h-8 items-center gap-2.5">
+          <Skeleton className="size-5 rounded-full" />
+          <Skeleton className={cn("h-3.5", width)} />
+        </div>
       ))}
-    </Fragment>
-  );
-}
-
-function EventLine({ mark, who, text, at }: { mark: ReactNode; who: string; text: string; at: string }) {
-  return (
-    <div className="flex items-center gap-2">
-      <span className="flex size-5 shrink-0 items-center justify-center">{mark}</span>
-      <span className="min-w-0 flex-1 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">{who}</span> {text}
-      </span>
-      <span className="shrink-0 text-xs text-muted-foreground">{at}</span>
     </div>
   );
 }
 
-function RunItem({
-  item,
-  run,
-  live,
-  me,
-  now,
-  workspaceId,
-  onRetry,
-  onMoveBack,
-  onStartAgain,
-  starting,
-  taskId,
-  latest,
-}: {
-  item: ActivityItem;
-  run: Run;
-  live: RunView | null;
-  me: string;
-  now: Date;
-  workspaceId: string;
-  onRetry?: () => void;
-  onMoveBack?: () => void;
-  onStartAgain?: () => void;
-  starting?: boolean;
-  taskId: string;
-  /** The task's newest run: GitHub's news about its branch shows under it (W115b). */
-  latest: boolean;
-}) {
-  const forMe = run.startedBy.userId === me;
-  const asking = forMe ? (live?.approvals ?? []).filter((approval) => !approval.resolved && approval.requestedFor.userId === me) : [];
-  // An agent another agent started: "Claude Code started OpenCode for Alex" (features/swarms).
-  const lead = readLead(item.by.lead);
-  const start = lead ? leadStartLine(lead, agentDisplayName(run.agent), item.by.name) : null;
+// A line ----------------------------------------------------------------------------------------
+
+const Who = ({ by, name = by.name }: { by: LineAuthor; name?: string }) => (
+  <bdi title={by.inFull} className="font-medium text-foreground">
+    {name}
+  </bdi>
+);
+
+function When({ at, now }: { at: string; now: Date }) {
   return (
-    <>
-      <EventLine
-        mark={start ? <AgentTile size="sm" /> : <PersonMark name={item.by.name} size={20} />}
-        who={start ? start.who : firstName(item.by.name)}
-        text={start ? start.text : `started ${agentDisplayName(run.agent)}`}
-        at={timeAgo(item.at, now)}
-      />
-      <RunCard run={run} live={live} me={me} now={now} onRetry={onRetry} onMoveBack={onMoveBack} onStartAgain={onStartAgain} starting={starting} />
-      {asking.map((approval) => {
-        // A plan from a run started plan first: the chat's plan card, with Approve plan, Change plan and Cancel.
-        const plan = readPlanCard(approval);
-        if (plan) return <TaskPlanCard key={approval.id} approval={plan} agentName={agentDisplayName(run.agent)} viewerId={me} workspaceId={workspaceId} />;
-        // A write to an app account (W125) shows what goes out: Send, Edit the draft, Not now.
-        return approval.plugin ? (
-          <TaskPluginApprovalCard key={approval.id} approval={approval} agentName={agentDisplayName(run.agent)} viewerId={me} workspaceId={workspaceId} />
-        ) : // A push to GitHub (W115a) has its own card: the branch, its commits, Push and open.
-        isGitPush(approval.tool) ? (
-          <TaskGitPushCard key={approval.id} approval={approval} run={run} workspaceId={workspaceId} taskId={taskId} />
-        ) : // An agent asking with buttons, or to merge (features/swarms).
-        isTaskDecision(approval) ? (
-          <TaskDecisionCard key={approval.id} approval={approval} agent={run.agent} agentName={agentDisplayName(run.agent)} viewerId={me} workspaceId={workspaceId} />
-        ) : (
-          <ApprovalCard key={approval.id} approval={approval} run={run} agentName={agentDisplayName(run.agent)} workspaceId={workspaceId} now={now} />
-        );
-      })}
-      {latest ? <TaskRunGithub workspaceId={workspaceId} taskId={taskId} run={run} live={live} now={now} /> : null}
-    </>
+    <time dateTime={at} title={momentTitle(at, now)} className="shrink-0 text-[12px] leading-5 text-muted-foreground tabular-nums">
+      {pageTime(at, now)}
+    </time>
   );
 }
 
-/** "Write a comment": ↵ posts, ⇧↵ adds a line. */
-function CommentComposer({ workspaceId, taskId }: { workspaceId: string; taskId: string }) {
-  const [text, setText] = useState("");
-  const box = useRef<HTMLTextAreaElement>(null);
+interface LineProps {
+  now: Date;
+  pictures: ReadonlyMap<string, string | null>;
+}
+
+const ROW = "flex min-w-0 items-start gap-2.5 py-1.5";
+const WORDS = "min-w-0 flex-1 text-sm wrap-anywhere text-muted-foreground";
+
+function Line({ line, now, pictures, me, workspaceId, view, above, own }: LineProps & { line: ActivityLine; me: string; workspaceId: string; view: RunView | null; above: RunAbove | null; own: string | null }) {
+  switch (line.kind) {
+    case "note":
+      return (
+        <li className="flex min-h-8 min-w-0 flex-col justify-center pl-[3px]">
+          <KnowledgeNoteLine workspaceId={workspaceId} item={line.note} />
+        </li>
+      );
+    case "comment":
+      return (
+        <li data-comment={line.comment.id} className="flex min-w-0 flex-col pb-1.5">
+          <div className={cn(ROW, "pb-0")}>
+            <TaskFace who={line.by.who} look={{ pictures }} />
+            <p className={WORDS}>
+              <Who by={line.by} name={nameAlone(line.by)} />
+            </p>
+            <When at={line.at} now={now} />
+          </div>
+          {/* Markdown, the files and tasks it names as links, with the line breaks people type (⇧↵) kept. */}
+          <MentionMarkdown text={line.comment.content} className="ml-[30px] gap-2 wrap-anywhere [&_p]:whitespace-pre-line" />
+        </li>
+      );
+    case "end":
+      return <EndLine line={line} now={now} pictures={pictures} me={me} view={view} above={above} own={own} />;
+    default:
+      return (
+        <li className={ROW}>
+          <TaskFace who={line.by.who} look={{ pictures }} />
+          <p className={WORDS}>
+            <Who by={line.by} /> {line.text}
+          </p>
+          <When at={line.at} now={now} />
+        </li>
+      );
+  }
+}
+
+/** The end of an agent's work. The whole line opens what it did. */
+function EndLine({ line, now, pictures, me, view, above, own }: LineProps & { line: Extract<ActivityLine, { kind: "end" }>; me: string; view: RunView | null; above: RunAbove | null; own: string | null }) {
+  const [open, setOpen] = useState(false);
+  const [words, details] = [useId(), useId()];
+  return (
+    <li className="flex min-w-0 flex-col">
+      <div className={cn(ROW, "group/end relative")}>
+        <TaskFace who={line.by.who} look={{ pictures }} />
+        <p className={WORDS}>
+          <span id={words}>
+            <Who by={line.by} /> {line.text}
+            {line.files > 0 ? ` · ${filesChanged(line.files)}` : null}
+          </span>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={open ? details : undefined}
+            aria-labelledby={words}
+            onClick={() => setOpen((value) => !value)}
+            className={cn(
+              "ml-1 inline-flex cursor-default align-[-2px] outline-none after:absolute after:-inset-x-1.5 after:inset-y-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring",
+              // Files it changed are worth opening, and say so. What else it did waits for the pointer.
+              !(open || line.files > 0) && "opacity-0 group-focus-within/end:opacity-100 group-hover/end:opacity-100 pointer-coarse:opacity-100",
+            )}
+          >
+            <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className={cn("size-3.5 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+          </button>
+        </p>
+        <When at={line.at} now={now} />
+      </div>
+      {open ? (
+        <div id={details} className="min-w-0 pt-1 pb-3 pl-[30px]">
+          <RunDetails run={line.run} view={view} me={me} above={above} own={own} />
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+// Writing one ------------------------------------------------------------------------------------
+
+/** "Write a comment": ↵ posts it, ⇧↵ makes a new line. */
+function CommentLine({ workspaceId, taskId, onPosted }: { workspaceId: string; taskId: string; onPosted: (commentId: string) => void }) {
+  const [kept, setText] = useTabWords(`comment.${taskId}`);
+  const text = kept ?? "";
+  const field = useRef<HTMLTextAreaElement>(null);
   const add = useAddComment(workspaceId, taskId);
-  const send = () => {
-    const content = text.trim();
-    if (!content || add.isPending) return;
-    add.mutate(content, {
-      onSuccess: () => {
-        setText("");
-        // The new comment lands above the box: keep the box in view, under it.
-        requestAnimationFrame(() => box.current?.scrollIntoView({ block: "nearest" }));
-      },
-    });
+  // One after the other, in the order they were written.
+  const last = useRef<Promise<unknown>>(Promise.resolve());
+  const [onTheirWay, setOnTheirWay] = useState(0);
+  useLayoutEffect(() => (field.current ? growWithWords(field.current) : undefined), [text]);
+  const post = () => {
+    // What is there now: a second ↵ comes before the page is drawn again.
+    const content = (tabWords.get(`comment.${taskId}`) ?? "").trim();
+    if (!content) return;
+    // The field is free for the next one at once. One that couldn't go is back before what was typed since.
+    setText(null);
+    setOnTheirWay((count) => count + 1);
+    last.current = last.current
+      .then(() => add.mutateAsync(content))
+      .then(
+        // It stands at the top of the list: they see it land.
+        ({ id }) => requestAnimationFrame(() => onPosted(id)),
+        () => tabWords.set(`comment.${taskId}`, joinWords(content, tabWords.get(`comment.${taskId}`) ?? "")),
+      )
+      .finally(() => setOnTheirWay((count) => count - 1));
   };
   return (
-    <div className="flex min-h-9 items-end gap-2 rounded-lg border border-border bg-background pr-1.5 pl-3 transition-colors focus-within:border-border-focus">
+    <div className="flex min-h-9 items-start gap-2.5 pl-0.5" onClick={(event) => event.target === event.currentTarget && field.current?.focus()}>
+      <HugeiconsIcon icon={Comment01Icon} strokeWidth={1.5} aria-hidden className="mt-2.5 size-4 shrink-0 text-muted-foreground" />
       <textarea
-        ref={box}
+        ref={field}
         rows={1}
+        dir="auto"
         value={text}
         aria-label="Write a comment"
-        placeholder="Write a comment"
+        placeholder={onTheirWay > 0 ? "Posting…" : "Write a comment"}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-          // ⌘↵ sends too, rather than reaching the page's main action.
+          if (event.key !== "Enter" || event.shiftKey || composing(event.nativeEvent)) return;
+          // ⌘↵ posts it too, and never reaches the page's button.
           event.preventDefault();
           event.stopPropagation();
-          send();
+          post();
         }}
-        className="field-sizing-content max-h-40 min-w-0 flex-1 resize-none bg-transparent py-2 text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground"
+        className="field-sizing-content max-h-60 min-w-0 flex-1 resize-none bg-transparent py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground"
       />
-      <Kbd aria-hidden variant="quiet" size="sm" className={cn("mb-2.5", add.isPending && "opacity-50")}>
-        ↵
-      </Kbd>
+      {text.trim() ? (
+        <KeyTooltip keys="enter">
+          <Button variant="outline" size="sm" onClick={post} className="mt-1 shrink-0">
+            Comment
+          </Button>
+        </KeyTooltip>
+      ) : null}
     </div>
-  );
-}
-
-/** A plan card in a task's activity (features/chats/plan-card.tsx): the answer goes to `POST /v1/approvals/:id`; Cancel ends the run. */
-function TaskPlanCard({ approval, agentName, viewerId, workspaceId }: { approval: PlanApproval; agentName: string; viewerId: string; workspaceId: string }) {
-  const answer = useAnswerApproval(workspaceId);
-  const [sent, setSent] = useState<ApprovalDecision | undefined>(undefined);
-  const [changing, setChanging] = useState(false);
-  return (
-    <PlanCard
-      approval={approval}
-      agentName={agentName}
-      viewerId={viewerId}
-      deciding={sent}
-      changing={changing}
-      onChangingChange={setChanging}
-      onDecide={(decision, message, options) => {
-        setSent(decision);
-        answer.mutate({ approvalId: approval.id, decision, message, cancel: options?.cancel }, { onError: () => setSent(undefined) });
-      }}
-      className="w-full"
-    />
-  );
-}
-
-/** W125's card in a task's activity: the answer goes to `POST /v1/approvals/:id`, with the edits. */
-function TaskPluginApprovalCard({ approval, agentName, viewerId, workspaceId }: { approval: RunApproval; agentName: string; viewerId: string; workspaceId: string }) {
-  const answer = useAnswerApproval(workspaceId);
-  const [sent, setSent] = useState<PluginDecision | undefined>(undefined);
-  if (!approval.plugin) return null;
-  return (
-    <PluginApprovalCard
-      approval={{ ...approval, plugin: approval.plugin }}
-      agentName={agentName}
-      viewerId={viewerId}
-      deciding={sent}
-      onDecide={(decision, inputs) => {
-        setSent(decision);
-        answer.mutate({ approvalId: approval.id, decision, inputs }, { onError: () => setSent(undefined) });
-      }}
-      className="w-full"
-    />
   );
 }

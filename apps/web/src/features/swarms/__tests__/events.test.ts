@@ -3,7 +3,7 @@ import { applyRunEvent, applyRunEvents, emptyRunState, isRunActive, isTerminalSt
 import { applyRunEvent as applyTaskEvent, emptyRunView, furthestStatus, RUN_EVENT_TYPES, WAITING_HELPERS } from "@/features/tasks/run-events";
 import { parseRunEvent, type Run, type RunEvent } from "@/features/chats/run-types";
 import { DONE, HIDDEN, LEAD_RUN, NEEDS_YOU, READY, WORKING } from "../fixtures";
-import { applySwarmEvent, liveRows, mergeHelperRows, parseSwarmEvent, stateCounts, type SwarmLive } from "../events";
+import { applySwarmEvent, liveRows, mergeHelperRows, parseSwarmEvent, type SwarmLive } from "../events";
 import { helperKey } from "../types";
 
 const event = (type: string, data: Record<string, unknown>): RunEvent => {
@@ -44,7 +44,6 @@ describe("a lead's events about its agents", () => {
       ["DEV-14", "needs_person"],
     ]);
     expect(live.lastSeq).toBe(4);
-    expect(stateCounts(liveRows(live))).toEqual({ finished: 1, needs_person: 1 });
   });
 
   it("know when the lead waits, and when it is woken", () => {

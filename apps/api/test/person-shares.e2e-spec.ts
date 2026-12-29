@@ -220,6 +220,33 @@ describe('Sharing a private item with people (e2e)', () => {
     expect((await save((await sessionToken(jordan)).token, inner.id, 1, 'y')).status).toBe(200);
   });
 
+  it('remembers what a person kept or rewound of their own file, and of one shared with them as long as it is, and of nobody else’s', async () => {
+    const mine = await sessionToken(jordan);
+    const plan = await upload(mine.token, mine.myFilesRootId, 'Plan.md', '# Plan');
+    const reviews = `/v1/workspaces/${ws}/file-reviews`;
+    const review = (person: Person, decision: 'kept' | 'rewound') => person.agent.put(`${reviews}/${plan.id}`).send({ version: 1, decision });
+    const reviewed = async (person: Person) => ((await person.agent.get(`${reviews}?nodeIds=${plan.id}`).expect(200)).body as Json[]).map((each) => each.decision);
+
+    await review(jordan, 'kept').expect(200);
+    expect(await reviewed(jordan)).toEqual(['kept']);
+    // Alex owns the workspace, Dana is an admin, and Sam is a member: the file isn't there for them.
+    for (const person of [alex, dana, sam]) {
+      expect((await review(person, 'kept').expect(404)).body.error.message).toBe('File not found.');
+      expect(await reviewed(person)).toEqual([]);
+    }
+    // Nor for an API key, Jordan's own included.
+    await t.browser().put(`${reviews}/${plan.id}`).set('authorization', `Bearer ${jordan.key}`).send({ version: 1, decision: 'rewound' }).expect(404);
+    expect(await reviewed(jordan)).toEqual(['kept']);
+
+    // Shared with Sam: a review of his own, until it no longer is.
+    const { id: shareId } = (await shareIt(jordan, plan.id, sam, 'view').expect(200)).body as Json;
+    await review(sam, 'kept').expect(200);
+    for (const person of [alex, dana]) await review(person, 'kept').expect(404);
+    await jordan.agent.delete(`/v1/workspaces/${ws}/shares/${shareId}`).expect(204);
+    await review(sam, 'rewound').expect(404);
+    expect(await reviewed(sam)).toEqual(['kept']);
+  });
+
   it('ends with a revoke, a leave, stop sharing, a move into a teamspace and a delete', async () => {
     const mine = await sessionToken(alex);
     const make = (name: string) => upload(mine.token, mine.myFilesRootId, name, name);

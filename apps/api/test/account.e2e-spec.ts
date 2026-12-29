@@ -1,5 +1,6 @@
-// Settings · Account: the person's devices (GET /v1/me/devices), and the Better Auth routes the
-// other rows use through the API (name, password, sign-in methods, signing out other devices).
+// Settings · Account: the person's devices (GET /v1/me/devices), "More detail" (`view`, PATCH
+// /v1/me/settings), and the Better Auth routes the other rows use through the API (name, password,
+// sign-in methods, signing out other devices).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PASSWORD, startTestApp, type TestApp } from './setup/test-app.js';
 
@@ -116,6 +117,76 @@ describe('Settings · Account (e2e)', () => {
     await dana.post('/api/auth/change-password').send({ currentPassword: PASSWORD, newPassword: 'a-brand-new-horse-staple' }).expect(200);
     await signIn(email, CHROME_MAC, 'a-brand-new-horse-staple');
     await t.browser().post('/api/auth/sign-in/email').send({ email, password: PASSWORD }).expect(401);
+  });
+
+  describe('More detail', () => {
+    type Person = Awaited<ReturnType<TestApp['signUp']>>;
+    const view = async (person: Person) => (await person.agent.get('/v1/me').expect(200)).body.view as string;
+    const settings = async (person: Person) => (await person.agent.get('/v1/me/settings').expect(200)).body as Json;
+    const save = async (person: Person, change: Json) => (await person.agent.patch('/v1/me/settings').send(change).expect(200)).body as Json;
+    const saved = async (person: Person) => (await t.db.query(`SELECT view FROM user_settings WHERE user_id = $1`, [person.userId])).rows;
+
+    it('is off until a person turns it on, for themselves only', async () => {
+      const alex = await t.signUp('Alex Morgan');
+      const sam = await t.signUp('Sam Taylor');
+      expect([await view(alex), await view(sam)]).toEqual(['simple', 'simple']);
+      expect(await settings(alex)).toEqual({ suggestToColleagues: true, defaultEffort: null, view: 'simple' });
+
+      expect(await save(alex, { view: 'detailed' })).toEqual({ suggestToColleagues: true, defaultEffort: null, view: 'detailed' });
+      expect(await settings(alex)).toEqual({ suggestToColleagues: true, defaultEffort: null, view: 'detailed' });
+      expect([await view(alex), await view(sam)]).toEqual(['detailed', 'simple']);
+      expect(await save(alex, { view: 'simple' })).toMatchObject({ view: 'simple' });
+      expect(await view(alex)).toBe('simple');
+    });
+
+    it('is saved alone, as the other settings are, and null goes back to never having chosen', async () => {
+      const dana = await t.signUp('Dana Brooks');
+      // Someone who saved another setting before there was this one: a row without it.
+      await save(dana, { suggestToColleagues: false });
+      expect(await saved(dana)).toEqual([{ view: null }]);
+      expect(await view(dana)).toBe('simple');
+
+      expect(await save(dana, { view: 'detailed' })).toEqual({ suggestToColleagues: false, defaultEffort: null, view: 'detailed' });
+      expect(await save(dana, { defaultEffort: 'high' })).toEqual({ suggestToColleagues: false, defaultEffort: 'high', view: 'detailed' });
+      expect(await save(dana, { suggestToColleagues: true })).toEqual({ suggestToColleagues: true, defaultEffort: 'high', view: 'detailed' });
+      expect(await save(dana, { view: null })).toEqual({ suggestToColleagues: true, defaultEffort: 'high', view: 'simple' });
+      expect(await saved(dana)).toEqual([{ view: null }]);
+    });
+
+    it('takes only the two views there are', async () => {
+      const casey = await t.signUp('Casey Reed');
+      for (const change of [{ view: 'wide' }, { view: 'DETAILED' }, { view: true }, { view: '' }, { view: ['simple'] }, { suggestToColleagues: false, view: 'wide' }]) {
+        expect((await casey.agent.patch('/v1/me/settings').send(change).expect(400)).body.error.code).toBe('invalid');
+      }
+      expect(await saved(casey)).toEqual([]);
+      // The database holds the same line.
+      await save(casey, { view: 'detailed' });
+      await expect(t.db.query(`UPDATE user_settings SET view = 'wide' WHERE user_id = $1`, [casey.userId])).rejects.toMatchObject({ code: '23514' });
+    });
+
+    it('is never on for an API key, whatever its person chose, and a key can neither read nor change it', async () => {
+      const riley = await t.signUp('Riley Moore');
+      const { id } = await t.createWorkspace(riley.agent, 'Acme');
+      await save(riley, { view: 'detailed' });
+      const { key } = (await riley.agent.post(`/v1/workspaces/${id}/api-keys`).send({ name: 'Laptop' }).expect(201)).body as { key: string };
+      const bearer = { authorization: `Bearer ${key}` };
+      expect((await t.browser().get('/v1/me').set(bearer).expect(200)).body.view).toBe('simple');
+      await t.browser().get('/v1/me/settings').set(bearer).expect(403);
+      await t.browser().patch('/v1/me/settings').set(bearer).send({ view: 'simple' }).expect(403);
+      expect(await view(riley)).toBe('detailed');
+    });
+
+    it('stays as chosen when a release from before it saves another setting', async () => {
+      const blake = await t.signUp('Blake Parker');
+      await save(blake, { view: 'detailed' });
+      // What that release sends for `{ suggestToColleagues: false }`: it doesn't know the column.
+      await t.db.query(
+        `INSERT INTO "user_settings"("user_id", "suggest_to_colleagues", "default_effort", "updated_at") VALUES ($1, $2, DEFAULT, DEFAULT)
+         ON CONFLICT ( "user_id" ) DO UPDATE SET "user_id" = EXCLUDED."user_id", "suggest_to_colleagues" = EXCLUDED."suggest_to_colleagues", "updated_at" = DEFAULT`,
+        [blake.userId, false],
+      );
+      expect(await settings(blake)).toEqual({ suggestToColleagues: false, defaultEffort: null, view: 'detailed' });
+    });
   });
 
   describe('fields people set themselves', () => {

@@ -1,93 +1,72 @@
 import { useQuery } from "@tanstack/react-query";
-import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useState } from "react";
-import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
+import { ChoiceButton } from "@otterflo/ui/components/choice-button";
+import { Face } from "@otterflo/ui/components/face";
 import { Input } from "@otterflo/ui/components/input";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@otterflo/ui/components/input-group";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { Textarea } from "@otterflo/ui/components/textarea";
-import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, Cancel01Icon, Clock01Icon, HugeiconsIcon, InboxIcon, LockKeyIcon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, ArrowDown01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { membersQuery } from "@/lib/api/queries";
-import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
-import type { TaskTeam } from "@/features/tasks/task-bits";
+import type { TaskTeam } from "@/lib/api/use-teams";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { TeamFolderSquare } from "@/features/files/file-icon";
+import { PersonMenu } from "@/features/people/person-menu";
+import { ChoiceMenu, LineWords, Problem, RemoveButton, TimeField } from "./editor-parts";
+import { FolderPicker } from "./folder-picker";
 import type { DraftProblem } from "./form";
-import { LANE_LIMITS, newLane, newLaneInput, WEEKDAY_NAMES, WEEKDAYS, type KeeperDraft, type LaneDraft } from "./lanes";
-import { TimeZonePicker } from "./trigger-editors";
+import { checkerHint, LANE_LIMITS, newLane, newLaneInput, WEEKDAY_NAMES, WEEKDAYS, type KeeperDraft, type LaneDraft } from "./lanes";
+import { TimeZonePicker } from "./time-zone-picker";
 import type { Weekday } from "./types";
 
 /*
- * The form's lanes and keeper (W141b; contracts/routines.md, "Lanes" and "Keeper"): a row per lane
- * with its name and team folder, and behind "Inputs and keeper" what its run gets after the
- * instruction and its own keeper; then who keeps what each firing makes, by when, and the backup.
+ * The folders a routine works for, one run in each, and who checks what it makes (contracts/routines.md,
+ * "Lanes" and "Keeper").
  */
 
-const NOBODY = "__nobody__";
-const ROUTINE_KEEPER = "__routine__";
-const ANY_DAY = "__any__";
-
-/** The lanes: one run each per firing, each kept to its own team folder. */
-export function LanesEditor({
-  lanes,
-  teams,
-  problems,
-  onChange,
-}: {
-  lanes: readonly LaneDraft[];
-  teams: readonly TaskTeam[];
-  problems: readonly DraftProblem[];
-  onChange: (lanes: LaneDraft[]) => void;
-}) {
-  const [open, setOpen] = useState<string | null>(null);
-  const used = new Set(lanes.map((lane) => lane.teamId).filter(Boolean));
-  const free = teams.filter((team) => !used.has(team.id));
+export function LanesEditor({ lanes, teams, problems, onChange }: { lanes: readonly LaneDraft[]; teams: readonly TaskTeam[]; problems: readonly DraftProblem[]; onChange: (lanes: LaneDraft[]) => void }) {
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const taken = new Set(lanes.map(({ teamId }) => teamId));
+  const free = teams.filter(({ id }) => !taken.has(id));
   const set = (key: string, patch: Partial<LaneDraft>) => onChange(lanes.map((lane) => (lane.key === key ? { ...lane, ...patch } : lane)));
-  const add = () => {
-    const lane = newLane(free.find((team) => !team.isGeneral) ?? free[0]);
-    onChange([...lanes, lane]);
-  };
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2.5">
       {lanes.length ? (
-        <div className="overflow-hidden rounded-lg border border-border">
+        <ul aria-label="Lanes" className="flex min-w-0 flex-col rounded-xl border border-line-raised bg-card">
           {lanes.map((lane) => (
-            <LaneRow
+            <Lane
               key={lane.key}
               lane={lane}
               teams={teams}
-              used={used}
-              open={open === lane.key}
-              problem={problems.find((problem) => problem.laneKey === lane.key)?.message}
-              onToggle={() => setOpen((current) => (current === lane.key ? null : lane.key))}
+              taken={taken}
+              open={openKey === lane.key}
+              problem={problems.find(({ laneKey }) => laneKey === lane.key)?.message}
+              onToggle={() => setOpenKey(openKey === lane.key ? null : lane.key)}
               onChange={(patch) => set(lane.key, patch)}
-              onRemove={() => onChange(lanes.filter((item) => item.key !== lane.key))}
+              onRemove={() => onChange(lanes.filter(({ key }) => key !== lane.key))}
             />
           ))}
-        </div>
-      ) : (
-        <p className="text-xs text-muted-foreground">One routine for several folders, such as a report for each client. Each lane's run works inside its own folder only.</p>
-      )}
-      <div className="flex items-center gap-2">
-        <Button type="button" variant="outline" size="sm" className="border-dashed" disabled={lanes.length >= LANE_LIMITS.lanes || !free.length} onClick={add}>
-          <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" />
+        </ul>
+      ) : null}
+      <Problem>{problems.find(({ laneKey }) => !laneKey)?.message}</Problem>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+        <Button variant="secondary" disabled={lanes.length >= LANE_LIMITS.lanes || !free.length} onClick={() => onChange([...lanes, newLane(free.find(({ isGeneral }) => !isGeneral) ?? free[0])])}>
+          <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" />
           Add a lane
         </Button>
-        {lanes.length ? (
-          <span className="flex items-center gap-1 text-xs text-muted-foreground">
-            <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="size-3" />
-            Each lane's run reads and writes its own folder only
-          </span>
-        ) : null}
+        <span className="min-w-0 flex-[1_1_240px] text-sm text-muted-foreground">
+          {lanes.length ? "Each lane works in its own folder and nowhere else" : "One routine for several folders, such as a report for each client"}
+        </span>
       </div>
     </div>
   );
 }
 
-function LaneRow({
+/** One lane: what it is called and its folder, and behind a word what its run is told and who checks it. */
+function Lane({
   lane,
   teams,
-  used,
+  taken,
   open,
   problem,
   onToggle,
@@ -96,260 +75,135 @@ function LaneRow({
 }: {
   lane: LaneDraft;
   teams: readonly TaskTeam[];
-  used: ReadonlySet<string | null>;
+  /** The folders that have a lane. */
+  taken: ReadonlySet<string | null>;
   open: boolean;
   problem?: string;
   onToggle: () => void;
   onChange: (patch: Partial<LaneDraft>) => void;
   onRemove: () => void;
 }) {
-  const team = teams.find((entry) => entry.id === lane.teamId);
-  const items = Object.fromEntries(teams.map((entry) => [entry.id, entry.name]));
-  const extras = lane.inputs.filter((input) => input.name.trim()).length + (lane.keeperId ? 1 : 0);
+  const team = teams.find(({ id }) => id === lane.teamId);
+  const extras = lane.inputs.filter(({ name }) => name.trim()).length + (lane.keeperId ? 1 : 0);
   return (
-    <div className="border-b border-border last:border-b-0">
-      <div className="flex min-h-10 items-center gap-2 px-2.5 py-1.5">
-        <TeamFolderSquare team={team} size={16} />
-        <Input
-          aria-label="Lane name"
-          value={lane.name}
-          maxLength={LANE_LIMITS.name}
-          placeholder="Lane name, such as Fernway"
-          onChange={(event) => onChange({ name: event.target.value })}
-          aria-invalid={Boolean(problem)}
-          className="h-7 w-44 min-w-0"
-        />
-        <Select
-          value={lane.teamId}
-          items={items}
-          onValueChange={(next) => {
-            const picked = teams.find((entry) => entry.id === String(next));
-            // A lane named after its folder follows a new folder's name.
-            const named = !lane.name.trim() || lane.name === team?.name;
-            onChange({ teamId: String(next), ...(picked && named ? { name: picked.name } : {}) });
-          }}
-        >
-          <SelectTrigger aria-label="Lane folder" aria-invalid={Boolean(problem) && !lane.teamId} className="h-7 w-48 min-w-0">
-            <SelectValue placeholder="Pick its folder">
-              {(key: string | null) => (key ? <span className="truncate">Only /{items[key]}</span> : <span className="text-muted-foreground">Pick its folder</span>)}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent className="min-w-56">
-            <SelectGroup>
-              <SelectLabel>Team Folders</SelectLabel>
-              {teams.map((entry) => (
-                <SelectItem key={entry.id} value={entry.id} disabled={entry.id !== lane.teamId && used.has(entry.id)}>
-                  <TeamFolderSquare team={entry} size={16} />
-                  {entry.name}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        <span className="flex-1" />
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={onToggle}
-          className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent"
-        >
-          <HugeiconsIcon icon={open ? ArrowDown01Icon : ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
-          Inputs and keeper{extras ? <span className="text-foreground tabular-nums">· {extras}</span> : null}
-        </button>
-        <button
-          type="button"
-          aria-label={`Remove ${lane.name || "this lane"}`}
-          onClick={onRemove}
-          className="flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent"
-        >
-          <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3.5" />
-        </button>
+    <li className="flex min-w-0 flex-col border-b border-line-subtle last:border-b-0">
+      <div className="flex min-w-0 items-start gap-1.5 py-2 pr-2 pl-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <Input
+            aria-label="Lane name"
+            value={lane.name}
+            maxLength={LANE_LIMITS.name}
+            placeholder="Its name"
+            aria-invalid={Boolean(problem) || undefined}
+            onChange={(event) => onChange({ name: event.target.value })}
+            className="min-w-32 flex-[1_1_8rem]"
+          />
+          <FolderPicker
+            label="Lane folder"
+            chosen={lane.teamId}
+            isWrong={Boolean(problem) && !lane.teamId}
+            choices={teams.map((entry) => ({ id: entry.id, name: entry.name, icon: <TeamFolderSquare team={entry} size={16} />, ...(entry.id !== lane.teamId && taken.has(entry.id) ? { note: "Has a lane", disabled: true } : {}) }))}
+            onPick={(teamId) => {
+              const picked = teams.find(({ id }) => id === teamId);
+              // One that is called like its folder follows the folder.
+              const isNamed = lane.name.trim() && lane.name !== team?.name;
+              onChange({ teamId, ...(picked && !isNamed ? { name: picked.name } : {}) });
+            }}
+          />
+          <Button variant="ghost" aria-expanded={open} onClick={onToggle} className="font-normal text-muted-foreground">
+            More{extras ? <span className="tabular-nums">{extras}</span> : null}
+            <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} aria-hidden className={cn("size-3 transition-transform", open && "rotate-180")} />
+          </Button>
+        </div>
+        <RemoveButton label={`Remove ${lane.name.trim() || "this lane"}`} onClick={onRemove} />
       </div>
-      {problem ? <p className="px-8.5 pb-1.5 text-xs text-destructive">{problem}</p> : null}
-      {open ? <LaneDetails lane={lane} folder={team?.name ?? null} onChange={onChange} /> : null}
-    </div>
+      {open ? <LaneMore lane={lane} onChange={onChange} /> : null}
+      <Problem className="px-3 pb-2.5">{problem}</Problem>
+    </li>
   );
 }
 
-/** What a lane's run gets after the instruction ("Project: Spring launch"), and its own keeper. */
-function LaneDetails({ lane, folder, onChange }: { lane: LaneDraft; folder: string | null; onChange: (patch: Partial<LaneDraft>) => void }) {
+function LaneMore({ lane, onChange }: { lane: LaneDraft; onChange: (patch: Partial<LaneDraft>) => void }) {
   const setInput = (key: string, patch: { name?: string; value?: string }) => onChange({ inputs: lane.inputs.map((input) => (input.key === key ? { ...input, ...patch } : input)) });
   return (
-    <div className="flex flex-col gap-2 border-t border-border bg-muted/40 px-8.5 py-2.5">
-      <div className="flex items-center gap-3">
-        <span className="w-16 shrink-0 text-xs text-muted-foreground">Keeper</span>
-        <PersonSelect
-          label={`Who keeps ${lane.name || "this lane"}`}
-          value={lane.keeperId}
-          empty={{ value: ROUTINE_KEEPER, label: "The routine's keeper" }}
-          onChange={(keeperId) => onChange({ keeperId })}
-        />
-        <span className="text-xs text-muted-foreground">{folder ? `Someone who opens /${folder}, a client too` : null}</span>
+    <div className="flex min-w-0 flex-col gap-2 px-3 pt-1 pb-3 text-sm">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <LineWords>Checked by</LineWords>
+        <PersonChoice label={`Who checks ${lane.name.trim() || "this lane"}`} value={lane.keeperId} noOne="The same as the others" onPick={(keeperId) => onChange({ keeperId })} />
       </div>
       {lane.inputs.map((input) => (
-        <div key={input.key} className="flex items-start gap-3">
-          <Input
-            aria-label="Input name"
-            value={input.name}
-            maxLength={LANE_LIMITS.inputName}
-            placeholder="Project"
-            onChange={(event) => setInput(input.key, { name: event.target.value })}
-            className="h-7 w-16 shrink-0 px-1.5 text-xs"
-          />
-          <Textarea
-            aria-label="Input"
-            value={input.value}
-            maxLength={LANE_LIMITS.inputValue}
-            placeholder="Spring launch"
-            onChange={(event) => setInput(input.key, { value: event.target.value })}
-            className="min-h-7 min-w-0 flex-1 py-1 text-xs"
-            rows={1}
-          />
-          <button
-            type="button"
-            aria-label="Remove this input"
-            onClick={() => onChange({ inputs: lane.inputs.filter((item) => item.key !== input.key) })}
-            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent"
-          >
-            <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
-          </button>
+        <div key={input.key} className="flex min-w-0 items-start gap-1.5">
+          <Input aria-label="What it is" value={input.name} maxLength={LANE_LIMITS.inputName} placeholder="Client" onChange={(event) => setInput(input.key, { name: event.target.value })} className="w-28 shrink-0" />
+          <Textarea aria-label={input.name.trim() || "What it says"} value={input.value} maxLength={LANE_LIMITS.inputValue} placeholder="Fernway, a coffee roaster" onChange={(event) => setInput(input.key, { value: event.target.value })} rows={1} className="min-h-7 flex-1 rounded-md py-[3px]" />
+          <RemoveButton label={`Remove ${input.name.trim() || "this"}`} onClick={() => onChange({ inputs: lane.inputs.filter(({ key }) => key !== input.key) })} />
         </div>
       ))}
-      <div className="flex items-center gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={lane.inputs.length >= LANE_LIMITS.inputs}
-          onClick={() => onChange({ inputs: [...lane.inputs, newLaneInput()] })}
-        >
-          <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" />
-          Add an input
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+        <Button variant="secondary" disabled={lane.inputs.length >= LANE_LIMITS.inputs} onClick={() => onChange({ inputs: [...lane.inputs, newLaneInput()] })}>
+          <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" />
+          Tell it more
         </Button>
-        <span className="text-xs text-muted-foreground">Given to this lane's run after the instruction. {"{{lane}}"} in the instruction is the lane's name.</span>
+        <span className="min-w-0 flex-[1_1_240px] text-muted-foreground">Only this lane’s run reads it, after the instructions</span>
       </div>
     </div>
   );
 }
 
-/** Who keeps what each firing makes, by when, and who gets it otherwise. */
-export function KeeperEditor({
-  keeper,
-  lanes,
-  problem,
-  onChange,
-}: {
-  keeper: KeeperDraft;
-  lanes: number;
-  problem?: string;
-  onChange: (keeper: KeeperDraft) => void;
-}) {
+const ANY_DAY = "any";
+const DAYS = [{ value: ANY_DAY, label: "any day" }, ...WEEKDAYS.map((day) => ({ value: day as string, label: WEEKDAY_NAMES[day] }))];
+
+/** Who checks what it makes, by when, and who does it otherwise. */
+export function CheckerEditor({ keeper, lanes, problem, onChange }: { keeper: KeeperDraft; lanes: readonly LaneDraft[]; problem?: string; onChange: (keeper: KeeperDraft) => void }) {
+  const { me } = useActiveWorkspace();
   const set = (patch: Partial<KeeperDraft>) => onChange({ ...keeper, ...patch });
-  const dayItems: Record<string, string> = { [ANY_DAY]: "Any day", ...Object.fromEntries(WEEKDAYS.map((day) => [day, WEEKDAY_NAMES[day]])) };
+  const backup = usePerson(keeper.backupId);
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm text-foreground">Kept by</span>
-        <PersonSelect label="Keeper" value={keeper.userId} empty={{ value: NOBODY, label: "Nobody: it comes to you" }} onChange={(userId) => set({ userId })} />
+    <div className="flex min-w-0 flex-col gap-2.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-2 text-sm">
+        <PersonChoice label="Who checks it" value={keeper.userId} noOne="Nobody" onPick={(userId) => set({ userId, ...(userId === keeper.backupId ? { backupId: null } : {}) })} />
         {keeper.userId ? (
           <>
-            <span className="text-sm text-foreground">by</span>
-            <InputGroup className="w-28">
-              <InputGroupAddon>
-                <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} className="size-3.5" />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="time"
-                aria-label="Deadline"
-                value={keeper.time}
-                step={300}
-                onChange={(event) => set({ time: event.target.value })}
-                className="[&::-webkit-calendar-picker-indicator]:hidden"
-              />
-            </InputGroup>
-            <Select value={keeper.day ?? ANY_DAY} items={dayItems} onValueChange={(day) => set({ day: day === ANY_DAY ? null : (String(day) as Weekday) })}>
-              <SelectTrigger aria-label="Deadline day" className="h-7 w-32" disabled={!keeper.time}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {Object.entries(dayItems).map(([value, label]) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <span className="text-sm text-foreground">, else</span>
-            <PersonSelect label="Backup" value={keeper.backupId} empty={{ value: NOBODY, label: "Nobody" }} exclude={keeper.userId} onChange={(backupId) => set({ backupId })} />
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <LineWords>by</LineWords>
+              <TimeField label="By when" value={keeper.time} onChange={(time) => set({ time })} />
+              {keeper.time ? <ChoiceMenu label="On which day" value={keeper.day ?? ANY_DAY} items={DAYS} onPick={(day) => set({ day: day === ANY_DAY ? null : (day as Weekday) })} /> : null}
+            </span>
+            {keeper.time ? <TimeZonePicker value={keeper.timeZone} onChange={(timeZone) => set({ timeZone })} /> : null}
+            <span className="flex min-w-0 items-center gap-1.5">
+              <LineWords>else</LineWords>
+              <PersonChoice label="Who else" value={keeper.backupId} noOne="Nobody" exclude={keeper.userId} onPick={(backupId) => set({ backupId })} />
+            </span>
           </>
         ) : null}
       </div>
-      {keeper.userId && keeper.time ? (
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">In</span>
-          <TimeZonePicker value={keeper.timeZone} onChange={(timeZone) => set({ timeZone })} />
-        </div>
-      ) : null}
-      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <HugeiconsIcon icon={InboxIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-        {keeper.userId
-          ? `${lanes > 1 ? "Each lane's result" : "Each result"} lands in their Inbox. ${keeper.backupId ? "If they can't open its folder, or it isn't kept by then, the backup gets it." : "Past the deadline it shows as late."}`
-          : `${lanes > 1 ? "Each lane's result" : "Each result"} lands in your Inbox, In review.`}
-      </p>
-      {problem ? <p className="text-xs text-destructive">{problem}</p> : null}
+      <p className="text-sm text-muted-foreground">{checkerHint(keeper, { lanes, readerId: me.user.id, backupName: backup.name })}</p>
+      <Problem>{problem}</Problem>
     </div>
   );
 }
 
-/** A member of the workspace, or nobody. */
-function PersonSelect({
-  label,
-  value,
-  empty,
-  exclude,
-  onChange,
-}: {
-  label: string;
-  value: string | null;
-  empty: { value: string; label: string };
-  exclude?: string | null;
-  onChange: (userId: string | null) => void;
-}) {
-  const { workspace } = useActiveWorkspace();
-  const members = useQuery({ ...membersQuery(workspace.id), staleTime: 60_000 });
-  const people = (members.data ?? []).filter((member) => member.userId !== exclude);
-  const items: Record<string, string> = { [empty.value]: empty.label, ...Object.fromEntries(people.map((member) => [member.userId, member.name || member.email])) };
+/** Somebody of the workspace, or nobody. */
+function PersonChoice({ label, value, noOne, exclude, onPick }: { label: string; value: string | null; noOne: string; exclude?: string | null; onPick: (userId: string | null) => void }) {
+  const person = usePerson(value);
   return (
-    <Select value={value ?? empty.value} items={items} onValueChange={(next) => onChange(next === empty.value ? null : String(next))}>
-      <SelectTrigger aria-label={label} className="h-7 w-44 min-w-0">
-        <SelectValue>
-          {(key: string | null) =>
-            key && key !== empty.value ? (
-              <span className="flex min-w-0 items-center gap-1.5">
-                <Avatar size="2xs" aria-hidden>
-                  <AvatarFallback>{initials(items[key] ?? "")}</AvatarFallback>
-                </Avatar>
-                <span className="truncate">{items[key]}</span>
-              </span>
-            ) : (
-              <span className="truncate text-muted-foreground">{empty.label}</span>
-            )
-          }
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent className="min-w-52">
-        <SelectItem value={empty.value}>
-          <span className={cn("text-muted-foreground")}>{empty.label}</span>
-        </SelectItem>
-        {people.map((member) => (
-          <SelectItem key={member.userId} value={member.userId}>
-            <Avatar size="2xs" aria-hidden>
-              <AvatarFallback>{initials(member.name || member.email)}</AvatarFallback>
-            </Avatar>
-            {member.name || member.email}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <PersonMenu
+      value={value ? { type: "user", id: value, name: person.name } : null}
+      noOne={noOne}
+      exclude={exclude}
+      onPick={(who) => onPick(who?.id ?? null)}
+      trigger={
+        <ChoiceButton icon={value ? <Face aria-hidden name={person.name} picture={person.picture} size={20} /> : undefined} aria-label={`${label}: ${value ? person.name : noOne}`}>
+          {value ? person.name : noOne}
+        </ChoiceButton>
+      }
+    />
   );
+}
+
+/** What somebody is called: until everyone is here, and once they left, nobody knows. */
+function usePerson(userId: string | null): { name: string; picture?: string | null } {
+  const { workspace } = useActiveWorkspace();
+  const members = useQuery({ ...membersQuery(workspace.id), enabled: userId !== null }).data;
+  const member = members?.find((each) => each.userId === userId);
+  return { name: member ? member.name.trim() || member.email : members ? "Former member" : "…", picture: member?.image };
 }

@@ -5,6 +5,7 @@
  * contracts/cloud-services.md has the fields.
  */
 import { isApiError } from "@/lib/http/errors";
+import { clockTime } from "@/lib/time";
 import { plural } from "@/features/chats/format";
 import type { CloudLimit, CloudLink, CloudServiceName, CloudServiceView, CloudUses, LinkRequest, StorageKey } from "./types";
 
@@ -12,7 +13,6 @@ import type { CloudLimit, CloudLink, CloudServiceName, CloudServiceView, CloudUs
 
 const DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const MONTH = new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" });
-const TIME = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 /** "Nov 28" (UTC, as the cloud's months are). */
 export function shortDay(iso: string | null | undefined): string {
@@ -21,12 +21,8 @@ export function shortDay(iso: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? "" : DAY.format(date);
 }
 
-/** "10:42", in the viewer's time. */
-export function clockTime(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : TIME.format(date);
-}
+/** "10:42 AM", in the viewer's time. */
+export { clockTime };
 
 /** The first day of the next month after a `2026-11` month, or after now: "Dec 1". */
 export function resetsOn(month: string | null | undefined, now: Date = new Date()): string {
@@ -102,7 +98,7 @@ export function statusWord(link: Pick<CloudLink, "status">): { text: string; ton
     case "linked":
       return { text: "Linked", tone: "success" };
     case "unreachable":
-      return { text: "Can’t reach it", tone: "warning" };
+      return { text: "Can’t reach it", tone: "muted" };
     case "upgrade_required":
       return { text: "Paused", tone: "warning" };
     case "key_refused":
@@ -299,7 +295,7 @@ function limitBanner(limit: CloudLimit): Banner {
   }
   return {
     id: `limit-reached-${limit.service}-${limit.meter}`,
-    tone: "warning",
+    tone: "destructive",
     icon: "alert",
     title: limit.service === "storage" ? "This server’s plan has used its storage" : `This server’s plan has used its ${words.reached} for ${monthBefore(limit.resetsAt)}`,
     line: words.stops.replace("{reset}", reset),
@@ -342,7 +338,7 @@ export function cloudBanners(link: CloudLink | null | undefined, storage?: { key
     const since = clockTime(link.statusAt);
     out.push({
       id: "unreachable",
-      tone: "warning",
+      tone: "plain",
       icon: "wifi-off",
       title: `Can’t reach Otterflo Cloud${since ? ` since ${since}` : ""}`,
       line: "App calls and cloud models wait. Files, IMAP email and your own models keep working.",

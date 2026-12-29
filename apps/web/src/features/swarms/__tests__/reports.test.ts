@@ -1,9 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Message } from "@/lib/api/types";
+import { emptyTree, loadTree } from "@/lib/tree/tree-state";
+import { fullTree } from "@/test/fixtures";
 import { chatTimeline } from "@/features/chats/timeline";
-import { AgentsCardView, ReportsFold } from "../agents-card";
+import { Reports } from "../agent-row";
+import { AgentsCardView } from "../agents-card";
 import { applySwarmEvent } from "../events";
 import { ALEX, HIDDEN, READY, WORKING } from "../fixtures";
 import {
@@ -14,10 +17,16 @@ import {
   leadReports,
   readReport,
   reportHeading,
-  reportToggleLabel,
+  reportsText,
   splitAroundAgents,
   startPieceIndex,
 } from "../reports";
+
+const tree = loadTree(emptyTree, fullTree());
+vi.mock("@/lib/storage/workspace-storage", async (original) => ({
+  ...(await original<typeof import("@/lib/storage/workspace-storage")>()),
+  useTreeState: () => tree,
+}));
 
 const message = (overrides: Partial<Message> & Pick<Message, "id">): Message => ({
   chatId: "chat-1",
@@ -77,16 +86,15 @@ describe("reports of the agents a chat run started", () => {
       createElement(AgentsCardView, {
         leadAgent: "Claude Code",
         rows: [WORKING, HIDDEN],
-        logoFor: () => null,
         person: { name: ALEX.name, isViewer: true },
-        waiting: false,
+        open: true,
+        onToggle: () => undefined,
         pool: null,
         reports: folded,
       }),
     );
     // The agent the reader sees has its report, folded; the hidden run says only its team.
-    expect(html).toContain('aria-expanded="false"');
-    expect(html).toContain('aria-label="Show its report"');
+    expect(html).toMatch(/aria-expanded="false"[^>]*>Report</);
     expect(html).toContain("A run in Sales");
     expect(html).toContain("1 report is hidden from you");
     expect(html).not.toContain("Built the table.");
@@ -109,15 +117,16 @@ describe("reports of the agents a chat run started", () => {
     expect(runs.map((each, index) => reportHeading(each, index, runs.length))).toEqual(["Run 1 · Failed", "Run 2"]);
     expect(reportHeading({ status: "finished" }, 0, 1)).toBe("Report");
     expect(reportHeading({ status: "stopped" }, 0, 1)).toBe("Report · Stopped");
-    const fold = renderToStaticMarkup(createElement(ReportsFold, { reports: runs }));
+    const fold = renderToStaticMarkup(createElement(Reports, { reports: runs }));
     expect(fold).toContain("Tests failed.");
     expect(fold).toContain("Second try worked.");
     expect(fold).toContain("Run 1 · Failed");
   });
 
-  it("name their button by what it does", () => {
-    expect(reportToggleLabel(false, 1)).toBe("Show its report");
-    expect(reportToggleLabel(true, 2)).toBe("Hide its 2 reports");
+  it("name the button that opens them", () => {
+    expect(reportsText(0)).toBeNull();
+    expect(reportsText(1)).toBe("Report");
+    expect(reportsText(2)).toBe("2 reports");
   });
 
   it("say how many are hidden", () => {

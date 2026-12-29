@@ -1,10 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
-import { toast } from "@otterflo/ui/components/sonner";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
-import { catalogQuery, useRefreshAfterConnect, useRequestPlugin } from "./api";
+import { catalogQuery, nudgesQuery, useRefreshAfterConnect } from "./api";
 import { ConnectDialog, type ConnectStart } from "./connect-dialog";
 import type { ConnectRequest } from "./discover/connect-dialog";
 import { connectAction, isLockedEntry, type Role } from "./format";
@@ -17,26 +16,29 @@ export interface ConnectPreset {
   usedBy?: UsedByEntry[];
   /** The only choice offered ("me" for a teamspace's each-person plugin). */
   only?: OwnerChoice;
-  /** The request it answers (Discover's Approve): P14 starts with its folder on. */
+  /** The request it answers: the dialog starts with its folder on. */
   request?: ConnectRequest;
 }
 
 /**
- * Connecting from the Plugins activity, as Settings › Plugins' chips did (contracts/plugins.md,
- * "Connecting an account"): a sign-in or a pasted key in the connect dialog (W121a), the IMAP
- * form (W123), Connect Postgres (W37), GitHub's page (W113a); a locked entry takes a server admin
- * to link the server (W132). `dialogs` goes in the page.
+ * Connecting an app from wherever it stands (contracts/plugins.md, "Connecting an account"): a sign-in or
+ * a pasted key in the connect dialog, a mailbox's form, Postgres and GitHub on their own pages. An app that
+ * waits for the server's link takes a server admin to it. `dialogs` goes in the page.
  */
 export function useConnecting(): { start: (entry: CatalogEntry, preset?: ConnectPreset) => void; dialogs: ReactNode } {
   const { workspace } = useActiveWorkspace();
   const navigate = useNavigate();
   const role = workspace.role as Role;
   const catalog = useQuery(catalogQuery(workspace.id));
+  const nudges = useQuery(nudgesQuery(workspace.id)).data;
   const refresh = useRefreshAfterConnect(workspace.id);
   const [connecting, setConnecting] = useState<ConnectStart | null>(null);
   const [imap, setImap] = useState<ConnectPreset | null>(null);
 
-  const start = (entry: CatalogEntry, preset: ConnectPreset = {}) => {
+  const start = (entry: CatalogEntry, asked: ConnectPreset = {}) => {
+    // One of this person's team folders uses the app each person's way: theirs is the one that is missing.
+    const own = !asked.owner && !asked.request && !asked.usedBy && nudges?.some((nudge) => nudge.provider === entry.provider);
+    const preset: ConnectPreset = own ? { ...asked, owner: "me" } : asked;
     if (isLockedEntry(entry)) {
       if (catalog.data?.cloud.canLink) void navigate(at.settings("otterflo-cloud"));
       return;
@@ -70,7 +72,7 @@ export function useConnecting(): { start: (entry: CatalogEntry, preset?: Connect
         onClose={() => setImap(null)}
         onConnected={(accountId) => refresh(accountId)}
         connectInstead={(provider) => {
-          // W123's lookup: a mailbox whose provider has its own sign-in connects with it, where the catalog offers it.
+          // A mailbox whose provider has its own sign-in connects with it, where the catalog offers it.
           const entry = catalog.data?.entries.find((candidate) => candidate.provider === provider && candidate.available);
           return entry && connectAction(entry, role) === "oauth" ? () => setConnecting({ kind: "connect", entry }) : null;
         }}
@@ -78,20 +80,4 @@ export function useConnecting(): { start: (entry: CatalogEntry, preset?: Connect
     </>
   );
   return { start, dialogs };
-}
-
-/** Ask an admin (Q5): sends the owners and admins an Inbox item, once per provider while the page is open. */
-export function useAskAdmin(): { ask: (entry: Pick<CatalogEntry, "provider" | "name">) => void; asked: ReadonlySet<string>; pending: string | null } {
-  const { workspace } = useActiveWorkspace();
-  const request = useRequestPlugin(workspace.id);
-  const [asked, setAsked] = useState<ReadonlySet<string>>(new Set());
-  const ask = (entry: Pick<CatalogEntry, "provider" | "name">) =>
-    request.mutate(entry.provider, {
-      onSuccess: () => {
-        setAsked((previous) => new Set([...previous, entry.provider]));
-        toast.success("Asked the owners and admins", { description: `They get an Inbox item to connect ${entry.name}.` });
-      },
-      onError: (error) => toast.error("Couldn't ask", { description: error instanceof Error ? error.message : undefined }),
-    });
-  return { ask, asked, pending: request.isPending ? (request.variables ?? null) : null };
 }

@@ -17,9 +17,9 @@ import type {
 } from "./types";
 
 /*
- * Made-up pull requests for the dev gallery (./dev-gallery.tsx) and the tests: acme/api #318 as
- * G3 draws it (lint failing, Sam's thread, a draft on line 42) and as G4 draws it (all passed,
- * Dana approved, ready to merge), every merge box state, and routes that answer from memory.
+ * Made-up pull requests for the dev gallery and the tests: acme/api #318 with lint failing, Sam's thread
+ * and a draft on line 42 (`…_FAILING`), the same with all of it passed, approved by Dana and ready to merge
+ * (`…_READY`), every state of merging, and routes that answer from memory.
  */
 
 export const NOW = new Date("2026-12-17T15:00:00Z");
@@ -106,7 +106,7 @@ const check = (overrides: Partial<PullCheck> & Pick<PullCheck, "id" | "name">): 
   ...overrides,
 });
 
-export const CHECKS_G3: PullCheck[] = [
+export const CHECKS_FAILING: PullCheck[] = [
   check({ id: "c_build", name: "build", durationSeconds: 72 }),
   check({ id: "c_test", name: "test", durationSeconds: 160 }),
   check({
@@ -120,7 +120,7 @@ export const CHECKS_G3: PullCheck[] = [
   }),
 ];
 
-export const CHECKS_G4: PullCheck[] = [check({ id: "c_build", name: "build", durationSeconds: 72 }), check({ id: "c_test", name: "test", durationSeconds: 160 }), check({ id: "c_lint", name: "lint", durationSeconds: 48 })];
+export const CHECKS_READY: PullCheck[] = [check({ id: "c_build", name: "build", durationSeconds: 72 }), check({ id: "c_test", name: "test", durationSeconds: 160 }), check({ id: "c_lint", name: "lint", durationSeconds: 48 })];
 
 // Files ---------------------------------------------------------------------------------------------
 
@@ -266,14 +266,14 @@ export const THREAD_RESOLVED: ReviewThread = {
   viewerCanResolve: true,
 };
 
-export const THREADS_G3: PullThreads = {
+export const THREADS_FAILING: PullThreads = {
   threads: [THREAD_LINE_39, THREAD_RESOLVED],
   drafts: [{ id: "6b1f0c2e-7d3a-4e5b-9c8d-1a2b3c4d5e6f", anchor: { path: "src/middleware/rate-limit.ts", side: "RIGHT", line: 42 }, commitId: HEAD, body: "", updatedAt: minutesAgo(0) }],
 };
 
 // The timeline ------------------------------------------------------------------------------------------
 
-export const TIMELINE_G4: TimelineItem[] = [
+export const TIMELINE_READY: TimelineItem[] = [
   {
     kind: "pushed",
     at: minutesAgo(45),
@@ -297,7 +297,7 @@ export const COMMITS: PullCommit[] = [
 
 // The page ----------------------------------------------------------------------------------------------
 
-export const BODY_G4 = [
+export const BODY_READY = [
   "Rate-limited calls now tell clients when to come back. A 429 carries a Retry-After header in whole seconds, rounded up, so clients never retry too early.",
   "",
   "**Changes**",
@@ -338,14 +338,14 @@ const summary = (items: PullCheck[]) => ({
   items,
 });
 
-export const PAGE_G4: PullPage = {
+export const PAGE_READY: PullPage = {
   mountId: WHERE.mountId,
   repo: "acme/api",
   number: 318,
   url: "https://github.com/acme/api/pull/318",
   nodeId: "PR_kwDOAcme318",
   title: "Return Retry-After on rate-limited responses",
-  body: BODY_G4,
+  body: BODY_READY,
   bodyBy: { source: "opened", name: "Alex Morgan", agent: { id: "otterflo", name: "Otterflo" }, at: minutesAgo(60) },
   state: "open",
   draft: false,
@@ -363,7 +363,7 @@ export const PAGE_G4: PullPage = {
   mergedBy: null,
   conversation: { taskId: "ACME-142", taskTitle: "Rate-limited calls should say when to retry", taskStatus: "in_review", chatId: null, chatTitle: null, personId: "u_alex" },
   counts: { files: 3, additions: 33, deletions: 1, commits: 2, checks: 3, threads: 2, unresolvedThreads: 1 },
-  checks: summary(CHECKS_G4),
+  checks: summary(CHECKS_READY),
   reviewers: [
     { person: SAM, team: null, state: "commented", at: minutesAgo(20) },
     { person: DANA, team: null, state: "approved", at: minutesAgo(5) },
@@ -374,10 +374,10 @@ export const PAGE_G4: PullPage = {
   watch: { on: true, stoppedReason: null },
 };
 
-export const PAGE_G3: PullPage = {
-  ...PAGE_G4,
+export const PAGE_FAILING: PullPage = {
+  ...PAGE_READY,
   createdAt: minutesAgo(20),
-  checks: summary(CHECKS_G3),
+  checks: summary(CHECKS_FAILING),
   reviewers: [
     { person: SAM, team: null, state: "commented", at: minutesAgo(12) },
     { person: DANA, team: null, state: "waiting", at: null },
@@ -396,9 +396,9 @@ export const PAGE_G3: PullPage = {
   },
 };
 
-/** The merge box in every state (G4 and the side frame "G4 · Merge box · Other states"), on G4's page. */
+/** Every state of merging, on the page that is ready. */
 export const MERGE_STATES: Array<{ id: string; title: string; page: PullPage }> = (() => {
-  const with_ = (merge: Partial<MergeBox>, page: Partial<PullPage> = {}): PullPage => ({ ...PAGE_G4, ...page, merge: { ...MERGE_READY, ...merge } });
+  const with_ = (merge: Partial<MergeBox>, page: Partial<PullPage> = {}): PullPage => ({ ...PAGE_READY, ...page, merge: { ...MERGE_READY, ...merge } });
   const pendingLines: MergeBox["lines"] = [
     { kind: "checks", ok: null, text: "1 check running", detail: "test" },
     { kind: "reviews", ok: true, text: "1 approval", detail: "Dana Brooks" },
@@ -414,7 +414,7 @@ export const MERGE_STATES: Array<{ id: string; title: string; page: PullPage }> 
       title: "Auto-merge on",
       page: with_({ state: "checks_pending", title: "Checks running", lines: pendingLines, autoMerge: { allowed: true, shown: false, enabled: { method: "squash", by: ALEX, at: minutesAgo(2) } } }),
     },
-    { id: "checks-failed", title: "A required check failed", page: PAGE_G3 },
+    { id: "checks-failed", title: "A required check failed", page: PAGE_FAILING },
     {
       id: "review-required",
       title: "Waiting for an approval",
@@ -567,7 +567,7 @@ export function createFakePullApi(state: FakeState): PullApi {
         {
           body: input.instruction?.toLowerCase().includes("short")
             ? "A 429 now carries Retry-After in whole seconds, rounded up.\n\n**Changes**\n\n- Set `Retry-After` from the bucket's reset time\n- Return a JSON error body"
-            : `${BODY_G4.split("\n")[0]} Clients that honor the header stop hammering the API while their bucket refills.\n\n**Changes**\n\n- Set \`Retry-After\` from the bucket's reset time, rounded up\n- Return a JSON error body instead of plain text\n- Document the header in docs/errors.md\n\n**Testing**\n\n- New unit test covers 0.4s, 1s and 59.6s resets`,
+            : `${BODY_READY.split("\n")[0]} Clients that honor the header stop hammering the API while their bucket refills.\n\n**Changes**\n\n- Set \`Retry-After\` from the bucket's reset time, rounded up\n- Return a JSON error body instead of plain text\n- Document the header in docs/errors.md\n\n**Testing**\n\n- New unit test covers 0.4s, 1s and 59.6s resets`,
           model: { provider: "anthropic", id: "fast" },
           usage: { inputTokens: 4200, outputTokens: 180, costCents: 1 },
         },
@@ -596,7 +596,7 @@ export function createFakePullApi(state: FakeState): PullApi {
   };
 }
 
-/** A fresh copy of G3's or G4's state for one gallery frame. */
+/** A fresh copy of either page's state for one gallery frame. */
 export function fakeState(page: PullPage, threads: PullThreads = { threads: [THREAD_LINE_39], drafts: [] }): FakeState {
-  return structuredClone({ page, files: PULL_FILES, threads, timeline: TIMELINE_G4, checks: page.checks.items, commits: COMMITS });
+  return structuredClone({ page, files: PULL_FILES, threads, timeline: TIMELINE_READY, checks: page.checks.items, commits: COMMITS });
 }

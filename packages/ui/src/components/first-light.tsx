@@ -9,25 +9,24 @@ import { cn } from "cn"
 import { buttonVariants, type ButtonProps } from "@otterflo/ui/components/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@otterflo/ui/components/collapsible"
 
-export { OtterAgentIcon } from "@otterflo/ui/components/agent-tile"
-
-/** The thread owns turn spacing. A reply owns the smaller gaps between paragraphs. */
+/** A chat's messages, 16 apart: what people and agents wrote, and what stands between. */
 function ChatThread({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="chat-thread"
-      className={cn("mx-auto flex w-full max-w-[720px] flex-col gap-8 text-sm leading-[22px] text-foreground wrap-anywhere", className)}
+      className={cn("mx-auto flex w-full max-w-[720px] flex-col gap-4 text-[15px] leading-6 text-foreground wrap-anywhere", className)}
       {...props}
     />
   )
 }
 
+/** What the person wrote, on gray at the right. Each line of it goes in its own direction. */
 function UserMessage({ className, ...props }: React.ComponentProps<"article">) {
   return (
     <article
       data-slot="user-message"
       aria-label="Your message"
-      className={cn("max-w-[min(498px,85%)] self-end rounded-[14px] bg-subtle px-3.5 py-2 whitespace-pre-wrap", className)}
+      className={cn("max-w-[min(498px,85%)] self-end rounded-[14px] bg-subtle px-3.5 py-[9px] whitespace-pre-wrap [unicode-bidi:plaintext]", className)}
       {...props}
     />
   )
@@ -98,7 +97,7 @@ function TaskGroup({
 }) {
   return (
     <Collapsible data-slot="task-group" defaultOpen={defaultOpen} className={cn("@container/tasks", className)}>
-      <CollapsibleTrigger className="group flex h-9 w-full items-center gap-2 rounded-md bg-sidebar px-3 text-sm font-medium outline-none hover:bg-accent focus-visible:bg-accent">
+      <CollapsibleTrigger className="group flex h-9 w-full items-center gap-2 rounded-md bg-muted px-3 text-sm font-medium outline-none hover:bg-accent focus-visible:bg-accent">
         <DisclosureArrow />
         {label}
         <span className="text-xs font-normal text-muted-foreground tabular-nums">{count}</span>
@@ -151,7 +150,7 @@ function TaskRow({
       role="listitem"
       data-slot="task-row"
       className={cn(
-        "grid min-h-12 grid-cols-[28px_64px_minmax(0,1fr)_28px_76px_28px] items-center gap-x-2 border-b border-border px-2 text-xs text-muted-foreground last:border-b-0 hover:bg-sidebar focus-within:bg-sidebar",
+        "grid min-h-12 grid-cols-[28px_64px_minmax(0,1fr)_28px_76px_28px] items-center gap-x-2 border-b border-border px-2 text-xs text-muted-foreground last:border-b-0 hover:bg-accent focus-within:bg-accent",
         "@max-lg/tasks:grid-cols-[28px_minmax(0,1fr)_28px_76px_28px] @max-lg/tasks:gap-y-1 @max-lg/tasks:py-2",
         className
       )}
@@ -210,7 +209,7 @@ function DesignToolbar({ label, children, className }: { label: string; children
     <Toolbar.Root
       data-slot="design-toolbar"
       aria-label={label}
-      className={cn("flex w-fit max-w-full flex-wrap items-center gap-1 rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-floating", className)}
+      className={cn("flex w-fit max-w-full flex-wrap items-center gap-1 rounded-xl bg-popover p-1 text-popover-foreground shadow-floating", className)}
     >
       <span className="mr-1 truncate border-r border-border px-2 text-xs font-medium">{label}</span>
       {children}

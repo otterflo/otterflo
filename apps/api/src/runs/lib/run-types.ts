@@ -213,10 +213,17 @@ export interface RunFileChanges {
   files: RunFileChange[];
   /** Changed paths that could not be counted: moved or deleted since, or never saved by the run. */
   missing: string[];
+  /** The files that were at the missing paths while the run went, by path, as far as the log says. Counts from before this was kept don't say. */
+  missingIds?: Record<string, string>;
   /** Lines added and removed across the files that could be compared. */
   added: number;
   removed: number;
   countedAt: string;
+  /**
+   * The workspace's newest change by then (storage's cursor), so later than every save of the run: a
+   * search index that has it knows each of these files. Counts from before this was kept don't say.
+   */
+  cursor?: number;
 }
 
 /** A person, as shown next to a run or an approval. */

@@ -25,7 +25,7 @@ export function Done({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" aria-hidden className={cn("size-3.5 shrink-0 text-success", className)}>
       <circle cx="12" cy="12" r="9" fill="currentColor" />
-      <path d="M8 12.5L10.75 15L16 9.5" fill="none" stroke="white" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M8 12.5L10.75 15L16 9.5" fill="none" stroke="var(--background)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

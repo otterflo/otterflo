@@ -1,49 +1,37 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { PageRow, UNDER_BUTTONS } from "@otterflo/ui/components/page-row";
+import { RowButton } from "@otterflo/ui/components/panel-row";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import {
-  Alert02Icon,
-  BubbleChatIcon,
-  Comment01Icon,
-  File02Icon,
-  HugeiconsIcon,
-  LockIcon,
-  MoreHorizontalIcon,
-  PencilEdit02Icon,
-  PlayCircleIcon,
-  Task01Icon,
-  type IconSvgElement,
-} from "@otterflo/ui/lib/icons";
+import { Alert02Icon, HugeiconsIcon, LockIcon, PencilEdit02Icon, UndoIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { initials } from "@/lib/api/use-workspace";
+import { aboutMemory } from "@/features/guide/about-guide";
+import { useAskAbout } from "@/features/guide/asked";
+import { AnyIcon, type AnyIconValue } from "@/features/icons/any-icon";
 import { instructionKeys, instructionLayersQuery, instructionsApi } from "@/features/instructions/api";
+import { rowTime } from "@/lib/time";
 import type { OpenItem } from "@/shell/open-item";
 import { OpenLink } from "@/shell/open-link";
+import { useOpenItem } from "@/shell/use-open-item";
 import { memoryClient, useMemoryMutation, useMemorySettle } from "./api";
-import { confirmedLine, pastRange, placeLabel, rowPerson, shortDate, sinceLabel, sourceChip, type SourceIcon } from "./model";
-import { MemoryDialog } from "./memory-dialog";
-import { withInstruction } from "./rows";
+import { pastRange, placeLabel, sourceChip, type SourceIcon } from "./model";
+import { factDay, isFresh, sourceStory, whoSaid, withInstruction } from "./rows";
 import type { ForgottenMemory, Memory } from "./types";
 
 /*
- * One memory as the Guide shows it (contracts/memory.md, "UI contract"; Paper "Memory · Row
- * states", 3W7W-0): the fact, since when, where it came from, who said yes, and Edit and Forget
- * in a lane kept free for them. Past rows are gray, never struck through, with Restore. A row's
- * own address (`#memory-<id>`) scrolls to it and lights it up.
+ * What agents remember, a fact to a row: its words, who it is from and when. A click changes it; at its
+ * end are Undo for what an agent saved lately, and ··· with where it came from. One that isn't true
+ * anymore, and one someone had agents forget, are quiet rows with Restore.
  */
 
-export type RowSize = "section" | "card";
-
-const SOURCE_ICONS: Record<SourceIcon, IconSvgElement> = {
-  chat: BubbleChatIcon,
-  task: Task01Icon,
-  file: File02Icon,
-  run: PlayCircleIcon,
+const SOURCE_ICONS: Record<SourceIcon, AnyIconValue> = {
+  chat: "chats",
+  task: "tasks",
+  file: "doc",
+  run: "agent",
   person: PencilEdit02Icon,
   hidden: LockIcon,
 };
@@ -58,81 +46,43 @@ export function sourceItem(memory: Pick<Memory, "source">): OpenItem | null {
   return null;
 }
 
-/** The story behind a chip, on hover: who saved it, from where, and when. */
-function sourceStory(memory: Pick<Memory, "addedBy" | "savedAt" | "since" | "source" | "hidden">): string {
-  if (memory.hidden) return "Only you can see where this came from.";
-  const by = memory.addedBy;
-  const when = memory.savedAt ? new Date(memory.savedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : shortDate(memory.since);
-  if (!by) return `In the file since ${when}.`;
-  if (by.agent) return `${by.agent.name} saved it for ${by.name} on ${when}.`;
-  return `${by.name} added it on ${when}.`;
-}
-
-/** The source as a chip: its kind's icon and its words, linked when the reader can open it. */
-export function SourceChip({ memory, className }: { memory: Pick<Memory, "source" | "hidden" | "addedBy" | "savedAt" | "since">; className?: string }) {
+/** Where a fact came from, with its icon: a link for those who can open it. */
+export function SourceLink({ memory }: { memory: Pick<Memory, "source" | "hidden" | "addedBy" | "savedAt" | "since"> }) {
   const chip = sourceChip(memory.source, memory);
   if (!chip) return null;
   const item = sourceItem(memory);
-  const body = (
+  const words = (
     <>
-      <HugeiconsIcon icon={SOURCE_ICONS[chip.icon]} strokeWidth={1.75} aria-hidden className="size-3 shrink-0" />
+      <AnyIcon icon={SOURCE_ICONS[chip.icon]} strokeWidth={1.75} className="size-3.5" />
       <span className="truncate">{chip.label}</span>
     </>
   );
-  const look = cn(
-    "flex h-5.5 max-w-49 min-w-0 items-center gap-1.25 rounded-sm border border-border px-1.75 text-xs text-muted-foreground",
-    item && "hover:border-border-focus hover:text-foreground",
-    className,
-  );
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex min-w-0" />}>
-        {item ? (
-          <OpenLink item={item} className={look}>
-            {body}
-          </OpenLink>
-        ) : (
-          <span className={look}>{body}</span>
-        )}
-      </TooltipTrigger>
-      <TooltipContent>{sourceStory(memory)}</TooltipContent>
-    </Tooltip>
+  const look = "flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground";
+  return item ? (
+    <OpenLink item={item} className={cn(look, "rounded-sm outline-none hover:text-foreground focus-visible:text-foreground")} title={sourceStory(memory)}>
+      {words}
+    </OpenLink>
+  ) : (
+    <span className={look} title={sourceStory(memory)}>
+      {words}
+    </span>
   );
 }
 
-/** Who confirmed it (or added it by hand), as an avatar with the words on hover. */
-function PersonMark({ memory }: { memory: Pick<Memory, "confirmedBy" | "addedBy"> }) {
-  const person = rowPerson(memory);
-  if (!person) return <span aria-hidden className="size-5 shrink-0" />;
-  return (
-    <Tooltip>
-      <TooltipTrigger render={<Avatar size="xs" aria-label={confirmedLine(memory)} />}>
-        <AvatarFallback>{initials(person.name)}</AvatarFallback>
-      </TooltipTrigger>
-      <TooltipContent>{confirmedLine(memory)}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-/**
- * Lights a row up once when the address names it (`#memory-<id>`), and scrolls to it: as the
- * Guide opens, and when a link names it while the Guide's tab is already open.
- */
+/** Lights a row up once when the address names it, and scrolls to it: as the Guide opens, and when a link names it while it is open. */
 function useAddressed(id: string) {
   const ref = useRef<HTMLDivElement>(null);
   const [lit, setLit] = useState(false);
-  const hash = useRouterState({ select: (router) => router.location.hash });
+  const isNamed = useRouterState({ select: ({ location }) => location.hash.replace(/^#/, "") === `memory-${id}` });
+  // The same link once more is another visit.
+  const visit = useRouterState({ select: ({ location }) => (location.hash ? location.state.__TSR_key : undefined) });
   useEffect(() => {
-    const check = () => {
-      if (globalThis.location?.hash !== `#memory-${id}` || !ref.current) return;
-      ref.current.scrollIntoView({ block: "center", behavior: "smooth" });
-      setLit(true);
-      window.setTimeout(() => setLit(false), 2400);
-    };
-    check();
-    window.addEventListener("hashchange", check);
-    return () => window.removeEventListener("hashchange", check);
-  }, [id, hash]);
+    if (!isNamed || !ref.current) return;
+    ref.current.scrollIntoView({ block: "center", behavior: "smooth" });
+    setLit(true);
+    const timer = window.setTimeout(() => setLit(false), 2400);
+    return () => window.clearTimeout(timer);
+  }, [isNamed, visit]);
   return { ref, lit };
 }
 
@@ -161,108 +111,112 @@ export function useForget(workspaceId: string) {
       });
 }
 
-/** A row's hover lane: words as quiet buttons, kept free so rows line up whether or not they show. */
-function Lane({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <div className={cn("flex shrink-0 items-center justify-end gap-0.5 opacity-0 transition-opacity group-hover/memory:opacity-100 group-focus-within/memory:opacity-100", className)}>
-      {children}
-    </div>
-  );
-}
+/** 44 high with its line, and its words stand under the part's name. */
+const ROW = "min-h-11 border-b border-line-subtle px-0";
+const WORDS = "pt-[11px] pb-2.5 text-clip leading-[22px] wrap-anywhere";
+const LIT = "[--row:var(--tint)]";
 
-function LaneButton({ children, onClick, disabled }: { children: ReactNode; onClick: () => void; disabled?: boolean }) {
-  return (
-    <Button variant="ghost" size="sm" disabled={disabled} onClick={onClick} className="h-6 px-1.75 text-[13px]">
-      {children}
-    </Button>
-  );
-}
-
-/** One current memory: the fact, its since, source and person, and Edit and Forget. */
-export function MemoryRow({ workspaceId, memory, size = "section", workspaceName }: { workspaceId: string; memory: Memory; size?: RowSize; workspaceName: string }) {
+/** One thing agents remember. `onEdit` opens the dialog that changes it, for whoever may. */
+export function MemoryRow({ workspaceId, workspaceName, memory, now, onEdit }: { workspaceId: string; workspaceName: string; memory: Memory; now: Date; onEdit: () => void }) {
   const { ref, lit } = useAddressed(memory.id);
-  const [editing, setEditing] = useState(false);
+  const asking = useAskAbout(memory.id, (page) => aboutMemory(page, memory));
   const forget = useForget(workspaceId);
-  const personal = memory.scope === "personal";
-  // Edit memory: the same dialog as Remember something (./memory-dialog.tsx).
-  const editDialog = <MemoryDialog workspaceId={workspaceId} state={editing ? { kind: "edit", memory } : null} onClose={() => setEditing(false)} />;
-
-  const actions = (
-    <>
-      {memory.canEdit ? <LaneButton onClick={() => setEditing(true)}>Edit</LaneButton> : null}
-      {memory.canEdit || memory.canUndo ? <LaneButton onClick={() => void forget(memory)}>Forget</LaneButton> : null}
-      {personal ? <PersonalMenu workspaceId={workspaceId} memory={memory} workspaceName={workspaceName} /> : null}
-    </>
-  );
-  const lock = memory.hidden ? (
-    <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex shrink-0 text-muted-foreground" aria-label="Only you can see where this came from." />}>
-        <HugeiconsIcon icon={LockIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-      </TooltipTrigger>
-      <TooltipContent>Only you can see where this came from.</TooltipContent>
-    </Tooltip>
-  ) : null;
-  const secret = memory.secret ? (
-    <span className="flex items-center gap-1.5 text-xs text-warning">
-      <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-      This looks like a password or key: agents don't see it.
-      <button type="button" className="font-medium text-link hover:underline" onClick={() => void forget(memory)}>
-        Forget it?
-      </button>
-    </span>
-  ) : null;
-
-  if (size === "card") {
-    return (
-      <div
-        id={`memory-${memory.id}`}
-        ref={ref}
-        className={cn("group/memory relative flex flex-col gap-1 rounded-md py-1.5 pr-1 pl-0 transition-colors", lit && "bg-tint")}
-      >
-        <div className="flex items-start gap-2">
-          <span className="min-w-0 flex-1 text-sm text-foreground">{memory.text}</span>
-          {/* Over the text's end while the row is hovered, so the fact has the card's width. */}
-          <Lane className="pointer-events-none absolute top-1 right-0 rounded-md bg-background pl-1 shadow-[-8px_0_8px_var(--background)] group-focus-within/memory:pointer-events-auto group-hover/memory:pointer-events-auto">
-            {actions}
-          </Lane>
-        </div>
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="shrink-0 text-xs text-muted-foreground">{sinceLabel(memory.since)}</span>
-          <SourceChip memory={memory} className="h-5" />
-          {lock}
-          <span className="flex-1" />
-          <PersonMark memory={memory} />
-        </div>
-        {secret}
-        {editDialog}
-      </div>
-    );
-  }
-
+  const canForget = memory.canEdit || memory.canUndo;
+  const isUndo = canForget && isFresh(memory, now);
+  const who = whoSaid(memory);
   return (
-    <div id={`memory-${memory.id}`} ref={ref} className={cn("group/memory flex flex-col rounded-md transition-colors hover:bg-sidebar", lit && "bg-tint hover:bg-tint")}>
-      <div className="flex min-h-9 items-center gap-3 pr-2 pl-2.5">
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm text-foreground">
-          <span className="min-w-0">{memory.text}</span>
-          {lock}
-        </span>
-        <div className="flex w-49 shrink-0 justify-end">
-          <SourceChip memory={memory} />
-        </div>
-        <span className="w-22 shrink-0 text-[13px] text-muted-foreground">{sinceLabel(memory.since)}</span>
-        <PersonMark memory={memory} />
-        <Lane className="w-28">{actions}</Lane>
-      </div>
-      {secret ? <div className="pb-1.5 pl-2.5">{secret}</div> : null}
-      {editDialog}
+    <div className="flex flex-col">
+      <PageRow
+        ref={ref}
+        id={`memory-${memory.id}`}
+        title={memory.text}
+        titleClassName={WORDS}
+        pointed={asking?.pointed}
+        onClick={memory.canEdit ? onEdit : undefined}
+        side={
+          <>
+            {memory.hidden ? (
+              <span role="img" aria-label="Only you can see where this came from." title="Only you can see where this came from." className="text-muted-foreground">
+                <HugeiconsIcon icon={LockIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+              </span>
+            ) : null}
+            <span title={sourceStory(memory)} className="flex items-center gap-3 text-xs text-muted-foreground">
+              {who ? <span>{who}</span> : null}
+              <span className={cn("min-w-14 text-right whitespace-nowrap", UNDER_BUTTONS)}>{rowTime(factDay(memory), now)}</span>
+            </span>
+          </>
+        }
+        buttons={
+          <>
+            {isUndo ? <RowButton label="Undo" icon={UndoIcon} className="pointer-coarse:hidden" onClick={() => void forget(memory)} /> : null}
+            <MemoryMenu workspaceId={workspaceId} workspaceName={workspaceName} memory={memory} forget={canForget ? { word: isUndo ? "Undo" : "Forget", now: () => void forget(memory) } : null} onEdit={memory.canEdit ? onEdit : null} onAsk={asking?.ask ?? null} />
+          </>
+        }
+        buttonsAt="over"
+        className={cn(ROW, memory.secret && "border-b-0", lit && LIT)}
+      />
+      {memory.secret ? (
+        <p className="flex flex-wrap items-center gap-1.5 border-b border-line-subtle pb-2.5 text-xs text-muted-foreground">
+          <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-destructive" />
+          This looks like a password or key: agents don't see it.
+          {canForget ? (
+            <button type="button" className="rounded-sm text-link outline-none hover:underline focus-visible:underline" onClick={() => void forget(memory)}>
+              Forget it?
+            </button>
+          ) : null}
+        </p>
+      ) : null}
     </div>
   );
 }
 
-/** A personal row's ···: Share with the place it would have gone to, and Make it an instruction. */
-function PersonalMenu({ workspaceId, memory, workspaceName }: { workspaceId: string; memory: Memory; workspaceName: string }) {
+/** A row's ···: where it came from, and for a person's own fact, Share with the place it would have gone to and Make it an instruction. */
+function MemoryMenu({
+  workspaceId,
+  workspaceName,
+  memory,
+  forget,
+  onEdit,
+  onAsk,
+}: {
+  workspaceId: string;
+  workspaceName: string;
+  memory: Memory;
+  forget: { word: "Undo" | "Forget"; now: () => void } | null;
+  onEdit: (() => void) | null;
+  onAsk: (() => void) | null;
+}) {
+  const opener = useOpenItem();
+  const own = useOwnMemory(workspaceId, workspaceName, memory);
+  const source = sourceItem(memory);
+  const from = source && sourceChip(memory.source, memory);
+  if (!onEdit && !onAsk && !forget && !source && !own) return null;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<RowButton label="More" />} />
+      <DropdownMenuContent align="end" className="w-auto max-w-72 min-w-44">
+        <DropdownMenuGroup>
+          {onEdit ? <DropdownMenuItem onClick={onEdit}>Edit</DropdownMenuItem> : null}
+          {onAsk ? <DropdownMenuItem onClick={onAsk}>Ask about this</DropdownMenuItem> : null}
+          {source && from ? (
+            <DropdownMenuItem onClick={() => opener.open(source)}>
+              <span className="truncate">Open {from.label}</span>
+            </DropdownMenuItem>
+          ) : null}
+          {own?.where ? <DropdownMenuItem onClick={() => void own.share()}>Share with {own.where}</DropdownMenuItem> : null}
+          {own ? <DropdownMenuItem onClick={() => void own.makeInstruction()}>Make it an instruction</DropdownMenuItem> : null}
+          {forget ? <DropdownMenuItem onClick={forget.now}>{forget.word}</DropdownMenuItem> : null}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** What only the person themself can do with a fact of their own. Null for the ones others share. */
+function useOwnMemory(workspaceId: string, workspaceName: string, memory: Memory) {
   const queryClient = useQueryClient();
   const settle = useMemorySettle(workspaceId);
+  if (memory.scope !== "personal") return null;
   const shareTo = memory.shareTo && !memory.hidden ? memory.shareTo : null;
   const where = shareTo ? (shareTo.scope === "workspace" ? workspaceName : placeLabel({ scope: shareTo.scope, team: shareTo.team ?? null, project: shareTo.project ?? null })) : null;
 
@@ -292,88 +246,65 @@ function PersonalMenu({ workspaceId, memory, workspaceName }: { workspaceId: str
       void queryClient.invalidateQueries({ queryKey: instructionKeys.all(workspaceId) });
     }
   };
+  return { where, share, makeInstruction };
+}
 
+/** A quiet row with Restore: what was true once, and what someone had agents forget. */
+function EarlierRow({ text, note, restoring, onRestore, children }: { text: string; note: string; restoring: boolean; onRestore: (() => void) | null; children: ReactNode }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More for this memory" />}>
-        <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuGroup>
-          {where ? <DropdownMenuItem onClick={() => void share()}>Share with {where}</DropdownMenuItem> : null}
-          <DropdownMenuItem onClick={() => void makeInstruction()}>Make it an instruction</DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <PageRow
+      title={text}
+      titleClassName="pt-[11px] text-clip leading-[22px] wrap-anywhere text-muted-foreground"
+      note={note}
+      actions={
+        onRestore ? (
+          <Button variant="ghost" size="sm" loading={restoring} onClick={onRestore}>
+            {children}
+          </Button>
+        ) : undefined
+      }
+      className={cn(ROW, "[&_[data-slot=row-note]]:pb-2")}
+    />
   );
 }
 
-/** A Past fact: gray, never struck through, its dates and source, and Restore. */
+/** A fact that isn't true anymore: when it was and where it came from. Restore makes it current again. */
 export function PastRow({ workspaceId, memory, canEdit }: { workspaceId: string; memory: Memory; canEdit: boolean }) {
   const { ref, lit } = useAddressed(memory.id);
-  const restore = useMemoryMutation(workspaceId, (client, _: void) => client.restore(workspaceId, memory.id));
+  const restore = useMemoryMutation(workspaceId, (client, _: void) => client.restore(workspaceId, memory.id), {
+    onSuccess: () => toast.success("It's current again", { description: "The fact that replaced it moved to Past." }),
+    onError: (error) => toast.error("Couldn't restore it", { description: error.message }),
+  });
   const source = sourceChip(memory.source, memory);
   return (
-    <div id={`memory-${memory.id}`} ref={ref} className={cn("group/memory flex items-center gap-3 rounded-md py-1.5 pr-2 pl-2", lit && "bg-tint")}>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.75">
-        <span className="text-sm text-muted-foreground">{memory.text}</span>
-        <span className="truncate text-xs text-muted-foreground/70">{[pastRange(memory), source?.label].filter(Boolean).join(" · ")}</span>
-      </div>
-      {canEdit ? (
-        <Lane>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 px-1.75 text-[13px]"
-                  loading={restore.isPending}
-                  onClick={() =>
-                    restore.mutate(undefined, {
-                      onSuccess: () => toast.success("It's current again", { description: "The fact that replaced it moved to Past." }),
-                      onError: (error) => toast.error("Couldn't restore it", { description: error.message }),
-                    })
-                  }
-                />
-              }
-            >
-              Restore
-            </TooltipTrigger>
-            <TooltipContent>Make current again</TooltipContent>
-          </Tooltip>
-        </Lane>
-      ) : null}
+    <div ref={ref} className={cn("rounded-lg transition-colors", lit && "bg-tint")}>
+      <EarlierRow
+        text={memory.text}
+        note={[pastRange(memory), source?.label].filter(Boolean).join(" · ")}
+        restoring={restore.isPending}
+        onRestore={canEdit ? () => restore.mutate() : null}
+      >
+        Restore
+      </EarlierRow>
     </div>
   );
 }
 
-/** A memory forgotten in the last 30 days, with Restore. */
+/** A memory forgotten in the last 30 days. */
 export function ForgottenRow({ workspaceId, item }: { workspaceId: string; item: ForgottenMemory }) {
-  const restore = useMemoryMutation(workspaceId, (client, _: void) => client.restore(workspaceId, item.id));
-  const by = item.forgottenBy ? ` by ${item.forgottenBy.name}` : "";
+  const restore = useMemoryMutation(workspaceId, (client, _: void) => client.restore(workspaceId, item.id), {
+    onSuccess: () => toast.success("Brought it back"),
+    onError: (error) => toast.error("Couldn't restore it", { description: error.message }),
+  });
+  const day = new Date(item.forgottenAt).toLocaleDateString("en-US", { month: "short", day: "numeric" });
   return (
-    <div className="group/memory flex items-center gap-3 rounded-md py-1.5 pr-2 pl-2">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.75">
-        <span className="text-sm text-muted-foreground">{item.text}</span>
-        <span className="truncate text-xs text-muted-foreground/70">
-          Forgotten {new Date(item.forgottenAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
-          {by}
-        </span>
-      </div>
-      <Lane>
-        <LaneButton
-          disabled={restore.isPending}
-          onClick={() =>
-            restore.mutate(undefined, {
-              onSuccess: () => toast.success("Brought it back"),
-              onError: (error) => toast.error("Couldn't restore it", { description: error.message }),
-            })
-          }
-        >
-          Restore
-        </LaneButton>
-      </Lane>
-    </div>
+    <EarlierRow
+      text={item.text}
+      note={`Forgotten ${day}${item.forgottenBy ? ` by ${item.forgottenBy.name}` : ""}`}
+      restoring={restore.isPending}
+      onRestore={() => restore.mutate()}
+    >
+      Restore
+    </EarlierRow>
   );
 }

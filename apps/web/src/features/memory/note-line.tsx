@@ -61,7 +61,7 @@ export function MemoryNoteLine({ workspaceId, note }: { workspaceId: string; not
         <MemoryIcon className="size-3.5" />
         <span>Forgotten</span>
         {/* The API drops a forgotten fact's words from its line: then there is nothing to quote. */}
-        {note.text.trim() ? <span className="min-w-0 truncate text-muted-foreground/70">“{trimFact(note.text)}”</span> : null}
+        {note.text.trim() ? <span className="min-w-0 truncate">“{trimFact(note.text)}”</span> : null}
         {memoryId && note.memory?.canUndo !== false ? (
           <>
             <span aria-hidden>·</span>

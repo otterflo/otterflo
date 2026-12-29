@@ -57,20 +57,19 @@ export function folderName(path: string): string {
   return pathName(path);
 }
 
-/** D18b's line under the folder: "Documents up to date · 2.4 GB · 1 repo still copying". */
-export function folderSummary(status: Pick<FolderStatus, "state" | "pending" | "spaceUsed" | "repos">): { text: string; tone: "ok" | "busy" | "warn" | "muted" } {
-  const documents: Record<FolderStatus["state"], { text: string; tone: "ok" | "busy" | "warn" | "muted" }> = {
-    synced: { text: "Documents up to date", tone: "ok" },
-    syncing: { text: status.pending > 0 ? `Syncing ${plural(status.pending, "file", "files")}` : "Syncing documents", tone: "busy" },
-    paused: { text: "Syncing paused", tone: "muted" },
-    offline: { text: "Offline, waiting to sync", tone: "muted" },
-    error: { text: "Some documents can’t sync", tone: "warn" },
+/** How the folder's sync stands, for its tag, and what is quiet beside it: "2.4 GB · 1 repo still copying". */
+export function folderSummary(status: Pick<FolderStatus, "state" | "pending" | "spaceUsed" | "repos">): { text: string; tone: "green" | "blue" | "red" | "gray"; line: string | null } {
+  const documents: Record<FolderStatus["state"], { text: string; tone: "green" | "blue" | "red" | "gray" }> = {
+    synced: { text: "Documents up to date", tone: "green" },
+    syncing: { text: status.pending > 0 ? `Syncing ${plural(status.pending, "file", "files")}` : "Syncing documents", tone: "blue" },
+    paused: { text: "Syncing paused", tone: "gray" },
+    offline: { text: "Offline, waiting to sync", tone: "gray" },
+    error: { text: "Some documents can’t sync", tone: "red" },
   };
-  const first = documents[status.state];
-  const parts = [first.text];
+  const parts: string[] = [];
   if (status.spaceUsed !== null) parts.push(formatBytes(status.spaceUsed));
   if (status.repos.copying > 0) parts.push(`${plural(status.repos.copying, "repo", "repos")} still copying`);
-  return { text: parts.join(" · "), tone: first.tone };
+  return { ...documents[status.state], line: parts.join(" · ") || null };
 }
 
 /** "Otterflo sync", "git · alex/rate-limits", or "git · your own clone" for a folder that is the person's own checkout. */

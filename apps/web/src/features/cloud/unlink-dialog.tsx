@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@otterflo/ui/components/button";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import { CloudIcon, DatabaseIcon, HugeiconsIcon, Tick02Icon, Unlink04Icon } from "@otterflo/ui/lib/icons";
+import { CloudIcon, HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { isApiError } from "@/lib/http/errors";
 import { cloudUsesQuery, useUnlink } from "./api";
 import { CommandBox, DiagramArrow, OutLink, ServiceTile } from "./cloud-bits";
@@ -33,20 +33,15 @@ function UnlinkContent({ link, onClose }: { link: CloudLink; onClose: () => void
   if (link.services.storage.inUse || uses.data?.storage.inUse || refused) return <MoveFirst link={link} onClose={onClose} />;
   const rows = stopRows(link, uses.data);
   return (
-    <DialogContent className="gap-0 p-0 sm:max-w-[560px]">
-      <div className="flex items-start gap-3 px-5 pt-5 pb-1 pr-12">
-        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-destructive/8 text-destructive">
-          <HugeiconsIcon icon={Unlink04Icon} strokeWidth={1.7} className="size-4.5" />
-        </span>
-        <div className="flex min-w-0 flex-col gap-1">
-          <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">Unlink this server?</DialogTitle>
-          <DialogDescription className="text-sm text-muted-foreground">The key stops working at once. You can link again any time.</DialogDescription>
-        </div>
-      </div>
-      <div className="flex flex-col gap-2 px-5 pt-4">
+    <DialogContent className="sm:max-w-[560px]">
+      <DialogHeader>
+        <DialogTitle>Unlink this server?</DialogTitle>
+        <DialogDescription>The key stops working at once. You can link again any time.</DialogDescription>
+      </DialogHeader>
+      <div className="flex flex-col gap-2">
         <p className="text-xs font-medium text-muted-foreground">What stops</p>
         {uses.isPending ? (
-          <div aria-hidden className="flex flex-col rounded-lg border border-border">
+          <div aria-hidden className="flex flex-col rounded-lg border border-line-raised">
             {[0, 1].map((row) => (
               <div key={row} className="flex items-center gap-3 border-b border-border px-3.5 py-2.75 last:border-b-0">
                 <Skeleton className="size-6.5 rounded-[7px]" />
@@ -58,7 +53,7 @@ function UnlinkContent({ link, onClose }: { link: CloudLink; onClose: () => void
             ))}
           </div>
         ) : rows.length ? (
-          <ul className="flex flex-col rounded-lg border border-border">
+          <ul className="flex flex-col rounded-lg border border-line-raised">
             {rows.map((row) => (
               <li key={row.service} className="flex items-center gap-3 border-b border-border px-3.5 py-2.75 last:border-b-0">
                 <ServiceTile service={row.service} size={26} />
@@ -70,19 +65,18 @@ function UnlinkContent({ link, onClose }: { link: CloudLink; onClose: () => void
             ))}
           </ul>
         ) : (
-          <p className="rounded-lg border border-border px-3.5 py-3 text-xs text-muted-foreground">Nothing on this server uses Otterflo Cloud right now.</p>
+          <p className="rounded-lg border border-line-raised px-3.5 py-3 text-xs text-muted-foreground">Nothing on this server uses Otterflo Cloud right now.</p>
         )}
+        <p className="flex items-center gap-2 pt-1 text-xs text-muted-foreground">
+          <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-success" />
+          Files, IMAP email, databases and your own model keys keep working.
+        </p>
       </div>
-      <p className="flex items-center gap-2 px-5 pt-3 text-xs text-muted-foreground">
-        <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-success" />
-        Files, IMAP email, databases and your own model keys keep working.
-      </p>
-      <div className="mt-5 flex items-center gap-2 rounded-b-xl border-t border-border bg-sidebar px-5 py-3">
-        <span className="min-w-0 flex-1 text-xs text-muted-foreground">Storage isn’t in use, so nothing to move.</span>
-        <DialogClose render={<Button variant="outline" className="h-8 px-3" disabled={unlink.isPending} />}>Cancel</DialogClose>
+      <DialogFooter>
+        <span className="mr-auto text-xs text-muted-foreground">Storage isn’t in use, so nothing to move.</span>
+        <DialogClose render={<Button variant="outline" shortcut="escape" disabled={unlink.isPending} />}>Cancel</DialogClose>
         <Button
           variant="destructive"
-          className="h-8 px-3"
           loading={unlink.isPending}
           onClick={() =>
             unlink.mutate(undefined, {
@@ -99,7 +93,7 @@ function UnlinkContent({ link, onClose }: { link: CloudLink; onClose: () => void
         >
           Unlink
         </Button>
-      </div>
+      </DialogFooter>
     </DialogContent>
   );
 }
@@ -108,19 +102,14 @@ function UnlinkContent({ link, onClose }: { link: CloudLink; onClose: () => void
 function MoveFirst({ link, onClose }: { link: CloudLink; onClose: () => void }) {
   const bytes = link.usage?.storage.bytes;
   return (
-    <DialogContent className="gap-0 p-0 sm:max-w-[488px]" showCloseButton={false}>
-      <div className="flex items-start gap-3 px-4.5 pt-4.5 pb-1">
-        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-warning/10 text-warning">
-          <HugeiconsIcon icon={DatabaseIcon} strokeWidth={1.7} className="size-4.5" />
-        </span>
-        <div className="flex min-w-0 flex-col gap-1">
-          <DialogTitle className="font-sans text-md tracking-normal">Move your files out first</DialogTitle>
-          <DialogDescription className="text-sm text-muted-foreground">
-            Otterflo Cloud holds this server’s {bytes ? `${bytesLabel(bytes)} of ` : ""}files. Unlink waits until they’re in a bucket of your own.
-          </DialogDescription>
-        </div>
-      </div>
-      <div className="flex items-center gap-2 px-4.5 pt-4">
+    <DialogContent className="sm:max-w-[488px]" showCloseButton={false}>
+      <DialogHeader>
+        <DialogTitle>Move your files out first</DialogTitle>
+        <DialogDescription>
+          Otterflo Cloud holds this server’s {bytes ? `${bytesLabel(bytes)} of ` : ""}files. Unlink waits until they’re in a bucket of your own.
+        </DialogDescription>
+      </DialogHeader>
+      <div className="flex items-center gap-2 py-1">
         <span className="flex w-30 shrink-0 flex-col items-center gap-1.5">
           <span aria-hidden className="flex size-10 items-center justify-center rounded-lg bg-tint text-tint-foreground">
             <HugeiconsIcon icon={CloudIcon} strokeWidth={1.6} className="size-5" />
@@ -140,22 +129,22 @@ function MoveFirst({ link, onClose }: { link: CloudLink; onClose: () => void }) 
           <span className="text-xs font-medium text-foreground">Your bucket</span>
         </span>
       </div>
-      <div className="flex flex-col gap-2 px-4.5 pt-4">
+      <div className="flex flex-col gap-2">
         <p className="text-xs text-muted-foreground">Put your bucket’s settings in a file, then run on the server:</p>
         <CommandBox command="otterflo-storage migrate --to my-bucket.env" />
         <p className="text-xs text-muted-foreground">S3, R2, B2 or a local folder. Files stay readable while they copy.</p>
       </div>
-      <div className="mt-4.5 flex items-center gap-2 rounded-b-xl border-t border-border bg-sidebar px-4.5 py-3">
-        <span className="flex min-w-0 flex-1">
+      <DialogFooter>
+        <span className="mr-auto flex min-w-0">
           <OutLink href={MOVING_STORAGE_URL}>Moving storage, step by step</OutLink>
         </span>
-        <Button variant="outline" className="h-8 px-3" onClick={onClose}>
+        <Button variant="outline" shortcut="escape" onClick={onClose}>
           Close
         </Button>
-        <Button variant="destructive" className="h-8 px-3" disabled>
+        <Button variant="destructive" disabled>
           Unlink
         </Button>
-      </div>
+      </DialogFooter>
     </DialogContent>
   );
 }

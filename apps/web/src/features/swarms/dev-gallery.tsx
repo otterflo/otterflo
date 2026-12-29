@@ -1,17 +1,23 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useState } from "react";
+import { FactList } from "@otterflo/ui/components/fact-list";
+import { WorkingDots } from "@otterflo/ui/components/working-dots";
+import { GitMergeIcon, Upload04Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { BoardPair, Group } from "@/routes/dev/gallery-kit";
 import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
 import { Markdown } from "@/lib/markdown";
+import { ApprovalCard } from "@/features/chats/approval-card";
 import type { Approval, ApprovalDecision } from "@/features/chats/run-types";
 import { taskBranchesQuery } from "@/features/github/api";
+import { agentNameOf } from "@/features/inbox/item-line";
 import { TaskActivity } from "@/features/tasks/task-activity";
-import { PROPERTIES_COLUMN, TASK_COLUMN } from "@/features/tasks/task-layout";
-import { TaskPropertiesPanel } from "@/features/tasks/task-properties-panel";
+import { TaskFacts } from "@/features/tasks/task-facts";
+import { TASK_COLUMN } from "@/features/tasks/task-layout";
 import type { ActivityItem, Project, Run, TaskSummary } from "@/features/tasks/types";
 import { leadRunQuery } from "./api";
-import { AgentsCardView, ReportsFold, type PoolNumbers } from "./agents-card";
+import { Reports } from "./agent-row";
+import { AgentsCardView, type AgentsCardViewProps, type PoolNumbers } from "./agents-card";
 import { parseActiveRuns } from "@/features/runs/api";
 import { runningRow, runningSummary } from "@/features/runs/running";
 import { RunningMark, RunningRowView } from "@/features/runs/running-popover";
@@ -28,11 +34,15 @@ import {
   AT,
   ASK_TO_MERGE,
   ASK_TO_MERGE_BLOCKED,
+  DONE,
   EVERY_STATE,
+  FAILED,
   HIDDEN,
   IN_FLIGHT,
   INBOX_CARDS,
   LEAD_RUN,
+  NEEDS_YOU,
+  QUEUED,
   READY,
   SAM,
   START_CARD,
@@ -42,16 +52,16 @@ import {
 } from "./fixtures";
 import { inFlightSections, leadGroups } from "./group";
 import { InFlightView } from "./in-flight-page";
-import { AgentsGroupView, MergeAllView } from "./inbox-rows";
+import { agentsLine, mergeAllLine } from "./inbox-line";
+import { AskedCardsView } from "./inbox-view";
 import { parseInFlightRaw, readStartCard } from "./parse";
-import { ReviewAllBarView, reviewAllLines } from "./review-all";
 import { AgentsItMayStartView } from "./routine-field";
 import { HelpersSettingsView } from "./settings-section";
 import { StartAgentsView } from "./start-card";
 import { StopConfirmList } from "./stop-confirm";
 import { AgentsItStartedView, StartedFromView } from "./task-lines";
 import { HELPERS_DEFAULTS } from "./types";
-import { standingWord, treeCostLine } from "./words";
+import { leadGroupTitle, standingWord, treeCostLine } from "./words";
 
 /*
  * Development only (`/dev/agents`): subagents in every state, with made-up data,
@@ -68,17 +78,37 @@ const POOL: PoolNumbers = { spentCents: 140, maxCostCents: 500, spentMinutes: 22
 const noop = () => undefined;
 const person = { name: ALEX.name, isViewer: true };
 
+/** The card, opened or closed by hand. */
+function CardState({ start = true, ...props }: Omit<AgentsCardViewProps, "open" | "onToggle"> & { start?: boolean }) {
+  const [open, setOpen] = useState(start);
+  return <AgentsCardView {...props} open={open} onToggle={() => setOpen((now) => !now)} />;
+}
+
+const PLAN = { path: "/Engineering/plans/Pricing page.md", onOpen: noop };
+
 function CardBoard() {
   return (
     <div className="flex flex-col gap-6">
-      <Group title="Waiting for its subagents" note="W138: one ready, one needing the person, one working, with Stop all">
-        <AgentsCardView leadAgent="Claude Code" rows={THREE} logoFor={logoFor} person={person} waiting pool={POOL} onOpenTask={noop} onReview={noop} onStopAll={noop} />
+      <Group title="Closed" note="At work, all waiting for somebody else, all ended">
+        <div className="flex max-w-[360px] flex-col gap-2">
+          <CardState leadAgent="Claude Code" rows={[READY, WORKING, QUEUED]} person={person} pool={POOL} start={false} />
+          <CardState leadAgent="Claude Code" rows={THREE} person={person} pool={POOL} start={false} />
+          <CardState leadAgent="Claude Code" rows={[READY, NEEDS_YOU]} person={{ name: ALEX.name, isViewer: false }} pool={POOL} start={false} />
+          <CardState leadAgent="Claude Code" rows={[READY, DONE, FAILED]} person={person} pool={POOL} start={false} />
+        </div>
+      </Group>
+      <Group title="One waits for the reader" note="It opens by itself; Stop all while one goes">
+        <div className="max-w-[360px]">
+          <CardState leadAgent="Claude Code" rows={THREE} person={person} pool={POOL} onStopAll={noop} />
+        </div>
       </Group>
       <Group title="Every state" note="A row the reader can't see says only its team">
-        <AgentsCardView leadAgent="Claude Code" rows={EVERY_STATE} logoFor={logoFor} person={person} waiting={false} pool={POOL} plan={{ path: "/Engineering/plans/Pricing page.md", onOpen: noop }} onOpenTask={noop} onReview={noop} />
+        <CardState leadAgent="Claude Code" rows={EVERY_STATE} person={person} pool={POOL} tasks={new Map([["DEV-15", "in_review"]])} plan={PLAN} finish={{ count: 4, busy: false, onFinish: noop }} onStopAll={noop} />
       </Group>
-      <Group title="Seen by a teammate" note="Needs Alex, not Needs you">
-        <AgentsCardView leadAgent="OpenCode" rows={[WORKING, EVERY_STATE[1]!, HIDDEN]} logoFor={logoFor} person={{ name: ALEX.name, isViewer: false }} waiting={false} pool={null} onOpenTask={noop} />
+      <Group title="Seen by a teammate" note="Waiting for Alex is quiet">
+        <div className="max-w-[360px]">
+          <CardState leadAgent="OpenCode" rows={[WORKING, NEEDS_YOU, HIDDEN]} person={{ name: ALEX.name, isViewer: false }} pool={null} />
+        </div>
       </Group>
     </div>
   );
@@ -128,14 +158,11 @@ function PanelBoard() {
     <div className="flex flex-col gap-6">
       <Group title="The tree in the session panel" note="Picking a subagent shows its session">
         <div className="w-80">
-          <AgentsTreeView lead={{ runId: "run-lead", agentName: "Claude Code", detail: "Waiting for 2 of 3 subagents" }} rows={[...THREE, HIDDEN]} shownRunId={shown} onPick={setShown} />
+          <AgentsTreeView lead={{ runId: "run-lead", agentName: "Claude Code", detail: "Waiting for 2 of 3 subagents", mark: <WorkingDots label="" /> }} person={person} rows={[...THREE, FAILED, QUEUED, HIDDEN]} shownRunId={shown} onPick={setShown} />
         </div>
       </Group>
       <Group title="The stop confirm's list" note="Stop Claude Code and the 2 subagents it started?">
-        <StopConfirmList rows={THREE.filter((row) => row.state !== "finished")} />
-      </Group>
-      <Group title="Review all" note="Beside the lead's own review">
-        <ReviewAllBarView leadAgent="Claude Code" lines={reviewAllLines("Claude Code", 2, [READY, ...EVERY_STATE])} agents={2} busy={null} onReview={noop} />
+        <StopConfirmList rows={THREE.filter((row) => row.state !== "finished")} person={person} />
       </Group>
     </div>
   );
@@ -163,21 +190,30 @@ const helperTask = (id: string, title: string, overrides: Partial<TaskSummary> =
 function TaskBoard() {
   return (
     <div className="flex flex-col gap-6">
-      <Group title="A subagent's task" note="In its Properties panel: its lead's task or chat, then the lead's agent and state">
-        <div className="flex w-[272px] flex-col gap-3 rounded-lg border border-border bg-background p-2">
-          <StartedFromView
-            of={{ runId: "run-lead", leadAgent: "Claude Code", leadTaskId: "DEV-12", startedFor: ALEX.name, parent: { id: "DEV-12", title: "Rebuild the pricing page" } }}
-            leadState="Waiting for its subagents"
-            className="px-2"
+      <Group title="Where a subagent's task came from" note="In More, under its title: the lead's task or chat, then the lead's agent and state">
+        <div className="w-[340px] rounded-lg border border-line-raised bg-popover px-4 py-3.5">
+          <FactList
+            rows={[
+              {
+                label: "Started from",
+                value: (
+                  <StartedFromView
+                    of={{ runId: "run-lead", leadAgent: "Claude Code", leadTaskId: "DEV-12", startedFor: ALEX.name, parent: { id: "DEV-12", title: "Rebuild the pricing page" } }}
+                    leadState="Waiting for its subagents"
+                  />
+                ),
+              },
+              { label: "Started from", value: <StartedFromView of={{ runId: "run-chat", leadAgent: "Claude Code", leadTaskId: null, startedFor: ALEX.name, parent: null }} leadState="Done" /> },
+            ]}
           />
-          <StartedFromView of={{ runId: "run-chat", leadAgent: "Claude Code", leadTaskId: null, startedFor: ALEX.name, parent: null }} leadState="Done" className="px-2" />
         </div>
       </Group>
       <Group title="Subagents it started" note="On a task lead's page">
         <AgentsItStartedView
+          me={ALEX.userId}
           tasks={[
             helperTask("DEV-13", "Pricing table component", { running: { runId: "r-13", agentName: "OpenCode", startedFor: ALEX.name, startedAt: "2026-12-06T10:00:00.000Z" }, lastRun: { status: "running", changedFiles: 0 } }),
-            helperTask("DEV-14", "Plan comparison copy", { running: { runId: "r-14", agentName: "Claude Code", startedFor: ALEX.name, startedAt: "2026-12-06T10:00:00.000Z" }, lastRun: { status: "waiting_approval", changedFiles: 0 } }),
+            helperTask("DEV-14", "Plan comparison copy", { startedBy: { type: "user", id: ALEX.userId, name: ALEX.name }, running: { runId: "r-14", agentName: "Claude Code", startedFor: ALEX.name, startedAt: "2026-12-06T10:00:00.000Z" }, lastRun: { status: "waiting_approval", changedFiles: 0 } }),
             helperTask("DEV-15", "Check prices against Stripe", { status: "in_review", lastRun: { status: "finished", changedFiles: 3 } }),
             helperTask("DEV-19", "Currency formatting", { status: "done", lastRun: { status: "finished", changedFiles: 2 } }),
           ]}
@@ -264,9 +300,8 @@ const AGENT_ACTIVITY: ActivityItem[] = [
   },
 ];
 
-/** The task page's columns with the real activity and Properties panel; queries answered from here. */
+/** The task page's column with the real facts and activity; queries answered from here. */
 function TaskPageBoard() {
-  const scroller = useRef<HTMLDivElement>(null);
   const [queryClient] = useState(() => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     client.setQueryData(taskBranchesQuery(ACTIVE.workspace.id, "DEV-13").queryKey, []);
@@ -277,31 +312,22 @@ function TaskPageBoard() {
   });
   return (
     <QueryClientProvider client={queryClient}>
-      <Group title="The activity under the description" note="Linear-style: the comment box at the activity's end; the properties in their own column, Started from and Created by last">
-        <div className="flex h-[620px] overflow-hidden rounded-lg border border-border bg-background">
-          <div ref={scroller} className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-            <div className={cn(TASK_COLUMN, "flex flex-col gap-4 pt-7 pb-10")}>
-              <h1 className="text-xl leading-7 font-semibold tracking-[-0.01em] text-foreground">{AGENT_TASK.title}</h1>
-              <Markdown
-                text={"Build the pricing table from the plan list: three plans, monthly and annual.\n\n- [x] Read the plans from `plans.json`\n- [ ] Check the sizes on mobile"}
-                className="max-w-[600px]"
-              />
-              <TaskActivity
-                items={AGENT_ACTIVITY}
-                loading={false}
-                taskId="DEV-13"
-                workspaceId={ACTIVE.workspace.id}
-                me={ALEX.userId}
-                live={null}
-                liveRunId={null}
-                now={new Date(minutesFromAt(0))}
-                scroller={scroller}
-                className="mt-4 border-t border-border pt-6"
-              />
+      <Group title="A subagent's task" note="What is known of it in one line, with Started from and Created by in More; its activity under the description">
+        <div className="@container/page flex h-[620px] flex-col overflow-y-auto rounded-xl border border-line-raised bg-background">
+          <div className={cn(TASK_COLUMN, "flex flex-col gap-6 pt-5 pb-10")}>
+            <div className="flex flex-col gap-2">
+              <h1 className="text-[26px] leading-9 font-semibold tracking-[-0.02em] text-foreground">{AGENT_TASK.title}</h1>
+              <TaskFacts task={AGENT_TASK} project={PRICING} canChange onChange={noop} />
             </div>
-          </div>
-          <div className={cn(PROPERTIES_COLUMN, "overflow-y-auto pt-5")}>
-            <TaskPropertiesPanel task={AGENT_TASK} project={PRICING} onChange={noop} />
+            <Markdown text={"Build the pricing table from the plan list: three plans, monthly and annual.\n\n- [x] Read the plans from `plans.json`\n- [ ] Check the sizes on mobile"} />
+            <TaskActivity
+              items={AGENT_ACTIVITY}
+              taskId="DEV-13"
+              workspaceId={ACTIVE.workspace.id}
+              me={ALEX.userId}
+              reviewer={AGENT_TASK.reviewer ?? null}
+              now={new Date(minutesFromAt(0))}
+            />
           </div>
         </div>
       </Group>
@@ -311,15 +337,39 @@ function TaskPageBoard() {
 
 function InboxBoard() {
   const group = leadGroups(INBOX_CARDS)[0]!;
-  const [selected, setSelected] = useState(true);
+  const merges: Approval[] = [ASK_TO_MERGE, { ...ASK_TO_MERGE, id: "ap-merge-2", input: { repo: "acme/web", number: 480, headSha: "1a2b3c4" } }];
+  const page = {
+    busy: false,
+    onAll: noop,
+    draw: (card: Approval) => (
+      <ApprovalCard
+        approval={card}
+        run={card.run}
+        agent={logoFor(card.run?.agent.id ?? "")}
+        agentName={agentNameOf(card)}
+        viewerId={ALEX.userId}
+        deciding={undefined}
+        denying={false}
+        onDenyingChange={noop}
+        onDecide={noop}
+      />
+    ),
+  };
+  const context = { viewerId: ALEX.userId, handled: false, teamOf: () => null };
   return (
-    <div className="flex flex-col gap-6" role="list">
-      <Group title="A group per lead" note="Its subagents' cards, each answered on its own; Allow all for pushes, Merge all">
-        <AgentsGroupView group={group} selected={selected} viewerId={ALEX.userId} logoFor={logoFor} deciding={{}} onSelect={() => setSelected(true)} onOpen={() => setSelected(false)} onDecide={noop} onAllowAll={noop} />
-        <AgentsGroupView group={group} selected={false} viewerId={ALEX.userId} logoFor={logoFor} deciding={{}} onSelect={noop} onOpen={noop} onDecide={noop} onAllowAll={noop} />
+    <div className="flex flex-col gap-6">
+      <Group title="A lead's subagents ask several things" note="Each card is answered on its own; Allow all for pushes, Merge all">
+        <AskedCardsView
+          {...page}
+          title={agentsLine(group, context).title}
+          detail={leadGroupTitle("Claude Code", null, group.agents)}
+          label="Cards from the subagents Claude Code started"
+          cards={group.cards}
+          all={[{ label: "Allow all 2 pushes", icon: Upload04Icon, cards: group.cards.slice(0, 2), failed: "Couldn't answer" }]}
+        />
       </Group>
-      <Group title="Merge all" note="Several merge cards open at once">
-        <MergeAllView cards={[ASK_TO_MERGE, { ...ASK_TO_MERGE, id: "ap-merge-2", input: { repo: "acme/web", number: 480, headSha: "1a2b3c4" } }]} selected={false} merging={false} onSelect={noop} onMergeAll={noop} />
+      <Group title="Merge all" note="Several pull requests are ready at once">
+        <AskedCardsView {...page} title={mergeAllLine(merges).title} detail={mergeAllLine(merges).from} label="Pull requests" cards={merges} all={[{ label: "Merge all 2", icon: GitMergeIcon, cards: merges, failed: "Couldn't merge" }]} />
       </Group>
     </div>
   );
@@ -328,8 +378,8 @@ function InboxBoard() {
 function InFlightBoard() {
   const sections = inFlightSections(parseInFlightRaw(IN_FLIGHT), { cards: [], runs: [] });
   return (
-    <div className="h-[720px] overflow-hidden rounded-lg border border-border">
-      <InFlightView sections={sections} logoFor={logoFor} viewerName={ALEX.name} loading={false} onOpenCard={noop} onOpenLead={noop} onOpenTask={noop} onOpenFrom={noop} onOpenRun={noop} />
+    <div className="flex h-[720px] flex-col overflow-hidden rounded-lg border border-border">
+      <InFlightView sections={sections} logoFor={logoFor} viewerName={ALEX.name} loading={false} onOpenCard={noop} onOpenLead={noop} onOpenPull={noop} onOpenFrom={noop} onOpenRun={noop} />
     </div>
   );
 }
@@ -438,11 +488,11 @@ function RestBoard() {
   return (
     <div className="flex flex-col gap-6">
       <Group title="Reports, folded into the card" note="One per run; the reader sees no report of a run they can't see">
-        <AgentsCardView leadAgent="Claude Code" rows={[READY, { ...WORKING, state: "finished", review: READY.review }, HIDDEN]} logoFor={logoFor} person={person} waiting={false} pool={POOL} reports={REPORTS} onOpenTask={noop} onReview={noop} />
+        <CardState leadAgent="Claude Code" rows={[READY, { ...WORKING, state: "finished", review: READY.review }, HIDDEN]} person={person} pool={POOL} reports={REPORTS} />
       </Group>
       <Group title="A report, open" note="Run 1 failed, run 2 finished">
-        <div className="max-w-xl overflow-hidden rounded-lg border border-border">
-          <ReportsFold reports={REPORTS.byHelper.get("DEV-13") ?? []} />
+        <div className="flex max-w-xl flex-col gap-2.5">
+          <Reports reports={REPORTS.byHelper.get("DEV-13") ?? []} />
         </div>
         <p className="text-xs text-muted-foreground">{hiddenReportsText(REPORTS.hidden)}</p>
       </Group>
@@ -466,7 +516,7 @@ function RestBoard() {
         <ul className="flex w-96 flex-col gap-2">
           {[one, grouped].map((notice) =>
             notice ? (
-              <li key={notice.title} className="flex flex-col gap-0.5 rounded-lg border border-border bg-sidebar px-3 py-2">
+              <li key={notice.title} className="flex flex-col gap-0.5 rounded-lg border border-border bg-muted px-3 py-2">
                 <span className="text-sm font-semibold">{notice.title}</span>
                 <span className="truncate text-xs text-muted-foreground">{notice.body}</span>
               </li>

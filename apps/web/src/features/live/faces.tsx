@@ -1,35 +1,37 @@
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "@otterflo/ui/lib/utils";
-import { AgentLogo } from "@/lib/agents";
+import { AgentLogo, isBuiltInAgent } from "@/lib/agents";
 import { AGENT_COLOR, initialOf } from "@/lib/live/colors";
+import { pageInk } from "@/lib/page-ink";
 
 /*
- * Faces in the live view (W143, W143b, W143e). People are circles in their color; agents are
- * squares with their logo and a blue ring. In headers a face is a ring around a gray disc with
- * the initial; below 16px it fills with its color. A stack shows up to 4, else 3 and "+N"; while
- * live reconnects, faces gray out.
+ * Faces in the live view (W143, W143b, W143e). People are circles in their color; Otterflo is the
+ * otter's round face with a ring in the main color, and other agents are squares with their logo and
+ * that ring. In headers a face is a ring around a gray disc with the initial; below 16px it fills
+ * with its color. A stack shows up to 4, else 3 and "+N"; while live reconnects, faces gray out.
  */
 
 export type FaceSubject =
   | { kind: "person"; key: string; name: string; color: string; isMe?: boolean }
   | { kind: "agent"; key: string; name: string; agentId: string };
 
-const STALE = "#A3A3A8";
+const STALE = "var(--line-number)";
 
-/** A 24px face for headers and lists: a ring in the person's color, or an agent's square. */
+/** A 24px face for headers and lists: a ring in the person's color, or an agent's in the agent blue. */
 export function Face({ subject, stale, size = 24, className, style }: { subject: FaceSubject; stale?: boolean; size?: 24 | 28; className?: string; style?: CSSProperties }) {
-  const ring = stale ? STALE : subject.kind === "agent" ? AGENT_COLOR : subject.color;
-  const inner = size - 8;
+  const ring = stale ? STALE : subject.kind === "agent" ? AGENT_COLOR : pageInk(subject.color);
   if (subject.kind === "agent") {
+    // The otter's face is round and fills its ring. Another agent's logo is a tile, with a hair of room.
+    const otter = isBuiltInAgent({ id: subject.agentId });
     return (
       <span
         aria-hidden
-        className={cn("relative inline-flex shrink-0 items-center justify-center bg-background p-px", className)}
-        style={{ width: size, height: size, borderRadius: size >= 28 ? 9 : 8, ...style }}
+        className={cn("relative inline-flex shrink-0 items-center justify-center bg-background p-px", otter && "rounded-full", className)}
+        style={{ width: size, height: size, ...(otter ? {} : { borderRadius: size >= 28 ? 9 : 8 }), ...style }}
       >
-        <span className="flex size-full items-center justify-center border-2" style={{ borderColor: ring, borderRadius: size >= 28 ? 8 : 7 }}>
+        <span className={cn("flex size-full items-center justify-center border-2", otter && "rounded-full")} style={{ borderColor: ring, ...(otter ? {} : { borderRadius: size >= 28 ? 8 : 7 }) }}>
           <span className={cn("inline-flex", stale && "opacity-40 grayscale")}>
-            <AgentLogo agent={{ id: subject.agentId, logo: subject.agentId }} size={inner} />
+            <AgentLogo agent={{ id: subject.agentId, logo: subject.agentId }} size={otter ? size - 6 : size - 8} />
           </span>
         </span>
       </span>
@@ -50,22 +52,27 @@ export function Face({ subject, stale, size = 24, className, style }: { subject:
   );
 }
 
-/** A face at 16px or less: filled with its color (a person) or the agent's logo, edged in the surface's color. */
+/**
+ * A face at 16px or less: filled with its color (a person) or the agent's logo, edged in the surface's
+ * color. Below 16px there's no letter on it, so in dark it is the lighter color, which is seen there.
+ */
 export function TinyFace({ subject, size = 16, stale, edgeClassName = "border-sidebar", style }: { subject: FaceSubject; size?: 14 | 16; stale?: boolean; edgeClassName?: string; style?: CSSProperties }) {
   if (subject.kind === "agent") {
+    const otter = isBuiltInAgent({ id: subject.agentId });
     return (
-      <span aria-hidden className={cn("relative inline-flex shrink-0 overflow-hidden rounded-[5px] border-[1.5px]", edgeClassName, stale && "opacity-40 grayscale")} style={{ width: size, height: size, ...style }}>
+      <span aria-hidden className={cn("relative inline-flex shrink-0 border-[1.5px]", otter ? "rounded-full" : "rounded-[5px]", edgeClassName, stale && "opacity-40 grayscale")} style={{ width: size, height: size, ...style }}>
         <AgentLogo agent={{ id: subject.agentId, logo: subject.agentId }} size={size - 3} className="rounded-[3px]" />
       </span>
     );
   }
+  const lettered = size >= 16;
   return (
     <span
       aria-hidden
-      className={cn("inline-flex shrink-0 items-center justify-center rounded-full border-[1.5px] font-semibold text-white", edgeClassName)}
-      style={{ width: size, height: size, backgroundColor: stale ? STALE : subject.color, ...style }}
+      className={cn("inline-flex shrink-0 items-center justify-center rounded-full border-[1.5px] font-semibold", stale ? "bg-face text-face-foreground" : "text-white", edgeClassName)}
+      style={{ width: size, height: size, backgroundColor: stale ? undefined : lettered ? subject.color : pageInk(subject.color), ...style }}
     >
-      {size >= 16 ? <span className="text-[8px] leading-[10px]">{initialOf(subject.name)}</span> : null}
+      {lettered ? <span className="text-[8px] leading-[10px]">{initialOf(subject.name)}</span> : null}
     </span>
   );
 }

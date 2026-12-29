@@ -10,7 +10,7 @@ import { EMOJI_GROUPS, searchEmoji, type EmojiEntry } from "./emoji-data";
 import { FolderChoices } from "./folder-choices";
 import { ICON_COLOR_KEYS, ICON_COLORS, ICON_NAMES, ICONS, iconColorCss, type IconColorKey } from "./icon-set";
 import { folderIconName, formatFolderIcon, formatIcon, parseIcon } from "./icon-value";
-import { IconGlyph } from "./item-icon";
+import { UploadGlyph } from "./item-icon";
 import { useIconUploads, useUploadIcon } from "./queries";
 
 /*
@@ -121,7 +121,7 @@ function Cell({ selected, label, onClick, children }: { selected: boolean; label
       onClick={onClick}
       className={cn(
         "flex size-[34px] shrink-0 items-center justify-center rounded-md outline-none hover:bg-accent focus-visible:bg-accent",
-        selected && "bg-accent",
+        selected && "bg-selected hover:bg-selected-hover focus-visible:bg-selected-hover",
       )}
     >
       {children}
@@ -279,7 +279,7 @@ function UploadTab({ value, onPick }: { value: string | null; onPick: (icon: str
         }}
         className={cn(
           "flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-4 py-5 text-center",
-          dragging && "border-primary bg-tint",
+          dragging && "border-link bg-tint",
         )}
       >
         <HugeiconsIcon icon={Image01Icon} strokeWidth={1.5} aria-hidden className="size-6 text-muted-foreground" />
@@ -323,7 +323,7 @@ function UploadTab({ value, onPick }: { value: string | null; onPick: (icon: str
                   onClick={() => onPick(formatIcon({ kind: "upload", id: item.id }))}
                   className={cn("size-10 shrink-0 rounded-md outline-none", selected && "shadow-[0_0_0_2px_var(--popover),0_0_0_4px_var(--primary)]")}
                 >
-                  <IconGlyph value={{ kind: "upload", id: item.id }} size="lg" className="size-10" />
+                  <UploadGlyph id={item.id} className="size-10 rounded-lg" />
                 </button>
               );
             })}

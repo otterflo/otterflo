@@ -1,29 +1,66 @@
 /**
- * Words and counts for the lookup (W54's checklist, W55's heading chip, W59's tools row).
+ * Rules and words for the lookup that reads a company's website: when it starts, what it looks at now,
+ * and where it found something.
  */
-import type { CheckId, DetectedTool, Lookup } from "./types";
+import type { CompanyDraft } from "./draft";
+import { websiteDomain } from "./email";
+import { forAnotherSite } from "./findings";
+import type { CheckId, Finding, FindingSource, Lookup } from "./types";
 
-const LABELS: Record<CheckId, string> = {
-  homepage: "Homepage",
-  name: "Name",
-  logo: "Logo",
-  colors: "Colors",
-  businessType: "Business type",
-  description: "What you do",
-  tools: "Tools you use",
-  enrichment: "Size and place",
-};
-
-export const checkLabel = (id: CheckId) => LABELS[id];
-
-export const CHECK_ORDER: readonly CheckId[] = ["homepage", "name", "logo", "colors", "businessType", "description", "tools", "enrichment"];
-
-/** "5 of 8": checks looked at (found or not) out of those the lookup will look at. */
-export function lookupCount(lookup: Pick<Lookup, "checks"> | null): { done: number; total: number } {
-  if (!lookup) return { done: 0, total: 8 };
-  const counted = lookup.checks.filter((check) => check.status !== "skipped");
-  return { done: counted.filter((check) => check.status === "found" || check.status === "none").length, total: counted.length };
+/** A website somebody asked for, or the domain of their own address, with which the page began by itself. */
+export interface AskedWebsite {
+  website: string;
+  byThem: boolean;
 }
+
+/**
+ * Whether the page still begins by itself, with the domain of the person's own address: they have
+ * said nothing about a website yet. A try that couldn't start leaves that domain in the field, so a
+ * reload begins again. A personal address (no `ownDomain`) says nothing about a company.
+ */
+export function beginsByItself({ website, blank, mine }: Pick<CompanyDraft, "website" | "blank" | "mine">, ownDomain: string | null): boolean {
+  return ownDomain !== null && !blank && !mine && (website === null || website === ownDomain);
+}
+
+/** What changes once a website is being read: `before` is the draft it was asked with, `last` the one by now. */
+export function readingStarted(before: CompanyDraft, last: CompanyDraft, { website, byThem }: AskedWebsite, lookupId: string, found: readonly Finding[]): Partial<CompanyDraft> {
+  // What somebody typed in the field meanwhile stays there.
+  const newer = last.website !== null && websiteDomain(last.website) !== website;
+  const next = { lookupId, website: newer ? last.website : null };
+  if (!byThem || (last.blank && !before.blank)) return next;
+  // What was typed by hand stays, and the website fills in the rest.
+  const mine = last.mine || (last.blank && Object.keys(last.own.edits).length > 0);
+  return { ...next, blank: false, mine, ...(mine ? null : { found: forAnotherSite(last.found, found) }) };
+}
+
+/** The same when its reading couldn't start: the address stays in the field, to try again. Whoever asked for it can fill in the rest at once. */
+export function readingMissed(last: CompanyDraft, { website, byThem }: AskedWebsite): Partial<CompanyDraft> {
+  return { website: last.website ?? (last.blank ? null : website), ...(byThem ? { blank: true } : null) };
+}
+
+/**
+ * Whether Continue first reads the website in the field: what stands under it is still the last one's.
+ * What somebody filled in by hand doesn't wait for an address that can't be read right now.
+ */
+export function readsFirst({ unread, missed, byHand }: { unread: boolean; missed: boolean; byHand: boolean }): boolean {
+  return unread && !(missed && byHand);
+}
+
+/** What is wrong with the website's field. Nothing is, once they have no website and it is empty: also when the page's own try fails only then. */
+export function fieldIssue(issue: string | null, { blank, website }: Pick<CompanyDraft, "blank" | "website">): string | null {
+  return blank && website === null ? null : issue;
+}
+
+const READING: Record<CheckId, string> = {
+  homepage: "Reading the homepage",
+  name: "Looking for the name",
+  logo: "Looking for the logo",
+  colors: "Looking for the colors",
+  businessType: "Seeing what kind of company it is",
+  description: "Looking for what it does",
+  tools: "Seeing which tools it uses",
+  enrichment: "Looking up its size and place",
+};
 
 /** The check being read now: the first one still pending, while the lookup runs. */
 export function runningCheck(lookup: Pick<Lookup, "checks" | "status"> | null): CheckId | null {
@@ -31,29 +68,26 @@ export function runningCheck(lookup: Pick<Lookup, "checks" | "status"> | null): 
   return lookup.checks.find((check) => check.status === "pending")?.id ?? null;
 }
 
-/** "8 of 8 read · 3 s" on W55. */
-export function lookupSummary(lookup: Pick<Lookup, "checks" | "status" | "createdAt" | "finishedAt"> | null): string {
-  const { done, total } = lookupCount(lookup);
-  if (lookup?.status === "done" && lookup.finishedAt) {
-    const seconds = Math.max(1, Math.round((Date.parse(lookup.finishedAt) - Date.parse(lookup.createdAt)) / 1000));
-    if (Number.isFinite(seconds)) return `${done} of ${total} read · ${seconds} s`;
-  }
-  return `${done} of ${total} read`;
+/** One line while the website is read, after the checks as they really go. */
+export function readingLine(lookup: Pick<Lookup, "checks" | "status"> | null): string {
+  const check = runningCheck(lookup);
+  return check ? READING[check] : lookup && lookup.checks.length ? "Almost done" : READING.homepage;
 }
 
-/** "Intercom, HubSpot and Stripe". */
-export function toolNames(tools: readonly Pick<DetectedTool, "name">[]): string {
-  const names = tools.map((tool) => tool.name);
-  if (names.length <= 1) return names.join("");
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-}
-
-/** A page's path for the source chips: `https://acme.example/about` → `/about`, the homepage → its domain. */
-export function pagePath(url: string): string {
+/** A page as people write it: `https://www.acme.example/about/` → `acme.example/about`. */
+export function pageName(url: string): string {
   try {
-    const parsed = new URL(url);
-    return parsed.pathname === "/" || parsed.pathname === "" ? parsed.hostname.replace(/^www\./, "") : parsed.pathname.replace(/\/$/, "");
+    const { hostname, pathname } = new URL(url);
+    return `${hostname.replace(/^www\./, "")}${pathname.replace(/\/$/, "")}`;
   } catch {
     return url;
   }
+}
+
+/** Where something was found, for the tooltip on it. Null for what the person typed. */
+export function sourceLine(source: FindingSource | null): string | null {
+  if (!source) return null;
+  if (source.kind === "enrichment") return "From a company directory";
+  if (source.kind === "logo") return "From the logo";
+  return source.url ? `From ${pageName(source.url)}` : "From the web address";
 }

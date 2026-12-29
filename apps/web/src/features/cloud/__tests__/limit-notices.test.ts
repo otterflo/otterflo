@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cloudLimitCrumb, cloudLimitEffects, cloudLimitRows, cloudLimitTitle, cloudLimitWho, parseCloudLimitNotices } from "../limit-notices";
+import { cloudLimitEffects, cloudLimitRows, cloudLimitTitle, cloudLimitUntil, cloudLimitWho, parseCloudLimitNotices } from "../limit-notices";
 
 const item = {
   id: "0b9c6c1e-0000-4000-8000-000000000001",
@@ -32,14 +32,14 @@ describe("the Inbox at an Otterflo Cloud plan limit", () => {
   it("says what stopped, until when, and what keeps working, per service", () => {
     const [plugins] = parseCloudLimitNotices([item]);
     expect(cloudLimitTitle(plugins!)).toBe("Plugin calls are used up for November");
-    expect(cloudLimitCrumb(plugins!)).toBe("Plan limit · resets December 1");
+    expect(cloudLimitUntil(plugins!)).toBe("Resets December 1");
     expect(cloudLimitEffects(plugins!)).toEqual({ stops: "Agents can’t use Notion and the other app accounts until December 1", works: "IMAP mailboxes, GitHub and databases keep working" });
     const models = { ...plugins!, service: "models" as const };
     expect(cloudLimitTitle(models)).toBe("Otterflo Cloud’s model allowance is used up for November");
     expect(cloudLimitEffects(models).works).toBe("Workspaces with a model provider of their own keep running");
     const storage = { ...plugins!, service: "storage" as const };
     expect(cloudLimitTitle(storage)).toBe("Otterflo Cloud storage is full");
-    expect(cloudLimitCrumb(storage)).toBe("Plan limit · until the plan changes or files are deleted");
+    expect(cloudLimitUntil(storage)).toBe("Until the plan changes or files are deleted");
     expect(cloudLimitTitle({ ...plugins!, service: "github" })).toBe("GitHub calls through Otterflo Cloud are used up for November");
   });
 

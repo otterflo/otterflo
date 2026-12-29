@@ -4,8 +4,8 @@ import { pollInterval } from "./session-state";
 
 /*
  * A person's session in a chat or on a task (contracts/agent-runs.md, "Sessions"): where the
- * agent's runs pick up from, paused between them. The screens call it the agent's desk (W118);
- * they never name what it runs in.
+ * agent's runs pick up from, paused between them. The screens call it the agent's desk; they never
+ * name what it runs in.
  */
 
 export type SessionState = "resuming" | "ready" | "paused" | "gone";

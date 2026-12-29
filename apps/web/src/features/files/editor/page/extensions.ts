@@ -373,7 +373,7 @@ export function pageExtensions({ marked, views = {}, placeholder, collaboration 
   return extensions;
 }
 
-/** The schema and Markdown manager without an editor: for the fidelity tests. */
+/** The schema and Markdown manager without an editor. */
 export function createPageKit(): { manager: MarkdownManager; schema: Schema } {
   const marked = createPageMarked();
   const extensions = pageExtensions({ marked });
@@ -381,3 +381,8 @@ export function createPageKit(): { manager: MarkdownManager; schema: Schema } {
   tuneMarkdownManager(manager);
   return { manager, schema: getSchema(extensions) };
 }
+
+let shared: ReturnType<typeof createPageKit> | null = null;
+
+/** One parser and serializer for every page: they hold no state of their own. */
+export const pageKit = () => (shared ??= createPageKit());

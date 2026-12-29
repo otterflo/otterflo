@@ -1,10 +1,11 @@
 /*
- * The Lookups pages' view logic, framework-free (contracts/lookups.md, P9 to P11): the Off tab,
- * search, the optimistic answers to a switch, and P11's menu.
+ * The view logic of Built-in Lookups, framework-free (contracts/lookups.md): what is off, the search,
+ * how many there are, the optimistic answers to a switch, and what answers a lookup.
  */
 import type {
   Answerer,
   CategoryStatus,
+  LookupAnsweredBy,
   LookupCategory,
   LookupCategoryPage,
   LookupListItem,
@@ -30,15 +31,19 @@ function categoryMap(overview: Pick<LookupsOverview, "categories">): Map<string,
   return new Map(overview.categories.map((category) => [category.id, category]));
 }
 
-/** P9's Off tab: every lookup that is off, by its switch or its category's, in catalog order. */
+/** Every lookup that is there to use and off, by its switch or its category's, in catalog order. */
 export function offLookups(overview: Pick<LookupsOverview, "categories" | "lookups">): LookupListItem[] {
   const categories = categoryMap(overview);
-  return overview.lookups.filter((lookup) => isOff(lookup, categories));
+  return overview.lookups.filter((lookup) => lookup.available && isOff(lookup, categories));
 }
 
-/** The tabs' counts: "All 50 / Off 6". */
-export function tabCounts(overview: Pick<LookupsOverview, "categories" | "lookups">): { all: number; off: number } {
-  return { all: overview.lookups.length, off: offLookups(overview).length };
+/**
+ * How many lookups agents can use here now: on, and there to use. It is the one number for them, on their page,
+ * in the side panel and wherever else they are counted. What is still to come is never in it.
+ */
+export function navCount(overview: Pick<LookupsOverview, "categories" | "lookups">): number {
+  const categories = categoryMap(overview);
+  return overview.lookups.filter((lookup) => lookup.available && !isOff(lookup, categories)).length;
 }
 
 function normalize(text: string): string {
@@ -64,7 +69,7 @@ export interface LookupsSearch {
 }
 
 /**
- * P9's search, by title, summary, category and platform names: the categories that match (their
+ * The search, by title, summary, category and platform names: the categories that match (their
  * own words, their platforms, or one of their lookups), and the lookups that match by their own
  * words or their category's title (the overview's list has no platforms per lookup).
  */
@@ -138,7 +143,7 @@ export function pageWithLookup(page: LookupCategoryPage, lookupId: string, patch
   return { ...page, lookups, category: { ...page.category, lookupsOn: lookupsOn(lookups) } };
 }
 
-/** The overview's flat list after a lookup's switch, so P9's Off tab and counts follow. */
+/** The overview's flat list after a lookup's switch, so what is off and the counts follow. */
 export function overviewWithLookup(overview: LookupsOverview, lookupId: string, on: boolean): LookupsOverview {
   const item = overview.lookups.find((lookup) => lookup.id === lookupId);
   if (!item || item.on === on) return overview;
@@ -156,7 +161,34 @@ export function pageWithTeam(page: LookupCategoryPage, teamId: string, on: boole
   return { ...page, teams: page.teams.map((team): TeamLookupRow => (team.teamId === teamId ? { ...team, on } : team)) };
 }
 
-/** P11's menu: the suggested accounts first, then the others, each once. */
+/** Agents' own two web tools: on or off, and no app can answer them. The server refuses one. */
+const ON_OR_OFF_ONLY: ReadonlySet<string> = new Set(["web_search", "web_fetch"]);
+
+/** Whether an app's account could answer this lookup. */
+export const takesAnswerer = (lookup: Pick<LookupRow, "id" | "available">): boolean => lookup.available && !ON_OR_OFF_ONLY.has(lookup.id);
+
+/** Who answers a lookup: Otterflo while it is on, else the account somebody picked, else nobody. */
+export const OTTERFLO = "otterflo";
+export const NOBODY = "nobody";
+
+export function answeredBy(lookup: Pick<LookupRow, "on" | "answeredBy">): typeof OTTERFLO | typeof NOBODY | LookupAnsweredBy {
+  return lookup.on ? OTTERFLO : (lookup.answeredBy ?? NOBODY);
+}
+
+/** Who answers a lookup from now on. */
+export type AnswerPick = typeof OTTERFLO | typeof NOBODY | Answerer;
+
+/**
+ * What somebody's pick asks the server for, and what the row shows until it answers: Otterflo answers what is
+ * on, so an account or nobody turns the built-in off in the same step.
+ */
+export function answerChange(pick: AnswerPick, by: Actor): { patch: { on: boolean; answeredBy?: { accountId: string } | null }; answeredBy?: LookupAnsweredBy | null } {
+  if (pick === OTTERFLO) return { patch: { on: true } };
+  if (pick === NOBODY) return { patch: { on: false, answeredBy: null }, answeredBy: null };
+  return { patch: { on: false, answeredBy: { accountId: pick.accountId } }, answeredBy: { ...pick, setBy: by } };
+}
+
+/** Who could answer it: the accounts that fit first, then the others, each once. */
 export function answererOptions(answerers: { suggested: Answerer[]; others: Answerer[] }): Answerer[] {
   const seen = new Set<string>();
   const options: Answerer[] = [];
@@ -168,9 +200,10 @@ export function answererOptions(answerers: { suggested: Answerer[]; others: Answ
   return options;
 }
 
-/** The share of the cap spent, 0 to 1, for the bar (null without a cap). */
+/** The share of the cap spent, 0 to 1, for its meter (null without a cap). A cap of nothing is full from the start. */
 export function capShare(cap: LookupsOverview["cap"]): number | null {
-  if (cap.monthlyCapCents === null || cap.monthlyCapCents <= 0) return null;
+  if (cap.monthlyCapCents === null) return null;
+  if (cap.monthlyCapCents <= 0) return 1;
   return Math.min(1, Math.max(0, cap.spentCents / cap.monthlyCapCents));
 }
 
@@ -182,10 +215,4 @@ export const CAP_MAX_CENTS = 10_000_000;
 export function platformsShown<T>(platforms: readonly T[], max: number): { shown: T[]; more: number } {
   if (platforms.length <= max) return { shown: [...platforms], more: 0 };
   return { shown: platforms.slice(0, max), more: platforms.length - max };
-}
-
-/** The side panel's Lookups count (contracts/lookups.md, "Side panel"): lookups on and available, not categories. */
-export function navCount(overview: Pick<LookupsOverview, "categories" | "lookups">): number {
-  const categories = categoryMap(overview);
-  return overview.lookups.filter((lookup) => lookup.available && !isOff(lookup, categories)).length;
 }

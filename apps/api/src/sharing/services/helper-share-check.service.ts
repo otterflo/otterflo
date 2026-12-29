@@ -56,8 +56,8 @@ export class HelperShareCheckService {
    * chat run, and when nothing the chat used would be hidden from anyone who will see the tasks.
    */
   async check(leadRunId: string, teams: readonly string[]): Promise<HelperShareCheck> {
-    const leads: Array<{ kind: string; chat_id: string | null; workspace_id: string }> = isUuid(leadRunId)
-      ? await this.dataSource.query(`SELECT "kind", "chat_id", "workspace_id" FROM "runs" WHERE "id" = $1`, [leadRunId])
+    const leads: Array<{ kind: string; chat_id: string | null; workspace_id: string; started_by: string }> = isUuid(leadRunId)
+      ? await this.dataSource.query(`SELECT "kind", "chat_id", "workspace_id", "started_by" FROM "runs" WHERE "id" = $1`, [leadRunId])
       : [];
     const lead = leads[0];
     if (!lead || lead.kind !== 'chat' || !lead.chat_id || !teams.length) return SHARED_NOTHING;
@@ -65,21 +65,23 @@ export class HelperShareCheckService {
     const chat = { id: lead.chat_id, workspaceId };
     const all = await this.teams(workspaceId);
     const asked = this.tasksByTeam(all, teams);
+    const abouts = await this.chatUses.abouts(chat, lead.started_by);
 
     const [roots, listed, sources, accounts, called, files] = await Promise.all([
-      this.chatUses.roots(chat, all),
+      // What was used, not what will be hidden: the records of what its runs were told count too.
+      this.chatUses.roots(chat, all, abouts, { records: true }),
       // Folders the chat only listed (its workspace map) still count, but the card says so.
-      this.chatUses.listedOnly(chat, all),
+      this.chatUses.listedOnly(chat, all, abouts),
       this.sourceUses.sources(workspaceId),
       this.pluginUses.accounts(workspaceId),
-      // What was used, not what will be hidden: the calls' own records count too.
-      this.chatUses.accounts(chat, { calls: true }),
+      // The same for the calls' own records.
+      this.chatUses.accounts(chat, abouts, { calls: true }),
       this.shareRoots.chatFiles(chat.id),
     ]);
     const used: ChatUsed = {
       roots: [...roots.keys()],
       listed,
-      looks: sources.length ? await this.chatUses.sources(chat, sources) : [],
+      looks: sources.length ? await this.chatUses.sources(chat, sources, abouts, { records: true }) : [],
       accounts: [...called.keys()],
     };
     if (!used.roots.length && !used.looks.length && !used.accounts.length) return SHARED_NOTHING;

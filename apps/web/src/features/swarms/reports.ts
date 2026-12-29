@@ -111,9 +111,10 @@ export function reportHeading(report: Pick<AgentReport, "status">, index: number
   return parts.join(" · ");
 }
 
-/** The row's report button: "Show its report", "Hide its 2 reports". */
-export function reportToggleLabel(open: boolean, count: number): string {
-  return `${open ? "Hide" : "Show"} its ${count === 1 ? "report" : `${count} reports`}`;
+/** What a row's button opens: "Report", "2 reports". Null without one. */
+export function reportsText(count: number): string | null {
+  if (count <= 0) return null;
+  return count === 1 ? "Report" : `${count} reports`;
 }
 
 /** The card's note about reports the reader can't see: "1 report is hidden from you". */

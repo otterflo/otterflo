@@ -24,7 +24,7 @@ vi.mock("@/lib/api/use-workspace", async (original) => ({
 const { PluginPolicyPage } = await import("../policy-page");
 const { pluginKeys } = await import("../api");
 
-/** P19: only approved plugins, LinkedIn asked for, five apps (Notion turned off). */
+/** Only approved plugins, LinkedIn asked for, five apps (Notion turned off). */
 const POLICY: PluginPolicy = {
   mode: "approved",
   allowLocal: true,
@@ -44,38 +44,36 @@ function render(policy: PluginPolicy | null = POLICY): string {
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(PluginPolicyPage)));
 }
 
-describe("the workspace policy page (P19)", () => {
+describe("the workspace policy page", () => {
   it("shows the mode, Asked for with Approve and Decline, and the approved apps with their tool rules", () => {
     role = "owner";
     const html = render();
     expect(html).toContain("Workspace policy");
-    expect(html).toContain("Which plugins Acme Studio’s teams can use, and the rules no account can loosen. Owners and admins only.");
+    expect(html).toContain("Which plugins Acme Studio’s teams can use.");
     expect(html).toContain("Any plugin");
     expect(html).toContain("Only approved plugins");
     expect(html).toMatch(/value="approved"[^>]*data-checked|data-checked[^>]*value="approved"|aria-checked="true"[^>]*>(?:(?!<\/button>).)*Only approved plugins/);
     // Asked for.
     expect(html).toContain("LinkedIn");
-    expect(html).toContain("Sam Taylor asked for Marketing · “So agents can draft and schedule our posts.”");
+    expect(html).toContain("Sam Taylor asked for Marketing: “So agents can draft and schedule our posts.”");
     expect(html).toContain(">Decline<");
     expect(html).toContain(">Approve<");
     // Approved plugins: four allowed, the one turned off listed after them.
-    expect(html).toMatch(/Approved plugins <span[^>]*>4<\/span>/);
-    expect(html).toContain("Approve an app");
-    expect(html).toContain("2 accounts · General, Coppervale");
-    expect(html).toContain("1 locked · 1 at least");
-    expect(html).toContain("2 locked");
-    expect(html).toContain("No accounts yet");
+    expect(html).toMatch(/Approved plugins<\/h2>(?:<[^>]+>)*4</);
+    expect(html).toContain("Find an app");
+    expect(html).toContain("2 accounts · General, Coppervale · 2 rules set");
+    expect(html).toContain("No accounts yet · 2 rules set");
     expect(html).toContain("3 connections");
     expect(html).toContain("1 account paused · comes back if you allow it again");
-    expect(html.match(/>Allowed</g)).toHaveLength(4);
-    expect(html.match(/>Not allowed</g)).toHaveLength(1);
-    expect(html).toContain("Allow local MCP servers");
+    expect(html.match(/: Allowed"/g)).toHaveLength(4);
+    expect(html.match(/: Not allowed"/g)).toHaveLength(1);
+    expect(html).toContain("Plugins on someone’s own computer");
   });
 
   it("says Plugins in use in any mode, with no Asked for when nothing waits", () => {
     role = "admin";
     const html = render({ ...POLICY, mode: "any", requests: [] });
-    expect(html).toMatch(/Plugins in use <span[^>]*>5<\/span>/);
+    expect(html).toMatch(/Plugins in use<\/h2>(?:<[^>]+>)*5</);
     expect(html).not.toContain("Asked for");
     expect(html).not.toContain(">Approve<");
   });
@@ -83,9 +81,9 @@ describe("the workspace policy page (P19)", () => {
   it("shows members no policy controls", () => {
     role = "member";
     const html = render(null);
-    expect(html).toContain("Only owners and admins see and change the workspace policy.");
+    expect(html).toContain("Only owners and admins see and change it.");
     expect(html).not.toContain("Only approved plugins");
     expect(html).not.toContain(">Allowed<");
-    expect(html).not.toContain("Allow local MCP servers");
+    expect(html).not.toContain("Plugins on someone’s own computer");
   });
 });

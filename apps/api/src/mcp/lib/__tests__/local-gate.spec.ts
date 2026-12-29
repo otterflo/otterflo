@@ -1,7 +1,7 @@
 import type { ServerContext } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
 import type { LocalOutcome, LocalSession, McpApprovalsService } from '../../services/mcp-approvals.service.js';
-import { type CardState, LocalToolGate } from '../local-gate.js';
+import { type CardState, LocalToolGate, localOffMessage } from '../local-gate.js';
 import { callDigest } from '../local-session.js';
 
 const session: LocalSession = {
@@ -42,15 +42,19 @@ function gate(
     form?: boolean;
     url?: boolean;
     rules?: Record<string, 'allowed' | 'ask' | 'off'>;
+    rulesNow?: ConstructorParameters<typeof LocalToolGate>[0]['rulesNow'];
     describe?: ConstructorParameters<typeof LocalToolGate>[0]['describe'];
     callRules?: ConstructorParameters<typeof LocalToolGate>[0]['callRules'];
+    onAnswered?: ConstructorParameters<typeof LocalToolGate>[0]['onAnswered'];
   } = {},
 ) {
   return new LocalToolGate({
     session,
     rules: options.rules ?? { write_file: 'ask', restore_version: 'off', read_file: 'allowed' },
     describe: options.describe,
+    ...(options.rulesNow ? { rulesNow: options.rulesNow } : {}),
     ...(options.callRules ? { callRules: options.callRules } : {}),
+    ...(options.onAnswered ? { onAnswered: options.onAnswered } : {}),
     approvals,
     signal: new AbortController().signal,
     era: options.era ?? 'modern',
@@ -100,6 +104,19 @@ describe("a local session's rules", () => {
     expect(calls).toEqual(['card write_file', 'answer a-1 allow_once', 'answer a-1 deny']);
   });
 
+  it('refuses a call whose tool was turned off while its card waited, and tells nobody it went through', async () => {
+    const heard: string[] = [];
+    const asked = async (now: 'allowed' | 'ask' | 'off') => {
+      const { approvals } = fakeApprovals({ status: 'allowed', approvalId: 'a-1' });
+      const local = gate(approvals, { era: 'legacy', rulesNow: async () => ({ write_file: now }), onAnswered: (_args, { approvalId }) => heard.push(`${now} ${approvalId}`) });
+      return local.check('write_file', false, args, ctx());
+    };
+    expect(await asked('off')).toEqual({ isError: true, content: [{ type: 'text', text: localOffMessage('write_file') }] });
+    expect(heard).toEqual([]);
+    expect([await asked('ask'), await asked('allowed')]).toEqual([null, null]);
+    expect(heard).toEqual(['ask a-1', 'allowed a-1']);
+  });
+
   it("sends a client that only opens links to the card's page, then waits on the card", async () => {
     const { approvals, calls } = fakeApprovals({ status: 'allowed', approvalId: 'a-1' });
     const local = gate(approvals, { url: true });
@@ -138,6 +155,27 @@ describe("a local session's rules", () => {
     expect(calls).toHaveLength(1);
   });
 
+  // contracts/design.md, "Agents: the design tools"; contracts/agent-swarms.md, "Approvals".
+  it('counts Always allow in the terminal as Allow once on a call that asks every time, and Off still holds', async () => {
+    const { approvals, calls } = fakeApprovals();
+    const card = { title: 'Delete the artboard “Story” from “Social posts”', details: 'Claude Code wants to delete the whole artboard “Story”.' };
+    const callRules = async (tool: string) => (tool === 'design_delete_nodes' ? { alwaysAsk: true, card } : null);
+    const input = { path: '/Marketing/Social posts', artboard: 'k3f9x2ab', oids: ['k3f9x2ab'] };
+    const local = gate(approvals, { form: true, rules: { '*': 'allowed' }, callRules });
+    const asked = (await local.check('design_delete_nodes', false, input, ctx())) as { inputRequests?: Record<string, unknown> };
+    expect(JSON.stringify(asked.inputRequests)).toContain('Otterflo: Delete the artboard “Story” from “Social posts”? (design_delete_nodes)');
+    const answer = (tool: string, args_: Record<string, unknown>) =>
+      ctx({ state: { approvalId: 'a-1', digest: callDigest(tool, args_), expiresAt: EXPIRES.getTime() }, responses: { approval: { action: 'accept', content: { decision: 'always_allow' } } } });
+    expect(await local.check('design_delete_nodes', false, input, answer('design_delete_nodes', input))).toBeNull();
+    // A tool that asks by its rule keeps Always allow.
+    expect(await gate(approvals, { form: true, callRules }).check('write_file', false, args, answer('write_file', args))).toBeNull();
+    expect(calls).toEqual(['card design_delete_nodes: Delete the artboard “Story” from “Social posts”', 'answer a-1 allow_once', 'answer a-1 always_allow']);
+
+    const off = gate(approvals, { form: true, rules: { design_delete_nodes: 'off' }, callRules });
+    expect(await off.check('design_delete_nodes', false, input, ctx())).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('is turned off for you') }] });
+    expect(calls).toHaveLength(3);
+  });
+
   // contracts/agent-swarms.md, "Approvals": a local agent's start_helpers follows its connection's rule, with the start's own card.
   it("cards a local agent's start with what it would start, and refuses one that can't start before asking", async () => {
     const { approvals, calls } = fakeApprovals();
@@ -153,5 +191,35 @@ describe("a local session's rules", () => {
     const waiting = await local.check('start_helpers', false, { helpers: [{ title: 'Copy', instructions: 'Write it.' }] }, ctx());
     expect(JSON.parse((waiting as { content: Array<{ text: string }> }).content[0]!.text)).toMatchObject({ status: 'waiting' });
     expect(calls).toEqual(['card start_helpers: Start 2 subagents?', 'hold a-1']);
+  });
+
+  // contracts/routines.md, "A routine's own rules": the tool reads on that card what its person was asked about.
+  it('says which card let a call through, with the very arguments of the call, and Always allow there counts as once', async () => {
+    const heard: Array<{ input: object; approvalId: string; by: string }> = [];
+    const onAnswered = (input: object, { approvalId, by }: { approvalId: string; by: string }) => heard.push({ input, approvalId, by });
+    const callRules = async (tool: string, input: Record<string, unknown>) =>
+      tool === 'update_routine' && input.mode === 'auto' ? { alwaysAsk: true, card: { title: 'Raise the limits of “Digest”', details: 'Claude Code wants to raise its mode.' } } : null;
+    const rules = { '*': 'allowed' as const };
+    const raise = { id: 'r-1', mode: 'auto' };
+
+    // Held until the card's page answers.
+    const held = fakeApprovals({ status: 'allowed', approvalId: 'a-1' });
+    expect(await gate(held.approvals, { era: 'legacy', rules, callRules, onAnswered }).check('update_routine', false, raise, ctx())).toBeNull();
+    expect(heard).toHaveLength(1);
+    expect(heard[0]).toMatchObject({ approvalId: 'a-1', by: 'u-1' });
+    expect(heard[0]!.input).toBe(raise);
+
+    // Answered in the terminal.
+    const { approvals, calls } = fakeApprovals();
+    const terminal = gate(approvals, { form: true, rules, callRules, onAnswered });
+    const answer = (decision: string) =>
+      ctx({ state: { approvalId: 'a-1', digest: callDigest('update_routine', raise), expiresAt: EXPIRES.getTime() }, responses: { approval: { action: 'accept', content: { decision } } } });
+    expect(await terminal.check('update_routine', false, raise, answer('always_allow'))).toBeNull();
+    expect(calls).toEqual(['answer a-1 allow_once']);
+    expect(heard).toHaveLength(2);
+    expect(await terminal.check('update_routine', false, raise, answer('deny'))).toMatchObject({ isError: true });
+    // Nobody was asked about a call that raises nothing.
+    expect(await terminal.check('update_routine', false, { id: 'r-1', mode: 'accept_edits' }, ctx())).toBeNull();
+    expect(heard).toHaveLength(2);
   });
 });

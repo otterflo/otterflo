@@ -1,28 +1,15 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { RunningItemView, RunningMark, RunningPopoverView, runningItemName, runningLabel, type RunningPopoverProps } from "../running-popover";
-import { reviewBadge, runningBadge, runningItemKind, runningRows, runningSummary } from "../running";
-import { groupReviewFiles, reviewFiles } from "../to-review";
-import { loadTree, emptyTree } from "@/lib/tree/tree-state";
-import { ALEX, entry, fileNode, SAM } from "./helpers";
+import { showCutText } from "@otterflo/ui/lib/cut-text";
+import { AgentsAtWorkView, RunningMark, RunningPopoverView, RunningRowView, runningLabel, type RunningPopoverProps } from "../running-popover";
+import { runningBadge, runningItemKind, runningRows, runningSummary, type RunningRow } from "../running";
+import { ALEX, entry, SAM } from "./helpers";
 
 const NOW = Date.parse("2026-12-03T10:00:00.000Z");
 const noop = () => {};
 const popover = (props: Partial<RunningPopoverProps>) =>
-  renderToStaticMarkup(
-    createElement(RunningPopoverView, {
-      rows: [],
-      groups: [],
-      now: NOW,
-      onOpen: noop,
-      onStop: noop,
-      onKeepAll: noop,
-      onRewindAll: noop,
-      onOpenFile: noop,
-      ...props,
-    }),
-  );
+  renderToStaticMarkup(createElement(RunningPopoverView, { rows: [], now: NOW, onOpen: noop, onStop: noop, ...props }));
 const rows = (entries: ReturnType<typeof entry>[]) => runningRows(entries, () => null, ALEX.userId);
 
 const FIX = entry();
@@ -40,12 +27,11 @@ const TASK = entry({
 const WAITING = entry({ id: "run-chat", kind: "chat", title: "Summarize Q4 pipeline", target: { chatId: "c-1" }, status: "waiting_approval", waiting: { kind: "approval", label: "Save summary.md" } });
 const ROUTINE = entry({ id: "run-routine", kind: "routine", title: "Monday metrics", target: { routineId: "r-1" }, place: { kind: "server", name: "Acme build server" }, canStop: false, startedBy: SAM });
 
-describe("the Running popover", () => {
-  it("says nothing is running, and nothing to review, when that's so", () => {
+describe("the list of agents at work", () => {
+  it("says nothing is running once the last one ended", () => {
     const markup = popover({});
-    expect(markup).toContain(">Running<");
+    expect(markup).toContain(">Agents at work<");
     expect(markup).toContain("Nothing is running.");
-    expect(markup).toContain("Nothing to review.");
     expect(markup).not.toContain("Stop");
     // The sea lies flat and gray.
     expect(markup).toContain('data-state="done"');
@@ -78,91 +64,83 @@ describe("the Running popover", () => {
     expect(markup.indexOf("Summarize Q4 pipeline")).toBeLessThan(markup.indexOf("Fixing Instagram feed ad 4:5"));
   });
 
-  it("shows many runs, no Stop where the person may not stop one, and the changes waiting to review", () => {
-    const tree = loadTree(emptyTree, {
-      full: true,
-      cursor: "9",
-      removed: [],
-      nodes: [
-        fileNode("n-1", "/Marketing/emails.md", { ...ALEX, agent: { id: "claude-code", name: "Claude Code" }, runId: "run-done" }),
-        fileNode("n-2", "/Marketing/subject lines.md", { ...ALEX, agent: { id: "claude-code", name: "Claude Code" }, runId: "run-done" }),
-        fileNode("n-3", "/Sales/pipeline.md", { ...SAM, agent: { id: "claude-code", name: "Claude Code" }, runId: "run-sam" }),
-      ],
-    });
-    const groups = groupReviewFiles(reviewFiles(tree, ALEX.userId, () => null));
-    const markup = popover({ rows: rows([WAITING, FIX, TASK, ROUTINE]), groups });
-    expect(markup).toContain("4 running · 2 to review");
+  it("lies still, and says for whom, while a run waits for somebody else", () => {
+    const asked = (startedBy: typeof SAM) => popover({ rows: rows([entry({ status: "waiting_approval", waiting: null, currentStep: "Send the email", startedBy })]) });
+    expect(asked(SAM)).toContain(">Waiting for Sam<");
+    // The question went to somebody else, about a run of the reader's own.
+    expect(asked(ALEX)).toContain(">Waiting for an answer<");
+    for (const markup of [asked(SAM), asked(ALEX)]) {
+      expect(markup).toContain('data-state="done"');
+      expect(markup).not.toMatch(/data-state="working"|Send the email|text-warning/);
+    }
+  });
+
+  it("cuts what a row has no room for at its end, and shows it whole under the pointer", () => {
+    const [waiting, task] = rows([WAITING, TASK]);
+    const cut = (row: RunningRow) =>
+      [...renderToStaticMarkup(createElement(RunningRowView, { row, now: NOW, onOpen: noop, onStop: noop })).matchAll(/data-cut="" dir="auto"[^>]*>([^<]*)</g)].map(([, words]) => words);
+    expect(cut(waiting!)).toEqual(["Summarize Q4 pipeline", "· Save summary.md", "Otterflo · Otterflo cloud · 58 s · $0.02"]);
+    expect(cut(task!)).toEqual(["Draft launch emails", "Write emails.md", "Claude Code · Alex&#x27;s MacBook Pro · 6 min · $0.74"]);
+    expect(RunningRowView({ row: waiting!, now: NOW, onOpen: noop, onStop: noop }).props.onPointerEnter).toBe(showCutText);
+  });
+
+  it("shows many runs, with no Stop where the person may not stop one, and nothing to keep or rewind", () => {
+    const markup = popover({ rows: rows([WAITING, FIX, TASK, ROUTINE]) });
+    expect(markup).toContain("4 running");
     expect(markup).toContain("Monday metrics");
     expect(markup).not.toContain('aria-label="Stop Monday metrics"');
-    expect(markup).toContain("emails.md");
-    expect(markup).toContain("subject lines.md");
-    expect(markup).toContain("Keep all");
-    expect(markup).toContain("Rewind all");
-    // Sam's agent changes wait for Sam.
-    expect(markup).not.toContain("pipeline.md");
+    expect(markup).not.toMatch(/review|Keep|Rewind/i);
   });
 });
 
-describe("the Running item in the activity bar", () => {
+describe("the button for agents at work", () => {
   const mark = (summary: Parameters<typeof RunningMark>[0]["summary"]) => renderToStaticMarkup(createElement(RunningMark, { summary }));
+  const button = (summary: Parameters<typeof RunningMark>[0]["summary"]) => renderToStaticMarkup(createElement(AgentsAtWorkView, { summary }));
 
-  const badges = (markup: string) => markup.match(/data-slot="[a-z-]*count"/g) ?? [];
-
-  it("isn't there when nothing runs and nothing waits for review: nothing says Running", () => {
+  it("isn't there when nothing runs", () => {
     const summary = runningSummary([]);
     expect(runningItemKind(summary)).toBe("hidden");
     expect(mark(summary)).toBe("");
-    expect(renderToStaticMarkup(createElement(RunningItemView, { summary }))).toBe("");
-    expect(runningLabel(summary)).toBe("Running: Nothing running");
+    expect(button(summary)).toBe("");
+    expect(runningLabel(summary)).toBe("No agents at work");
   });
 
-  it("has one badge, the runs at work, and its sea moves while any works", () => {
-    const markup = mark(runningSummary(rows([FIX, TASK])));
+  it("shows the sea, moving, and how many work", () => {
+    const summary = runningSummary(rows([FIX, TASK]));
+    const markup = button(summary);
     expect(markup).toContain('data-state="working"');
-    expect(badges(markup)).toEqual(['data-slot="running-count"']);
     expect(markup).toMatch(/data-slot="running-count"[^>]*>2</);
-    expect(markup).toContain("bg-primary");
     expect(markup).not.toContain("data-waiting");
+    expect(markup).not.toContain("amber");
+    expect(markup).toContain('aria-label="2 agents at work"');
+    expect(runningLabel(runningSummary(rows([FIX])))).toBe("1 agent at work");
   });
 
-  it("turns its one badge amber when a run waits for the person; the review count stays in the popover", () => {
-    const summary = runningSummary(rows([WAITING, FIX]), 5);
-    const markup = mark(summary);
-    expect(badges(markup)).toEqual(['data-slot="running-count"']);
-    expect(markup).toMatch(/data-slot="running-count"[^>]*data-waiting=""[^>]*>2</);
-    expect(markup).toContain("bg-warning");
-    expect(markup).not.toContain(">5<");
-    expect(runningLabel(summary)).toBe("Running: 2 running, 1 waits for you");
+  it("lies still when none of them can go on: each waits for its turn or for somebody else", () => {
+    const [queued, asked] = [entry({ id: "run-queued", status: "queued" }), entry({ id: "run-asked", status: "waiting_approval", startedBy: SAM })];
+    const markup = button(runningSummary(rows([queued, asked])));
+    expect(markup).toContain('data-state="done"');
+    expect(markup).toMatch(/data-slot="running-count"[^>]*>2</);
+    expect(button(runningSummary(rows([queued, asked, FIX])))).toContain('data-state="working"');
+    expect(button(runningSummary(rows([queued, asked, WAITING])))).toContain('data-state="working"');
   });
 
-  it("is Review, with their count and no sea, when only changes wait for review", () => {
-    const summary = runningSummary([], 3);
-    expect(runningItemKind(summary)).toBe("review");
-    const markup = mark(summary);
-    expect(badges(markup)).toEqual(['data-slot="review-count"']);
-    expect(markup).toMatch(/data-slot="review-count"[^>]*>3</);
-    expect(markup).not.toContain("data-state");
-    expect(runningItemName(summary)).toBe("Review");
-    expect(runningLabel(summary)).toBe("Review: 3 changes to review");
-    expect(runningLabel(runningSummary([], 1))).toBe("Review: 1 change to review");
-    expect(renderToStaticMarkup(createElement(RunningItemView, { summary }))).toContain(">Review<");
-  });
-
-  it("says Running, not Review, while any run works, whatever waits for review", () => {
-    const summary = runningSummary(rows([FIX]), 4);
-    expect(runningItemKind(summary)).toBe("running");
-    expect(runningItemName(summary)).toBe("Running");
-    expect(reviewBadge(summary)).toBeNull();
+  it("turns the number amber when one waits for the person, and says so", () => {
+    const summary = runningSummary(rows([WAITING, FIX]));
+    const markup = button(summary);
+    expect(markup).toMatch(/data-slot="running-count"[^>]*data-waiting=""/);
+    expect(markup).toContain("bg-tag-amber");
+    // The sea stays: it is still an agent at work.
+    expect(markup).toContain('data-state="working"');
+    expect(markup).toContain('aria-label="2 agents at work, 1 waits for you"');
   });
 });
 
-describe("the Running item's badge", () => {
+describe("how many work", () => {
   it("counts the runs at work, amber when any waits, nothing when none works", () => {
     expect(runningBadge({ running: 0, waiting: 0 })).toBeNull();
     expect(runningBadge({ running: 3, waiting: 0 })).toEqual({ count: 3, text: "3", waiting: false });
     expect(runningBadge({ running: 2, waiting: 1 })).toEqual({ count: 2, text: "2", waiting: true });
     expect(runningBadge({ running: 140, waiting: 0 })).toEqual({ count: 140, text: "99+", waiting: false });
-    // To review never shows on the item.
-    expect(runningBadge(runningSummary([], 7))).toBeNull();
   });
 });

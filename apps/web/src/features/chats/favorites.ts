@@ -1,10 +1,11 @@
 import { useCallback } from "react";
-import { isStringArray, useStoredState } from "@/lib/local-storage";
+import { isStringArray } from "@/lib/local-storage";
 import { personKey } from "@/lib/person-storage";
+import { useStoredPick } from "./stored-picks";
 
 /*
  * The model picker's favorites (./model-picker.tsx): rows a person keeps at the top of the list,
- * under Auto, by their row keys (./model-picker.ts, `rowKey`). Kept per person and workspace on
+ * under Auto, by their row keys (./model-list.ts, `rowKey`). Kept per person and workspace on
  * this device, as the composer's other picks are. A favorite whose model or agent is gone stays
  * stored and simply doesn't show, so it comes back with its model.
  */
@@ -27,7 +28,7 @@ export function toggleFavorite(favorites: readonly string[], key: string): strin
 }
 
 export function useModelFavorites(workspaceId: string): { favorites: string[]; toggle: (key: string) => void } {
-  const [favorites, setFavorites] = useStoredState<string[]>(personKey(`otterflo.chats.favoriteModels.${workspaceId}`), [], isStringArray);
+  const [favorites, setFavorites] = useStoredPick<string[]>(personKey(`otterflo.chats.favoriteModels.${workspaceId}`), [], isStringArray);
   const toggle = useCallback((key: string) => setFavorites((previous) => toggleFavorite(previous, key)), [setFavorites]);
   return { favorites, toggle };
 }

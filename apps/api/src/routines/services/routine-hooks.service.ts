@@ -111,7 +111,7 @@ export class RoutineHooksService {
         { details: { firingId: firing.id } },
       );
     }
-    return { firingId: firing.id, status: firing.status, reason: firing.reason };
+    return { firingId: firing.id, status: firing.status, reason: firing.reason, ...(firing.retryUntil && { retryUntil: firing.retryUntil }) };
   }
 
   /** HOOK_RATE_LIMIT requests a minute per hook, counted in Redis by every API instance. */

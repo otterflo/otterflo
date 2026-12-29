@@ -141,7 +141,7 @@ function Section({ title, children, id }: { title: string; children: ReactNode; 
 function Picker({ id, title, place, harness = "claude-code" }: { id: string; title: string; place: Place; harness?: string }) {
   return (
     <Section id={id} title={title}>
-      <div className="w-[340px] rounded-lg border border-border bg-popover p-1 shadow-sm">
+      <div className="w-[340px] rounded-lg border border-line-raised bg-popover p-1 shadow-sm">
         <PlaceList places={[place, CLOUD]} order={[place, CLOUD]} value={AUTO} onChange={() => undefined} workspaceName="Acme" harness={harness} />
       </div>
     </Section>

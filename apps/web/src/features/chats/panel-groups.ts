@@ -1,26 +1,18 @@
 import type { Chat } from "@/lib/api/types";
+import { dayGroups } from "@/lib/time";
 
 /*
- * Chats' side panel (2026-12-08, on the frame every activity has): Pinned (the person's pins, in
- * their order), Recent (their own chats, newest first), Shared with you (chats others shared with
- * them) and Archived. Chats carry no teamspace or folder, so there is no Teamspaces section. A lead
- * that stays (features/swarms/standing-lead) comes first in Recent and in Shared with you. Plain,
- * for the tests.
+ * Chats' side panel, on the frame every activity has: Pinned (the person's pins, in their order), then
+ * their own chats by day, Shared with you (chats others shared with them), Archived, and Team Folders.
+ * Everything but the pins goes by time, a lead that stays (features/swarms/standing-lead) too: its row
+ * says how it stands. Plain, for the tests.
  */
 
-/** How many recent chats show before Show more, and how many more each adds. */
+/** How many chats of a list show before Show more, and how many more each adds. */
 export const RECENT_CHATS = 10;
 export const MORE_RECENT_CHATS = 10;
 
-const isLead = (chat: object) => {
-  const lead = (chat as { lead?: unknown }).lead;
-  return Boolean(lead && typeof lead === "object");
-};
 const newestFirst = (a: Pick<Chat, "updatedAt">, b: Pick<Chat, "updatedAt">) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
-const leadsThenNewest = <T extends Pick<Chat, "updatedAt">>(chats: readonly T[]): T[] => {
-  const sorted = [...chats].sort(newestFirst);
-  return [...sorted.filter(isLead), ...sorted.filter((chat) => !isLead(chat))];
-};
 
 export interface ChatsPanelGroups<T> {
   pinned: T[];
@@ -35,13 +27,31 @@ export function chatsPanelGroups<T extends Pick<Chat, "pinned" | "access" | "upd
   const rest = listed.filter((chat) => !chat.pinned);
   const shared = rest.filter((chat) => chat.access && chat.access !== "owner");
   const own = rest.filter((chat) => !chat.access || chat.access === "owner");
-  return { pinned, recent: leadsThenNewest(own), shared: leadsThenNewest(shared) };
+  return { pinned, recent: own.sort(newestFirst), shared: shared.sort(newestFirst) };
 }
 
-/** Recent's rows: the first `RECENT_CHATS` plus `extra`, and whether there are more. */
+/** A list's rows: the first `RECENT_CHATS` plus `extra`, and whether there are more. */
 export function pagedChats<T>(chats: readonly T[], extra: number): { shown: T[]; more: boolean } {
   const count = RECENT_CHATS + Math.max(0, extra);
   return { shown: chats.slice(0, count), more: chats.length > count };
+}
+
+/**
+ * The chats under the names of their days: "Today", "Friday", then "Earlier" for what is a week old and
+ * older. `now` is when a day's times are told from: under a day's name that day, so that they are clock
+ * times, and under "Earlier" today, so that they are dates.
+ */
+export function chatDays<T extends Pick<Chat, "updatedAt">>(chats: readonly T[], now: Date): { title: string; now: Date; chats: T[] }[] {
+  return dayGroups(chats, (chat) => chat.updatedAt, now).map(({ title, items }) => ({
+    title,
+    now: title === "Earlier" ? now : new Date(items[0]!.updatedAt),
+    chats: items,
+  }));
+}
+
+/** The chats of one team folder, newest first: pinned and shared ones too, archived ones not. */
+export function chatsOfTeam<T extends Pick<Chat, "updatedAt" | "archived">>(chats: readonly T[], teamId: string, teamOf: (chat: T) => string | null): T[] {
+  return chats.filter((chat) => !chat.archived && teamOf(chat) === teamId).sort(newestFirst);
 }
 
 /** Archived, newest first. */

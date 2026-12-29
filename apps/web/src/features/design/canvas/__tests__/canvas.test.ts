@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DesignApi } from "../../extensions";
 import { Canvas, type CanvasProps } from "../canvas";
 import { CanvasController } from "../canvas-controller";
+import { canvasIn } from "./canvas-element";
 
 const id = "k3f9x2ab";
 const html = `<div data-artboard data-oid="${id}" data-name="Sign in" style="width: 480px; height: 320px;">
@@ -47,31 +48,34 @@ function drawCanvas(props: Partial<CanvasProps> = {}) {
   const calls = { select: vi.fn(), setEditing: vi.fn(), takeKeyboard: vi.fn() };
   let element: ReactElement<HTMLAttributes<HTMLDivElement>> | null = null;
   const Page = () => {
-    element = Canvas({
-      controller: new CanvasController(),
-      api: {} as DesignApi,
-      artboards: [{ id, tree: parseArtboard(html, { id }), shown: html }],
-      css: "",
-      view: { x: 0, y: 0, zoom: 1 },
-      setView: () => {},
-      selection: { artboard: null, oids: [] },
-      select: calls.select,
-      tool: "move",
-      setTool: () => {},
-      readOnly: false,
-      apply: () => null,
-      editing: null,
-      setEditing: calls.setEditing,
-      panning: false,
-      canvasClicks: [],
-      overlays: [],
-      agents: [],
-      badges: new Map(),
-      createArtboard: () => {},
-      layoutKey: 0,
-      onPointerDownCapture: calls.takeKeyboard,
-      ...props,
-    });
+    element = canvasIn(
+      Canvas({
+        controller: new CanvasController(),
+        api: {} as DesignApi,
+        artboards: [{ id, tree: parseArtboard(html, { id }), shown: html }],
+        css: "",
+        view: { x: 0, y: 0, zoom: 1 },
+        setView: () => {},
+        selection: { artboard: null, oids: [] },
+        select: calls.select,
+        tool: "move",
+        setTool: () => {},
+        readOnly: false,
+        apply: () => null,
+        editing: null,
+        setEditing: calls.setEditing,
+        panning: false,
+        canvasClicks: [],
+        overlays: [],
+        menu: { ask: "Ask", byHand: true, onAction: vi.fn() },
+        agents: [],
+        badges: new Map(),
+        createArtboard: () => {},
+        layoutKey: 0,
+        onPointerDownCapture: calls.takeKeyboard,
+        ...props,
+      }),
+    );
     return null;
   };
   renderToStaticMarkup(createElement(Page));
@@ -124,13 +128,13 @@ describe("a double click on the canvas", () => {
     expect(page.setEditing).toHaveBeenCalledExactlyOnceWith({ artboard: id, oid: "head01" });
   });
 
-  it("on the edge of what is selected is on nothing else pressed before", () => {
+  it("on the edge of what is selected is on that, not on what was pressed before", () => {
     const page = drawCanvas({ selection: { artboard: id, oids: ["card01"] } });
     page.press(LINE, 40);
     page.press(EDGE, 90);
     page.press(EDGE, 90);
     page.doubleClick();
-    expect(page.select).not.toHaveBeenCalled();
+    expect(page.select.mock.calls).toEqual([[{ artboard: id, oids: ["card01"] }]]);
     expect(page.setEditing).not.toHaveBeenCalled();
   });
 

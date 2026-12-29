@@ -1,14 +1,22 @@
-import type { ChatBranch, ChatPullRequest, Check, GitPushInput, MadeBy, OpenedPullRequest, RepoMount, TaskBranch, Watch } from "./types";
+import type { ChatBranch, Check, GitPushInput, MadeBy, OpenedPullRequest, PullRequestState, RepoMount, TaskBranch, Watch } from "./types";
 
 /** `web` from `acme/web`. */
 export function repoName(repo: string): string {
   return repo.slice(repo.lastIndexOf("/") + 1);
 }
 
-/** The approved default (W113c): the team folder plus the repo's name. */
+/** Where a repo lands unless somebody picks another place: the team folder plus the repo's name. */
 export function suggestedPath(teamName: string, repo: string): string {
   return `/${teamName}/${repoName(repo)}`;
 }
+
+const inUrl = (path: string): string => path.split("/").map(encodeURIComponent).join("/");
+
+/** A branch on GitHub, or a folder of it. */
+export const branchUrl = (repo: string, branch: string, folder = ""): string => `https://github.com/${repo}/tree/${inUrl(folder ? `${branch}/${folder}` : branch)}`;
+
+/** A file at a branch on GitHub. */
+export const fileUrl = (repo: string, branch: string, path: string): string => `https://github.com/${repo}/blob/${inUrl(`${branch}/${path}`)}`;
 
 /** The workspace path a picked folder and a new name make. */
 export function joinPath(folderPath: string, name: string): string {
@@ -60,22 +68,10 @@ export function checkPassed(check: Check): boolean {
   return check.status === "completed" && !FAILED.has(check.conclusion ?? "");
 }
 
-/**
- * What the Code card's pull request row says before there is one: a push waiting for an OK opens
- * it once allowed; a helper's branch that goes into its lead's branch has none of its own; any
- * other opens when a task run that pushed it ends, whatever its status (a failed or stopped run's
- * is a draft: contracts/github.md, "Branches and pull requests").
- */
-export function pullPlaceholder(branch: Pick<TaskBranch, "baseBranch">, waiting: boolean): string {
-  if (waiting) return "Opens when you OK the push";
-  if (branch.baseBranch.startsWith("otterflo/")) return `Goes into ${branch.baseBranch}: no pull request of its own`;
-  return "Opens when a run that pushed it ends";
-}
-
 /** Why a repo folder can't be read now, in its box (contracts/github.md, "Repo mounts": `statusReason`). */
 export function disconnectedText(mount: Pick<RepoMount, "repo" | "statusReason">): string {
   if (mount.statusReason === "removed_from_app") {
-    return `The GitHub App can't see ${mount.repo} any more: it was removed from the app's repositories on GitHub. An owner or admin can share it with the app again on GitHub.`;
+    return `The GitHub App can't see ${mount.repo} anymore: it was removed from the app's repositories on GitHub. An owner or admin can share it with the app again on GitHub.`;
   }
   if (mount.statusReason === "suspended") return "The GitHub app is suspended on GitHub, so this repo can't be read. An owner or admin can unsuspend it on GitHub.";
   return "GitHub isn't connected right now, so this repo can't be read. An owner or admin can install the app again in Plugins.";
@@ -140,22 +136,13 @@ export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 }
 
-/** W115a's question: what pressing Push does, with the pull request it opens or updates. */
+/** The question of a push: what pressing Push does, with the pull request it opens or updates. */
 export function pushQuestion(push: Pick<GitPushInput, "commitCount">, pullRequest: { number: number } | null | undefined): string {
   const commits = plural(push.commitCount, "commit");
   return pullRequest ? `Push ${commits} to #${pullRequest.number}?` : `Push ${commits} and open a pull request?`;
 }
 
-/** "3 files · +142 −8": the files chip, with the lines when the input has them. */
-export function filesChip(push: Pick<GitPushInput, "fileCount" | "additions" | "deletions">): { files: string; additions: string | null; deletions: string | null } {
-  return {
-    files: plural(push.fileCount, "file"),
-    additions: push.additions === undefined ? null : `+${push.additions.toLocaleString("en-US")}`,
-    deletions: push.deletions === undefined ? null : `−${push.deletions.toLocaleString("en-US")}`,
-  };
-}
-
-/** W115b's line once a branch is on GitHub: "Pushed 3 commits, opened #482". */
+/** The line once a branch is on GitHub: "Pushed 3 commits, opened #482". */
 export function pushedLine(branch: Pick<TaskBranch, "commitsAhead" | "pullRequest">): string {
   const commits = branch.commitsAhead ? `Pushed ${plural(branch.commitsAhead, "commit")}` : "Pushed the branch";
   return branch.pullRequest ? `${commits}, opened #${branch.pullRequest.number}` : commits;
@@ -171,7 +158,7 @@ export function aheadLine(branch: Pick<ChatBranch, "ahead" | "behind" | "baseBra
 }
 
 /** Why a watch stopped, in words, or null while it watches or was never on. */
-export function watchStopText(watch: Pick<Watch, "on" | "stoppedReason"> | null | undefined): string | null {
+export function watchStopText(watch: { on: boolean; stoppedReason: string | null } | null | undefined): string | null {
   if (!watch || watch.on) return null;
   switch (watch.stoppedReason) {
     case "merged":
@@ -189,23 +176,15 @@ export function watchStopText(watch: Pick<Watch, "on" | "stoppedReason"> | null 
   }
 }
 
-/** A merged or closed pull request has nothing left to watch: the toggle stays off. */
-export function watchFinished(watch: Pick<Watch, "stoppedReason"> | null | undefined): boolean {
-  return watch?.stoppedReason === "merged" || watch?.stoppedReason === "closed";
+/** What to say of a watch that ended by itself while there is still something to do. Null for any other. */
+export function watchGaveUp(state: PullRequestState | undefined, watch: Watch | null | undefined): string | null {
+  const gaveUp = state === "open" && (watch?.stoppedReason === "no_progress" || watch?.stoppedReason === "no_access");
+  return gaveUp ? `Not watching · ${watchStopText(watch)}` : null;
 }
 
-/** The chat strip's one-word checks, as the summary the Code card's badge reads. */
-export function chatChecksSummary(checks: ChatPullRequest["checks"]): Pick<CheckSummary, "state" | "short"> {
-  switch (checks) {
-    case "failing":
-      return { state: "failed", short: "Checks failed" };
-    case "passing":
-      return { state: "passed", short: "Checks passed" };
-    case "pending":
-      return { state: "running", short: "Checks running" };
-    default:
-      return { state: "none", short: "No checks" };
-  }
+/** A merged or closed pull request has nothing left to watch: the switch stays off. */
+export function watchFinished(watch: Pick<Watch, "stoppedReason"> | null | undefined): boolean {
+  return watch?.stoppedReason === "merged" || watch?.stoppedReason === "closed";
 }
 
 /** What Open pull request says once it answered: "Opened #482", or "#482 is already open". */
@@ -236,7 +215,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const SHORT_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
-/** A commit's date in a file list (W114a): "2 hours ago", "Yesterday", "Oct 30". */
+/** A commit's date in a file list: "2 hours ago", "Yesterday", "Oct 30". */
 export function commitDate(iso: string | null | undefined, now: Date = new Date()): string {
   if (!iso) return "";
   const at = new Date(iso);
@@ -249,7 +228,7 @@ export function commitDate(iso: string | null | undefined, now: Date = new Date(
   return SHORT_DAY.format(at);
 }
 
-/** A repo's last push in the Plugins table (W113b): "updated 2 hours ago", "updated yesterday". */
+/** A repo's last push in the Plugins table: "updated 2 hours ago", "updated yesterday". */
 export function updatedAgo(iso: string | null | undefined, now: Date = new Date()): string | null {
   if (!iso) return null;
   const age = now.getTime() - new Date(iso).getTime();
@@ -289,7 +268,7 @@ export function fixClaim(check: Check, branch: Pick<TaskBranch, "pullRequest">):
   return branch.pullRequest ? { pullRequest: branch.pullRequest.number, check: check.name } : null;
 }
 
-// --- tabs: a file of a repo at a branch (W114b) ---------------------------------------------------
+// --- tabs: a file of a repo at a branch -----------------------------------------------------------
 
 const CODE_TAB = "repo:";
 
@@ -316,17 +295,6 @@ export function parseCodeTab(id: string | null | undefined): { mountId: string; 
 /** `csv.ts` from `src/export/csv.ts`. */
 export function baseName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
-}
-
-/**
- * G1's branch strip under a turn's changes (contracts/git-changes.md, "Web surfaces"): "Pushed"
- * with how far ahead of its base, or "Not pushed", waiting for the person's OK when a push card
- * does.
- */
-export function stripStatus(branch: Pick<ChatBranch, "ahead" | "baseBranch" | "pushedAt" | "waitingPush">): { pushed: boolean; text: string; detail: string | null } {
-  if (!branch.pushedAt) return { pushed: false, text: "Not pushed", detail: branch.waitingPush ? "waiting for your OK" : null };
-  if (branch.ahead === null) return { pushed: true, text: "Pushed", detail: null };
-  return { pushed: true, text: "Pushed", detail: branch.ahead > 0 ? `${plural(branch.ahead, "commit")} ahead of ${branch.baseBranch}` : `even with ${branch.baseBranch}` };
 }
 
 /** The strip's checks line: the pull request's, else the pushed head's. */

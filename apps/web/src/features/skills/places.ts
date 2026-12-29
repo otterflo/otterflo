@@ -15,8 +15,6 @@ export interface SkillPlace {
   team: Team | null;
   /** "Agents working in Fernway can use it. Pick Private to keep it to yourself." */
   hint: string;
-  /** "Only people who can edit Fernway can add skills there." */
-  rule: string;
 }
 
 export function placeKey(target: SkillTarget): string {
@@ -35,7 +33,6 @@ export function skillPlaces(input: { teams: readonly Team[]; canManage: boolean;
       target: { scope: "workspace" },
       team: null,
       hint: `Every agent in ${input.workspaceName} can use it, clients' included.`,
-      rule: "Only owners and admins can add skills for everyone.",
     });
   }
   const teams = input.teams.filter((team) => team.isMember).sort((a, b) => Number(b.isGeneral) - Number(a.isGeneral));
@@ -47,7 +44,6 @@ export function skillPlaces(input: { teams: readonly Team[]; canManage: boolean;
       target: { scope: "team", teamId: team.id },
       team,
       hint: `Agents working in ${team.name} can use it. Pick Private to keep it to yourself.`,
-      rule: `Only people who can edit ${team.name} can add skills there.`,
     });
   }
   places.push({
@@ -56,7 +52,6 @@ export function skillPlaces(input: { teams: readonly Team[]; canManage: boolean;
     target: { scope: "personal" },
     team: null,
     hint: "Only your own agents can use it, and only where only you read.",
-    rule: "Only you can see the skills in your Private.",
   });
   return places;
 }
@@ -85,8 +80,30 @@ export interface UploadCheck {
   problem: string | null;
 }
 
+const MB = 1024 * 1024;
+/** Files in one skill beside its SKILL.md, and the size of one (contracts/skills.md, "Imports"). */
 const MAX_FILES = 50;
-const MAX_BYTES = 5 * 1024 * 1024;
+const MAX_BYTES = 5 * MB;
+/** A whole upload. The API takes 32 MB, but the proxy in front of it closes at 20 MB, with the form around the files. */
+export const MAX_UPLOAD_BYTES = 19 * MB;
+
+/** What a Mac, Windows, git and package managers leave in a folder. No skill has it. */
+export const LEFT_BEHIND = /(^|\/)(\.git|node_modules|__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini)(\/|$)/i;
+
+const folderOf = (path: string) => path.split("/").slice(0, -1).join("/");
+const isIn = (folder: string, path: string) => folder === "" || path.startsWith(`${folder}/`);
+
+/** The folders with a SKILL.md, without the ones inside another: a skill is all of its folder. */
+function skillFolders(files: readonly PickedFile[]): string[] {
+  const all = [...new Set(files.filter((file) => /(^|\/)skill\.md$/i.test(file.path) && !LEFT_BEHIND.test(file.path)).map((file) => folderOf(file.path)))];
+  return all.filter((folder) => !all.some((above) => above !== folder && isIn(above, folder)));
+}
+
+/** What of a pick goes up: the files of its skills. The rest of a repository stays where it is. */
+export function skillFiles<File extends PickedFile>(files: readonly File[]): File[] {
+  const folders = skillFolders(files);
+  return files.filter((file) => !LEFT_BEHIND.test(file.path) && folders.some((folder) => isIn(folder, file.path)));
+}
 
 /**
  * A folder pick, checked before it is sent (contracts/skills.md, "Imports"): it must hold a
@@ -94,32 +111,26 @@ const MAX_BYTES = 5 * 1024 * 1024;
  * the same again, with links and zip bombs, and refuses the whole upload on any of them.
  */
 export function checkFolderUpload(files: readonly PickedFile[]): UploadCheck {
-  if (files.length === 0) return { skills: [], problem: "That folder is empty." };
-  if (files.some((file) => file.path.startsWith("/") || file.path.split("/").includes(".."))) {
-    return { skills: [], problem: "A file's path leaves the folder, so nothing was uploaded." };
-  }
-  const markers = files.filter((file) => /(^|\/)skill\.md$/i.test(file.path)).map((file) => file.path.split("/").slice(0, -1).join("/"));
-  if (markers.length === 0) return { skills: [], problem: "There's no SKILL.md in that folder. A skill is a folder with a SKILL.md." };
-  // Each file belongs to the nearest skill folder above it.
-  const owner = (path: string) =>
-    markers
-      .filter((folder) => folder === "" || path === folder || path.startsWith(`${folder}/`))
-      .sort((a, b) => b.length - a.length)[0];
-  const sizes = new Map<string, { count: number; bytes: number }>();
-  for (const file of files) {
-    const folder = owner(file.path);
-    if (folder === undefined) continue;
-    const entry = sizes.get(folder) ?? { count: 0, bytes: 0 };
-    entry.count += 1;
-    entry.bytes += file.size;
-    sizes.set(folder, entry);
-  }
-  for (const [folder, entry] of sizes) {
+  const no = (problem: string): UploadCheck => ({ skills: [], problem });
+  if (files.length === 0) return no("That folder is empty.");
+  if (files.some((file) => file.path.startsWith("/") || file.path.split("/").includes(".."))) return no("A file's path leaves the folder, so nothing was uploaded.");
+  const folders = skillFolders(files);
+  if (folders.length === 0) return no("There's no SKILL.md in that folder. A skill is a folder with a SKILL.md.");
+  const sent = skillFiles(files);
+  for (const folder of folders) {
+    const own = sent.filter((file) => isIn(folder, file.path));
     const name = folder.split("/").pop() || "The skill";
-    if (entry.count > MAX_FILES) return { skills: [], problem: `${name} has ${entry.count} files. A skill can hold at most ${MAX_FILES}.` };
-    if (entry.bytes > MAX_BYTES) return { skills: [], problem: `${name} is over 5 MB. A skill can hold at most 5 MB.` };
+    if (own.length - 1 > MAX_FILES) return no(`${name} has ${own.length.toLocaleString("en-US")} files. A skill can hold at most ${MAX_FILES}.`);
+    if (own.reduce((sum, file) => sum + file.size, 0) > MAX_BYTES) return no(`${name} is over 5 MB. A skill can hold at most 5 MB.`);
   }
-  return { skills: markers.map((folder) => folder.split("/").pop() || "Skill"), problem: null };
+  if (sent.reduce((sum, file) => sum + file.size, 0) > MAX_UPLOAD_BYTES) return no("Those skills are over 19 MB together. Upload fewer at a time.");
+  return { skills: folders.map((folder) => folder.split("/").pop() || "Skill"), problem: null };
+}
+
+/** A .zip, checked before it is sent. What is in it, the API looks at. */
+export function checkZip(file: { name: string; size: number }): string | null {
+  if (!/\.zip$/i.test(file.name)) return "Pick a .zip, or a folder with a SKILL.md.";
+  return file.size > MAX_UPLOAD_BYTES ? "That .zip is over 19 MB. A skill can hold at most 5 MB, so upload fewer at a time." : null;
 }
 
 /** "github.com/acme-example/skills", "https://github.com/acme-example/skills.git", "acme-example/skills" → `acme-example/skills`; null when it isn't a repository. */

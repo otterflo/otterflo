@@ -2,12 +2,15 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, In, Not, type Repository } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
+import { repoName } from '../../chats/lib/branch-work.js';
 import { chatUrl, taskUrl } from '../../common/lib/app-links.js';
 import { AppError, conflict, forbidden, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
+import { changeTitle } from '../../files-home/lib/repo-changes.js';
 import { GithubTaskBranch } from '../../github/entities/github-task-branch.entity.js';
+import { undoAsk } from '../../github/lib/ask-texts.js';
 import { GITHUB_PROVIDER, type GithubProvider } from '../../github/lib/github-provider.js';
 import { ConversationAskService } from '../../github/services/conversation-ask.service.js';
 import { GithubBranchesService } from '../../github/services/github-branches.service.js';
@@ -18,7 +21,7 @@ import { Run } from '../../runs/entities/run.entity.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { GitTurnChange } from '../entities/git-turn-change.entity.js';
 import { GitTurnUndo } from '../entities/git-turn-undo.entity.js';
-import type { TurnUndoView, UndoAbility, UndoState } from '../lib/change-types.js';
+import type { ReportCommit, TurnUndoView, UndoAbility, UndoState } from '../lib/change-types.js';
 import type { RevertResult } from '../lib/git-jobs.js';
 import { currentUndo, UNDO_WORDS, type UndoFacts, undoAbility, undoMode, undoRefusal, undoView, worse } from '../lib/undo.js';
 import { GitJobError, GitJobsClient } from './git-jobs.client.js';
@@ -30,7 +33,7 @@ export interface ContextDrop {
   turn: number;
   startSha: string;
   endSha: string;
-  /** The turn's title, for the "Undo: <title>" commit and the agent's note. */
+  /** What the "Undo: <title>" commit and the agent's note call the turn (`undoneAs`). */
   title: string;
 }
 
@@ -43,6 +46,17 @@ export interface UndoReport {
 }
 
 const UNDO_REPORT_STATES = new Set(['done', 'conflict', 'moot', 'failed']);
+
+/**
+ * What the commit that undoes a turn calls it: a task's turn by what was asked. That commit reaches
+ * GitHub, and what a person said in a chat is for the chat's own people, so a chat's turn goes by
+ * its newest commit, as anyone else sees the chat's work.
+ */
+function undoneAs(turn: { chatId: string | null; title: string; commits: readonly ReportCommit[]; branch: string; repo: string }, chatTitle: string | null): string {
+  if (!turn.chatId) return turn.title;
+  const subjects = turn.commits.map((commit) => commit.subject).reverse();
+  return changeTitle({ pullTitle: null, subjects, branch: turn.branch, repoName: repoName(turn.repo), owner: { kind: 'theirs', chatTitle } });
+}
 
 /**
  * Undo this turn (contracts/git-changes.md, "Undo this turn"): a turn not pushed is dropped from
@@ -219,13 +233,13 @@ export class GitUndosService {
     if (actor.userId !== run.startedBy) throw forbidden(UNDO_WORDS.notPerson(await this.runsService.personName(run)));
     const undo = (await this.current([{ runId, turn: turnNumber, mountId }])).get(`${runId}:${turnNumber}:${mountId}`);
     if (!undo || undo.state !== 'conflict') throw conflict('Only an undo that met later changes asks Otterflo to fix it.');
-    const person = { userId: actor.userId, name: await this.runsService.personName(run, actor) };
+    const person = { userId: actor.userId, name: await this.runsService.personName(run, actor), apiKey: null };
     const files = turn.files.map((file) => `${file.status} ${file.path} (+${file.additions} −${file.deletions})`);
     const answer = await this.ask.ask({
       branchId: turn.branchId,
       person,
       kind: 'undo_conflict',
-      text: `Undo the changes from "${turn.title || 'this turn'}" in ${turn.repo}, keeping what came after them, and push.`,
+      text: undoAsk(turn.title, turn.repo),
       data: { files, commits: turn.commits.map((commit) => `${commit.sha.slice(0, 7)} ${commit.subject}`), conflicts: undo.conflictFiles },
     });
     return { runId: answer.runId, delivered: answer.delivered };
@@ -240,16 +254,30 @@ export class GitUndosService {
   async dropsFor(run: Run, mountIds: readonly string[]): Promise<Map<string, ContextDrop[]>> {
     const out = new Map<string, ContextDrop[]>();
     if (!run.sessionId || !mountIds.length) return out;
-    const rows: Array<{ id: string; run_id: string; turn: number; mount_id: string; start_sha: string; end_sha: string; title: string }> = await this.dataSource.query(
-      `SELECT u."id", u."run_id", u."turn", u."mount_id", t."start_sha", t."end_sha", t."title"
+    const rows: Array<{
+      id: string;
+      run_id: string;
+      turn: number;
+      mount_id: string;
+      start_sha: string;
+      end_sha: string;
+      title: string;
+      chat_id: string | null;
+      chat_title: string | null;
+      commits: ReportCommit[];
+      branch: string;
+      repo: string;
+    }> = await this.dataSource.query(
+      `SELECT u."id", u."run_id", u."turn", u."mount_id", t."start_sha", t."end_sha", t."title", t."chat_id", c."title" AS "chat_title", t."commits", t."branch", t."repo"
        FROM "git_turn_undos" u JOIN "git_turn_changes" t ON t."run_id" = u."run_id" AND t."turn" = u."turn" AND t."mount_id" = u."mount_id"
+       LEFT JOIN "chats" c ON c."id" = t."chat_id"
        WHERE u."session_id" = $1 AND u."state" = 'pending' AND u."mount_id" = ANY($2::uuid[])
        ORDER BY u."created_at"`,
       [run.sessionId, [...mountIds]],
     );
     for (const row of rows) {
       const list = out.get(row.mount_id) ?? [];
-      list.push({ undoId: row.id, runId: row.run_id, turn: row.turn, startSha: row.start_sha, endSha: row.end_sha, title: row.title });
+      list.push({ undoId: row.id, runId: row.run_id, turn: row.turn, startSha: row.start_sha, endSha: row.end_sha, title: undoneAs({ ...row, chatId: row.chat_id }, row.chat_title) });
       out.set(row.mount_id, list);
     }
     return out;
@@ -332,6 +360,7 @@ export class GitUndosService {
     const link = linkOf(installation!);
     const upstream = await this.provider.gitUpstream(link, mount.repo, 'write', { userId: run.startedBy }, { runId: run.id, branch: branch.branch });
     const person = await this.runsService.personName(run);
+    const chats: Array<{ title: string | null }> = turn.chatId ? await this.dataSource.query(`SELECT "title" FROM "chats" WHERE "id" = $1`, [turn.chatId]) : [];
     const patch = turn.startClean ? undefined : ((await this.turns.findOne({ where: { id: turn.id }, select: { id: true, patch: true } }))?.patch ?? undefined);
     let reply;
     try {
@@ -347,7 +376,7 @@ export class GitUndosService {
         endSha: turn.endSha,
         ...(patch ? { patch } : {}),
         author: { name: `Otterflo for ${person}`, email: this.env.GIT_COMMIT_EMAIL },
-        message: `Undo "${turn.title || 'this turn'}"\n\nReverts the changes ${run.agent.name} made for ${person} in ${await this.runLink(run)}.`,
+        message: `Undo "${undoneAs(turn, chats[0]?.title ?? null) || 'this turn'}"\n\nReverts the changes ${run.agent.name} made for ${person} in ${await this.runLink(run)}.`,
       });
     } catch (error) {
       if (error instanceof GitJobError) {
@@ -388,10 +417,8 @@ export class GitUndosService {
     const rows: Array<{ slug: string | null }> = await this.dataSource.query(`SELECT "slug" FROM "workspaces" WHERE "id" = $1`, [run.workspaceId]);
     const slug = rows[0]?.slug;
     if (!slug) return 'Otterflo';
-    if (run.chatId) {
-      const chats: Array<{ title: string | null }> = await this.dataSource.query(`SELECT "title" FROM "chats" WHERE "id" = $1`, [run.chatId]);
-      return chatUrl(this.env.WEB_URL, slug, { id: run.chatId, title: chats[0]?.title ?? null });
-    }
+    // For whoever reads GitHub: which chat, not what it is called.
+    if (run.chatId) return chatUrl(this.env.WEB_URL, slug, { id: run.chatId, title: null });
     return run.taskId ? taskUrl(this.env.WEB_URL, slug, { id: run.taskId, title: null }) : 'Otterflo';
   }
 

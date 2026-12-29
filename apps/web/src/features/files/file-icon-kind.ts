@@ -1,9 +1,7 @@
-import type { FirstLightFileKind } from "@otterflo/ui/components/first-light-file-icon";
-
 // Presentation only. The editor and preview use their own supported formats and media-type checks.
 const words = (value: string) => value.split(/\s+/);
 
-export const FILE_EXTENSIONS: Readonly<Record<FirstLightFileKind, readonly string[]>> = {
+export const FILE_EXTENSIONS = {
   md: words("md markdown mdx mdown mkd mkdn mkdown mdwn mdtxt mdtext rmd qmd"),
   text: words("txt text log nfo readme rst adoc asciidoc org textile diff patch"),
   document: words("docx doc docm dot dotx dotm rtf odt ott fodt pages gdoc wps wpt wpd abw zabw sxw stw hwp hwpx xps oxps tex latex bib typ"),
@@ -58,12 +56,15 @@ export const FILE_EXTENSIONS: Readonly<Record<FirstLightFileKind, readonly strin
   task: [],
   project: [],
   file: [],
-};
+} satisfies Record<string, readonly string[]>;
+
+/** What a file is, as far as its icon goes (features/icons/drawings.ts). */
+export type FileKind = keyof typeof FILE_EXTENSIONS;
 
 // Build these indexes once. Tree rows and tabs can then look up icons without scanning every type.
-function index(groups: Partial<Record<FirstLightFileKind, readonly string[]>>) {
-  const kinds = new Map<string, FirstLightFileKind>();
-  for (const kind of Object.keys(groups) as FirstLightFileKind[]) {
+function index(groups: Partial<Record<FileKind, readonly string[]>>) {
+  const kinds = new Map<string, FileKind>();
+  for (const kind of Object.keys(groups) as FileKind[]) {
     for (const key of groups[kind]!) kinds.set(key, kind);
   }
   return kinds;
@@ -134,7 +135,7 @@ const mediaTypes = index({
   lock: words("application/pkix-cert application/x-pem-file application/pgp-encrypted application/pgp-signature application/pkcs7-mime application/x-pkcs12"),
 });
 
-function fromMediaType(type: string): FirstLightFileKind {
+function fromMediaType(type: string): FileKind {
   if (!type.includes("/") || type.endsWith("/")) return "file";
   const exact = mediaTypes.get(type);
   if (exact) return exact;
@@ -153,7 +154,7 @@ function fromMediaType(type: string): FirstLightFileKind {
 }
 
 /** Names take priority over generic media types. No file content is read or executed. */
-export function fileIconKind(name: string, mediaType?: string | null): FirstLightFileKind {
+export function fileIconKind(name: string, mediaType?: string | null): FileKind {
   const base = name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1).trim().toLowerCase();
   const type = mediaType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   const named = filenames.get(base);

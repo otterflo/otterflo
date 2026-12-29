@@ -1,3 +1,4 @@
+import type { RunFileChanges } from "@/features/chats/run-types";
 import type { PluginApproval } from "@/features/plugins/types";
 import type { RunLocationFields } from "@/features/run-locations/types";
 import type { Effort } from "@/lib/effort";
@@ -53,6 +54,19 @@ export interface TaskLastRun {
   status: RunStatus;
   /** How many files the run changed. */
   changedFiles: number;
+  /** The agent that ran, or null when the run doesn't say. Older servers leave it out. */
+  agent?: { id: string; name: string } | null;
+}
+
+/** The newest run on a task that another agent started (contracts/agent-swarms.md, "Task"): the task is a subagent's. */
+export interface TaskHelperOf {
+  runId: string | null;
+  swarmId?: string;
+  /** Older servers send its name alone. */
+  leadAgent: { id: string; name: string } | string;
+  /** The lead's task, or null when a chat led it. */
+  leadTaskId: string | null;
+  startedFor: string;
 }
 
 export interface TaskSummary {
@@ -93,6 +107,17 @@ export interface TaskSummary {
   createdAt?: string | null;
   /** Who made the task: its file's first author, with `agent` when an agent made it for them. */
   createdBy?: AuthorRef | null;
+  /** Who looks at the work before it is done: a person. Older servers leave it out, like the ones below. */
+  reviewer?: Ref | null;
+  /** Who started the newest run, so the person it worked for. It can be set without a run: `lastRun` says whether there was one. */
+  startedBy?: Ref | null;
+  /** The design the task itself names (front matter `design`): its folder's path. */
+  design?: string | null;
+  /** The task whose agent started this one's agent. */
+  parent?: { id: string; title: string | null } | null;
+  helperOf?: TaskHelperOf | null;
+  /** The designs linked to it that the person can open, by their folders' ids. Only the whole list has them. */
+  designs?: string[];
 }
 
 export interface Task extends TaskSummary {
@@ -183,6 +208,8 @@ export interface Run extends RunLocationFields {
   summary: string | null;
   error: string | null;
   changedFiles: string[];
+  /** What it changed in each, from which version to which. Only a run asked for by itself has it, a moment after it ended. */
+  fileChanges?: RunFileChanges | null;
   conflicts: string[];
   contentHidden: boolean;
   createdAt: string;
@@ -261,6 +288,12 @@ export interface TaskFilters {
   assignee?: string;
   /** `me` or `user:<id>`: whose latest run it was. */
   startedBy?: string;
+  /** The tasks the person looks at before they are done. */
+  reviewer?: "me";
+  /** Due on that day (YYYY-MM-DD) or before it, whatever the status. */
+  dueBy?: string;
+  /** Adds each task's linked designs. */
+  include?: "designs";
   q?: string;
 }
 
@@ -284,6 +317,8 @@ export interface UpdateTaskInput {
   priority?: TaskPriority;
   /** `me`, `user:<id>`, `agent:<id>`, or null to unassign. */
   assignee?: string | null;
+  /** `me` or `user:<id>`, or null for nobody. */
+  reviewer?: string | null;
   labels?: string[];
   due?: string | null;
   rank?: string;
@@ -318,4 +353,6 @@ export interface StartRunInput {
   effort?: Effort;
   /** It plans first: no changes until the person approves its plan (contracts/agent-runs.md, "Plan first"). Sent only when on. */
   planFirst?: boolean;
+  /** What should change in work that is finished: it becomes a comment of the person's, and the first thing the run reads. */
+  note?: string;
 }

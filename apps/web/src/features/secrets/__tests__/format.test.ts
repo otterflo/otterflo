@@ -84,7 +84,7 @@ describe("times", () => {
     expect(lastUsedLabel(null, NOW)).toBe("Not yet");
     expect(lastUsedLabel(ago(0.5), NOW)).toBe("Just now");
     expect(lastUsedLabel(ago(12), NOW)).toBe("12 min ago");
-    expect(lastUsedLabel(new Date(2026, 10, 27, 2, 0).toISOString(), NOW)).toBe("Today, 2:00");
+    expect(lastUsedLabel(new Date(2026, 10, 27, 2, 0).toISOString(), NOW)).toBe("Today, 2:00 AM");
     expect(lastUsedLabel(new Date(2026, 10, 26, 18, 0).toISOString(), NOW)).toBe("Yesterday");
     expect(lastUsedLabel(new Date(2026, 10, 3, 18, 0).toISOString(), NOW)).toBe("Nov 3");
     expect(lastUsedLabel(new Date(2025, 10, 3, 18, 0).toISOString(), NOW)).toBe("Nov 3, 2025");
@@ -94,7 +94,7 @@ describe("times", () => {
     expect(savedLine(secret(), NOW)).toBe("Alex Morgan · Nov 26");
     expect(savedLine(secret({ updatedAt: ago(0.2) }), NOW)).toBe("Alex Morgan · just now");
     expect(savedLine(secret({ updatedBy: null, createdBy: { userId: "u-sam", name: "Sam Taylor" } }), NOW)).toBe("Sam Taylor · Nov 26");
-    expect(savedLine(secret({ updatedBy: null, createdBy: null }), NOW)).toBe("A former member · Nov 26");
+    expect(savedLine(secret({ updatedBy: null, createdBy: null }), NOW)).toBe("Former member · Nov 26");
   });
 });
 

@@ -71,12 +71,50 @@ export function coverSize(own: { width: number | null; height: number | null }, 
   return { width, height: own.height ?? drawn?.height ?? width };
 }
 
-const INDEX = "index.html";
+/**
+ * Whether an artboard fills its card from the top, as a screen or a long web page does. A phone's
+ * screen, a square post or a banner stands whole in the middle: cut, nobody would know it.
+ */
+export function fillsCard({ width, height }: { width: number; height: number }): boolean {
+  const ratio = width / height;
+  return (ratio >= 1.2 && ratio <= 2.4) || (width >= 800 && ratio <= 0.5);
+}
 
 /**
- * Who changed the design last, and when: the newest change to the folder or anything in it,
- * but never its top `index.html`, which Otterflo rewrites after every change (contracts/design.md,
- * "Marked by design.json"). Null when the tree doesn't have the design.
+ * A design's first artboards side by side in `box`, `gap` apart, at one scale: at least two, and as many
+ * as then cover the most of it. Four phone screens all fit; of four wide pages only two are large enough
+ * to know.
+ */
+export function coverRow(sizes: readonly Size[], box: Size, gap: number): { count: number; scale: number } {
+  let best = { count: 0, scale: 0 };
+  let most = 0;
+  let width = 0;
+  let height = 0;
+  let area = 0;
+  sizes.forEach((size, index) => {
+    width += size.width;
+    height = Math.max(height, size.height);
+    area += size.width * size.height;
+    const scale = Math.min((box.width - gap * index) / width, box.height / height);
+    const covered = scale > 0 ? area * scale * scale : 0;
+    if (covered > most || (index === 1 && scale > 0)) {
+      best = { count: index + 1, scale };
+      most = covered;
+    }
+  });
+  return best;
+}
+
+/**
+ * What Otterflo draws from the design by itself, at the design's top: `index.html` after every
+ * change, and a CAD model's or a circuit board's `preview.png` while someone looks at it.
+ */
+const DRAWN = new Set(["index.html", "preview.png"]);
+
+/**
+ * Who changed the design last, and when: the newest change to the folder or anything in it, but
+ * never a file Otterflo draws from it. A folder's own time stays as it was when a file in it changes,
+ * so this is the date to show and to sort by everywhere. Null when the tree doesn't have the design.
  */
 export function lastDesignChange(state: TreeState, designId: string): { at: string; by: Author } | null {
   const design = getNode(state, designId);
@@ -86,7 +124,7 @@ export function lastDesignChange(state: TreeState, designId: string): { at: stri
   for (const id of descendantIds(state, designId)) {
     const node = getNode(state, id);
     if (!node) continue;
-    if (node.parentId === designId && node.kind === "file" && node.name.toLowerCase() === INDEX) continue;
+    if (node.parentId === designId && node.kind === "file" && DRAWN.has(node.name.toLowerCase())) continue;
     const at = Date.parse(node.updatedAt);
     if (Number.isFinite(at) && (!Number.isFinite(newestAt) || at > newestAt)) {
       newest = node;

@@ -146,7 +146,7 @@ function MentionRow({ index, active, icon, name, about, menu, entry, query }: { 
       onClick={() => menu.pick(entry)}
       className={cn("flex h-10 shrink-0 cursor-default items-center gap-2.5 rounded-sm px-2", active && "bg-accent")}
     >
-      <span className="flex shrink-0 [&_svg]:size-5">{icon}</span>
+      <span className="flex shrink-0">{icon}</span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-sm font-medium text-foreground">
           <Matched text={name} ranges={matchText(query, name)?.ranges ?? []} />
@@ -200,7 +200,7 @@ export function MentionMenuList({ menu }: { menu: MentionMenu }) {
               {index === 0 ? <MentionHeading label="Tasks" count={named} /> : null}
               <MentionRow
                 {...row}
-                icon={status ? <TaskStatusIcon status={status} /> : <FileIcon name="task.md" />}
+                icon={status ? <TaskStatusIcon status={status} className="size-5" /> : <FileIcon name="task.md" className="size-5" />}
                 name={title}
                 about={status ? `${id} · ${taskStatusLabels[status]}` : id}
               />
@@ -211,7 +211,7 @@ export function MentionMenuList({ menu }: { menu: MentionMenu }) {
         return (
           <Fragment key={node.id}>
             {index === named ? <MentionHeading label="Files" count={files} /> : null}
-            <MentionRow {...row} icon={<FileIcon name={node.name} mediaType={node.mediaType} />} name={menu.source.displayName(node)} about={folderOf(path)} />
+            <MentionRow {...row} icon={<FileIcon name={node.name} mediaType={node.mediaType} className="size-5" />} name={menu.source.displayName(node)} about={folderOf(path)} />
           </Fragment>
         );
       })}

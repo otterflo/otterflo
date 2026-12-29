@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanActionDone, createdTaskNotice, generatedImageNotice, instructionsNotice, restoredNotice, updatedTaskNotice } from '../action-notices.js';
+import { accountRuleNotice, actionItemOf, cleanActionDone, createdTaskNotice, generatedImageNotice, instructionsNotice, restoredNotice, routineNotice, updatedTaskNotice } from '../action-notices.js';
 
 const NODE = '5f0c2a7e-1b3d-4c5e-8f9a-0b1c2d3e4f5a';
 const task = { id: 'DEV-12', title: 'Fix the login page', path: '/Development/tasks/DEV-12.md', nodeId: NODE };
@@ -23,6 +23,7 @@ describe('"Done · Undo": a run\'s change, with what takes it back (contracts/ag
       path: task.path,
       undo: { kind: 'restore', nodeId: NODE, version: 3 },
     });
+    expect(updatedTaskNotice(task, ['status'], 'todo', 3).text).toBe('Moved DEV-12 to To do');
     expect(updatedTaskNotice(task, ['status', 'assignee'], 'done', 3).text).toBe('Updated DEV-12 Fix the login page');
     expect(updatedTaskNotice({ ...task, id: null }, ['title'], undefined, null)).toMatchObject({ text: 'Updated DEV-12.md', undo: null });
   });
@@ -64,5 +65,30 @@ describe('"Done · Undo": a run\'s change, with what takes it back (contracts/ag
     expect(cleanActionDone({ ...made, image: { ...made.image, mediaType: 'text/html' } })).toEqual({ ...made, image: undefined });
     expect(cleanActionDone({ ...made, image: { ...made.image, nodeId: 'x' } })).not.toHaveProperty('image');
     expect(cleanActionDone({ ...createdTaskNotice(task), image: made.image })).not.toHaveProperty('image');
+  });
+
+  it('says a routine was made or changed by its id alone: whose it is to see decides who reads its name', () => {
+    const id = '0d9f6c1e-7a52-4b43-9d1f-2f6a1b8c3e4d';
+    expect(routineNotice(id, 'created')).toEqual({ tool: 'create_routine', text: 'Made a routine', path: null, undo: null, item: { kind: 'routine', id, change: 'created' } });
+    const changed = routineNotice(id, 'changed');
+    expect(changed).toEqual({ tool: 'update_routine', text: 'Changed a routine', path: null, undo: null, item: { kind: 'routine', id, change: 'changed' } });
+    // Stored by its known fields: a name sent with it is dropped.
+    expect(cleanActionDone({ ...changed, item: { ...changed.item, name: 'Weekly bug digest' } })).toEqual(changed);
+    expect(actionItemOf({ ...changed })).toEqual(changed.item);
+    // Without a routine it is no line at all, and a file's line has none.
+    for (const item of [undefined, null, 'x', { ...changed.item, id: 'not-an-id' }, { ...changed.item, change: 'deleted' }, { ...changed.item, kind: 'account' }]) {
+      expect(cleanActionDone({ ...changed, item })).toBeNull();
+    }
+    expect(cleanActionDone({ ...createdTaskNotice(task), item: changed.item })).toEqual(createdTaskNotice(task));
+    expect(actionItemOf({ ...createdTaskNotice(task), item: changed.item })).toBeNull();
+  });
+
+  it('says a rule of an account was changed, and never which account in words', () => {
+    const id = '0d9f6c1e-7a52-4b43-9d1f-2f6a1b8c3e4d';
+    const line = accountRuleNotice(id);
+    expect(line).toEqual({ tool: 'change_plugin_rules', text: 'Changed what agents may do', path: null, undo: null, item: { kind: 'account', id, change: 'changed' } });
+    expect(cleanActionDone({ ...line, item: { ...line.item, name: 'Acme Slack' } })).toEqual(line);
+    expect(cleanActionDone({ ...line, item: { ...line.item, kind: 'routine' } })).toBeNull();
+    expect(cleanActionDone({ ...line, item: undefined })).toBeNull();
   });
 });

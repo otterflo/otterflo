@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { NO_FILTERS, paletteGroups, type CommandEntry, type CommandGroupResult } from "@/shell/commands";
+import { NO_FILTERS, paletteGroups, tellApart, type CommandEntry, type CommandGroupResult } from "@/shell/commands";
 import type { SearchKind, SearchResult } from "../api";
 import { searchQueryString } from "../api";
 import {
@@ -10,7 +10,7 @@ import {
   previewShows,
   remembersQuery,
   resultEntryId,
-  resultMeta,
+  stillFits,
   titleRanges,
   withKind,
   withTeam,
@@ -69,14 +69,54 @@ describe("the palette's rows, with search in it", () => {
     expect(resultEntryId(result("task"))).toBe("file:node-1");
   });
 
-  it("marks the title's words that start with the query's, and says where each result is", () => {
+  it("marks the title's words that start with the query's", () => {
     expect(titleRanges("Churn model.md", queryWords("chu mod"))).toEqual([
       [0, 5],
       [6, 11],
     ]);
-    expect(resultMeta(result("file"))).toBe("Marketing");
-    expect(resultMeta(result("task", { taskId: "MKT-12", status: "in_progress" }))).toBe("MKT-12 · In progress");
-    expect(resultMeta(result("chat"), new Date("2026-11-20T15:00:00.000Z"))).toMatch(/^\d{1,2}:\d{2}/);
+  });
+
+  it("lists an offer to ask an agent after the chats that were found", () => {
+    const offer: CommandGroupResult = { heading: "Chats", entries: [row("chat:recent"), row("ask-agent", { offer: true })] };
+    expect(shown(paletteGroups({ leading: [], sources: [[offer]], results: [group("Chats", "chat:c")], filters: NO_FILTERS }))).toEqual(["Chats: chat:recent, chat:c, ask-agent"]);
+  });
+
+  it("keeps a result of the words typed before only while one of today's words begins one of its own", () => {
+    const words = queryWords("churn");
+    expect(stillFits(result("file"), words)).toBe(true);
+    expect(stillFits(result("file", { title: "Q4 plan", path: "/Marketing/Churn/q4-plan.md" }), words)).toBe(true);
+    expect(stillFits(result("chat", { title: "Numbers", snippet: [{ text: "why did " }, { text: "churn", hit: true }] }), words)).toBe(true);
+    expect(stillFits(result("task", { title: "Backfill", path: "/Marketing/tasks/MKT-12.md", taskId: "MKT-12" }), queryWords("mkt"))).toBe(true);
+    // Found for "plan" a moment ago, and "churn" is typed now.
+    expect(stillFits(result("file", { title: "plan.md", path: "/Marketing/plan.md" }), words)).toBe(false);
+    expect(stillFits(result("file", { title: "unchurned.md", path: "/Marketing/unchurned.md" }), words)).toBe(false);
+  });
+});
+
+describe("two rows that read the same", () => {
+  const at = (name: string, path: string) => ({ place: { name, path } });
+
+  it("say the whole way to them, where the folder's name isn't enough", () => {
+    const [files] = tellApart([
+      {
+        heading: "Files",
+        entries: [
+          row("file:a", { label: "notes.md", ...at("Marketing", "Marketing / Launch") }),
+          row("file:b", { label: "Notes.md", ...at("Marketing", "Marketing / Pricing") }),
+          row("file:c", { label: "notes.md", ...at("Sales", "Sales / Calls") }),
+          row("file:d", { label: "plan.md", ...at("Marketing", "Marketing / Launch") }),
+        ],
+      },
+    ]);
+    expect(files!.entries.map((entry) => entry.place?.name)).toEqual(["Marketing / Launch", "Marketing / Pricing", "Sales", "Marketing"]);
+  });
+
+  it("stay as they are in different groups, and where nobody knows the way", () => {
+    const groups = [
+      { heading: "Files", entries: [row("file:a", { label: "Launch", ...at("Marketing", "Marketing / Launch") })] },
+      { heading: "Tasks", entries: [row("task:a", { label: "Launch", place: { name: "Marketing" } }), row("task:b", { label: "Launch", place: { name: "Marketing" } })] },
+    ];
+    expect(tellApart(groups)).toEqual(groups);
   });
 });
 
@@ -101,7 +141,7 @@ describe("the filter chips", () => {
 
   it("say what matched nothing, and where", () => {
     expect(emptyLine("churn", "task", "Marketing")).toBe("No tasks in Marketing match “churn”");
-    expect(emptyLine("churn", null, null)).toBe("No files, tasks or chats match “churn”");
+    expect(emptyLine("churn", null, null)).toBe("No files, tasks or chats match “churn”. Private files are found by their name only.");
     expect(emptyLine("", "file", "Marketing")).toBe("Type to search files in Marketing");
     expect(emptyLine("!!", null, null)).toMatch(/^Type a word or a number/);
   });
@@ -119,9 +159,18 @@ describe("the answer", () => {
   it("has an Ask row at the top for any query, with ⇧↵, that runs in place", () => {
     const ask = vi.fn();
     const entry = askEntry("churn model", null, ask)!;
-    expect(entry).toMatchObject({ id: "search:ask", label: "Ask: churn model", shortcut: "shift+enter", keepOpen: true });
+    expect(entry).toMatchObject({ id: "search:ask", label: "Ask Otterflo about churn model", shortcut: "shift+enter", keepOpen: true, offer: true });
     entry.run({ altKey: false, metaKey: false, ctrlKey: false, shiftKey: true });
     expect(ask).toHaveBeenCalledWith("churn model");
+  });
+
+  it("says a question as one, and shows what was typed in semibold", () => {
+    const typed = (query: string) => {
+      const { label, highlight } = askEntry(query, null, () => undefined)!;
+      return [label, highlight!.map(([from, to]) => label.slice(from, to))];
+    };
+    expect(typed(" churn model ")).toEqual(["Ask Otterflo about churn model", ["churn model"]]);
+    expect(typed("why did churn rise?")).toEqual(["Ask Otterflo: why did churn rise?", ["why did churn rise?"]]);
   });
 
   it("leaves ↵ to the first result unless the query reads like a question", () => {

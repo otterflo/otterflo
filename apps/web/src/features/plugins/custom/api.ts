@@ -27,7 +27,7 @@ export function createMcpServersApi(request: Requester) {
   return {
     /** Every custom server the caller can see (the Plugins page, the side panel's count and strips). */
     list: async (workspaceId: string) => servers(await request<McpServerListItem[] | { servers: McpServerListItem[] }>("GET", `${ws(workspaceId)}/mcp-servers`)),
-    /** Check server (P21): reachable, its name, how it signs in, and its tools when it lists them without a sign-in. */
+    /** Check server: reachable, its name, how it signs in, and its tools when it lists them without a sign-in. */
     check: (workspaceId: string, input: McpCheckInput) =>
       request<McpCheckResult>("POST", `${ws(workspaceId)}/mcp-servers/check`, { url: input.url.trim(), ...(input.auth ? { auth: input.auth } : {}), ...(input.key ? { key: input.key } : {}) }),
     /** Adds it: active, or waiting for an owner or admin when the workspace allows only approved plugins. */

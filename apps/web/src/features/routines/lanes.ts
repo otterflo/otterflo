@@ -1,10 +1,13 @@
+import { firstName } from "@/features/chats/format";
+import { clock } from "./cron";
+import { called } from "./display";
 import type { DraftProblem, RoutineDraft } from "./form";
-import type { CopyGroup, Firing, KeeperInput, LaneInput, Routine, RoutineDeadline, RoutineKeeper, RoutineLane, RoutineResult, UpdateRoutineInput, Weekday } from "./types";
+import type { CopyGroup, KeeperInput, LaneInput, Routine, RoutineDeadline, RoutineKeeper, RoutineLane, UpdateRoutineInput, Weekday } from "./types";
 
 /*
- * Lanes and keepers (contracts/routines.md, "Lanes", "Keeper", "Results" and "Combining copies")
- * as plain state: the form's lanes and keeper, what they send, why they can't be saved yet, and
- * how a lane's results read on the routine's page. Tested on its own (__tests__/lanes.test.ts).
+ * Lanes, and who checks what a routine makes (contracts/routines.md, "Lanes", "Keeper" and "Combining
+ * copies"), as plain state: the form's lanes and checker, what they send, why they can't be saved yet, and
+ * how they read. How their results do is in ./results.ts. Tested on its own (__tests__/lanes.test.ts).
  */
 
 export const LANE_LIMITS = {
@@ -51,7 +54,7 @@ export interface LaneDraft {
 }
 
 export interface KeeperDraft {
-  /** Null: nobody keeps it, results go to the owner. */
+  /** Null: nobody checks it, what it makes just lands. */
   userId: string | null;
   backupId: string | null;
   /** `HH:MM`, or empty for no deadline. */
@@ -135,26 +138,26 @@ export function laneProblems(draft: Pick<RoutineDraft, "lanes" | "keeper" | "act
   }
   const keeper = draft.keeper;
   if (keeper.userId) {
-    if (draft.action !== "task") problems.push({ field: "keeper", message: "A keeper reviews the tasks a routine makes. Pick a task under Each run." });
-    if (keeper.backupId && keeper.backupId === keeper.userId) problems.push({ field: "keeper", message: "The backup is someone other than the keeper." });
-    if (keeper.time && !TIME.test(keeper.time)) problems.push({ field: "keeper", message: "A deadline is a time of day, such as 11:30." });
+    if (draft.action !== "task") problems.push({ field: "keeper", message: "Only the tasks a routine makes can be checked. Pick a task under Each run." });
+    if (keeper.backupId && keeper.backupId === keeper.userId) problems.push({ field: "keeper", message: "Somebody else steps in, not the same person." });
+    if (keeper.time && !TIME.test(keeper.time)) problems.push({ field: "keeper", message: "Enter a time, such as 11:30 AM." });
   }
   return problems;
 }
 
-/** The lanes as a create or a change sends them. */
-export function lanesInput(lanes: readonly LaneDraft[]): LaneInput[] {
-  return lanes.map((lane) => {
-    const inputs = lane.inputs.filter((input) => input.name.trim() && input.value.trim()).map((input) => ({ name: input.name.trim(), value: input.value.trim() }));
-    return {
-      ...(lane.id ? { id: lane.id } : {}),
-      name: lane.name.trim(),
-      folder: { teamId: lane.teamId! },
-      keeperId: lane.keeperId,
-      inputs,
-    };
-  });
+/** A lane as a create or a change sends it. */
+export function laneInput(lane: LaneDraft): LaneInput {
+  const inputs = lane.inputs.filter((input) => input.name.trim() && input.value.trim()).map((input) => ({ name: input.name.trim(), value: input.value.trim() }));
+  return {
+    ...(lane.id ? { id: lane.id } : {}),
+    name: lane.name.trim(),
+    folder: { teamId: lane.teamId! },
+    keeperId: lane.keeperId,
+    inputs,
+  };
 }
+
+export const lanesInput = (lanes: readonly LaneDraft[]): LaneInput[] => lanes.map(laneInput);
 
 /** The keeper as a create or a change sends it; null for nobody. */
 export function keeperInput(keeper: KeeperDraft): KeeperInput | null {
@@ -188,110 +191,35 @@ export function laneChanges(draft: Pick<RoutineDraft, "lanes" | "keeper" | "maxL
   return changes;
 }
 
-// Reading results ------------------------------------------------------------------------------
+// In words -------------------------------------------------------------------------------------
 
-/** "by 11:30", "by Monday 17:00". */
-export function deadlineText(deadline: RoutineDeadline): string {
-  return `by ${deadline.day ? `${WEEKDAY_NAMES[deadline.day]} ` : ""}${deadline.time}`;
+/** "by 11:30 AM", "by Monday 5:00 PM". */
+export function deadlineText({ day, time }: Pick<RoutineDeadline, "day" | "time">): string {
+  const [hour, minute] = time.split(":").map(Number);
+  return `by ${day ? `${WEEKDAY_NAMES[day]} ` : ""}${clock(hour ?? 0, minute ?? 0)}`;
 }
 
-const first = (name: string) => name.trim().split(/\s+/)[0] ?? name;
-
-/** W141b's "Alex keeps it by 11:30, else Sam does"; null without a keeper. */
-export function keeperLine(keeper: RoutineKeeper | null, viewerId: string): string | null {
+/** "Alex checks it by 11:30 AM, else Sam"; null when nobody does. */
+export function checkerLine(keeper: RoutineKeeper | null, readerId: string): string | null {
   if (!keeper) return null;
-  const who = keeper.userId === viewerId ? "You keep" : `${first(keeper.name)} keeps`;
+  const who = called(keeper, readerId);
   const by = keeper.deadline ? ` ${deadlineText(keeper.deadline)}` : "";
-  const backup = keeper.backup ? `, else ${keeper.backup.userId === viewerId ? "you" : first(keeper.backup.name)}` : "";
-  return `${who} it${by}${backup}`;
+  const backup = keeper.backup ? `, else ${called(keeper.backup, readerId)}` : "";
+  return `${who.charAt(0).toUpperCase()}${who.slice(1)} ${who === "you" ? "check" : "checks"} it${by}${backup}`;
 }
 
-/** A time of day in the reader's clock: "11:30". */
-function clock(iso: string): string {
-  return new Date(iso).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
-}
-
-/**
- * What a result is, as a mark: its icon and its health bar. `running` is an agent working (the
- * halftone sea); `waiting` waits for its holder's review; `late` passed its deadline unhandled
- * (amber, with the warning triangle).
- */
-export type ResultMark = "queued" | "running" | "waiting" | "late" | "kept" | "rewound" | "failed" | "skipped";
-
-export function resultMark(result: Pick<RoutineResult, "state" | "late" | "review">): ResultMark {
-  switch (result.state) {
-    case "queued":
-      return result.late ? "late" : "queued";
-    case "running":
-      return "running";
-    case "review":
-      return result.late ? "late" : "waiting";
-    case "done": {
-      const review = result.review;
-      return review && review.files > 0 && review.rewound === review.files ? "rewound" : "kept";
-    }
-    case "failed":
-      return "failed";
-    case "skipped":
-      return "skipped";
+/** What naming somebody does, under the choice of who checks it. Only a result somebody was named for waits in an Inbox. */
+export function checkerHint({ userId, backupId, time }: Pick<KeeperDraft, "userId" | "backupId" | "time">, { lanes, readerId, backupName }: { lanes: readonly Pick<LaneDraft, "keeperId">[]; readerId: string; backupName: string }): string {
+  const what = lanes.length ? "each lane’s task" : "each task";
+  if (!userId) {
+    return lanes.some(({ keeperId }) => keeperId)
+      ? "Only a lane that has somebody of its own waits in their Inbox. The others wait for nobody."
+      : `Then nothing waits for anybody. Name somebody, and ${what} waits in their Inbox until they say it looks good.`;
   }
-}
-
-/** A result's words: "Running", "Waiting for Alex · by 11:30", "Late · with Sam", "Kept by Alex", "Failed". */
-export function resultLabel(result: Pick<RoutineResult, "state" | "late" | "holder" | "dueAt" | "reason" | "error" | "review" | "run">, viewerId: string): string {
-  const holder = result.holder ? (result.holder.userId === viewerId ? "you" : first(result.holder.name)) : null;
-  switch (result.state) {
-    case "queued":
-      return result.late ? "Late · waiting to start" : "Waiting to start";
-    case "running":
-      return result.late ? "Running · late" : "Running";
-    case "review":
-      if (result.late) return holder ? `Late · with ${holder}` : "Late";
-      return `Waiting for ${holder ?? "review"}${result.dueAt ? ` · by ${clock(result.dueAt)}` : ""}`;
-    case "done": {
-      const by = holder ? ` by ${holder}` : "";
-      return `${resultMark(result) === "rewound" ? "Rewound" : "Kept"}${by}${result.late ? " · late" : ""}`;
-    }
-    case "failed":
-      return result.run ? "Failed" : result.error ? `Failed to start · ${result.error}` : "Failed to start";
-    case "skipped":
-      return result.reason === "still_running" ? "Skipped · still running" : result.error ? `Skipped · ${result.error}` : "Skipped";
-  }
-}
-
-/** A lane on the routine's page: its last result and its last few, newest first. */
-export interface LaneRow {
-  lane: RoutineLane;
-  last: RoutineResult | null;
-  recent: RoutineResult[];
-}
-
-/** The lanes as rows, from the firings (newest first) the page has. A lane's results follow its id. */
-export function laneRows(lanes: readonly RoutineLane[], firings: readonly Pick<Firing, "results">[], recent = 8): LaneRow[] {
-  return lanes.map((lane) => {
-    const results = firings.flatMap((firing) => (firing.results ?? []).filter((result) => result.lane?.id === lane.id));
-    return { lane, last: results[0] ?? null, recent: results.slice(0, recent) };
-  });
-}
-
-/** A firing's lanes in a few words, when there are too many for a chip each: "3 done · 1 waiting · 1 late". */
-export function laneCounts(results: readonly Pick<RoutineResult, "state" | "late">[]): string {
-  const tally = new Map<string, number>();
-  for (const result of results) {
-    const word =
-      result.state === "done" || result.state === "failed" || result.state === "skipped"
-        ? result.state
-        : result.late
-          ? "late"
-          : result.state === "review"
-            ? "waiting"
-            : "running";
-    tally.set(word, (tally.get(word) ?? 0) + 1);
-  }
-  return ["done", "running", "waiting", "late", "failed", "skipped"]
-    .filter((word) => tally.get(word))
-    .map((word) => `${tally.get(word)} ${word}`)
-    .join(" · ");
+  const [their, they, say] = userId === readerId ? ["your", "you", "you say"] : ["their", "they", "they say"];
+  const first = `When the work is done, ${what} waits in ${their} Inbox until ${say} it looks good.`;
+  if (backupId) return `${first} ${backupId === readerId ? "You get" : `${firstName(backupName)} gets`} it if ${they} can’t open its folder${time ? ", or haven’t checked it by then" : ""}.`;
+  return time ? `${first} After that time it is late.` : first;
 }
 
 // Combining copies -----------------------------------------------------------------------------
@@ -303,7 +231,7 @@ export function copyGroupLine(group: Pick<CopyGroup, "routineIds">): string {
 
 /**
  * Where a combined routine lives by default: the first team folder of the person's that isn't one of
- * the lanes (W141b's /Studio), else the first one they have.
+ * the lanes, else the first one they have.
  */
 export function homeFolderFor<T extends { id: string; isGeneral?: boolean }>(group: Pick<CopyGroup, "lanes">, teams: readonly T[]): T | null {
   const lanes = new Set(group.lanes.map((lane) => lane.folder.teamId));

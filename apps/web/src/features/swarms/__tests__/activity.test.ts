@@ -46,34 +46,14 @@ describe("activity lines for an agent another agent started", () => {
 });
 
 describe("a file's history with agents agents started", () => {
-  const now = new Date("2026-12-06T12:00:00.000Z");
-  const leads: Record<string, typeof CLAUDE> = { "run-13": CLAUDE };
-  const leadOf = (runId: string | null | undefined) => (runId ? (leads[runId] ?? null) : null);
-
-  it("names the lead on the row, and keeps a helper's edits apart from the same agent's own", () => {
-    const sections = groupVersions(
-      [
-        version(1, {}, "2026-12-06T09:00:00.000Z"),
-        // OpenCode on its own run, then OpenCode as an agent Claude Code started: same agent, same person.
-        version(2, { agent: OPENCODE, runId: "run-7" }, "2026-12-06T11:00:00.000Z"),
-        version(3, { agent: OPENCODE, runId: "run-13" }, "2026-12-06T11:05:00.000Z"),
-        version(4, { agent: OPENCODE, runId: "run-13" }, "2026-12-06T11:10:00.000Z"),
-      ],
-      now,
-      leadOf,
-    );
-    expect(sections[0]!.groups.map((group) => [group.author, group.versions.length])).toEqual([
-      ["OpenCode, started by Claude Code for Alex", 2],
-      ["OpenCode for Alex", 1],
-      ["Alex Morgan", 1],
+  it("keeps a helper's edits apart from the same agent's own", () => {
+    const changes = groupVersions([
+      version(1, {}, "2026-12-06T09:00:00.000Z"),
+      // OpenCode on its own run, then OpenCode as an agent Claude Code started: same agent, same person.
+      version(2, { agent: OPENCODE, runId: "run-7" }, "2026-12-06T11:00:00.000Z"),
+      version(3, { agent: OPENCODE, runId: "run-13" }, "2026-12-06T11:05:00.000Z"),
+      version(4, { agent: OPENCODE, runId: "run-13" }, "2026-12-06T11:10:00.000Z"),
     ]);
-  });
-
-  it("groups as before without leads", () => {
-    const sections = groupVersions(
-      [version(2, { agent: OPENCODE, runId: "run-7" }, "2026-12-06T11:00:00.000Z"), version(3, { agent: OPENCODE, runId: "run-13" }, "2026-12-06T11:05:00.000Z")],
-      now,
-    );
-    expect(sections[0]!.groups.map((group) => [group.author, group.versions.length])).toEqual([["OpenCode for Alex", 2]]);
+    expect(changes.map((saves) => saves.map((save) => save.version))).toEqual([[4, 3], [2], [1]]);
   });
 });

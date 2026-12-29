@@ -23,7 +23,7 @@ import {
   type PluginLately,
   utcDayStart,
 } from '../lib/lately.js';
-import { type AccountRow, PluginAccountsService, providerName, seesWhole } from './plugin-accounts.service.js';
+import { type AccountRow, PluginAccountsService, providerName } from './plugin-accounts.service.js';
 import { PluginsListService } from './plugins-list.service.js';
 
 type Json = Record<string, unknown>;
@@ -102,10 +102,7 @@ export class PluginsHomeService {
 
   private async visible(actor: Actor, workspaceId: string, role: Role): Promise<Visible> {
     const manager = role !== 'member';
-    const rows = await this.accounts.rows(workspaceId);
-    const entries = await this.accounts.entries(rows.map((row) => row.id));
-    const reach = await this.accounts.personReach(workspaceId, actor.userId, role);
-    const accounts = rows.filter((row) => seesWhole(row, entries.get(row.id) ?? [], reach));
+    const accounts = await this.accounts.seenBy(workspaceId, actor.userId, role);
     const teamIds = manager
       ? null
       : (

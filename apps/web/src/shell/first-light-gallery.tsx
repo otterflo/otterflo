@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ActivityIcon } from "@otterflo/ui/components/activity-icon";
-import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Button } from "@otterflo/ui/components/button";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@otterflo/ui/components/field";
-import { AgentReply, ChatThread, DesignToolButton, DesignToolbar, OtterAgentIcon, PluginItem, TaskGroup, TaskRow, UserMessage } from "@otterflo/ui/components/first-light";
-import { FirstLightFileIcon } from "@otterflo/ui/components/first-light-file-icon";
+import { AgentReply, ChatThread, DesignToolButton, DesignToolbar, PluginItem, TaskGroup, TaskRow, UserMessage } from "@otterflo/ui/components/first-light";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Input } from "@otterflo/ui/components/input";
+import { OtterFace, OtterLogo } from "@otterflo/ui/components/otter-face";
 import { OtterLockup } from "@otterflo/ui/components/otter-lockup";
-import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { Switch } from "@otterflo/ui/components/switch";
 import { TaskPriorityIcon, TaskStatusIcon } from "@otterflo/ui/components/task-icons";
@@ -21,8 +19,6 @@ import {
   ArrowUp02Icon,
   Cancel01Icon,
   CheckmarkCircle02Icon,
-  DashboardSquare01Icon,
-  File02Icon,
   HugeiconsIcon,
   Layers01Icon,
   MinusSignIcon,
@@ -31,30 +27,34 @@ import {
   SlidersHorizontalIcon,
   TextBoldIcon,
   TextItalicIcon,
-  UserGroupIcon,
   ViewIcon,
 } from "@otterflo/ui/lib/icons";
 import { PortalContainerProvider } from "@otterflo/ui/lib/portal-container";
 import { initials, taskStatusLabels, type TaskPriority, type TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
+import { FileIcon } from "@/features/files/file-icon";
 import { ProviderTile } from "@/features/plugins/provider-tile";
 import { LIST_STATUSES } from "@/features/tasks/board";
 import { BOARDS } from "@/routes/dev/components";
-import { GalleryThemeContext, PinnedExamplesContext } from "@/routes/dev/gallery-kit";
-import { FirstLightFiles } from "./first-light-files";
-import { FirstLightTeamspaces } from "./first-light-teamspaces";
-import { FirstLightWorkspace } from "./first-light-workspace";
+import { GalleryThemeContext, PinnedExamplesContext, useCssVar } from "@/routes/dev/gallery-kit";
 
-// /dev/first-light. Color labels for the shared .light and .dark tokens in globals.css.
+// /dev/first-light. The tokens of globals.css, each with the value it has in the mode on show.
 const palette = [
-  ["Ink", "--foreground", "#0E0F12", "#F5F5F5"],
-  ["Secondary", "--muted-foreground", "#555E6E", "#B4B4B4"],
-  ["Line", "--border", "#E5E6EB", "#383838"],
-  ["Sidebar", "--sidebar", "#F8F8FA", "#232323"],
-  ["Canvas", "--background", "#FFFFFF", "#181818"],
-  ["Selection", "--tint", "#EAF1FE", "#223558"],
-  ["Action", "--primary", "#1559E8", "#2462E2"],
-];
+  ["Page", "--background"],
+  ["Side panel", "--sidebar"],
+  ["Raised", "--card"],
+  ["Quiet fill", "--muted"],
+  ["Line", "--border"],
+  ["Ink", "--foreground"],
+  ["Quiet text", "--muted-foreground"],
+  ["Main", "--primary"],
+  ["Link", "--link"],
+  ["Information", "--tint"],
+  ["Selected", "--selected"],
+  ["Chip", "--chip"],
+  ["Added", "--tag-green"],
+  ["Waiting", "--tag-amber"],
+] as const;
 
 const heading = "text-[32px] leading-[38px] font-semibold tracking-[-0.035em]";
 const subheading = "text-md font-semibold tracking-[-0.015em]";
@@ -63,14 +63,11 @@ const copy = "text-md leading-[26px]";
 const sections = [
   { id: "foundations", title: "Foundations", icon: <HugeiconsIcon icon={Layers01Icon} size={18} />, Example: Foundations },
   { id: "controls", title: "Controls", icon: <HugeiconsIcon icon={SlidersHorizontalIcon} size={18} />, Example: Controls },
-  { id: "catalog", title: "Component index", icon: <ActivityIcon icon="apps" size={20} />, Example: ComponentIndex },
-  { id: "chat", title: "Chat", icon: <ActivityIcon icon="chats" size={20} />, Example: Chat },
-  { id: "tasks", title: "Tasks", icon: <ActivityIcon icon="tasks" size={20} />, Example: Tasks },
-  { id: "plugins", title: "Plugins", icon: <ActivityIcon icon="plugins" size={20} />, Example: Plugins },
-  { id: "design", title: "Designs", icon: <ActivityIcon icon="design" size={20} />, Example: Design },
-  { id: "team-folders", title: "Team Folders", icon: <HugeiconsIcon icon={UserGroupIcon} size={18} />, Example: Teamspaces },
-  { id: "file-icons", title: "File icons", icon: <HugeiconsIcon icon={File02Icon} size={18} />, Example: FileIcons },
-  { id: "workspace-icons", title: "Workspace icons", icon: <HugeiconsIcon icon={DashboardSquare01Icon} size={18} />, Example: WorkspaceIcons },
+  { id: "catalog", title: "Component index", icon: <ColorIcon name="apps" size={18} />, Example: ComponentIndex },
+  { id: "chat", title: "Chat", icon: <ColorIcon name="chats" size={18} />, Example: Chat },
+  { id: "tasks", title: "Tasks", icon: <ColorIcon name="tasks" size={18} />, Example: Tasks },
+  { id: "plugins", title: "Plugins", icon: <ColorIcon name="plugins" size={18} />, Example: Plugins },
+  { id: "design", title: "Designs", icon: <ColorIcon name="designs" size={18} />, Example: Design },
 ];
 
 function currentView() {
@@ -97,7 +94,7 @@ export function FirstLightGallery() {
     >
       <aside className="flex shrink-0 flex-col gap-4 border-b bg-sidebar px-4 py-5 md:sticky md:top-0 md:h-dvh md:w-56 md:gap-8 md:overflow-y-auto md:border-r md:border-b-0 md:py-9">
         <header className="flex items-center gap-4 px-2 md:flex-col md:items-start md:gap-3">
-          <OtterLockup capHeight={17} />
+          <OtterLockup height={26} />
           <span className="text-xs text-muted-foreground">First Light</span>
         </header>
         <nav aria-label="Component library" className="flex flex-wrap gap-1 md:flex-col md:flex-nowrap">
@@ -106,7 +103,7 @@ export function FirstLightGallery() {
               key={item.id}
               href={`#${item.id}`}
               aria-current={view === item ? "page" : undefined}
-              className="flex h-9 items-center gap-2.5 rounded-md px-2 text-muted-foreground hover:bg-accent focus-visible:bg-accent aria-[current=page]:bg-tint aria-[current=page]:text-tint-foreground md:px-3 md:[&:nth-child(4)]:mt-6"
+              className="flex h-9 items-center gap-2.5 rounded-md px-2 text-muted-foreground hover:bg-accent focus-visible:bg-accent aria-[current=page]:bg-selected aria-[current=page]:text-foreground md:px-3 md:[&:nth-child(4)]:mt-6"
             >
               <span aria-hidden className="hidden w-5 justify-center md:flex">
                 {item.icon}
@@ -155,37 +152,6 @@ function PageTitle({ children, actions, campaign = true }: { children: ReactNode
   );
 }
 
-function Teamspaces() {
-  return (
-    <>
-      <PageTitle campaign={false}>Team folder icons</PageTitle>
-      <FirstLightTeamspaces />
-    </>
-  );
-}
-
-function FileIcons() {
-  return (
-    <>
-      <PageTitle campaign={false} actions={<p className="pb-1 text-muted-foreground">Type a file name or choose an icon below.</p>}>
-        File icons
-      </PageTitle>
-      <FirstLightFiles />
-    </>
-  );
-}
-
-function WorkspaceIcons() {
-  return (
-    <>
-      <PageTitle campaign={false} actions={<p className="pb-1 text-muted-foreground">Select an item to see its type and location.</p>}>
-        Workspace icons
-      </PageTitle>
-      <FirstLightWorkspace />
-    </>
-  );
-}
-
 // Reuse the real specimens. Mount only the active board since some include open dialogs.
 const catalogBoards = BOARDS.filter(({ id }) => id !== "foundations");
 
@@ -226,39 +192,48 @@ function ComponentIndex({ dark }: { dark: boolean }) {
   );
 }
 
+function Swatch({ name, token }: { name: string; token: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const value = useCssVar(ref, token);
+  return (
+    <div>
+      <dt className="font-medium">
+        <span ref={ref} className="mb-3 block h-16 rounded-lg border border-line-raised" style={{ backgroundColor: `var(${token})` }} />
+        {name}
+      </dt>
+      <dd className="mt-1 text-xs text-muted-foreground uppercase">{value}</dd>
+    </div>
+  );
+}
+
 function Foundations({ dark }: { dark: boolean }) {
   return (
     <>
       <PageTitle campaign={false}>Foundations</PageTitle>
-      <div className="mb-12 flex flex-wrap items-center justify-center gap-8 rounded-xl bg-sidebar px-6 py-12 sm:gap-16">
-        <OtterLockup capHeight={40} className="h-auto max-w-full" />
-        <OtterMark variant="tile" size={68} title="App icon" />
+      <div className="mb-12 flex flex-wrap items-center justify-center gap-8 rounded-xl bg-muted px-6 py-12 sm:gap-16">
+        <OtterLockup height={60} />
+        <OtterLogo size={68} label="Logo" />
+        <OtterFace size={56} label="Otterflo's agent" />
       </div>
       <h2 className={subheading}>File icons</h2>
       <ul className="mt-4 mb-12 flex flex-wrap gap-x-10 gap-y-3">
         {([
-          ["md", "Markdown"],
-          ["csv", "CSV"],
-          ["design", "Design"],
-          ["task", "Task"],
+          ["doc", "Markdown"],
+          ["sheets", "CSV"],
+          ["designs", "Design"],
+          ["tasks", "Task"],
           ["project", "Project"],
-        ] as const).map(([kind, label]) => (
-          <li key={kind} className="flex items-center gap-2">
-            <FirstLightFileIcon kind={kind} />
+        ] as const).map(([name, label]) => (
+          <li key={name} className="flex items-center gap-2">
+            <ColorIcon name={name} />
             {label}
           </li>
         ))}
       </ul>
       <h2 className={subheading}>Color</h2>
       <dl className="mt-5 mb-12 grid grid-cols-3 gap-x-3 gap-y-5 sm:grid-cols-4 lg:grid-cols-7">
-        {palette.map(([name, token, light, night]) => (
-          <div key={token}>
-            <dt className="font-medium">
-              <span className="mb-3 block h-16 rounded-lg border border-foreground/10" style={{ backgroundColor: `var(${token})` }} />
-              {name}
-            </dt>
-            <dd className="mt-1 text-xs text-muted-foreground">{dark ? night : light}</dd>
-          </div>
+        {palette.map(([name, token]) => (
+          <Swatch key={`${token} ${dark}`} name={name} token={token} />
         ))}
       </dl>
       <h2 className={subheading}>Typography</h2>
@@ -435,19 +410,16 @@ function Chat() {
           }
           review={
             <div className="flex flex-wrap items-center gap-3 rounded-xl border p-3">
-              <FirstLightFileIcon kind="md" size={20} />
+              <FileIcon name="Launch brief.md" className="size-5" />
               <span className="mr-auto font-medium">Launch brief.md</span>
               {decision ? (
                 <span role="status" className="text-muted-foreground">
                   {decision}
                 </span>
               ) : (
-                <>
-                  <Button variant="ghost" onClick={() => setDecision("Change rewound")}>
-                    Rewind
-                  </Button>
-                  <Button onClick={() => setDecision("Change kept")}>Keep</Button>
-                </>
+                <Button variant="outline" onClick={() => setDecision("Undone")}>
+                  Undo just this
+                </Button>
               )}
             </div>
           }
@@ -474,17 +446,17 @@ function Chat() {
       <div className="mt-10 flex flex-wrap items-center gap-x-5 gap-y-1 px-1 pb-2 text-sm text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           Working in
-          <FirstLightFileIcon kind="project" size={18} />
+          <ColorIcon name="project" size={18} />
           Holiday drop
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <OtterAgentIcon />
+          <OtterFace size={16} />
           Automatic
         </span>
       </div>
       <form
         ref={composer}
-        className="flex flex-col gap-2 rounded-2xl border p-3 focus-within:border-border-focus"
+        className="flex flex-col gap-2 rounded-2xl border border-input bg-card p-3 focus-within:border-border-focus"
         onSubmit={(event) => {
           event.preventDefault();
           send();
@@ -504,7 +476,7 @@ function Chat() {
           }}
         />
         <div className="flex items-center gap-2 pl-1">
-          <AgentTile size="sm" label="Otterflo" />
+          <OtterFace size={20} label="Otterflo" />
           <span className="font-medium">Auto</span>
           <span className="mr-auto text-xs text-muted-foreground">Medium</span>
           <Button type="submit" size="icon-lg" aria-label="Send reply" disabled={!draft.trim()}>
@@ -580,7 +552,7 @@ function Tasks() {
                   due={task.due}
                   owner={
                     task.owner === "Otterflo" ? (
-                      <AgentTile label="Otterflo" />
+                      <OtterFace size={24} label="Otterflo" />
                     ) : (
                       <span title={task.owner} className="flex size-6 items-center justify-center rounded-full bg-muted text-2xs font-medium">
                         {initials(task.owner)}
@@ -773,7 +745,7 @@ function Design() {
       >
         Gift guide cover
       </PageTitle>
-      <div className="flex flex-col items-center gap-7 rounded-xl bg-sidebar px-3 py-6 sm:px-8 sm:py-10">
+      <div className="flex flex-col items-center gap-7 rounded-xl bg-muted px-3 py-6 sm:px-8 sm:py-10">
         <div className="@container relative flex aspect-[8/5] w-full max-w-[min(720px,85dvh)] flex-col justify-between overflow-hidden bg-[#133C31] py-[4%] text-[#FFF6E2] shadow-popover">
           <div className="ml-[7%] text-[2.45cqw] font-medium tracking-tight">Hearth &amp; Co.</div>
           <svg className="absolute top-[10%] -right-[13%] w-1/2" viewBox="0 0 300 300" aria-hidden>
@@ -797,7 +769,7 @@ function Design() {
                 className={cn(
                   base,
                   "outline-offset-4 hover:outline hover:outline-white/60 focus-visible:outline-2 focus-visible:outline-white",
-                  i === selection && "outline-2 outline-[#76ABFF]",
+                  i === selection && "outline-2 outline-design-mark",
                 )}
                 style={textStyle}
                 aria-pressed={i === selection}

@@ -57,17 +57,15 @@ describe("the files store", () => {
     expect([...state.expanded]).toEqual(["m", "m-launch"]);
   });
 
-  it("forgets a closed file's draft, mode and old version", () => {
+  it("forgets a closed file's draft and mode", () => {
     const store = new FilesStore("ws-close");
     store.openFile("plan");
     store.setDraft("plan", { text: "x", baseVersion: 3 });
     store.setMode("plan", "edit");
-    store.view("plan", 2);
     store.closeFile("plan");
     const state = store.getSnapshot();
     expect(state.drafts).toEqual({});
     expect(state.modes).toEqual({});
-    expect(state.viewing).toEqual({});
     expect(state.tabs).toEqual({ tabs: [], active: null });
   });
 
@@ -85,19 +83,17 @@ describe("the files store", () => {
     expect([...state.expanded]).toEqual(["m"]);
   });
 
-  it("drops a deleted file's unsaved draft, mode and old version, so leaving the page doesn't ask", () => {
+  it("drops a deleted file's unsaved draft and mode, so leaving the page doesn't ask", () => {
     const store = new FilesStore("ws-prune-drafts");
     store.openFile("a");
     store.openFile("b");
     store.setDraft("a", { text: "kept", baseVersion: 2 });
     store.setDraft("b", { text: "lost with the file", baseVersion: 4 });
     store.setMode("b", "edit");
-    store.view("b", 3);
     store.prune((id) => id !== "b");
     const state = store.getSnapshot();
     expect(state.drafts).toEqual({ a: { text: "kept", baseVersion: 2 } });
     expect(state.modes).toEqual({});
-    expect(state.viewing).toEqual({});
     // What the editor panel's beforeunload guard reads.
     store.prune((id) => id !== "a" && id !== "b");
     expect(Object.keys(store.getSnapshot().drafts)).toHaveLength(0);
@@ -110,6 +106,21 @@ describe("the files store", () => {
     const before = store.getSnapshot();
     store.prune(() => true);
     expect(store.getSnapshot()).toBe(before);
+  });
+
+  it("gives the cursor to a file that was just made, once, and to no other", () => {
+    const store = new FilesStore("ws-made");
+    store.made("new");
+    store.openFile("new");
+    expect(store.takeMade("old")).toBe(false);
+    expect(store.takeMade("new")).toBe(true);
+    expect(store.takeMade("new")).toBe(false);
+    // Something else came into view before its editor did.
+    store.made("newer");
+    store.openFile("newer");
+    store.openFile("old");
+    store.activate("newer");
+    expect(store.takeMade("newer")).toBe(false);
   });
 
   it("opens the folder a new file goes into", () => {

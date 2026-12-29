@@ -365,9 +365,10 @@ export class WorkspaceFiles {
     if (teamFile) throw new ToolError(teamFile);
     await this.refuseMemoryFile(path);
     const node = await this.file(path);
+    const before = node.version;
     const restored = await this.storage.restore(node.id, input.version).catch((error) => explain(error, path));
-    // Undone by restoring the version this one replaced: both stay in the file's history.
-    this.onDone?.(restoredNotice(restored.node.path, input.version, { nodeId: node.id, version: node.version }));
+    // Undone by restoring the version this one replaced: both stay in the file's history. Nothing to undo when it was that one already.
+    if (restored.version.version !== before) this.onDone?.(restoredNotice(restored.node.path, input.version, { nodeId: node.id, version: before }));
     return {
       path: restored.node.path,
       version: restored.version.version,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyTree, loadTree } from "@/lib/tree/tree-state";
 import { fullTree, node } from "@/test/fixtures";
-import { BANNER_ROOM, COVER_GAP, coverLayout, coverSize, LABEL_ROOM, lastDesignChange, MAX_COVERS, PLATE_PADDING } from "../preview-model";
+import { BANNER_ROOM, COVER_GAP, coverLayout, coverRow, coverSize, fillsCard, LABEL_ROOM, lastDesignChange, MAX_COVERS, PLATE_PADDING } from "../preview-model";
 
 /* What a design's preview in Files shows (contracts/design.md, "Where a design opens"). */
 
@@ -62,6 +62,35 @@ describe("the covers on the plate", () => {
   });
 });
 
+describe("a design's first artboards side by side", () => {
+  const room = { width: 404, height: 180 };
+
+  it("are four phone screens, at one scale and with the gap between them", () => {
+    const row = coverRow(Array.from({ length: 4 }, () => ({ width: 360, height: 720 })), room, 11);
+    expect(row).toEqual({ count: 4, scale: 0.25 });
+  });
+
+  it("are only as many wide pages as stay large enough to know, and at least two", () => {
+    const page = { width: 1440, height: 900 };
+    const row = coverRow([page, page, page, page], room, 11);
+    expect(row.count).toBe(2);
+    expect(row.scale).toBeCloseTo((404 - 11) / 2880, 5);
+  });
+
+  it("fit the box whatever their shapes are", () => {
+    const sizes = [post("a"), story("b"), { width: 1200, height: 200 }];
+    const { count, scale } = coverRow(sizes, room, 11);
+    const shown = sizes.slice(0, count);
+    expect(shown.reduce((sum, size) => sum + size.width * scale, 11 * (count - 1))).toBeLessThanOrEqual(room.width + 0.01);
+    expect(Math.max(...shown.map((size) => size.height * scale))).toBeLessThanOrEqual(room.height + 0.01);
+  });
+
+  it("are none without artboards or without room", () => {
+    expect(coverRow([], room, 11)).toEqual({ count: 0, scale: 0 });
+    expect(coverRow([post("a"), post("b")], { width: 0, height: 0 }, 11)).toEqual({ count: 0, scale: 0 });
+  });
+});
+
 describe("who changed the design last", () => {
   const alex = { userId: "u_alex", name: "Alex Morgan", agent: null };
   const sam = { userId: "u_sam", name: "Sam Taylor", agent: null };
@@ -98,7 +127,32 @@ describe("who changed the design last", () => {
     expect(lastDesignChange(nested, "p")).toEqual({ at: "2026-12-06T07:00:00.000Z", by: alex });
   });
 
+  it("never counts the picture Otterflo draws of a model while somebody looks at it", () => {
+    const looked = loadTree(tree, {
+      cursor: "13",
+      full: false,
+      nodes: [node({ id: "pp", name: "preview.png", parentId: "p", rootId: "m", updatedAt: "2026-12-07T07:00:00.000Z", updatedBy: sam })],
+      removed: [],
+    });
+    expect(lastDesignChange(looked, "p")).toEqual({ at: "2026-12-05T10:00:00.000Z", by: claude });
+  });
+
   it("knows nothing of a design the tree doesn't have", () => {
     expect(lastDesignChange(tree, "missing")).toBeNull();
+  });
+});
+
+describe("fillsCard", () => {
+  it("fills a card with a screen or a long page, from its top", () => {
+    expect(fillsCard({ width: 1440, height: 900 })).toBe(true);
+    expect(fillsCard({ width: 1200, height: 630 })).toBe(true);
+    expect(fillsCard({ width: 1440, height: 4_800 })).toBe(true);
+  });
+
+  it("shows a phone's screen, a post and a banner whole", () => {
+    expect(fillsCard({ width: 390, height: 844 })).toBe(false);
+    expect(fillsCard({ width: 1080, height: 1080 })).toBe(false);
+    expect(fillsCard({ width: 1080, height: 1350 })).toBe(false);
+    expect(fillsCard({ width: 1500, height: 500 })).toBe(false);
   });
 });

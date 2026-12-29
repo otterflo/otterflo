@@ -26,7 +26,7 @@ export function splitRoutineMessage(content: string): RoutineMessageParts {
   const at = content.lastIndexOf(MARKER);
   if (at === -1) return { instruction: content.trim(), data: "", trigger: null };
   const data = content.slice(at + "\n\n---\n\n".length).trim();
-  const match = /"trigger"\s*:\s*"(schedule|event|webhook|manual|plugin)"/.exec(data);
+  const match = /"trigger"\s*:\s*"(schedule|event|webhook|manual|github|plugin)"/.exec(data);
   return { instruction: content.slice(0, at).trim(), data, trigger: (match?.[1] as FiringKind | undefined) ?? null };
 }
 

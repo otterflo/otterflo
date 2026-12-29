@@ -55,8 +55,8 @@ export function ChecksStrip({
   const line = [summary.more, ...summary.facts].filter(Boolean).join(" · ");
   return (
     <section aria-label="Design checks" className="flex shrink-0 flex-col gap-1 border-t border-border bg-background px-4 pt-2 pb-2.5">
-      <div className="flex h-7 items-center gap-3">
-        <h3 className="text-sm font-semibold">Design checks</h3>
+      <div className="@container flex h-7 items-center gap-3 whitespace-nowrap">
+        <h3 className="truncate text-sm font-semibold">Design checks</h3>
         <span className={cn("text-sm tabular-nums", summary.errors ? "text-destructive" : "text-success")}>{countLabel(summary.errors, "error")}</span>
         <span className={cn("text-sm tabular-nums", summary.warnings ? "text-warning" : "text-muted-foreground")}>{countLabel(summary.warnings, "warning")}</span>
         <span className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -66,7 +66,7 @@ export function ChecksStrip({
               Checking
             </>
           ) : (
-            "Up to date"
+            <span className="@max-[340px]:hidden">Up to date</span>
           )}
         </span>
         <Tooltip>

@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, In, type Repository } from 'typeorm';
@@ -8,20 +9,27 @@ import { isUuid } from '../../common/lib/ids.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { Chat } from '../../chats/entities/chat.entity.js';
+import { readBranchCommits, repoName } from '../../chats/lib/branch-work.js';
 import { ChatsService } from '../../chats/services/chats.service.js';
+import { changeTitle } from '../../files-home/lib/repo-changes.js';
 import { Run } from '../../runs/entities/run.entity.js';
 import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
 import { SwarmsService } from '../../swarms/services/swarms.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { OpenChatPullRequestDto, OpenedPullRequestDto } from '../dto/github.dto.js';
 import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
-import { GITHUB_PROVIDER, type GithubLink, type GithubProvider, ProviderError } from '../lib/github-provider.js';
+import { GITHUB_PROVIDER, type GithubLink, type GithubProvider, ProviderError, readsOf } from '../lib/github-provider.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { type CombinedHelper, combinedLines } from '../lib/helper-repos.js';
 import { providerProblem } from '../lib/provider-errors.js';
-import type { OpenWritten, PullDescriptionWriter } from '../../pull-requests/services/pull-description.service.js';
+import type { FileWords } from '../../pull-requests/lib/file-words.js';
+import type { OpenText, OpenWritten, PullDescriptionWriter } from '../../pull-requests/services/pull-description.service.js';
 import { GithubBranchesService } from './github-branches.service.js';
 import { GithubInstallationsService, linkOf } from './github-installations.service.js';
+
+/** How long one opening may take (its description alone up to 30 seconds), and how often another looks whether it is done. */
+const OPENING_SECONDS = 90;
+const OPENING_LOOK_MS = 200;
 
 /**
  * Opening the pull requests Otterflo opens for a conversation (contracts/github.md, "Branches and
@@ -41,6 +49,8 @@ export interface OpenedBody {
   runId: string | null;
   userId: string;
   body: string;
+  /** What AI said of each file. */
+  files?: FileWords[];
 }
 
 @Injectable()
@@ -74,7 +84,7 @@ export class PullOpenerService implements OnModuleInit {
   }
 
   /** The AI's title and body, or null to open as before (no writer, or it fell back). Never throws. */
-  private async written(input: Parameters<PullDescriptionWriter['write']>[0]): Promise<{ title: string; body: string } | null> {
+  private async written(input: Parameters<PullDescriptionWriter['write']>[0]): Promise<OpenText | null> {
     if (!this.writer) return null;
     let answer: OpenWritten;
     try {
@@ -108,11 +118,17 @@ export class PullOpenerService implements OnModuleInit {
       try {
         if (!(await this.provider.branchExists(link, repo, row.branch))) continue;
         // One opening per branch at a time: the run-end listeners of a run and of the lead that started it
-        // may both come here, and the description is written (and charged) once.
+        // may both come here, and the description is written (and charged) once. The second waits for the
+        // first, so what it reads next has the pull request.
         const lock = `otterflo:github:pull-open:${row.id}`;
-        if ((await this.redis.client.set(lock, '1', 'EX', 90, 'NX').catch(() => 'OK')) !== 'OK') continue;
+        let branch = row;
+        if (!(await this.takesTurn(lock))) {
+          await this.othersTurn(lock);
+          branch = (await this.branches.findOneBy({ id: row.id })) ?? row;
+          if (branch.prState === 'open' || !(await this.takesTurn(lock))) continue;
+        }
         try {
-          await this.openOne(event, row, link, repo, title);
+          await this.openOne(event, branch, link, repo, title);
         } finally {
           await this.redis.client.del(lock).catch(() => undefined);
         }
@@ -121,6 +137,16 @@ export class PullOpenerService implements OnModuleInit {
         this.logger.warn(`Run ${event.runId}: no pull request for ${repo} ${row.branch}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
+  }
+
+  private async takesTurn(lock: string): Promise<boolean> {
+    return (await this.redis.client.set(lock, '1', 'EX', OPENING_SECONDS, 'NX').catch(() => 'OK')) === 'OK';
+  }
+
+  /** Until the one that opens it now is done, or has had all the time it may take. */
+  private async othersTurn(lock: string): Promise<void> {
+    const until = Date.now() + OPENING_SECONDS * 1000;
+    while (Date.now() < until && (await this.redis.client.exists(lock).catch(() => 0))) await sleep(OPENING_LOOK_MS);
   }
 
   /** Opens one branch's pull request at a run's end, or links the one open already. */
@@ -160,7 +186,7 @@ export class PullOpenerService implements OnModuleInit {
       { userId: event.startedBy.userId },
     );
     await this.conversationBranches.linkPull(row, pull, { opened: true });
-    await this.opened({ branchId: row.id, mountId: row.mountId, number: pull.number, source: written ? 'opened' : 'summary', runId: event.runId, userId: event.startedBy.userId, body });
+    await this.opened({ branchId: row.id, mountId: row.mountId, number: pull.number, source: written ? 'opened' : 'summary', runId: event.runId, userId: event.startedBy.userId, body, files: written?.files });
   }
 
   /**
@@ -227,6 +253,9 @@ export class PullOpenerService implements OnModuleInit {
    * `POST /v1/chats/:chatId/pull-requests`: the chat's person, owners and admins. Opens the chat's
    * branch as `open_pull_request` does, watched from then on; the one open already when there is
    * one (`alreadyOpen`); 409 while the branch isn't on GitHub.
+   *
+   * What a chat is called never goes to GitHub, whose readers aren't the chat's: not in the title,
+   * not in the link, and the model that writes the description isn't told it.
    */
   async openForChat(actor: Actor, chatId: string, input: OpenChatPullRequestDto): Promise<{ status: 200 | 201; body: OpenedPullRequestDto }> {
     await this.chatsService.get(actor, chatId);
@@ -265,7 +294,7 @@ export class PullOpenerService implements OnModuleInit {
               link,
               baseBranch: row.baseBranch,
               branch: row.branch,
-              conversation: { kind: 'chat', title: chat.title?.trim() || 'New chat' },
+              conversation: null,
               runSummary: latest?.summary ?? null,
               earlierSummaries: await this.earlierSummaries(chat.workspaceId, { chatId: chat.id }, latest?.id ?? null),
               typed: { title: typedTitle, body: typedBody },
@@ -273,13 +302,13 @@ export class PullOpenerService implements OnModuleInit {
       const body = typedBody
         ? `${typedBody.slice(0, 60_000)}\n\n---\nOpened by Otterflo for ${displayName(actor)}.`
         : written
-          ? `${written.body}\n\n---\n${this.chatFooter(chat, slug, displayName(actor))}`
-          : await this.chatPullBody(chat, slug, displayName(actor));
+          ? `${written.body}\n\n---\n${this.chatFooter(chat.id, slug, displayName(actor))}`
+          : await this.chatPullBody(chat.id, slug, displayName(actor));
       const pull = await this.provider.openPull(
         link,
         mount.repo,
         {
-          title: (typedTitle || written?.title || chat.title?.trim() || 'Changes from an Otterflo chat').slice(0, 250),
+          title: (typedTitle || written?.title || (await this.chatPullTitle(row, chat.title, mount.repo, link))).slice(0, 250),
           head: row.branch,
           base: row.baseBranch,
           body,
@@ -288,27 +317,41 @@ export class PullOpenerService implements OnModuleInit {
         { userId: actor.userId },
       );
       await this.conversationBranches.linkPull(row, pull, { opened: true });
-      await this.opened({ branchId: row.id, mountId: mount.id, number: pull.number, source: typedBody ? 'person' : written ? 'opened' : 'summary', runId: latest?.id ?? null, userId: actor.userId, body });
+      await this.opened({ branchId: row.id, mountId: mount.id, number: pull.number, source: typedBody ? 'person' : written ? 'opened' : 'summary', runId: latest?.id ?? null, userId: actor.userId, body, files: written?.files });
       return { status: 201, body: { number: pull.number, url: pull.url } };
     } catch (error) {
       throw providerProblem(error, `GitHub refused the pull request for ${row.branch}.`);
     }
   }
 
-  /** The body of a chat's pull request: the latest run's summary and a link to the chat. */
-  private async chatPullBody(chat: Chat, slug: string | null, person: string): Promise<string> {
-    const rows: Array<{ summary: string | null }> = await this.dataSource.query(
-      `SELECT "summary" FROM "runs" WHERE "chat_id" = $1 AND "summary" IS NOT NULL ORDER BY "created_at" DESC LIMIT 1`,
-      [chat.id],
-    );
-    const summary = rows[0]?.summary?.trim() || 'The agent left no summary.';
-    return `${summary.slice(0, 60_000)}\n\n---\n${this.chatFooter(chat, slug, person)}`;
+  /** What its changes are called for people who can't open the chat: its newest commit, else "Changes in api". */
+  private async chatPullTitle(row: GithubTaskBranch, chatTitle: string | null, repo: string, link: GithubLink): Promise<string> {
+    const commits = await readBranchCommits((sql, params) => this.dataSource.query(sql, params), [{ id: row.id, readable: false }]);
+    let subjects = commits.get(row.id)?.subjects ?? [];
+    // A run on a Mac reports no turns: the last commit, as GitHub has it.
+    if (!subjects.length && row.pushedSha) {
+      const last = await readsOf(this.provider)
+        ?.lastCommit(link, repo, row.pushedSha, '')
+        .catch(() => null);
+      if (last) subjects = [last.message];
+    }
+    return changeTitle({ pullTitle: null, subjects, branch: row.branch, repoName: repoName(repo), owner: { kind: 'theirs', chatTitle } });
   }
 
-  /** "From the Otterflo chat [Rate limits](…). Opened by Otterflo for Alex Morgan." */
-  private chatFooter(chat: Chat, slug: string | null, person: string): string {
-    const link = slug ? `[${chat.title?.trim() || 'the chat'}](${chatUrl(this.env.WEB_URL, slug, chat)})` : `"${chat.title?.trim() || 'New chat'}"`;
-    return `From the Otterflo chat ${link}. Opened by Otterflo for ${person}.`;
+  /** The body of a chat's pull request: the latest run's summary and a link to the chat. */
+  private async chatPullBody(chatId: string, slug: string | null, person: string): Promise<string> {
+    const rows: Array<{ summary: string | null }> = await this.dataSource.query(
+      `SELECT "summary" FROM "runs" WHERE "chat_id" = $1 AND "summary" IS NOT NULL ORDER BY "created_at" DESC LIMIT 1`,
+      [chatId],
+    );
+    const summary = rows[0]?.summary?.trim() || 'The agent left no summary.';
+    return `${summary.slice(0, 60_000)}\n\n---\n${this.chatFooter(chatId, slug, person)}`;
+  }
+
+  /** "[From a chat in Otterflo](…). Opened by Otterflo for Alex Morgan." The link opens for the chat's own people. */
+  private chatFooter(chatId: string, slug: string | null, person: string): string {
+    const from = 'From a chat in Otterflo';
+    return `${slug ? `[${from}](${chatUrl(this.env.WEB_URL, slug, { id: chatId, title: null })})` : from}. Opened by Otterflo for ${person}.`;
   }
 
   /** The chat's latest run with a summary. */

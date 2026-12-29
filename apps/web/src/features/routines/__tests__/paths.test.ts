@@ -36,9 +36,12 @@ describe("routines' addresses", () => {
       template: "morning-brief",
       proposal: "approval-1",
     });
+    expect(validateNewRoutineSearch({ template: "blank" })).toEqual({ template: "blank" });
     expect(validateNewRoutineSearch({ template: "other" })).toEqual({});
     expect(validateRoutineSearch({ tab: "skipped" })).toEqual({ tab: "skipped" });
     expect(validateRoutineSearch({ tab: "x" })).toEqual({});
+    expect(validateRoutineSearch({ tab: "all", team: HEX, run: HEX, chat: "c-1" })).toEqual({ tab: "all", team: ID, run: ID });
+    expect(validateRoutineSearch({ team: "nope", run: 3 })).toEqual({});
   });
 });
 

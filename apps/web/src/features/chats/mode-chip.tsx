@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useState, type RefObject } from "react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,15 +9,17 @@ import {
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { ArrowDown01Icon, CheckListIcon, FlashIcon, HugeiconsIcon, MessageQuestionIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { CheckListIcon, FlashIcon, HugeiconsIcon, MessageQuestionIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { BoxChevron, boxTrigger, useMenuPlace } from "./box-trigger";
 import { isChatMode, MODE_HINTS, MODE_LABELS, type ChatMode } from "./mode";
 
 /*
- * The composer's mode (./mode.ts): Auto, Ask or Plan first for the message's run, one line each.
- * The trigger names the mode the message goes with, tinted while it isn't Auto; its label keeps
- * its weight either way. A mode that can't run where the run goes is off, with the reason under
- * its line, and the message goes in Auto.
+ * The mode in the message box (./mode.ts): Auto, Ask or Plan first for the message's run, one line
+ * each. The trigger names the mode the message goes with, tinted while it isn't Auto; its label keeps
+ * its weight either way, and is the first word to go where the box is narrow (./fit-box.ts): the icon
+ * says it then, with a tooltip. A mode that can't run where the run goes is off, with the reason
+ * under its line, and the message goes in Auto.
  */
 
 export const MODE_ICONS: Record<ChatMode, IconSvgElement> = { auto: FlashIcon, ask: MessageQuestionIcon, plan_first: CheckListIcon };
@@ -32,34 +34,37 @@ export interface ModeChoice {
   blocked: (mode: ChatMode) => string | null;
 }
 
-const TRIGGER =
-  "flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-accent aria-expanded:text-foreground data-[mode=ask]:bg-tint data-[mode=ask]:text-tint-foreground data-[mode=plan_first]:bg-tint data-[mode=plan_first]:text-tint-foreground";
+const TRIGGER = cn(
+  boxTrigger,
+  "gap-1.5 px-1 @min-[600px]/composer:px-2 data-[mode=ask]:bg-tint data-[mode=ask]:text-tint-foreground data-[mode=plan_first]:bg-tint data-[mode=plan_first]:text-tint-foreground",
+  // On its tint it isn't bare any more: a little room around the icon where that stands alone.
+  "data-[mode=ask]:px-2 data-[mode=plan_first]:px-2",
+);
 
-export function ModeChip({ choice, disabled, returnFocus }: { choice: ModeChoice; disabled?: boolean; returnFocus?: RefObject<HTMLElement | null> }) {
+export function ModeChip({ choice, returnFocus }: { choice: ModeChoice; returnFocus?: RefObject<HTMLElement | null> }) {
   // The mode the message goes with: the one picked, unless it isn't offered or can't run where the run goes.
   const offered = choice.modes.includes(choice.value);
   const reason = offered ? choice.blocked(choice.value) : null;
   const shown: ChatMode = offered && !reason ? choice.value : "auto";
+  const [open, setOpen] = useState(false);
+  const menu = useMenuPlace(open);
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <Tooltip>
         <TooltipTrigger
           render={
-            <DropdownMenuTrigger
-              disabled={disabled}
-              data-mode={shown}
-              aria-label={`Mode: ${MODE_LABELS[shown]}`}
-              className={TRIGGER}
-            />
+            <DropdownMenuTrigger ref={menu.trigger} data-mode={shown} aria-label={`Mode: ${MODE_LABELS[shown]}`} className={TRIGGER} />
           }
         >
-          <HugeiconsIcon icon={MODE_ICONS[shown]} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-          <span className="@max-[26rem]/composer:sr-only">{MODE_LABELS[shown]}</span>
-          <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3 shrink-0" />
+          <HugeiconsIcon icon={MODE_ICONS[shown]} strokeWidth={1.5} aria-hidden className="size-4 shrink-0" />
+          <span className="group-data-[hide~=mode]/box-row:hidden">{MODE_LABELS[shown]}</span>
+          <BoxChevron className="group-data-[hide~=mode]/box-row:hidden" />
         </TooltipTrigger>
-        <TooltipContent className="h-auto max-w-64 py-1.5 whitespace-normal">{reason ? `${MODE_LABELS[choice.value]} is off here. ${reason}` : MODE_HINTS[shown]}</TooltipContent>
+        <TooltipContent>
+          {reason ? `${MODE_LABELS[choice.value]} is off here. ${reason}` : `${MODE_LABELS[shown]}. ${MODE_HINTS[shown]}`}
+        </TooltipContent>
       </Tooltip>
-      <DropdownMenuContent side="top" align="end" className="w-80" finalFocus={returnFocus}>
+      <DropdownMenuContent side={menu.side} align="start" style={menu.style} className="w-80" finalFocus={returnFocus}>
         <DropdownMenuGroup>
           <DropdownMenuLabel>Mode</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={shown} onValueChange={(next) => isChatMode(next) && choice.onChange(next)}>
@@ -68,7 +73,7 @@ export function ModeChip({ choice, disabled, returnFocus }: { choice: ModeChoice
               return (
                 <DropdownMenuRadioItem key={mode} value={mode} disabled={off !== null} closeOnClick className="h-auto items-start gap-2 py-1.5 data-disabled:opacity-100">
                   <span className="flex h-5 w-4 shrink-0 items-center justify-center">
-                    <HugeiconsIcon icon={MODE_ICONS[mode]} strokeWidth={1.5} className={cn(off && "text-muted-foreground/60")} />
+                    <HugeiconsIcon icon={MODE_ICONS[mode]} strokeWidth={1.5} className={cn(off && "text-line-number")} />
                   </span>
                   <span className="flex min-w-0 flex-col">
                     <span className={cn("leading-5", off && "text-muted-foreground")}>{MODE_LABELS[mode]}</span>

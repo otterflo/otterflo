@@ -2,7 +2,10 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
+import { taskBranchFacts } from "@/features/code/branch-view";
+import { BranchChecks } from "@/features/code/change-checks";
 import { ApiError } from "@/lib/http/errors";
+import { atTime, pageTime } from "@/lib/time";
 import type { RunApproval, RunView } from "@/features/tasks/run-events";
 import type { Run } from "@/features/tasks/types";
 import { githubKeys } from "../api";
@@ -71,16 +74,20 @@ function render(element: ReactElement, seed?: (client: QueryClient) => void): st
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, element));
 }
 
+const link = { href: "/code", onOpen: () => undefined, address: "/code" };
+const linksOf = () => ({ change: link, code: link });
+const words = (html: string) => html.replace(/<[^>]+>/g, " ").replaceAll("&#x27;", "'").replace(/\s+/g, " ").trim();
+
 function buttons(html: string): string[] {
   return [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map(([, inner]) => inner!.replace(/<[^>]+>/g, "").trim());
 }
 
-describe("the push card (W115a)", () => {
+describe("the push card", () => {
   it("asks to push and open a pull request, with branch → base, the commits, the rule and the files", () => {
     const html = render(createElement(GitPushApprovalCard, { approval, run, workspaceId: "ws_1", branch: notPushed }));
     expect(html).toContain("Push 3 commits and open a pull request?");
     expect(html).toContain("Claude Code");
-    expect(html).toContain("GitHub · acme/web");
+    expect(html).toContain("Claude Code pushes to acme/web on GitHub");
     expect(html).toContain("otterflo/ENG-12-csv-export");
     expect(html).toMatch(/aria-label="into"[\s\S]*main/);
     for (const commit of push.commits) expect(html).toContain(commit.subject);
@@ -116,7 +123,7 @@ describe("the push card (W115a)", () => {
   });
 });
 
-describe("the task's Code card (W115a, W115b)", () => {
+describe("the task's Code card", () => {
   it("shows nothing while it loads, or for a task without code", () => {
     expect(render(createElement(TaskCodeCard, { workspaceId: "ws_1", taskId: "ENG-12", live: null }))).toBe("");
     const empty = render(createElement(TaskCodeCard, { workspaceId: "ws_1", taskId: "ENG-12", live: null }), (client) =>
@@ -145,50 +152,56 @@ describe("the task's Code card (W115a, W115b)", () => {
     expect(buttons(notBuilt)).toEqual([]);
     // Outside a workspace GitHub's status can't be read: a 503 reads as out of reach.
     const unreachable = failing(new ApiError("api", 503, "unavailable", "GitHub can't be reached right now."));
-    expect(unreachable).toContain("Couldn&#x27;t reach GitHub. Try again.");
+    expect(unreachable).toContain("Couldn&#x27;t reach GitHub.");
     expect(buttons(unreachable)).toEqual(["Try again"]);
   });
 
-  it("before the push: commits not pushed, the pull request opens on the OK, checks after the push", () => {
-    const html = render(createElement(CodeCard, { branches: [notPushed], live: live([approval]), now }));
-    expect(html).toContain("Made by this task");
-    expect(html).toContain("web");
-    expect(html).toContain("otterflo/ENG-12-csv-export");
-    expect(html).toContain("3 commits, not pushed");
-    expect(html).toContain("Opens when you OK the push");
-    expect(html).toContain("Run on GitHub after the push");
+  it("before the push: how much waits and for whom, and that a pull request opens with the OK", () => {
+    const html = render(createElement(CodeCard, { branches: [notPushed], live: live([approval]), me: "u1", now, linksOf }));
+    expect(words(html)).toBe("Code web Waiting for you 3 commits, not pushed yet. A pull request opens when you OK the push.");
+    // The branch is in the card's tooltip.
+    expect(html).toContain('title="acme/web, otterflo/ENG-12-csv-export"');
+    const other = render(createElement(CodeCard, { branches: [notPushed], live: live([approval]), me: "u2", now }));
+    expect(words(other)).toContain("Waiting for Alex 3 commits, not pushed yet. A pull request opens when Alex OKs the push.");
+    // Amber is for the one it waits for.
+    expect(html).toContain('data-tone="amber"');
+    expect(other).not.toContain('data-tone="amber"');
   });
 
-  it("pushed, with a failed check: the pull request, each check, and how many failed", () => {
-    const html = render(createElement(CodeCard, { branches: [pushed], live: null, now }));
-    expect(html).toContain("Pushed 4 min ago");
-    expect(html).toContain("#482 Add CSV export to orders");
-    expect(html).toContain("Open");
-    for (const name of ["tests", "lint", "build", "types"]) expect(html).toContain(`</svg>${name}</a>`);
-    expect(html).toContain("1 of 4 failed on GitHub");
+  it("pushed, with a failed check: the pull request, which check failed, and each of them behind it", () => {
+    const html = render(createElement(CodeCard, { branches: [pushed], live: null, now, linksOf }));
+    expect(words(html)).toMatch(/^Code Add CSV export to orders web Open Failed 1 of 4 checks failed: tests \d/);
+    expect(html).toMatch(/<a href="\/code"[^>]*title="acme\/web, #482, otterflo\/ENG-12-csv-export"/);
+    const { checks } = taskBranchFacts(pushed);
+    const open = renderToStaticMarkup(createElement(BranchChecks, { checks, now, startOpen: true }));
+    for (const name of ["tests", "lint", "build", "types"]) expect(open).toContain(`data-check="${name}"`);
+    expect(open).toMatch(/<a href="https:\/\/github\.com\/acme\/web\/runs\/1"[^>]*aria-label="Open tests on GitHub"/);
+    // Nothing can be asked about one of them here.
+    expect(open).not.toContain("Ask about this");
   });
 
-  it("pushed before the API sends checks: a link to them on GitHub", () => {
-    const html = render(createElement(CodeCard, { branches: [{ ...pushed, checks: undefined }], live: null, now }));
-    expect(html).toContain("See them on GitHub");
-    expect(html).toContain("https://github.com/acme/web/pull/482/checks");
+  it("says nothing about checks nobody could read, and names the repository of a change without a pull request", () => {
+    const { checks: _none, ...unread } = pushed;
+    expect(words(render(createElement(CodeCard, { branches: [unread], live: null, now })))).toBe("Code Add CSV export to orders web Open");
+    const noPull = words(render(createElement(CodeCard, { branches: [{ ...unread, pullRequest: null }], live: null, working: "Otterflo", now })));
+    expect(noPull).toBe(`Code web Pushed ${atTime(pushed.pushedAt, now)} It opens a pull request when Otterflo is done.`);
   });
 });
 
-describe("after the push (W115b)", () => {
-  it("says what was pushed and who said yes, linking to the pull request", () => {
-    const html = renderToStaticMarkup(createElement(PushedRow, { branch: pushed, by: "Alex", now }));
-    expect(html).toContain("Pushed 3 commits, opened #482");
-    expect(html).toContain("Alex said yes · 4 min ago");
-    expect(html).toContain('href="https://github.com/acme/web/pull/482"');
+describe("after the push", () => {
+  it("says what was pushed and who said yes, linking to the change", () => {
+    const html = renderToStaticMarkup(createElement(PushedRow, { branch: pushed, by: "Alex", now, link: linksOf().change }));
+    expect(words(html)).toContain("Pushed 3 commits, opened #482 · Alex said yes");
+    expect(html).toContain('href="/code"');
+    expect(html).toContain(pageTime(pushed.pushedAt, now));
   });
 
-  it("shows the failed check, what it said, and Fix the failing check for a person to press", () => {
+  it("shows the failed check, what it said, who gets it, and Fix the failing check for a person to press", () => {
     const html = render(createElement(CheckFailedCard, { branch: pushed, check: failedChecks[0]!, run, workspaceId: "ws_1", taskId: "ENG-12", now }));
     expect(html).toContain("A check failed on #482");
-    expect(html).toContain("tests · 2 min ago");
+    expect(html).toContain(`tests · ${pageTime(failedChecks[0]!.completedAt, now)}`);
     expect(html).toContain("orders.test.ts › totals for 3 items");
-    expect(html).toContain("Picks up in this chat, on the same branch");
+    expect(words(html)).toContain("Claude Code goes on with ENG-12, on the same branch");
     expect(buttons(html)[0]).toContain("Fix the failing check");
     expect(html).toContain("See the log");
   });

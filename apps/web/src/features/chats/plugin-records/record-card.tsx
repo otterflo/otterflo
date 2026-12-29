@@ -1,21 +1,21 @@
-import { useState, type ReactNode } from "react";
-import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
+import { useId, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { ArrowDown01Icon, ArrowRight01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { Face } from "@otterflo/ui/components/face";
+import { FactList } from "@otterflo/ui/components/fact-list";
+import { OpenChevron } from "@otterflo/ui/components/open-row";
 import { cn } from "@otterflo/ui/lib/utils";
-import { initials } from "@/lib/api/use-workspace";
 import { NodeIcon } from "@/features/files/node-icon";
+import { CARD_WORDS, RecordInset, RecordInsetRow } from "../item-cards/records/record-panel";
+import { RECORD_ROW, RECORD_WORDS, RecordFacts, type RecordFact } from "../item-cards/records/record-row";
 import type { SingleRecord } from "./record-parse";
 import type { RecordSavedFile } from "./record-state";
-import { ActionRow, CARD_CLASS, OpenInPlugin, SourceStrip, TONE_CLASS, whenLabel } from "./record-bits";
+import { ActionRow, CARD_CLASS, KindIcon, OpenInPlugin, SavedTo, TONE_CLASS, whenWords } from "./record-bits";
 
 /*
- * One record an agent read from a plugin (Paper "Chat · Record cards library", board 06): open by
- * default with everything it holds, since it lives only in this chat until it's saved. The
- * source strip on top; a 40px header row like a workspace record's (chevron lane 14, a 24px
- * avatar or tile, the title and a muted suffix, the time in an 84px lane or the amount); then,
- * indented, the meta line, the body, the attachments or the fields, the agent's note and the
- * actions. Once saved, it opens closed, like the workspace's own records.
+ * One record an agent read from a plugin: a row like a workspace record's (what it is, its name, and in
+ * quiet words who it is from, the plugin, when it was and its amount), and under it all it holds. It
+ * starts open, since it lives only in this chat until it is saved. Once saved it closes, and a line under
+ * it says where it went.
  */
 
 export interface RecordCardActions {
@@ -46,72 +46,66 @@ export function RecordCard({
     setWasSaved(Boolean(saved));
     if (saved) setOpen(false);
   }
-  const time = whenLabel(record.when, now);
+  const [savedBefore] = useState(Boolean(saved));
+  const panel = useId();
+
+  const { source, person } = record;
+  const time = whenWords(record.when, now);
+  const facts: RecordFact[] = [
+    ...(record.subtitle ? [{ text: record.subtitle, cut: true }] : []),
+    { text: source.plugin },
+    ...(time ? [{ text: time }] : []),
+    ...(record.amount ? [{ text: record.amount, tone: "strong" as const }] : []),
+  ];
+  const onSave = saved ? null : actions?.onSave;
   return (
     <div className={CARD_CLASS} data-plugin-record="one">
-      <SourceStrip source={record.source} kind={record.kind} saved={saved} onOpenSaved={actions?.onOpenSaved ?? undefined} />
       <button
         type="button"
         aria-expanded={open}
+        aria-controls={open ? panel : undefined}
+        title={open ? undefined : record.title}
         onClick={() => setOpen(!open)}
-        className="flex h-10 shrink-0 items-center gap-2 pr-3 pl-2.5 text-left outline-none hover:bg-accent/60 focus-visible:bg-accent/60"
+        className={cn(RECORD_ROW, "w-full text-left outline-none hover:bg-accent focus-visible:bg-accent")}
       >
-        <span className="flex w-3.5 shrink-0 justify-center text-muted-foreground">
-          <HugeiconsIcon icon={open ? ArrowDown01Icon : ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
-        </span>
-        {record.person ? (
-          <Avatar size="sm" aria-hidden>
-            <AvatarFallback>{initials(record.person.name)}</AvatarFallback>
-          </Avatar>
-        ) : (
-          <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-muted text-2xs font-semibold text-foreground">
-            {record.title.charAt(0).toUpperCase()}
+        <KindIcon kind={record.kind} />
+        <span className={RECORD_WORDS}>
+          <span dir="auto" className={cn("min-w-0 flex-auto text-left text-sm font-medium text-foreground", open ? "wrap-anywhere" : "truncate")}>
+            {record.title}
           </span>
-        )}
-        <span className="min-w-0 flex-1 truncate text-sm leading-5">
-          <span className="font-medium text-foreground">{record.title}</span>
-          {record.subtitle ? <span className="text-xs text-muted-foreground"> · {record.subtitle}</span> : null}
+          <RecordFacts facts={facts} whole={open} />
         </span>
-        {record.amount ? (
-          <span className="shrink-0 text-[15px] leading-5 font-semibold tracking-[-0.01em] text-foreground">{record.amount}</span>
-        ) : time ? (
-          <span className="w-[84px] shrink-0 truncate text-right text-xs text-muted-foreground">{time}</span>
-        ) : null}
+        {person ? <Face name={person.name} size={20} /> : null}
+        <OpenChevron open={open} />
       </button>
       {open ? (
-        // 4px on top + the 10px under the 40px row's 20px title line = 14px, the same as the bottom.
-        <div className="flex min-w-0 flex-col gap-3 pt-1 pr-3.5 pb-3.5 pl-[46px]">
-          {record.meta ? <p className="text-xs text-muted-foreground">{record.meta}</p> : null}
-          {record.amount && time ? <p className="text-xs text-muted-foreground">{time}</p> : null}
+        <div id={panel} data-record-panel="" className="flex min-w-0 flex-col gap-3 pr-3 pb-3 pl-[38px]">
+          {record.meta ? (
+            <p dir="auto" className="-mt-2 text-left text-[12px] leading-4 wrap-anywhere text-muted-foreground">
+              {record.meta}
+            </p>
+          ) : null}
           {record.fields.length ? (
-            <dl className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-3 gap-y-3">
-              {record.fields.map((field, index) => (
-                <div key={index} className="flex min-w-0 flex-col gap-0.5 text-xs">
-                  <dt className="truncate text-muted-foreground">{field.label}</dt>
-                  <dd className={cn("break-words text-foreground", field.tone && TONE_CLASS[field.tone])}>{field.value}</dd>
-                </div>
-              ))}
-            </dl>
+            <FactList rows={record.fields.map(({ label, value, tone }) => ({ label, value: tone ? <span className={TONE_CLASS[tone]}>{value}</span> : value }))} className="pt-0.5" />
           ) : null}
-          {record.body ? <div className="min-w-0">{renderBody(record.body)}</div> : null}
+          {record.body ? <div className={CARD_WORDS}>{renderBody(record.body)}</div> : null}
           {record.attachments.length ? (
-            <div className="flex flex-wrap gap-2">
-              {record.attachments.map((file, index) => (
-                <Attachment key={index} name={file.name} size={file.size} url={file.url} />
+            <RecordInset>
+              {record.attachments.map(({ name, size, url }, index) => (
+                <RecordInsetRow key={index} mark={<NodeIcon name={name} role="file" className="size-4" />} name={name} fact={size} href={url} />
               ))}
-            </div>
+            </RecordInset>
           ) : null}
-          {record.note ? <p className="text-reading text-muted-foreground">{record.note}</p> : null}
-          {actions || record.source.url ? (
-            <ActionRow>
-              {actions?.onSave && !saved ? (
-                <Button size="sm" loading={actions.saving} disabled={actions.saving} onClick={actions.onSave}>
+          {record.note ? (
+            <p dir="auto" className="text-left text-sm/5 wrap-anywhere text-muted-foreground">
+              {record.note}
+            </p>
+          ) : null}
+          {onSave || actions?.onMakeTask || source.url || source.account ? (
+            <ActionRow note={source.account ? `From ${source.plugin} · ${source.account}` : null}>
+              {onSave ? (
+                <Button size="sm" variant="outline" loading={actions?.saving} disabled={actions?.saving} onClick={onSave}>
                   Save to Files
-                </Button>
-              ) : null}
-              {actions?.onOpenSaved && saved ? (
-                <Button size="sm" variant="ghost" onClick={() => actions.onOpenSaved?.(saved)}>
-                  Open saved file
                 </Button>
               ) : null}
               {actions?.onMakeTask ? (
@@ -119,32 +113,12 @@ export function RecordCard({
                   Make a task
                 </Button>
               ) : null}
-              {record.source.url ? <OpenInPlugin plugin={record.source.plugin} url={record.source.url} /> : null}
+              {source.url ? <OpenInPlugin plugin={source.plugin} url={source.url} main={!actions} /> : null}
             </ActionRow>
           ) : null}
         </div>
       ) : null}
+      {saved ? <SavedTo file={saved} justNow={!savedBefore} onOpen={actions?.onOpenSaved ?? undefined} /> : null}
     </div>
-  );
-}
-
-/** An attachment: its file icon, name and size; a link to it in the plugin when there is one. */
-function Attachment({ name, size, url }: { name: string; size: string | null; url: string | null }) {
-  const inner = (
-    <>
-      <NodeIcon name={name} role="file" strokeWidth={1.75} className="size-3.5 shrink-0" />
-      <span className="truncate text-foreground/80">{name}</span>
-      {size ? <span className="shrink-0 text-muted-foreground">{size}</span> : null}
-    </>
-  );
-  const className = "flex h-7 max-w-72 items-center gap-1.5 rounded-sm border border-border px-2.5 text-xs outline-none";
-  return url ? (
-    <a href={url} target="_blank" rel="noopener noreferrer" title={name} className={cn(className, "hover:bg-accent focus-visible:bg-accent")}>
-      {inner}
-    </a>
-  ) : (
-    <span title={name} className={className}>
-      {inner}
-    </span>
   );
 }

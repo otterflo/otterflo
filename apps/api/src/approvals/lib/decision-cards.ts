@@ -3,6 +3,7 @@
 // cards they hold nothing: the call answers at once, the run goes on (or parks at its turn's end),
 // and the card waits for the person past its run's end. Framework-free, so the run-events consumer
 // and the approvals service read them the same way.
+import { deletesArtboard } from '../../design/lib/artboard-delete.js';
 import type { ApprovalCard } from '../entities/approval.entity.js';
 
 export const DECISION_CARD_TOOLS = ['ask_person', 'ask_to_merge'] as const;
@@ -23,4 +24,14 @@ export function isDecisionCard(approval: { tool: string; card?: ApprovalCard | n
 /** A start card that asks whatever its rule says (a private chat's start, a plan helper's): Always allow counts as Allow once. */
 export function isForcedStartCard(approval: { card?: ApprovalCard | null }): boolean {
   return approval.card?.kind === 'start' && !!approval.card.forced;
+}
+
+/**
+ * A card for a call that asks whatever its tool's rule says: a forced start's, a whole artboard's
+ * (contracts/design.md, "Agents: the design tools"), one that raises a routine's own limits
+ * (contracts/routines.md, "A routine's own rules"), or one that changes what agents may do with an
+ * app account (contracts/plugins.md, "Asked for in a chat"). Always allow counts as Allow once.
+ */
+export function asksEveryTime(approval: { tool: string; input: Record<string, unknown>; card?: ApprovalCard | null }): boolean {
+  return isForcedStartCard(approval) || deletesArtboard(approval.tool, approval.input) || approval.card?.kind === 'routine' || approval.tool === 'change_plugin_rules';
 }

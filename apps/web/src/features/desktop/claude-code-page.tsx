@@ -1,6 +1,5 @@
 import { Link } from "@tanstack/react-router";
 import { Button, buttonVariants } from "@otterflo/ui/components/button";
-import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -8,6 +7,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
+import { OtterAppIcon } from "@otterflo/ui/components/otter-app-icon";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
@@ -87,18 +87,18 @@ export function ClaudeCodePage() {
               </span>
             </div>
             <Button variant="outline" size="sm" disabled={checking} onClick={() => void checkAgain()}>
-              {checking ? <Spinner className="size-3" /> : null}
+              {checking ? <Spinner variant="current" className="size-3" /> : null}
               Check again
             </Button>
           </div>
         ) : (
-          <div className="flex items-center gap-3 rounded-lg border border-dashed border-border-focus px-4 py-3.5">
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-border-focus px-4 py-3.5">
+            <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-0.5">
               <span className="text-sm font-semibold">Claude Code not found</span>
               <span className="text-xs text-muted-foreground">Install it, sign in to it with your Claude plan, then check again.</span>
             </div>
             <Button variant="outline" size="sm" disabled={checking} onClick={() => void checkAgain()}>
-              {checking ? <Spinner className="size-3" /> : null}
+              {checking ? <Spinner variant="current" className="size-3" /> : null}
               Check again
             </Button>
             <a href={GET_CLAUDE_CODE_URL} target="_blank" rel="noreferrer" className={cn(buttonVariants({ size: "sm" }))}>
@@ -109,14 +109,14 @@ export function ClaudeCodePage() {
         )}
 
         <div role="table" aria-label={platform.drives ? "Drives and Claude Code" : "Folders and Claude Code"} className="flex flex-col overflow-clip rounded-lg border border-border">
-          <div role="row" className="flex h-8 shrink-0 items-center border-b border-border bg-sidebar px-4 text-xs font-medium text-muted-foreground">
+          <div role="row" className="flex h-8 shrink-0 items-center border-b border-border bg-muted px-4 text-xs font-medium text-muted-foreground">
             <span role="columnheader" className="flex-1">
               {platform.drives ? "Drive" : "Folder"}
             </span>
-            <span role="columnheader" className="w-[250px] shrink-0">
+            <span role="columnheader" className="w-[276px] shrink-0 @max-[820px]/page:hidden">
               Connection to Claude Code
             </span>
-            <span role="columnheader" className="w-[230px] shrink-0">
+            <span role="columnheader" className="w-[230px] shrink-0 @max-[820px]/page:hidden">
               <span className="sr-only">Actions</span>
             </span>
           </div>
@@ -164,7 +164,7 @@ export function ClaudeCodePage() {
 /** Your Claude Code → one drive, on your own plan (D13's first card). */
 function HowItWorks({ unit }: { unit: "drive" | "folder" }) {
   return (
-    <div className="flex items-center gap-3.5 rounded-lg border border-border bg-sidebar px-4.5 py-3.5">
+    <div className="flex items-center gap-3.5 rounded-lg border border-border bg-muted px-4.5 py-3.5 @max-[820px]/page:flex-wrap">
       <div className="flex shrink-0 items-center gap-2">
         <ClaudeCodeMark size={28} />
         <div className="flex flex-col">
@@ -172,18 +172,18 @@ function HowItWorks({ unit }: { unit: "drive" | "folder" }) {
           <span className="text-2xs text-muted-foreground">your Claude plan</span>
         </div>
       </div>
-      <svg aria-hidden width="70" height="16" viewBox="0 0 70 16" className="shrink-0 text-border-focus">
+      <svg aria-hidden width="70" height="16" viewBox="0 0 70 16" className="shrink-0 text-line-number">
         <path d="M2 8H66M60 3L66 8L60 13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
       <div className="flex shrink-0 items-center gap-2">
-        <OtterMark variant="tile" size={28} />
+        <OtterAppIcon size={28} />
         <div className="flex flex-col">
           <span className="text-xs font-semibold">One {unit}</span>
           <span className="text-2xs text-muted-foreground">files + tasks over MCP</span>
         </div>
       </div>
-      <div aria-hidden className="w-px shrink-0 self-stretch bg-border" />
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div aria-hidden className="w-px shrink-0 self-stretch bg-border @max-[820px]/page:hidden" />
+      <div className="flex min-w-0 flex-1 items-center gap-2.5 @max-[820px]/page:basis-full">
         <HugeiconsIcon icon={LockIcon} strokeWidth={1.75} aria-hidden className="size-[18px] shrink-0 text-success" />
         <span className="text-sm">Runs on your Claude plan, in your own Claude Code. Otterflo never sees your Claude login.</span>
       </div>
@@ -220,12 +220,15 @@ function DriveRow({
 }) {
   if (!drive.on) {
     return (
-      <div role="row" className="flex h-11 shrink-0 items-center border-b border-border pr-3 pl-4 last:border-b-0">
+      <div
+        role="row"
+        className="flex h-11 shrink-0 items-center border-b border-border pr-3 pl-4 last:border-b-0 @max-[820px]/page:h-auto @max-[820px]/page:flex-col @max-[820px]/page:items-stretch @max-[820px]/page:gap-0.5 @max-[820px]/page:py-2.5"
+      >
         <span role="cell" className="flex min-w-0 flex-1 items-center gap-2.5">
           <span aria-hidden className="size-6 shrink-0 rounded-sm border-[1.5px] border-dashed border-border-focus" />
           <span className="truncate text-sm text-muted-foreground">{drive.name}</span>
         </span>
-        <span role="cell" className="w-[480px] shrink-0 text-xs text-muted-foreground">
+        <span role="cell" className="w-[506px] shrink-0 text-xs text-muted-foreground @max-[820px]/page:w-auto @max-[820px]/page:pl-8.5">
           Not a {unit} on this computer. Turn it on in{" "}
           <Link {...at.drives()} className="text-link hover:underline">
             {unit === "drive" ? "Drives" : "Folders"}
@@ -237,15 +240,19 @@ function DriveRow({
   }
   const connected = drive.claudeCode !== null;
   return (
-    <div role="row" className="flex h-14 shrink-0 items-center border-b border-border pr-3 pl-4 last:border-b-0">
-      <span role="cell" className="flex min-w-0 flex-1 items-center gap-2.5">
+    // In a narrow page the connection stands under the name, and in the narrowest its buttons do too.
+    <div
+      role="row"
+      className="flex min-h-14 shrink-0 items-center border-b border-border pr-3 pl-4 last:border-b-0 @max-[820px]/page:grid @max-[820px]/page:h-auto @max-[820px]/page:grid-cols-[minmax(0,1fr)_auto] @max-[820px]/page:gap-x-3 @max-[820px]/page:gap-y-1.5 @max-[820px]/page:py-2.5"
+    >
+      <span role="cell" className="flex min-w-0 flex-1 items-center gap-2.5 pr-3 @max-[820px]/page:pr-0 @max-[420px]/page:col-span-full">
         <WorkspaceAvatar name={drive.workspace.name} logo={drive.workspace.logo} color={drive.workspace.color} size={24} />
         <span className="flex min-w-0 flex-col">
           <span className="truncate text-sm font-medium">{drive.name}</span>
           <span className="truncate text-xs text-muted-foreground">{drive.email}</span>
         </span>
       </span>
-      <span role="cell" className="flex w-[250px] shrink-0 flex-col">
+      <span role="cell" className="flex w-[276px] shrink-0 flex-col @max-[820px]/page:order-1 @max-[820px]/page:col-span-full @max-[820px]/page:w-auto @max-[820px]/page:pl-8.5">
         {connected ? (
           <>
             <span className="flex items-center gap-1.5 text-sm font-medium text-success">
@@ -264,8 +271,11 @@ function DriveRow({
           </>
         )}
       </span>
-      <span role="cell" className="flex w-[230px] shrink-0 items-center justify-end gap-1.5">
-        {busy ? <Spinner className="size-3.5 text-muted-foreground" aria-label="Working" /> : null}
+      <span
+        role="cell"
+        className="flex w-[230px] shrink-0 items-center justify-end gap-1.5 @max-[820px]/page:w-auto @max-[420px]/page:order-2 @max-[420px]/page:col-span-full @max-[420px]/page:justify-start @max-[420px]/page:pl-8.5"
+      >
+        {busy ? <Spinner variant="current" className="size-3.5 text-muted-foreground" aria-label="Working" /> : null}
         {connected ? (
           <>
             <OpenInButton drive={drive} openWith={openWith} onOpen={onOpen} emphasis={current} />
@@ -278,7 +288,7 @@ function DriveRow({
                 </TooltipTrigger>
                 <TooltipContent>More</TooltipContent>
               </Tooltip>
-              <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuContent align="end" className="w-60">
                 <DropdownMenuItem onClick={onReveal}>
                   <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
                   {revealLabel}

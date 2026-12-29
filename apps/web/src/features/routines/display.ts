@@ -1,96 +1,65 @@
-import type { Run } from "@/features/tasks/types";
-import { workingText } from "@/features/chats/working-words";
-import { describeSchedule } from "./cron";
-import type { Firing, FiringKind, LastFiring, PausedReason, Routine, SkipReason, Trigger } from "./types";
+import type { RunningRow } from "@/features/runs/running";
+import { clock, describeSchedule } from "./cron";
+import type { Firing, FiringKind, PausedReason, PersonRef, Routine, SkipReason } from "./types";
 
 /*
- * How routines read on screen (W48–W52): the list's groups and columns, a firing's line and
- * outcome, a run's result, why a routine is paused and what comes next. Plain functions over
- * the API's shapes, tested on their own; the components pick icons and colors by `tone`.
+ * How routines read on screen: the lists' groups, how a routine stands, a time, what started a run and
+ * why a routine is paused. Plain functions over the API's shapes, tested on their own.
  */
 
-/**
- * Gray, green, an agent at work (the halftone sea, blue words), an agent's run waiting for the
- * person (the sea, amber words), red, or the warning yellow.
- */
-export type Tone = "muted" | "success" | "agent" | "waiting" | "destructive" | "warning";
-
-const ACTIVE_RUN = new Set(["queued", "running", "waiting_approval"]);
+/** `waiting_helpers`: its turn ended while the agents it started work. */
+const ACTIVE_RUN = new Set(["queued", "running", "waiting_approval", "waiting_helpers"]);
 
 export const isRunActive = (status: string | null | undefined) => Boolean(status && ACTIVE_RUN.has(status));
 
-/**
- * The run a routine's header shows as going: the active-runs list's, else the newest of its firings'
- * runs that is active, each read as the page last fetched it on its own. A run that ended there
- * (stopped, failed) never shows as running because the active-runs list hasn't caught up.
- */
-export function goingRun(active: Run | null, recent: ReadonlyArray<Run | undefined>, byId: ReadonlyMap<string, Run>): Run | null {
-  for (const run of [active, ...recent]) {
-    if (!run) continue;
-    const fresh = byId.get(run.id) ?? run;
-    if (isRunActive(fresh.status)) return fresh;
-  }
-  return null;
-}
-
 // The list ----------------------------------------------------------------------------------
 
-/** Active first, then paused, each by name. */
+/** The ones that are on, then the paused ones, each by name: a row stays where it was when something runs. */
 export function routineGroups(routines: readonly Routine[]): { active: Routine[]; paused: Routine[] } {
-  const byName = (a: Routine, b: Routine) => a.name.localeCompare(b.name);
+  const byName = (a: Routine, b: Routine) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
   return {
     active: routines.filter((routine) => routine.state === "active").sort(byName),
     paused: routines.filter((routine) => routine.state === "paused").sort(byName),
   };
 }
 
-export interface RoutineCounts {
-  yours: number;
-  paused: number;
-  byTeam: ReadonlyMap<string, number>;
-  runsToday: number;
-}
-
-/** The side panel's counts: the person's own, the paused ones, each team's (its projects' included). */
-export function routineCounts(routines: readonly Routine[], userId: string): RoutineCounts {
+/** How many each team folder has, its projects' and the paused ones included. */
+export function routinesByTeam(routines: readonly Routine[]): ReadonlyMap<string, number> {
   const byTeam = new Map<string, number>();
-  for (const routine of routines) byTeam.set(routine.folder.teamId, (byTeam.get(routine.folder.teamId) ?? 0) + 1);
-  return {
-    yours: routines.filter((routine) => routine.owner.userId === userId).length,
-    paused: routines.filter((routine) => routine.state === "paused").length,
-    byTeam,
-    runsToday: routines.reduce((sum, routine) => sum + routine.runsToday, 0),
-  };
+  for (const { folder } of routines) byTeam.set(folder.teamId, (byTeam.get(folder.teamId) ?? 0) + 1);
+  return byTeam;
 }
 
-export type RoutineFilter = {
-  triggers: ReadonlyArray<Trigger["kind"]>;
-  action: "chat" | "task" | null;
-  mine: boolean;
-};
+/** How a routine stands: its newest run, or that it couldn't start. Skipped starts don't count. */
+export type Standing =
+  | { kind: "never" }
+  /** `since`: when that run started. */
+  | { kind: "working" | "waiting"; since: string | null }
+  | { kind: "done" | "failed" | "stopped"; at: string };
 
-export const NO_FILTER: RoutineFilter = { triggers: [], action: null, mine: false };
-
-export function filterRoutines(routines: readonly Routine[], filter: RoutineFilter, userId: string): Routine[] {
-  return routines.filter(
-    (routine) =>
-      (filter.triggers.length === 0 || routine.triggers.some((trigger) => filter.triggers.includes(trigger.kind))) &&
-      (filter.action === null || routine.action.kind === filter.action) &&
-      (!filter.mine || routine.owner.userId === userId),
-  );
+/** `run` is what goes now, as the app's list of running work has it: read more often than the routines, and the first to know. */
+export function standing({ lastRun, lastFiring }: Pick<Routine, "lastRun" | "lastFiring">, run?: Pick<RunningRow, "id" | "status" | "startedAt"> | null): Standing {
+  // The routine can know first, too: the same run ended.
+  const going = run && !(lastRun?.finishedAt && lastRun.run?.id === run.id) ? run : null;
+  const status = going?.status ?? lastRun?.status;
+  const since = (going?.startedAt || null) ?? lastRun?.run?.startedAt ?? lastRun?.at ?? null;
+  if (status === "waiting_approval") return { kind: "waiting", since };
+  if (isRunActive(status) || lastFiring?.status === "starting") return { kind: "working", since };
+  if (lastFiring?.status === "failed_to_start") return { kind: "failed", at: lastFiring.at };
+  if (!lastRun) {
+    // An older server says only that it started.
+    return lastRun === undefined && lastFiring?.status === "started" ? { kind: "done", at: lastFiring.at } : { kind: "never" };
+  }
+  return { kind: status === "failed" ? "failed" : status === "stopped" ? "stopped" : "done", at: lastRun.finishedAt ?? lastRun.at };
 }
-
-export const filterCount = (filter: RoutineFilter) => filter.triggers.length + (filter.action ? 1 : 0) + (filter.mine ? 1 : 0);
 
 // Times ---------------------------------------------------------------------------------------
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 
-function hm(date: Date): string {
-  return `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
+const hm = (date: Date) => clock(date.getHours(), date.getMinutes());
 
-/** "today 8:02", "Tue 8:00", "Nov 19": when something happened or will, in the reader's clock. */
+/** "today 8:02 AM", "Tue 8:00 AM", "Nov 19": when something happened or will, in the reader's clock. */
 export function whenLabel(iso: string | null | undefined, now: Date = new Date(), options: { capital?: boolean; time?: boolean } = {}): string {
   if (!iso) return "";
   const date = new Date(iso);
@@ -105,7 +74,7 @@ export function whenLabel(iso: string | null | undefined, now: Date = new Date()
   else if (sameDay(date, tomorrow)) text = withTime ? `tomorrow ${hm(date)}` : "tomorrow";
   else if (sameDay(date, yesterday)) text = withTime ? `yesterday ${hm(date)}` : "yesterday";
   else if (date.getTime() > now.getTime() && date.getTime() - now.getTime() < 6 * 86_400_000) {
-    // Days ahead by name ("Tue 8:00"); days gone by their date ("Nov 19").
+    // Days ahead by name ("Tue 8:00 AM"); days gone by their date ("Nov 19").
     const day = date.toLocaleDateString("en-US", { weekday: "short" });
     text = withTime ? `${day} ${hm(date)}` : day;
   } else {
@@ -115,7 +84,7 @@ export function whenLabel(iso: string | null | undefined, now: Date = new Date()
   return options.capital ? text.charAt(0).toUpperCase() + text.slice(1) : text;
 }
 
-/** "Today 9:41", "Sun 22, 17:05", "Fri 20, 8:00", "Nov 2, 8:00": a row's time in the runs and firings lists. */
+/** "Today 9:41 AM", "Sun 22, 5:05 PM", "Nov 2, 8:00 AM": a row's time in the Inbox. */
 export function rowTime(iso: string, now: Date = new Date()): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
@@ -124,45 +93,11 @@ export function rowTime(iso: string, now: Date = new Date()): string {
   return `${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${hm(date)}`;
 }
 
-/** "8:06:41": a webhook delivery's time. */
+/** "8:06:41 AM": a webhook delivery's time. */
 export function clockSeconds(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}:${String(date.getSeconds()).padStart(2, "0")}`;
-}
-
-/** The list's Next run: "Tue 8:00", "Today 16:00", "On change", "On delivery" or "Paused". */
-export function nextRunLabel(routine: Pick<Routine, "state" | "nextRunAt" | "triggers">, now: Date = new Date()): string {
-  if (routine.state === "paused") return "Paused";
-  if (routine.nextRunAt) return whenLabel(routine.nextRunAt, now, { capital: true });
-  if (routine.triggers.some((trigger) => trigger.kind === "event")) return "On change";
-  if (routine.triggers.some((trigger) => trigger.kind === "webhook")) return "On delivery";
-  return "Run now only";
-}
-
-/** "0:42", "2:04", "1:02:10": how long a run took or has taken. */
-export function runClock(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = total % 60;
-  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}` : `${minutes}:${String(seconds).padStart(2, "0")}`;
-}
-
-/** "2m 10s", "45s": a running run so far, for the list. */
-export function elapsed(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  return minutes ? `${minutes}m ${seconds}s` : `${seconds}s`;
-}
-
-/** How long a run took (or has taken), or null before it started. */
-export function runDuration(run: Pick<Run, "startedAt" | "createdAt" | "finishedAt">, now: Date = new Date()): number | null {
-  const start = Date.parse(run.startedAt ?? run.createdAt);
-  if (Number.isNaN(start)) return null;
-  const end = run.finishedAt ? Date.parse(run.finishedAt) : now.getTime();
-  return Number.isNaN(end) ? null : Math.max(0, end - start);
+  return hm(date).replace(" ", `:${String(date.getSeconds()).padStart(2, "0")} `);
 }
 
 /** "1.2 KB", "310 KB", "640 bytes". */
@@ -172,57 +107,30 @@ export function formatBytes(bytes: number): string {
   return kb < 10 ? `${kb.toFixed(1).replace(/\.0$/, "")} KB` : `${Math.round(kb)} KB`;
 }
 
-// Firings -------------------------------------------------------------------------------------
+// Starts --------------------------------------------------------------------------------------
 
-export const SKIP_WORDS: Record<SkipReason, string> = {
-  still_running: "still running",
-  daily_limit: "daily limit",
-  budget_spent: "budget spent",
-  paused: "paused",
-  missed: "missed while offline",
-  lost_access: "lost access",
-  suspended: "workspace suspended",
+/** Somebody inside a sentence: "you", "Sam". */
+export const called = (person: PersonRef, readerId: string): string => (person.userId === readerId ? "you" : person.name === "Former member" ? "a former member" : firstOf(person.name));
+
+/** Who something waits for: a run for the routine's owner, who alone can answer it, a result for whoever checks it. For anyone else it isn't theirs to do. */
+export const waitingFor = (person: PersonRef, readerId: string): { isYours: boolean; label: string } => ({ isYours: person.userId === readerId, label: `Waiting for ${called(person, readerId)}` });
+
+const SKIPPED: Record<SkipReason, string> = {
+  still_running: "its last run was still going",
+  daily_limit: "that day's runs were used up",
+  budget_spent: "its budget was spent",
+  paused: "it was paused",
+  missed: "Otterflo was offline",
+  lost_access: "its owner couldn't open the folder",
+  suspended: "the workspace was suspended",
 };
 
-export interface Outcome {
-  tone: Tone;
-  label: string;
-  /** What screen readers hear instead of a run's otter word: "Working". */
-  spoken?: string;
-}
-
-/** A firing's outcome: "Started · running", "Skipped · still running", "Failed to start · runner busy". */
-export function firingOutcome(firing: Pick<Firing, "status" | "reason" | "error" | "run">): Outcome {
-  switch (firing.status) {
-    case "starting":
-      return { tone: "agent", label: "Starting" };
-    case "started": {
-      const status = firing.run?.status;
-      if (status === "waiting_approval") return { tone: "waiting", label: "Started · waiting for you" };
-      if (isRunActive(status)) return { tone: "agent", label: "Started · running" };
-      if (status === "failed") return { tone: "destructive", label: "Started · failed" };
-      if (status === "stopped") return { tone: "muted", label: "Started · stopped" };
-      return { tone: "success", label: "Started" };
-    }
-    case "skipped":
-      return { tone: firing.reason === "paused" || firing.reason === "budget_spent" ? "warning" : "muted", label: firing.reason ? `Skipped · ${SKIP_WORDS[firing.reason]}` : "Skipped" };
-    case "failed_to_start":
-      return { tone: "destructive", label: firing.error ? `Failed to start · ${firing.error}` : "Failed to start" };
-  }
-}
-
-export type FiringTab = "all" | "started" | "skipped" | "failed";
-
-export function firingTab(firing: Pick<Firing, "status" | "run">): Exclude<FiringTab, "all"> {
-  if (firing.status === "skipped") return "skipped";
-  if (firing.status === "failed_to_start" || firing.run?.status === "failed") return "failed";
-  return "started";
-}
-
-export function firingTabCounts(firings: readonly Pick<Firing, "status" | "run">[]): Record<FiringTab, number> {
-  const counts: Record<FiringTab, number> = { all: firings.length, started: 0, skipped: 0, failed: 0 };
-  for (const firing of firings) counts[firingTab(firing)]++;
-  return counts;
+/** Why a start, or one of its lanes, came to nothing. */
+export function skippedWords({ reason, error }: { reason: SkipReason | null; error: string | null }): string {
+  if (reason === "still_running" && error === "Its chat was busy") return "Skipped, its chat was busy";
+  // The server knows better which of several it is.
+  if (reason === "lost_access" && error) return `Skipped. ${error}`;
+  return reason && SKIPPED[reason] ? `Skipped, ${SKIPPED[reason]}` : "Skipped";
 }
 
 const CHANGE_WORDS: Record<string, string> = {
@@ -270,108 +178,48 @@ const STATUS_NAMES: Record<string, string> = {
 const statusLabel = (status: string) => STATUS_NAMES[status] ?? status;
 
 /** A firing's kind as a word, for icons' labels. */
-export const FIRING_KIND_WORDS: Record<FiringKind, string> = { schedule: "Schedule", event: "Change", webhook: "Webhook", manual: "Run now", plugin: "Plugin" };
+export const FIRING_KIND_WORDS: Record<FiringKind, string> = { schedule: "Schedule", event: "Change", webhook: "Webhook", manual: "Run now", github: "GitHub", plugin: "Plugin" };
 
 /** The HTTP answer a webhook firing got: `429` when today's runs were used up, else `202`. */
 export function deliveryStatus(firing: Pick<Firing, "status" | "reason">): 202 | 429 {
   return firing.status === "skipped" && firing.reason === "daily_limit" ? 429 : 202;
 }
 
-// Runs ----------------------------------------------------------------------------------------
-
-/** A finished run's result, for the runs table: "Posted in chat", "In review", "Failed · <why>". A task run at work says its otter word. */
-export function runResult(run: Pick<Run, "id" | "status" | "error" | "kind">): Outcome {
-  switch (run.status) {
-    case "queued":
-      return { tone: "agent", label: "Queued" };
-    case "running": {
-      if (run.kind === "chat") return { tone: "agent", label: "Watch in chat" };
-      const word = workingText(run.id);
-      return { tone: "agent", label: word.text, spoken: word.spoken };
-    }
-    case "waiting_approval":
-      return { tone: "waiting", label: "Waiting for you" };
-    case "finished":
-      return { tone: "success", label: run.kind === "chat" ? "Posted in chat" : "In review" };
-    case "failed":
-      return { tone: "destructive", label: run.error ? firstLine(run.error) : "Failed" };
-    case "stopped":
-      return { tone: "muted", label: "Stopped" };
-  }
-}
-
-function firstLine(text: string): string {
-  const line = text.split("\n")[0]!.trim();
-  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
-}
-
-/**
- * The list's Last run: from the last firing and, when the reader can see it, its run. "Done ·
- * today 8:02", "Running · 2m 10s", "Skipped · still running", "Failed · today 9:01".
- */
-export function lastRunOutcome(last: LastFiring | null, run: Pick<Run, "status" | "startedAt" | "createdAt" | "finishedAt"> | null, now: Date = new Date()): Outcome & { running: boolean } {
-  if (!last) return { tone: "muted", label: "Never ran", running: false };
-  const when = whenLabel(last.at, now);
-  if (last.status === "skipped") return { tone: "muted", label: last.reason ? `Skipped · ${SKIP_WORDS[last.reason]}` : "Skipped", running: false };
-  if (last.status === "failed_to_start") return { tone: "destructive", label: `Failed · ${when}`, running: false };
-  if (last.status === "starting") return { tone: "agent", label: "Starting", running: true };
-  if (run && isRunActive(run.status)) {
-    const took = runDuration(run, now);
-    if (run.status === "waiting_approval") return { tone: "waiting", label: "Waiting for you", running: true };
-    return { tone: "agent", label: `Running${took !== null ? ` · ${elapsed(took)}` : ""}`, running: true };
-  }
-  if (run?.status === "failed") return { tone: "destructive", label: `Failed · ${when}`, running: false };
-  if (run?.status === "stopped") return { tone: "muted", label: `Stopped · ${when}`, running: false };
-  if (run?.status === "finished") return { tone: "success", label: `Done · ${when}`, running: false };
-  return { tone: "success", label: `Started · ${when}`, running: false };
-}
-
-/** Runs today against the daily limit, warning once nine in ten are used. */
-export function runsTodayTone(runsToday: number, max: number): "normal" | "warning" | "full" {
-  if (runsToday >= max) return "full";
-  return runsToday / Math.max(1, max) >= 0.9 ? "warning" : "normal";
-}
-
 // Paused --------------------------------------------------------------------------------------
 
 export interface PausedText {
-  /** The banner's lead: "Paused after 3 failed runs in a row". */
+  /** On its page: "Paused after 3 failed runs in a row". */
   title: string;
-  /** The list's chip: "3 failed runs in a row", "Charlie Grant left Acme". */
-  chip: string;
+  /** In a list: "Paused after 3 failures", "Its owner left". */
+  short: string;
 }
 
-/** Why a routine is paused, in its banner and the list's chip. */
-export function pausedText(
-  routine: Pick<Routine, "pausedReason" | "pausedBy" | "owner" | "folder">,
-  viewer: { userId: string },
-  workspaceName: string,
-): PausedText {
+/** Why a routine is paused. */
+export function pausedText(routine: Pick<Routine, "pausedReason" | "pausedBy" | "owner" | "folder">, viewer: { userId: string }): PausedText {
   const by = routine.pausedBy ? (routine.pausedBy.userId === viewer.userId ? "you" : routine.pausedBy.name) : null;
   const reason: PausedReason = routine.pausedReason ?? "manual";
   switch (reason) {
     case "failures":
-      return { title: "Paused after 3 failed runs in a row", chip: "3 failed runs in a row" };
+      return { title: "Paused after 3 failed runs in a row", short: "Paused after 3 failures" };
     case "owner_left":
-      return { title: "Paused because its owner left", chip: `${routine.owner.name} left ${workspaceName}` };
+      return { title: "Paused because its owner left", short: "Its owner left" };
     case "lost_access":
       return {
         title: `Paused: ${routine.owner.userId === viewer.userId ? "you" : routine.owner.name} can no longer open ${routine.folder.path}`,
-        chip: "Lost access",
+        short: "Lost access",
       };
     case "taken_over":
-      return {
-        title: by ? `Paused after ${by === "you" ? "you" : by} took it over` : "Paused after a take-over",
-        chip: "Taken over",
-      };
+      return { title: by ? `Paused after ${by} took it over` : "Paused after a take-over", short: by ? `Taken over by ${firstOf(by)}` : "Taken over" };
     case "plugin_disconnected":
-      return { title: "Paused because a plugin it uses was disconnected", chip: "Plugin disconnected" };
+      return { title: "Paused because a plugin it uses was disconnected", short: "An account was disconnected" };
     case "combined":
-      return { title: "Paused: combined into a routine with lanes", chip: "Combined" };
+      return { title: "Paused: combined into a routine with lanes", short: "Combined" };
     case "manual":
-      return { title: by ? `Paused by ${by}` : "Paused", chip: by ? `Paused by ${by === "you" ? "you" : by.split(/\s+/)[0]}` : "Paused" };
+      return { title: by ? `Paused by ${by}` : "Paused", short: by ? `Paused by ${firstOf(by)}` : "Paused" };
   }
 }
+
+const firstOf = (name: string) => name.trim().split(/\s+/)[0]!;
 
 /**
  * Whether resume can bring it back: one whose owner left comes back only through a take-over

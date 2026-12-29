@@ -1,4 +1,5 @@
 import type { Chat, Message } from "@/lib/api/types";
+import { dayTitle } from "@/lib/time";
 import { isReportMessage } from "@/features/swarms/reports";
 import { isWaitingMessage } from "./run-messages";
 
@@ -81,6 +82,17 @@ export function chatTimeline(messages: readonly Message[]): TimelineItem[] {
   return items;
 }
 
+/**
+ * The reader's newest message when nobody has answered it, by its key: no agent took it, and nobody wrote
+ * after it. Null for one an agent answers, and where somebody else had the last word.
+ */
+export function unansweredBy(items: readonly TimelineItem[], viewerId: string): string | null {
+  const last = items.findLast((item) => item.kind !== "note");
+  if (last?.kind !== "user" || last.message.runId) return null;
+  const { userId, agent } = last.message.author;
+  return userId === viewerId && !agent ? last.key : null;
+}
+
 /** The newest run in the chat, which Stop and the composer care about. */
 export function latestRunId(messages: readonly Message[]): string | null {
   for (let index = messages.length - 1; index >= 0; index--) {
@@ -107,17 +119,39 @@ export function titleFromMessage(content: string, max = 60): string {
   return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:–-]+$/, "")}…`;
 }
 
-/** When a timeline item happened: its message's time, or its run's first message's. */
-function itemTime(item: TimelineItem): number {
+/** When a timeline item happened: its message's time, or its run's first message's. Null for a run with none here yet. */
+export function itemAt(item: TimelineItem): string | null {
   switch (item.kind) {
     case "user":
     case "agent":
-      return Date.parse(item.message.createdAt);
+      return item.message.createdAt;
     case "run":
-      return Date.parse(item.startedBy?.createdAt ?? item.replies[0]?.createdAt ?? "");
+      return item.startedBy?.createdAt ?? item.replies[0]?.createdAt ?? null;
     case "note":
-      return Date.parse(item.note.at);
+      return item.note.at;
   }
+}
+
+const itemTime = (item: TimelineItem): number => Date.parse(itemAt(item) ?? "");
+
+/**
+ * The day's name over the first of each day ("Friday", "Today"), by the key of what it stands over.
+ * None while everything is from today. What comes later in the chat with an earlier date, or none, gets no line.
+ */
+export function dayLines(entries: readonly { key: string; at: string | null }[], now: Date): ReadonlyMap<string, string> {
+  const lines = new Map<string, string>();
+  let newest = -Infinity;
+  let last = "";
+  for (const { key, at } of entries) {
+    const title = dayTitle(at, now);
+    if (!title || title === last) continue;
+    const day = new Date(at!).setHours(0, 0, 0, 0);
+    if (day <= newest) continue;
+    newest = day;
+    last = title;
+    lines.set(key, title);
+  }
+  return [...lines.values()].some((title) => title !== "Today") ? lines : new Map();
 }
 
 /**

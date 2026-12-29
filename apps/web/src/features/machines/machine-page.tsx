@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { toast } from "@otterflo/ui/components/sonner";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { LoadError, SettingsPage, SettingsSection, SkeletonRows } from "@/features/settings/settings-page";
+import { CardHeadSkeleton, EmptyBox, LoadError, SettingsPage } from "@/features/settings/settings-page";
 import { useForgetMachine, useMyMachine, useSetUpMachine, useSignIn, useSignOut } from "./api";
 import { MachineCard, MachineSetUp, type MachineActions } from "./machine-card";
 import { apiTerminalLink, SignInTerminal } from "./sign-in-terminal";
@@ -64,12 +64,12 @@ export function MachinePage() {
   return (
     <SettingsPage
       title={terminal ? "Sign in to Claude" : "Cloud machine"}
-      description={terminal ? "In your cloud machine, with Claude's own sign-in. Otterflo never sees your password or keeps your sign-in." : "Claude Code on your own Claude plan, in a machine of your own. Only you can use it."}
+      description={terminal ? "In your cloud machine, with Claude's own sign-in. Otterflo never sees your password or keeps your sign-in." : `Claude Code on your own Claude plan, in a machine of your own in ${workspace.name}. Only you can use it.`}
     >
       {mine.isError ? (
         <LoadError error={mine.error} onRetry={() => void mine.refetch()} />
       ) : !mine.data ? (
-        <SkeletonRows rows={2} height="h-16" />
+        <CardHeadSkeleton />
       ) : terminal && live ? (
         <SignInTerminal
           link={apiTerminalLink(live.id, terminal.id)}
@@ -80,21 +80,17 @@ export function MachinePage() {
           }}
         />
       ) : live && actions ? (
-        <SettingsSection title="Your cloud machine" aside={workspace.name}>
-          <MachineCard machine={live} actions={actions} />
-        </SettingsSection>
+        <MachineCard machine={live} actions={actions} />
       ) : mine.data.offered || machine ? (
-        <SettingsSection title="Your cloud machine" aside={workspace.name}>
-          <MachineSetUp
-            gone={machine}
-            offered={mine.data.offered}
-            busy={setUp.isPending}
-            error={setUp.error ? errorText(setUp.error) : null}
-            onSetUp={() => setUp.mutate(undefined)}
-          />
-        </SettingsSection>
+        <MachineSetUp
+          gone={machine}
+          offered={mine.data.offered}
+          busy={setUp.isPending}
+          error={setUp.error ? errorText(setUp.error) : null}
+          onSetUp={() => setUp.mutate(undefined)}
+        />
       ) : (
-        <p className="text-sm text-muted-foreground">This server doesn't offer cloud machines.</p>
+        <EmptyBox>This server doesn't offer cloud machines.</EmptyBox>
       )}
     </SettingsPage>
   );

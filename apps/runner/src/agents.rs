@@ -206,7 +206,7 @@ pub fn instructions(run: &HarnessRun) -> String {
                         words(&paths)
                     ));
                     lines.push(
-                        "- When you finish, the files you changed or created there are saved back to the workspace. Each becomes a version the person can keep or rewind."
+                        "- When you finish, the files you changed or created there are saved back to the workspace. Each change shows in History, where people can undo it."
                             .into(),
                     );
                 }
@@ -216,7 +216,7 @@ pub fn instructions(run: &HarnessRun) -> String {
                         run.workdir
                     ));
                     lines.push(
-                        "- When you finish, the files you changed or created there are saved back to the workspace. Each becomes a version the person can keep or rewind."
+                        "- When you finish, the files you changed or created there are saved back to the workspace. Each change shows in History, where people can undo it."
                             .into(),
                     );
                 }
@@ -243,12 +243,12 @@ pub fn instructions(run: &HarnessRun) -> String {
                         .map(|path| in_workdir(&run.workdir, &files.folder, path))
                         .collect();
                     lines.push(format!(
-                        "- As a helper you may change only {}. When you finish, the files you changed or created there are saved back to the workspace, each as a version the person can keep or rewind; changes anywhere else are not saved.",
+                        "- As a helper you may change only {}. When you finish, the files you changed or created there are saved back to the workspace, and each change shows in History, where people can undo it; changes anywhere else are not saved.",
                         words(&paths)
                     ));
                 }
                 None => lines.push(
-                    "- When you finish, the files you changed or created there are saved back to the workspace. Each becomes a version the person can keep or rewind."
+                    "- When you finish, the files you changed or created there are saved back to the workspace. Each change shows in History, where people can undo it."
                         .into(),
                 ),
             }
@@ -828,7 +828,9 @@ pub(crate) mod tests {
         for line in LEAD_LINES {
             assert!(text.contains(line), "{text}");
         }
-        assert!(text.contains("saved back to the workspace. Each becomes a version"));
+        assert!(text.contains(
+            "saved back to the workspace. Each change shows in History, where people can undo it."
+        ));
 
         let mut helper = run(model("anthropic", "m", None, None), Rules::new());
         helper.files = Some(files("/Engineering/web"));
@@ -852,7 +854,7 @@ pub(crate) mod tests {
         let text = instructions(&helper);
         assert!(!text.contains("start_helpers"), "{text}");
         assert!(
-            text.contains("- As a helper you may change only /workspace/src/pricing and /workspace/README.md. When you finish, the files you changed or created there are saved back to the workspace, each as a version the person can keep or rewind; changes anywhere else are not saved."),
+            text.contains("- As a helper you may change only /workspace/src/pricing and /workspace/README.md. When you finish, the files you changed or created there are saved back to the workspace, and each change shows in History, where people can undo it; changes anywhere else are not saved."),
             "{text}"
         );
         assert!(

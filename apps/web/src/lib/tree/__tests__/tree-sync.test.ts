@@ -239,6 +239,145 @@ describe("tree sync", () => {
     sync.stop();
   });
 
+  it("loads what comes back with a deleted folder, since the cursor before it did", async () => {
+    const launch = node({ id: "m-launch", name: "Launch", kind: "folder", parentId: "m", rootId: "m", path: "/Marketing/Launch" });
+    const plan = node({ id: "plan", name: "plan.md", parentId: "m-launch", rootId: "m", path: "/Marketing/Launch/plan.md", version: 3 });
+    const gone = event({ seq: 11, nodeId: "m-launch", kind: "delete", nodeKind: "folder", name: "Launch", path: "/Marketing/Launch", version: null });
+    // One event, for the folder itself, whatever came back in it.
+    const back = event({ ...gone, seq: 12, kind: "restore" });
+    // Both in one frame too: taken back at once, or a tab that was hidden.
+    for (const together of [false, true]) {
+      const { sync, store, getTree, frame, handlers } = setup();
+      getTree.mockResolvedValueOnce(fullTree());
+      await sync.start();
+      handlers().onEvent(gone);
+      if (!together) {
+        frame();
+        expect(getNode(store.getState(), "plan")).toBeUndefined();
+      }
+      handlers().onEvent(back);
+      getTree.mockResolvedValueOnce({ full: false, cursor: "12", nodes: [launch, plan], removed: [] });
+      frame();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getTree).toHaveBeenCalledTimes(2);
+      expect(getTree).toHaveBeenLastCalledWith("11");
+      expect(pathOf(store.getState(), "plan")).toBe("/Marketing/Launch/plan.md");
+      expect(getNode(store.getState(), "plan")?.version).toBe(3);
+      sync.stop();
+    }
+  });
+
+  it("asks once for the details of deleted files that come back, and not after a rewind", async () => {
+    const { sync, store, getTree, frame, handlers } = setup();
+    getTree.mockResolvedValueOnce(fullTree());
+    await sync.start();
+    const sam = { userId: "u_sam", name: "Sam Taylor", agent: null };
+    const about = { rootId: "m", mediaType: "text/markdown", size: 10 };
+    // Sam rewinds one file, and brings back two: one deleted earlier, one just now.
+    handlers().onEvent(event({ ...about, seq: 11, nodeId: "plan", kind: "restore", parentId: "m-launch", name: "plan.md", version: 4, by: sam }));
+    frame();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(getTree).toHaveBeenCalledTimes(1);
+    handlers().onEvent(event({ ...about, seq: 12, nodeId: "old", kind: "restore", name: "old.md", version: 7, by: sam }));
+    frame();
+    await vi.advanceTimersByTimeAsync(500);
+    handlers().onEvent(event({ ...about, seq: 13, nodeId: "brief", kind: "delete", name: "brief.md", version: 1, by: sam }));
+    handlers().onEvent(event({ ...about, seq: 14, nodeId: "brief", kind: "restore", name: "brief.md", version: 1, by: sam }));
+    frame();
+    expect(getNode(store.getState(), "old")?.updatedBy).toEqual(sam);
+
+    // They are as they were: who wrote them last, and when.
+    const old = node({ id: "old", name: "old.md", parentId: "m", rootId: "m", version: 7 });
+    const brief = node({ id: "brief", name: "brief.md", parentId: "m", rootId: "m" });
+    getTree.mockResolvedValueOnce({ full: false, cursor: "14", nodes: [old, brief], removed: [] });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getTree).toHaveBeenCalledTimes(2);
+    expect(getTree).toHaveBeenLastCalledWith("11");
+    expect(getNode(store.getState(), "old")).toEqual(old);
+    expect(getNode(store.getState(), "brief")).toEqual(brief);
+    sync.stop();
+  });
+
+  it("asks for them too when the file was saved, deleted and brought back since the tab last looked", async () => {
+    const { sync, store, getTree, frame, handlers } = setup();
+    getTree.mockResolvedValueOnce(fullTree());
+    await sync.start();
+    const sam = { userId: "u_sam", name: "Sam Taylor", agent: null };
+    const about = { rootId: "m", mediaType: "text/markdown", size: 10, nodeId: "brief", name: "brief.md", version: 2 };
+    // A computer that wakes up gets all it missed at once.
+    handlers().onEvent(event({ ...about, seq: 11, kind: "update" }));
+    handlers().onEvent(event({ ...about, seq: 12, kind: "delete", by: sam }));
+    handlers().onEvent(event({ ...about, seq: 13, kind: "restore", by: sam }));
+    frame();
+    const brief = node({ id: "brief", name: "brief.md", parentId: "m", rootId: "m", version: 2 });
+    getTree.mockResolvedValueOnce({ full: false, cursor: "13", nodes: [brief], removed: [] });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getTree).toHaveBeenLastCalledWith("12");
+    expect(getNode(store.getState(), "brief")).toEqual(brief);
+    sync.stop();
+  });
+
+  it("isn't set back by an answer that came too late: it asks what changed since that one", async () => {
+    const launch = node({ id: "m-launch", name: "Launch", kind: "folder", parentId: "m", rootId: "m", path: "/Marketing/Launch" });
+    const plan = node({ id: "plan", name: "plan.md", parentId: "m-launch", rootId: "m", path: "/Marketing/Launch/plan.md", version: 3 });
+    const folder = { nodeId: "m-launch", nodeKind: "folder", name: "Launch", path: "/Marketing/Launch", version: null } as const;
+    // What came back is asked for with a cursor; the whole tree when the person's shares change.
+    for (const full of [false, true]) {
+      const { sync, store, getTree, frame, handlers } = setup();
+      getTree.mockResolvedValueOnce(fullTree());
+      await sync.start();
+      handlers().onEvent(event({ ...folder, seq: 11, kind: "delete" }));
+      frame();
+      let answer!: (response: TreeResponse) => void;
+      getTree.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+      if (full) void sync.refresh(null);
+      handlers().onEvent(event({ ...folder, seq: 12, kind: "restore" }));
+      if (full) getTree.mockResolvedValueOnce({ full: false, cursor: "12", nodes: [launch, plan], removed: [] });
+      frame();
+      // Deleted once more, before the answer is here.
+      await vi.advanceTimersByTimeAsync(0);
+      handlers().onEvent(event({ ...folder, seq: 13, kind: "delete" }));
+      frame();
+      expect(getNode(store.getState(), "plan")).toBeUndefined();
+
+      const asked = getTree.mock.calls.length;
+      getTree.mockResolvedValueOnce({ full: false, cursor: "13", nodes: [], removed: ["m-launch", "plan"] });
+      answer({ full, cursor: "12", nodes: full ? fullTree().nodes : [launch, plan], removed: [] });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(getNode(store.getState(), "m-launch")).toBeUndefined();
+      expect(getNode(store.getState(), "plan")).toBeUndefined();
+      expect(store.getState().cursor).toBe("13");
+      // Asked once: the second answer knows all the tree does.
+      expect(getTree).toHaveBeenCalledTimes(asked + 1);
+      expect(getTree).toHaveBeenLastCalledWith("12");
+      sync.stop();
+    }
+  });
+
+  it("asks once for all that waits, from the earliest change on", async () => {
+    const { sync, store, getTree, frame, handlers } = setup();
+    getTree.mockResolvedValueOnce(fullTree());
+    await sync.start();
+    let answer!: (response: TreeResponse) => void;
+    getTree.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    void sync.refresh();
+    handlers().onEvent(event({ seq: 11, nodeId: "brief", kind: "rename", name: "summary.md" }));
+    // This one's details are asked for in a moment, with the cursor before it.
+    handlers().onEvent(event({ seq: 12, nodeId: "old", kind: "restore", name: "old.md", version: 7, mediaType: "text/markdown", size: 10 }));
+    frame();
+    answer({ full: false, cursor: "10", nodes: [node({ id: "brief", name: "brief.md", parentId: "m", rootId: "m" })], removed: [] });
+
+    const old = node({ id: "old", name: "old.md", parentId: "m", rootId: "m", version: 7 });
+    const brief = node({ id: "brief", name: "summary.md", parentId: "m", rootId: "m" });
+    getTree.mockResolvedValueOnce({ full: false, cursor: "12", nodes: [old, brief], removed: [] });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(getTree).toHaveBeenCalledTimes(3);
+    expect(getTree).toHaveBeenLastCalledWith("10");
+    expect(getNode(store.getState(), "brief")).toEqual(brief);
+    expect(getNode(store.getState(), "old")).toEqual(old);
+    sync.stop();
+  });
+
   it("removes what moves out of view, and tells listeners where it was", async () => {
     const { sync, store, getTree, frame, handlers } = setup();
     getTree.mockResolvedValueOnce(fullTree());

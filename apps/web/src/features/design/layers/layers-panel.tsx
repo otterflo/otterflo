@@ -2,18 +2,22 @@ import type { DesignOp, ParsedNode } from "@otterflo/design";
 import { Button } from "@otterflo/ui/components/button";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Tree, TreeAgentDot, TreeRow, TreeRowInput } from "@otterflo/ui/components/tree";
+import { Tag } from "@otterflo/ui/components/tag";
+import { Tree, TreeRow } from "@otterflo/ui/components/tree";
 import { Add01Icon, Cancel01Icon, HashtagIcon, HugeiconsIcon, Search01Icon } from "@otterflo/ui/lib/icons";
+import { CUT } from "@otterflo/ui/lib/cut-text";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import type { CanvasArtboard, DesignSelection } from "../extensions";
 import { LayerIcon } from "./layer-icon";
 import { ancestorOids, elementChildren, findNode, layerRows, parentMap } from "./layer-tree";
+import { RenameField } from "./rename-field";
 
 /*
  * The left panel (W105, W106): the design's artboards with their sizes and a +, then the layers
  * of the artboard in hand as a tree. Layers rename in place (double-click) and reorder by
- * dragging. While an agent sets a layer, its icon turns the agent blue and its row carries the agent's name in gray (no fill: a tint would read as selected).
+ * dragging. While an agent sets a layer, its icon takes the main color and its row carries the
+ * agent's name in gray (no fill: it would read as selected).
  */
 
 const LAYER_DRAG = "application/x-otterflo-layer";
@@ -38,8 +42,7 @@ export function LayersPanel({
   readOnly,
   agentMarks,
   designing,
-  created,
-  changed,
+  fresh,
 }: {
   floating?: boolean;
   artboards: readonly CanvasArtboard[];
@@ -53,8 +56,8 @@ export function LayersPanel({
   readOnly: boolean;
   agentMarks: readonly AgentLayerMark[];
   designing: ReadonlySet<string>;
-  created: ReadonlySet<string>;
-  changed: ReadonlySet<string>;
+  /** The ones that are new to the person (designs/seen.ts). */
+  fresh: ReadonlySet<string>;
 }) {
   const current = artboards.find((artboard) => artboard.id === selection.artboard) ?? artboards[0] ?? null;
   return (
@@ -76,8 +79,7 @@ export function LayersPanel({
         reorderArtboards={reorderArtboards}
         readOnly={readOnly}
         designing={designing}
-        created={created}
-        changed={changed}
+        fresh={fresh}
       />
       {current ? (
         <LayersSection key={current.id} artboard={current} selection={selection} select={select} reveal={reveal} apply={apply} readOnly={readOnly} agentMarks={agentMarks} />
@@ -119,8 +121,7 @@ function ArtboardsSection({
   reorderArtboards,
   readOnly,
   designing,
-  created,
-  changed,
+  fresh,
 }: {
   artboards: readonly CanvasArtboard[];
   sizeOf: (id: string) => { width: number; height: number } | null;
@@ -132,8 +133,7 @@ function ArtboardsSection({
   reorderArtboards: (ids: string[]) => void;
   readOnly: boolean;
   designing: ReadonlySet<string>;
-  created: ReadonlySet<string>;
-  changed: ReadonlySet<string>;
+  fresh: ReadonlySet<string>;
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [dropAt, setDropAt] = useState<{ id: string; after: boolean } | null>(null);
@@ -187,7 +187,7 @@ function ArtboardsSection({
               onDoubleClick={() => !readOnly && setRenaming(artboard.id)}
               className={cn(
                 "relative flex h-6.5 shrink-0 cursor-default items-center gap-2 rounded-sm px-2 text-sm outline-none hover:bg-sidebar-accent",
-                active && "bg-accent hover:bg-accent",
+                active && "bg-selected-row hover:bg-selected-row",
                 agent && "bg-tint text-tint-foreground hover:bg-tint",
               )}
             >
@@ -205,15 +205,15 @@ function ArtboardsSection({
               )}
               {agent ? (
                 <HalftoneSea state="working" size="row" label="An agent is designing this" />
-              ) : created.has(artboard.id) || changed.has(artboard.id) ? (
-                <TreeAgentDot label={created.has(artboard.id) ? "Made by an agent" : "Changed by an agent"} />
+              ) : fresh.has(artboard.id) ? (
+                <Tag tone="blue">New</Tag>
               ) : (
                 <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
                   {Math.round(size.width)}×{Math.round(size.height)}
                 </span>
               )}
               {dropAt?.id === artboard.id ? (
-                <span aria-hidden className={cn("absolute inset-x-1 h-0.5 rounded-full bg-primary", dropAt.after ? "-bottom-px" : "-top-px")} />
+                <span aria-hidden className={cn("absolute inset-x-1 h-0.5 rounded-full bg-link", dropAt.after ? "-bottom-px" : "-top-px")} />
               ) : null}
             </div>
           );
@@ -339,7 +339,7 @@ function LayersSection({
             onKeyDown={(event) => {
               if (event.key === "Escape") setSearch(null);
             }}
-            className="h-6 w-full rounded-sm border border-border bg-background px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-border-focus"
+            className="h-6 w-full rounded-sm border border-input bg-field px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-border-focus"
           />
         </div>
       ) : null}
@@ -393,53 +393,23 @@ function LayersSection({
                   tree
                   onDone={(value) => {
                     setRenaming(null);
+                    // Left empty, a layer goes back to the name it has from what is in it.
                     if (value !== null && value !== node.label) apply(artboard.id, [{ op: "attrs", oid: node.oid, attrs: { name: value || null } }]);
                   }}
                 />
               ) : (
                 <>
-                  <span className={cn("truncate", agent && "shrink-0 basis-auto max-w-[62%]")}>{node.label}</span>
+                  <span {...CUT} className={cn("truncate", agent && "shrink-0 basis-auto max-w-[62%]")}>{node.label}</span>
                   {agent ? <span className="ml-auto min-w-0 truncate pl-2 text-xs text-muted-foreground">{agent}</span> : null}
                 </>
               )}
               {zone === "before" || zone === "after" ? (
-                <span aria-hidden className={cn("absolute inset-x-1 h-0.5 rounded-full bg-primary", zone === "after" ? "-bottom-px" : "-top-px")} style={{ left: 4 + row.depth * 16 }} />
+                <span aria-hidden className={cn("absolute inset-x-1 h-0.5 rounded-full bg-link", zone === "after" ? "-bottom-px" : "-top-px")} style={{ left: 4 + row.depth * 16 }} />
               ) : null}
             </TreeRow>
           );
         })}
       </Tree>
     </section>
-  );
-}
-
-/** Renaming in place: Enter or leaving saves, Esc cancels. An empty name goes back to the made-up one. */
-function RenameField({ initial, onDone, tree = false }: { initial: string; onDone: (value: string | null) => void; tree?: boolean }) {
-  const done = useRef(false);
-  const finish = (value: string | null) => {
-    if (done.current) return;
-    done.current = true;
-    onDone(value === null ? null : value.trim());
-  };
-  const props = {
-    autoFocus: true,
-    defaultValue: initial,
-    "aria-label": "Name",
-    onClick: (event: React.MouseEvent) => event.stopPropagation(),
-    onFocus: (event: React.FocusEvent<HTMLInputElement>) => event.currentTarget.select(),
-    onBlur: (event: React.FocusEvent<HTMLInputElement>) => finish(event.currentTarget.value),
-    onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
-      event.stopPropagation();
-      if (event.key === "Enter") finish(event.currentTarget.value);
-      if (event.key === "Escape") finish(null);
-    },
-  };
-  if (tree) return <TreeRowInput {...props} />;
-  return (
-    <input
-      {...props}
-      spellCheck={false}
-      className="h-5 min-w-0 flex-1 rounded-[4px] border border-border-focus bg-background px-1 text-sm text-foreground outline-none"
-    />
   );
 }

@@ -56,6 +56,7 @@ describe('workspaces and teams (e2e)', () => {
       workspaces: [],
       activeWorkspaceId: null,
       serverAdmin: false,
+      view: 'simple',
     });
 
     const created = await agent.post('/v1/workspaces').send({ name: 'Acme Trading' }).expect(201);
@@ -106,6 +107,9 @@ describe('workspaces and teams (e2e)', () => {
     const renamed = await agent.patch(`/v1/workspaces/${second.id}`).send({ name: 'Acme Labs', slug: 'acme-labs-e2e' }).expect(200);
     expect(renamed.body).toMatchObject({ id: second.id, name: 'Acme Labs', slug: 'acme-labs-e2e', role: 'owner' });
     await agent.patch(`/v1/workspaces/${second.id}`).send({ slug: first.slug }).expect(409);
+    // Neither can be taken away.
+    await agent.patch(`/v1/workspaces/${second.id}`).send({ name: null }).expect(400);
+    await agent.patch(`/v1/workspaces/${second.id}`).send({ slug: null }).expect(400);
     const fetched = await agent.get(`/v1/workspaces/${second.id}`).expect(200);
     expect(fetched.body.name).toBe('Acme Labs');
   });

@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { WorkspaceSummaryDto } from '../../workspaces/dto/workspaces.dto.js';
+import { type View, VIEWS } from '../lib/view.js';
 
 class MeUserDto {
   @ApiProperty({ format: 'uuid' })
@@ -35,4 +36,7 @@ export class MeDto {
       "Whether the caller is one of the server's admins (SERVER_ADMIN_EMAILS, else the oldest workspace's owners; hosted: only the listed ones), who see Settings › Server › Scoreboard. False with an API key.",
   })
   serverAdmin: boolean;
+
+  @ApiProperty({ enum: VIEWS, description: '`detailed` while they have "More detail" on in the web app (PATCH /v1/me/settings), else `simple`. Always `simple` with an API key.' })
+  view: View;
 }

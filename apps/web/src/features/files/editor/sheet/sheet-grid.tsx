@@ -13,15 +13,13 @@ import {
   type Ref,
   type RefObject,
 } from "react";
+import { ChangedBar } from "@otterflo/ui/components/changed-bar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
 import { Add01Icon, ArrowDown01Icon, HugeiconsIcon, SortingAZ01Icon, SortingZA01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { AgentFace } from "@/lib/agents";
-import type { AgentRef } from "@/lib/storage/types";
 import { columnLetter } from "../../delimited";
 import type { SheetChanges } from "../../diff";
 import type { Cell } from "../sheet-keys";
-import { changedColumns as columnsChanged } from "./changes";
 import {
   ADD_COLUMN_WIDTH,
   columnLefts,
@@ -38,13 +36,12 @@ import { columnSelection, inRange, isSingle, rangeOf, rowSelection, single, type
 import type { ViewSort } from "./table-state";
 
 /*
- * The table (W05, W67, W68a, W68b, W70b): column letters on the sidebar gray, then the header row
+ * The table: column letters on the quiet gray, then the header row
  * in semibold, both sticky, then 28px rows with row numbers. Only the rows in view are drawn.
  *
  * - One selected cell has a 2px blue outline; a range is tinted, with the outline round it.
  * - The cell being typed in floats a little, with a blue caret.
- * - Cells an agent changed show their values in the agent blue, semibold, over a dotted underline
- *   (no fill), and their column header carries the agent's face (First Light, "Chat + CSV").
+ * - The number of a row that changed last has the bar beside it.
  * - Editable tables add a menu on each header cell and row number, "+" after the last column and
  *   "+ New row" under the last row.
  */
@@ -60,18 +57,22 @@ export interface GridEditor {
   onBlur: (event: FocusEvent<HTMLTextAreaElement>) => void;
 }
 
+/** What changed last in the sheet, by its rows in the file, and who changed it when. */
+export interface SheetChange {
+  sheet: SheetChanges | null;
+  label: string;
+}
+
 export interface SheetGridProps {
   label: string;
   /** Rows as they show; the header row is 0. */
   rowCount: number;
   columnCount: number;
   row: (index: number) => readonly string[] | undefined;
-  /** For a sorted view: the file row a view row shows, and back. Agent changes are by file row. */
+  /** For a sorted view: the file row a view row shows, and back. What changed is by file row. */
   fileRow?: (index: number) => number;
   viewRow?: (file: number) => number;
-  changes?: SheetChanges | null;
-  /** The agent the changes are from: its face on the changed columns' headers. */
-  agent?: AgentRef | null;
+  change?: SheetChange | null;
   selection: Selection | null;
   onSelect: (selection: Selection) => void;
   gridRef: RefObject<HTMLDivElement | null>;
@@ -102,8 +103,7 @@ export function SheetGrid({
   row,
   fileRow = identity,
   viewRow = identity,
-  changes,
-  agent,
+  change,
   selection,
   onSelect,
   gridRef,
@@ -123,11 +123,9 @@ export function SheetGrid({
   const gridId = useId();
   const cellId = (rowIndex: number, column: number) => `${gridId}-${rowIndex}-${column}`;
 
-  const changedColumns = useMemo(() => columnsChanged(changes), [changes]);
-  const widths = useMemo(
-    () => Array.from({ length: columnCount }, (_, column) => columnWidth(row, rowCount, column, changedColumns.has(column))),
-    [row, rowCount, columnCount, changedColumns],
-  );
+  const changes = change?.sheet;
+  const changedRows = useMemo(() => new Set(changes?.hunks.flatMap((hunk) => Array.from({ length: hunk.rows }, (_, index) => hunk.row + index))), [changes]);
+  const widths = useMemo(() => Array.from({ length: columnCount }, (_, column) => columnWidth(row, rowCount, column)), [row, rowCount, columnCount]);
   const lefts = useMemo(() => columnLefts(widths), [widths]);
   const numeric = useMemo(() => numericColumns(row, rowCount, columnCount), [row, rowCount, columnCount]);
   const rowWidth = ROW_NUMBER_WIDTH + widths.reduce((sum, width) => sum + width, 0);
@@ -216,7 +214,6 @@ export function SheetGrid({
     const active = anchor?.row === rowIndex && anchor.column === column;
     const editing = editor && editor.row === rowIndex && editor.column === column ? editor : null;
     const right = numeric.has(column);
-    const face = header && changedColumns.has(column);
     const sorted = header && sort?.column === column;
     return (
       <div
@@ -224,6 +221,7 @@ export function SheetGrid({
         id={cellId(rowIndex, column)}
         role="gridcell"
         aria-selected={selected}
+        aria-description={changed ? change?.label : undefined}
         data-row={rowIndex}
         data-column={column}
         style={{ width: widths[column] }}
@@ -231,9 +229,9 @@ export function SheetGrid({
           "group/cell relative flex h-full min-w-0 shrink-0 items-center gap-1 border-r border-border px-2.5",
           right && "justify-end",
           header && "font-semibold",
-          selected && isRange && "bg-primary/6",
-          active && !isRange && !editing && "outline-2 -outline-offset-2 outline-primary",
-          header && "has-data-popup-open:bg-muted",
+          selected && isRange && "bg-link/6",
+          active && !isRange && !editing && "outline-2 -outline-offset-2 outline-link",
+          header && "has-data-popup-open:bg-accent",
         )}
       >
         {editing ? (
@@ -248,22 +246,10 @@ export function SheetGrid({
             onChange={(event) => editing.onChange(event.target.value)}
             onKeyDown={editing.onKeyDown}
             onBlur={editing.onBlur}
-            className="absolute inset-0 z-[1] resize-none overflow-hidden bg-background px-2.5 py-[4px] text-sm leading-5 whitespace-pre text-foreground caret-tint-foreground shadow-[0_4px_12px_#0e0f121f] outline-2 -outline-offset-2 outline-primary dark:bg-card dark:shadow-[0_4px_12px_#00000080]"
+            className="absolute inset-0 z-[1] resize-none overflow-hidden bg-card px-2.5 py-[4px] text-sm leading-5 whitespace-pre text-foreground caret-tint-foreground shadow-popover outline-2 -outline-offset-2 outline-link"
           />
         ) : null}
-        {face ? (
-          <span role="img" aria-label={`Changed by ${agent?.name ?? "an agent"}`} className="flex shrink-0">
-            <AgentFace agent={agent} size={16} />
-          </span>
-        ) : null}
-        <span
-          className={cn(
-            "truncate",
-            changed && "font-semibold text-agent-foreground underline decoration-current decoration-dotted decoration-[1.5px] underline-offset-4",
-          )}
-        >
-          {text}
-        </span>
+        <span className="truncate">{text}</span>
         {sorted ? (
           <HugeiconsIcon
             icon={sort.direction === "asc" ? SortingAZ01Icon : SortingZA01Icon}
@@ -306,13 +292,17 @@ export function SheetGrid({
 
   function renderRowNumber(rowIndex: number) {
     const selected = Boolean(range && rowIndex >= range.top && rowIndex <= range.bottom);
+    const label = changedRows.has(fileRow(rowIndex)) ? change?.label : undefined;
+    // The cells that changed say so themselves (aria-description).
+    const bar = label ? <ChangedBar label={label} aria-hidden className="absolute inset-y-[3px] left-px" /> : null;
     const className = cn(
-      "sticky left-0 z-[2] flex h-full w-8 shrink-0 items-center justify-center border-r border-border bg-sidebar text-xs text-muted-foreground dark:bg-card",
-      selected && "bg-tint font-semibold text-tint-foreground dark:bg-tint",
+      "sticky left-0 z-[2] flex h-full w-8 shrink-0 items-center justify-center border-r border-border bg-muted text-xs text-muted-foreground",
+      selected && "bg-tint text-tint-foreground",
     );
     if (!rowMenu) {
       return (
-        <span className={className} onClick={() => onSelect(rowSelection(rowIndex, columnCount))}>
+        <span className={className} title={label} onClick={() => onSelect(rowSelection(rowIndex, columnCount))}>
+          {bar}
           {rowIndex + 1}
         </span>
       );
@@ -325,11 +315,13 @@ export function SheetGrid({
               type="button"
               tabIndex={-1}
               aria-label={`Row ${rowIndex + 1} menu`}
+              title={label}
               onClick={() => onSelect(rowSelection(rowIndex, columnCount))}
-              className={cn(className, "outline-none hover:text-foreground data-popup-open:bg-accent data-popup-open:font-semibold data-popup-open:text-foreground")}
+              className={cn(className, "outline-none hover:text-foreground data-popup-open:bg-accent data-popup-open:text-foreground")}
             />
           }
         >
+          {bar}
           {rowIndex + 1}
         </DropdownMenuTrigger>
         <DropdownMenuContent side="right" align="start" sideOffset={4} finalFocus={gridRef} className="w-49">
@@ -381,8 +373,8 @@ export function SheetGrid({
     >
       <div className="relative min-w-full" style={{ width: rowWidth + (onAddColumn ? ADD_COLUMN_WIDTH : 0) }}>
         {/* Column letters. */}
-        <div className="sticky top-0 z-[4] flex h-[22px] border-b border-border bg-sidebar text-xs text-muted-foreground dark:bg-card">
-          <span className="sticky left-0 z-[1] w-8 shrink-0 border-r border-border bg-sidebar dark:bg-card" />
+        <div className="sticky top-0 z-[4] flex h-[22px] border-b border-border bg-muted text-xs text-muted-foreground">
+          <span className="sticky left-0 z-[1] w-8 shrink-0 border-r border-border bg-muted" />
           {widths.map((width, column) => {
             const selected = Boolean(range && column >= range.left && column <= range.right);
             return (
@@ -392,7 +384,7 @@ export function SheetGrid({
                 onClick={() => onSelect(columnSelection(column, rowCount))}
                 className={cn(
                   "flex shrink-0 items-center justify-center border-r border-border",
-                  selected && "bg-tint font-semibold text-tint-foreground",
+                  selected && "bg-tint text-tint-foreground",
                 )}
               >
                 {columnLetter(column)}
@@ -409,7 +401,7 @@ export function SheetGrid({
             aria-rowindex={1}
             className={cn(
               "sticky top-[22px] z-[3] flex h-7 border-b border-border bg-background",
-              viewport.top > 0 && "shadow-[0_4px_8px_-4px_#0e0f1224] dark:shadow-[0_4px_8px_-4px_#00000080]",
+              viewport.top > 0 && "shadow-segment",
             )}
           >
             {renderRowNumber(0)}
@@ -436,7 +428,7 @@ export function SheetGrid({
 
         {Array.from({ length: fillers }, (_, index) => (
           <div key={`filler-${index}`} aria-hidden className="flex h-7 border-b border-border" style={{ width: rowWidth }}>
-            <span className="sticky left-0 flex w-8 shrink-0 items-center justify-center border-r border-border bg-sidebar text-xs text-muted-foreground dark:bg-card">
+            <span className="sticky left-0 flex w-8 shrink-0 items-center justify-center border-r border-border bg-muted text-xs text-muted-foreground">
               {rowCount + index + 1}
             </span>
             {widths.map((width, column) => (
@@ -460,7 +452,7 @@ export function SheetGrid({
         {range && isRange ? (
           <div
             aria-hidden
-            className="pointer-events-none absolute z-[1] border-2 border-primary"
+            className="pointer-events-none absolute z-[1] border-2 border-link"
             style={{
               top: rowTop(range.top),
               left: lefts[range.left],
@@ -470,7 +462,7 @@ export function SheetGrid({
           />
         ) : null}
 
-        {/* Where each agent change starts, for the Keep bar's previous and next (rows out of view aren't drawn). */}
+        {/* Where each change starts, for whoever follows an agent (rows out of view aren't drawn). */}
         {(changes?.hunks ?? []).map((hunk, index) => (
           <div
             key={index}

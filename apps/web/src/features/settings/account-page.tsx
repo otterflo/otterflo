@@ -1,5 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
@@ -15,9 +14,9 @@ import {
 import { Field, FieldError, FieldLabel } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { Label } from "@otterflo/ui/components/label";
+import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Switch } from "@otterflo/ui/components/switch";
-import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
 import { SquareLock02Icon } from "@otterflo/ui/lib/icons";
 import { api } from "@/lib/api";
 import { authProvidersQuery, queryKeys } from "@/lib/api/queries";
@@ -26,10 +25,9 @@ import { authClient } from "@/lib/auth/auth-client";
 import { GoogleMark, MicrosoftMark } from "@/features/auth/auth-layout";
 import { DesktopAppLinks, GetDesktopAppButton, useDesktopAppOffer } from "@/features/desktop/get-mac-app";
 import { EffortSelect } from "@/features/chats/effort-select";
-import { ColorThemeRow } from "./color-theme-picker";
 import { meSettingsKey, meSettingsQuery, saveMeSettings, type MeSettings, type MeSettingsInput } from "./me-settings";
 import { AuthError, authCall, connectProblem, DEVICES_UNAVAILABLE, devicesLine, disconnectProblem, type Devices } from "./account";
-import { InlineTextField, SettingsCard, SettingsPage, SettingsRow, SettingsSection, SkeletonRows } from "./settings-page";
+import { InlineTextField, LoadError, SettingsCard, SettingsPage, SettingsRow, SettingsSection, SkeletonRows } from "./settings-page";
 import { usePreviewTabs } from "@/features/files/preview-tabs";
 
 const accountKeys = {
@@ -37,16 +35,9 @@ const accountKeys = {
   devices: ["account", "devices"] as const,
 };
 
-const MODES = [
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-  { value: "system", label: "System" },
-] as const;
-
 /**
- * W27, Account: the person's name and email, how they sign in (password, Google, Microsoft), the
- * theme and mode, and the devices they're signed in on, with the desktop app in a browser. All
- * through the Better Auth client; the theme and mode are this device's.
+ * W27, Account: the person's name and email, how they sign in (password, Google, Microsoft), and the
+ * devices they're signed in on, with the desktop app in a browser. All through the Better Auth client.
  */
 export function AccountPage() {
   const { me } = useActiveWorkspace();
@@ -79,7 +70,7 @@ export function AccountPage() {
             />
           </SettingsRow>
           <SettingsRow label="Email" description="You sign in with it" height={52}>
-            <span className="truncate px-2.5 text-sm">{me.user.email}</span>
+            <span className="truncate px-2.5 text-sm @max-[620px]/page:px-0">{me.user.email}</span>
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
@@ -122,10 +113,8 @@ export function AccountPage() {
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="Appearance">
+      <SettingsSection title="On this device">
         <SettingsCard>
-          <ColorThemeRow />
-          <ModeRow />
           <PreviewTabsRow />
         </SettingsCard>
       </SettingsSection>
@@ -149,6 +138,7 @@ export function AccountPage() {
 function SuggestRow() {
   const settings = useQuery(meSettingsQuery());
   const save = useSaveMeSettings();
+  if (settings.isError && !settings.data) return <LoadError error={settings.error} onRetry={() => void settings.refetch()} />;
   return (
     <SettingsRow
       label="Suggest me to colleagues on my domain"
@@ -157,12 +147,15 @@ function SuggestRow() {
       height={52}
       controlWidth="auto"
     >
-      <Switch
-        aria-labelledby="suggest-label"
-        checked={settings.data?.suggestToColleagues ?? true}
-        disabled={settings.isPending || settings.isError}
-        onCheckedChange={(checked) => save.mutate({ suggestToColleagues: checked })}
-      />
+      {settings.data ? (
+        <Switch
+          aria-labelledby="suggest-label"
+          checked={settings.data.suggestToColleagues}
+          onCheckedChange={(checked) => save.mutate({ suggestToColleagues: checked })}
+        />
+      ) : (
+        <Skeleton className="h-[22px] w-[38px] rounded-full" />
+      )}
     </SettingsRow>
   );
 }
@@ -174,15 +167,19 @@ function SuggestRow() {
 function EffortRow() {
   const settings = useQuery(meSettingsQuery());
   const save = useSaveMeSettings();
+  if (settings.isError && !settings.data) return <LoadError error={settings.error} onRetry={() => void settings.refetch()} />;
   return (
     <SettingsRow label="Default effort" description="How hard the agent thinks when a chat or run doesn't say." labelId="effort-label" height={52}>
-      <EffortSelect
-        labelId="effort-label"
-        value={settings.data?.defaultEffort ?? null}
-        defaultLabel="Workspace default"
-        disabled={settings.isPending || settings.isError}
-        onChange={(defaultEffort) => save.mutate({ defaultEffort })}
-      />
+      {settings.data ? (
+        <EffortSelect
+          labelId="effort-label"
+          value={settings.data.defaultEffort ?? null}
+          defaultLabel="Workspace default"
+          onChange={(defaultEffort) => save.mutate({ defaultEffort })}
+        />
+      ) : (
+        <Skeleton className="h-7 rounded-md" />
+      )}
     </SettingsRow>
   );
 }
@@ -284,36 +281,18 @@ function ProviderRow({ provider, email, accountId }: { provider: keyof typeof PR
   );
 }
 
-/** "Open in preview tabs" (on this device): a single click in the side panel opens a file or a chat in its pane's one preview tab. */
+/** On this device: a single click in the side panel opens a file for a look, and the next one takes its place. */
 function PreviewTabsRow() {
   const [on, setOn] = usePreviewTabs();
   return (
     <SettingsRow
-      label="Open in preview tabs"
-      description="A single click on a file or a chat in the side panel opens it in one italic tab that the next click replaces. Double-click it, edit the file or write in the chat to keep it."
+      label="Look at files without keeping them open"
+      description="A single click on a file in the side panel opens it for a look, and the next click replaces it. Double-click it or edit it to keep it open."
       labelId="preview-tabs-label"
       height={52}
       controlWidth="auto"
     >
       <Switch aria-labelledby="preview-tabs-label" checked={on} onCheckedChange={(checked) => setOn(checked)} />
-    </SettingsRow>
-  );
-}
-
-/** Light, dark or system: the same per-device choice as the user menu's Mode. Each theme has both. */
-function ModeRow() {
-  const { theme = "system", setTheme } = useTheme();
-  return (
-    <SettingsRow label="Mode" labelId="mode-label" height={52} controlWidth="auto">
-      <Tabs value={theme} onValueChange={(value) => setTheme(String(value))}>
-        <TabsList aria-labelledby="mode-label">
-          {MODES.map((item) => (
-            <TabsTrigger key={item.value} value={item.value}>
-              {item.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
     </SettingsRow>
   );
 }

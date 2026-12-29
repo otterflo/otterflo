@@ -1,6 +1,7 @@
 // Lanes, keepers, results and copies of a routine (contracts/routines.md, "Lanes", "Keeper",
 // "Results" and "Combining copies"): the rules that need no database. Framework-free.
 import { randomInt } from 'node:crypto';
+import { isGoingStatus } from '../../runs/lib/run-types.js';
 import { isTimeZone, nextSlot } from './cron.js';
 import {
   type Action,
@@ -250,8 +251,6 @@ export interface ResultRun {
   finishedAt: Date | null;
 }
 
-const ACTIVE = new Set(['queued', 'running', 'waiting_approval']);
-
 /**
  * What people see of a result: from its start, its run, and its holder's review of that run
  * (`handled` once marked done or every file kept or rewound).
@@ -261,7 +260,7 @@ export function resultState(status: ResultStatus, run: ResultRun | null, handled
   if (status === 'skipped') return 'skipped';
   if (status === 'failed_to_start') return 'failed';
   if (!run) return status === 'starting' ? 'queued' : 'failed';
-  if (ACTIVE.has(run.status)) return 'running';
+  if (isGoingStatus(run.status)) return 'running';
   if (run.status !== 'finished') return 'failed';
   return handled ? 'done' : 'review';
 }

@@ -4,6 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import type { EntityManager, Repository } from 'typeorm';
 import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import type { Actor } from '../../auth/lib/actor.js';
+import { MESSAGE_FIELDS } from '../../chats/lib/message-fields.js';
 import { looserMode, requireSignedIn, switchedOn } from '../../auth/lib/looser.js';
 import { forbidden, invalid } from '../../common/lib/errors.js';
 import { SMALL_MODELS, type ModelProviderKind } from '../../model-providers/lib/model-catalog.js';
@@ -205,6 +206,8 @@ export class AgentSettingsService {
       defaultModel: defaultAuto ? { ...AUTO_MODEL } : settings.defaultModel,
       // What a run's permissionMode takes on this server, Auto (sent as none) first (contracts/agent-runs.md, "Ask").
       permissionModes: [...SERVER_PERMISSION_MODES],
+      // What a message may say besides its words, files and agent.
+      messageFields: [...MESSAGE_FIELDS],
       // Deprecated: the agents a run can use, with `enabled` as this server can run them.
       agents: agents
         .filter((agent) => agent.kind !== 'mcp')

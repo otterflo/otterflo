@@ -64,8 +64,8 @@ function ToolTile({
       aria-hidden={name ? undefined : true}
       className={cn(
         "inline-flex shrink-0 items-center justify-center",
-        // In dark, a hairline keeps near-black tiles (GitHub) from melting into the page.
-        known ? "dark:shadow-[inset_0_0_0_1px_var(--border)]" : "border border-border bg-muted",
+        // In dark, a hairline keeps near-black tiles (GitHub) from melting into the page. High contrast mode would paint over the tile and leave the logo white on white.
+        known ? "forced-color-adjust-none dark:shadow-[inset_0_0_0_1px_var(--border)]" : "border border-border bg-muted",
         className
       )}
       style={{

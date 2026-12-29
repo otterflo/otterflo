@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import { ApiError } from "@/lib/http/errors";
 import { accessDetailsFromError, accessRequestsApi, cleanNote, openRequestFromConflict, parseAccessRequest, type AccessRequest } from "../access-requests";
-import { noAccessView, shownRefusal, viewOnlyBar, type ChatQueryState } from "../no-access-view";
+import { noAccessView, shownRefusal, type ChatQueryState } from "../no-access-view";
 
 /*
  * Asking for access (W35, W46; contracts/chat-sharing.md, "Requesting access"): what the 403 says,
- * which screen follows from it, the request endpoints, and the view-only bar (W32).
+ * which screen follows from it, and the request endpoints.
  */
 
 const alex = { userId: "u-alex", name: "Alex Morgan" };
@@ -103,6 +103,13 @@ describe("the 403 for a chat the person can't open", () => {
     // Loaded the first time, with no refusal known: nothing to show either.
     expect(shownRefusal(query({ isFetching: true }), "chat-1", null)).toBeNull();
   });
+
+  it("leaves a chat that has loaded on screen when asking again fails, unless it is refused now or gone", () => {
+    const again = (error: unknown): ChatQueryState => ({ isError: true, isSuccess: false, isFetching: false, error, data: { id: "chat-1" } });
+    expect(shownRefusal(again(new TypeError("Failed to fetch")), "chat-1", null)).toBeNull();
+    expect(shownRefusal(again(new ApiError("api", 503, "unavailable", "Try again")), "chat-1", null)).toBeNull();
+    for (const error of [forbidden(base), new ApiError("api", 404, "not_found", "Not found")]) expect(shownRefusal(again(error), "chat-1", null)).toEqual({ error });
+  });
 });
 
 describe("the request endpoints", () => {
@@ -138,19 +145,5 @@ describe("the request endpoints", () => {
     expect(cleanNote(`${String.fromCharCode(0x202e)}flip${String.fromCharCode(0x202c)}`)).toBe("flip");
     expect(cleanNote("x".repeat(300))).toHaveLength(280);
     expect(cleanNote("\t\n")).toBeUndefined();
-  });
-});
-
-describe("the view-only bar (W32)", () => {
-  it("offers to ask the creator for reply, then shows the request waiting", () => {
-    expect(viewOnlyBar("Dana Brooks", null)).toEqual({
-      title: "You can view this chat",
-      line: "Dana shared it to read, not to reply. Only Dana can change that.",
-      action: { kind: "ask", label: "Ask Dana to let you reply" },
-    });
-    expect(viewOnlyBar("Dana Brooks", request).action).toEqual({ kind: "pending", label: "Asked Dana to let you reply", request });
-    // Answered meanwhile: back to asking.
-    expect(viewOnlyBar("Dana Brooks", { ...request, status: "denied" }).action.kind).toBe("ask");
-    expect(viewOnlyBar(null, null).line).toBe("Its creator shared it to read, not to reply. Only they can change that.");
   });
 });

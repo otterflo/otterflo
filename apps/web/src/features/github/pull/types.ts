@@ -97,9 +97,10 @@ export interface TimelineItem {
   at: string;
   by: PullPerson | null;
   /**
-   * `pushed`: `{ commits: [{ sha, subject }] }`; `commented`: `{ commentId, excerpt }`;
-   * `reviewed`: `{ state, excerpt }`; `review_requested`: `{ reviewer }`; `checks`:
-   * `{ state: "passed" | "failed", names }`; `merged`: `{ method }`.
+   * `pushed`: `{ commits: [{ sha, subject }] }`; `commented`: `{ commentId, excerpt, body? }`;
+   * `reviewed`: `{ state, excerpt, body? }`; `review_requested`: `{ reviewer }`; `checks`:
+   * `{ state: "passed" | "failed", names }`; `merged`: `{ method }`. `excerpt` is one line of at
+   * most 140 characters, `body` the whole text in Markdown, which an older server doesn't send.
    */
   detail: Record<string, unknown> | null;
 }
@@ -211,12 +212,20 @@ export interface PullCounts {
   unresolvedThreads: number;
 }
 
+/** Why something on the page can't be shown, and where an owner of the GitHub account fixes it. */
+export interface PullProblem {
+  message: string;
+  url: string | null;
+}
+
 export interface PullChecksSummary {
   total: number;
   passed: number;
   failed: number;
   running: number;
   items: PullCheck[];
+  /** Why the checks couldn't be read, or null. With one, the rest says nothing: whether any ran isn't known. Absent from an older server. */
+  problem?: PullProblem | null;
 }
 
 export interface PullWatch {
@@ -268,6 +277,8 @@ export interface PullFiles {
   files: DiffFile[];
   moreFiles: { count: number; additions: number; deletions: number } | null;
   viewed: Record<string, FileViewed>;
+  /** What changed in a file, in plain words, by its path: only files that haven't changed since it was written. Null when there are none. */
+  words?: Record<string, string> | null;
 }
 
 /** `GET …/threads`. */
@@ -282,7 +293,7 @@ export interface PullTimeline {
   nextCursor: string | null;
 }
 
-/** `GET …/checks`. */
+/** `GET …/checks`. Checks that can't be read are an error with `checks.problem`'s words and `url`. */
 export interface PullChecks {
   headSha: string;
   checks: PullCheck[];
@@ -309,10 +320,7 @@ export interface PullCommits {
   total: number;
 }
 
-/**
- * `GET …/commits/:sha`: a ChangeSet (contracts/git-changes.md, "Shapes", `scope: "commit"`). Added by
- * the web side (stream R) with only the fields the Commits tab reads, until stream D exports ChangeSet.
- */
+/** `GET …/commits/:sha`: a ChangeSet (contracts/git-changes.md, "Shapes", `scope: "commit"`), only the fields that are read here. */
 export interface PullCommitChanges {
   scope: "commit";
   base: { ref: string | null; sha: string };

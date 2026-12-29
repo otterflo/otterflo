@@ -14,6 +14,15 @@ function rootIn(state: TreeState, id: string, scope: FolderScope): TreeNode | nu
 }
 
 /**
+ * Home's section a file or folder is listed in. One that somebody shared from their Private has a root this
+ * person can't see, so the tree doesn't have it.
+ */
+export function sectionOf(state: TreeState, nodeId: string): "teamspaces" | "private" | "shared" {
+  if (rootIn(state, nodeId, "private")) return "private";
+  return rootIn(state, nodeId, "teams") ? "teamspaces" : "shared";
+}
+
+/**
  * The open folders in one tree, its roots included: what a section's "Collapse all folders" closes
  * (the founder, 2026-12-13). Team Folders' leaves Private as it is, and Private's leaves the team
  * folders. Ids the tree doesn't know (yet, or any more) are left alone.

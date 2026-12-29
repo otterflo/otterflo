@@ -7,6 +7,7 @@ import { conflict, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { decodeText, mediaTypeFor } from '../../mcp/lib/paths.js';
 import { rowToRun, toRunDto } from '../../runs/lib/run-mapper.js';
+import { filesThatLeft, withoutLeft } from '../../sharing/lib/left-files.js';
 import { taskRunsHiddenFrom } from '../../sharing/lib/plugin-uses.js';
 import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
 import type { Author, StorageNode, StorageVersion } from '../../storage/lib/storage.types.js';
@@ -18,6 +19,7 @@ import { readDesignPath } from '../lib/design-path.js';
 import { parseRef } from '../lib/fields.js';
 import { lastGoodFrom, showTask, type TaskView } from '../lib/last-good.js';
 import { checkTaskText, type TaskCheck } from '../lib/task-check.js';
+import { parseTaskInclude } from '../lib/task-include.js';
 import { type RefResolver, TaskAccessService, type TaskScope, type TeamRef } from './task-access.service.js';
 import {
   DEFAULT_TASK_PRIORITY,
@@ -43,6 +45,7 @@ import { RunLocationsService } from '../../run-locations/services/run-locations.
 import { type RunLead, runLeads, withLead } from '../../runs/lib/run-leads.js';
 import { fileRefOf, type ProjectRow, TaskIndexService, type TaskRow } from './task-index.service.js';
 import { basename, dirname, isTaskPath, MAX_TASK_FILE_BYTES, segmentsOf, TASKS_FOLDER, tooLargeMessage } from '../lib/task-paths.js';
+import { TaskDesignLinks } from './task-design-links.js';
 import { storageProblem, type TaskStorage, TaskStorageService } from './task-storage.js';
 import type {
   ActivityItemDto,
@@ -160,10 +163,14 @@ function runningOf(row: Partial<TaskRow>): TaskRunningDto | null {
   };
 }
 
-/** The row's newest agent run, of any status, with how many files it changed. Only the file that owns the ID has one. */
+/** The row's newest agent run, of any status, with its agent and how many files it changed. Only the file that owns the ID has one. */
 function lastRunOf(row: Partial<TaskRow>): TaskLastRunDto | null {
   if (!row.owns_id || !row.last_run_status) return null;
-  return { status: row.last_run_status as TaskLastRunDto['status'], changedFiles: Number(row.last_run_changed_files ?? 0) };
+  return {
+    status: row.last_run_status as TaskLastRunDto['status'],
+    changedFiles: Number(row.last_run_changed_files ?? 0),
+    agent: row.last_run_agent_id && row.last_run_agent_name ? { id: row.last_run_agent_id, name: row.last_run_agent_name } : null,
+  };
 }
 
 /** Whether the reader reaches a team folder (its share root), for the parent task's title. */
@@ -233,6 +240,7 @@ export function toTaskSummary(row: TaskRow, refs: RefResolver, reach?: RootReach
     unreadFields: (row.unread_fields ?? []) as TaskField[],
     running: runningOf(row),
     lastRun: lastRunOf(row),
+    startedBy: refs(row.started_by),
     createdAt: row.created_at ? new Date(row.created_at) : null,
     createdBy: toAuthorDto(row.created_by),
   };
@@ -272,6 +280,7 @@ export class TasksService {
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly searchIndex: SearchIndexService,
     private readonly runLocations: RunLocationsService,
+    private readonly designLinks: TaskDesignLinks,
   ) {}
 
   // --- reading ---------------------------------------------------------------------------------
@@ -283,6 +292,7 @@ export class TasksService {
 
   /** The first `limit` tasks (MCP's list_tasks), and how many match in all. */
   async page(actor: Actor, workspaceId: string, query: ListTasksQueryDto, limit?: number): Promise<{ tasks: TaskSummaryDto[]; total: number }> {
+    const include = parseTaskInclude(query.include);
     const scope = await this.access.scope(actor, workspaceId);
     const team = query.teamId ? await this.access.team(scope, query.teamId) : null;
     const project = query.projectId ? await this.projectIn(scope, query.projectId, team) : null;
@@ -293,6 +303,8 @@ export class TasksService {
       projectKey: project?.folder_key,
       statuses: query.status?.split(','),
       assignee: query.assignee === 'me' ? `user:${actor.userId}` : query.assignee,
+      reviewer: query.reviewer === 'me' ? `user:${actor.userId}` : undefined,
+      dueBy: query.dueBy,
       startedBy: query.startedBy === 'me' ? `user:${actor.userId}` : query.startedBy,
       q: query.q,
       parent: query.parent === undefined ? undefined : this.parentFilter(query.parent),
@@ -300,7 +312,19 @@ export class TasksService {
       withTotal: limit !== undefined,
     });
     const total = limit === undefined ? rows.length : Number(rows[0]?.total_count ?? 0);
-    return { tasks: await this.summaries(rows, scope), total };
+    const [tasks, designs] = await Promise.all([this.summaries(rows, scope), include.has('designs') ? this.designsOf(rows, scope) : null]);
+    return { tasks: designs ? tasks.map((task, i) => ({ ...task, designs: designs[i]! })) : tasks, total };
+  }
+
+  /**
+   * The designs linked to each row's task that the caller can open now, in the rows' order. Links
+   * name their task by ID, so a file that only copies another file's ID has none.
+   */
+  private async designsOf(rows: TaskRow[], scope: TaskScope): Promise<string[][]> {
+    const ids = rows.map((row) => (row.owns_id ? row.task_id : null));
+    const known = ids.filter((id) => id !== null);
+    const linked = known.length ? await this.designLinks.current?.designIdsOf(scope.workspaceId, known, await this.access.openRoots(scope)) : undefined;
+    return ids.map((id) => (id && linked?.get(id)) || []);
   }
 
   /** One task, read from its file. */
@@ -338,6 +362,9 @@ export class TasksService {
       // Someone else's run that used someone's own app account shows no summary or error (contracts/plugins.md, "Task runs").
       const ran = runs.map((found) => rowToRun(found));
       const hidden = await taskRunsHiddenFrom((sql, params) => this.comments.manager.query(sql, params), actor.userId, ran);
+      // What they changed that has left the folder since isn't named.
+      const open = new Set(ran.some((run) => run.startedBy !== actor.userId && run.fileChanges) ? await this.access.openRoots(scope) : []);
+      const left = await filesThatLeft((sql, params) => this.comments.manager.query(sql, params), scope.workspaceId, actor.userId, (rootId) => open.has(rootId), ran);
       // Where each run is, why it isn't where it was sent, and what it waits for (contracts/run-locations.md).
       const placed = await this.runLocations.fieldsFor(ran);
       // Versions a fix run saved say so (contracts/agent-runs.md, "Fix with agent").
@@ -364,7 +391,7 @@ export class TasksService {
         ...runs.map((found, index) => {
           const run = ran[index]!;
           const name = personName(found.person_name, found.person_email);
-          const dto = { ...toRunDto(run, name), ...placed.get(run.id) };
+          const dto = { ...withoutLeft(toRunDto(run, name), left), ...placed.get(run.id) };
           return {
             type: 'run' as const,
             at: new Date(run.createdAt),
@@ -376,7 +403,7 @@ export class TasksService {
       items.sort((a, b) => a.at.getTime() - b.at.getTime() || (a.version ?? 0) - (b.version ?? 0));
       const shown = options.limit !== undefined ? items.slice(-options.limit) : items;
       const wanted = new Set(shown.flatMap((item) => (item.type === 'version' && item.version !== undefined ? [item.version] : [])));
-      const changes = await this.versionChanges(storage, row.node_id, versions, wanted, basename(row.path));
+      const changes = await this.versionChanges(storage, row, versions, wanted);
       for (const item of shown) if (item.type === 'version') item.changes = changes.get(item.version!) ?? null;
       return shown;
     } catch (error) {
@@ -393,7 +420,7 @@ export class TasksService {
   }
 
   /**
-   * The task an agent should work on next: its In progress task, else its most urgent Todo,
+   * The task an agent should work on next: its In progress task, else its most urgent To do,
    * by priority, then rank. Tasks an agent run is working on are skipped. Null when nothing is
    * assigned to it.
    */
@@ -497,24 +524,36 @@ export class TasksService {
     // Comments belong to the file that owns the ID: a copy elsewhere would write on that task.
     const claim = idClaimProblem(row);
     if (claim) throw invalid(`${claim} Comments go to the file that owns the ID: give this file another id.`);
-    const createdAt = commentTimeAfter(options.after);
-    const comment = await this.comments.save(
-      this.comments.create({
-        workspaceId: scope.workspaceId,
-        taskId: row.task_id!,
-        content,
-        authorUserId: acting.actor.userId,
-        authorName: displayName(acting.actor),
-        authorAgent: acting.agent ?? actorAgent(acting.actor),
-        // The run whose token wrote it, if any (contracts/tasks-api.md, "Shapes").
-        runId: acting.actor.run?.id ?? null,
-        ...(createdAt ? { createdAt } : {}),
-      }),
-    );
+    const comment = await this.comments.save(this.draftComment(acting, scope.workspaceId, row.task_id!, content, commentTimeAfter(options.after)));
+    this.commented(comment);
+    return toCommentDto(comment, await runLeads((sql, params) => this.comments.manager.query(sql, params), [comment.runId]));
+  }
+
+  /** A comment on a task the caller found as this person, not saved yet. */
+  draftComment(acting: Acting, workspaceId: string, taskId: string, content: string, createdAt?: Date): TaskComment {
+    return this.comments.create({
+      workspaceId,
+      taskId,
+      content,
+      authorUserId: acting.actor.userId,
+      authorName: displayName(acting.actor),
+      authorAgent: acting.agent ?? actorAgent(acting.actor),
+      // The run whose token wrote it, if any (contracts/tasks-api.md, "Shapes").
+      runId: acting.actor.run?.id ?? null,
+      ...(createdAt ? { createdAt } : {}),
+    });
+  }
+
+  /** What follows a comment that is saved, and stays: search has it, and the task's memory hears of it. */
+  commented(comment: TaskComment): void {
     this.searchIndex.commentAdded(comment.id);
     // A comment opens or moves on the task's memory window (contracts/memory.md, "Extraction").
-    memoryActivity.happened({ kind: 'comment', workspaceId: scope.workspaceId, taskId: row.task_id! });
-    return toCommentDto(comment, await runLeads((sql, params) => this.comments.manager.query(sql, params), [comment.runId]));
+    memoryActivity.happened({ kind: 'comment', workspaceId: comment.workspaceId, taskId: comment.taskId });
+  }
+
+  /** Someone's newest comments on a task, for its runs. */
+  commentsBy(userId: string, workspaceId: string, taskId: string, limit: number): Promise<TaskComment[]> {
+    return this.comments.find({ where: { workspaceId, taskId, authorUserId: userId }, order: { createdAt: 'DESC' }, take: limit });
   }
 
   /** Rebuilds the workspace's index from the files, in the background (owners and admins). */
@@ -680,13 +719,31 @@ export class TasksService {
    * task's ID. (A copy that claims the ID in another team doesn't count.)
    */
   async canSeeRuns(actor: Actor, workspaceId: string, taskId: string): Promise<boolean> {
-    const id = parseTaskId(taskId)?.id;
-    if (!id) return false;
-    const [scope, row] = await Promise.all([
-      this.access.scope(actor, workspaceId).catch(() => null),
-      this.index.findTask(workspaceId, id, null, { owner: true }),
-    ]);
-    return !!scope && !!row && this.access.canReach(scope, row.root_id);
+    return (await this.runsSeen(actor, workspaceId, [taskId])).has(taskId);
+  }
+
+  /** The same for several tasks: of `taskIds`, the ones whose runs they can see. */
+  async runsSeen(actor: Actor, workspaceId: string, taskIds: readonly string[]): Promise<Set<string>> {
+    const ids = new Map<string, string>();
+    for (const taskId of taskIds) {
+      const id = parseTaskId(taskId)?.id;
+      if (id) ids.set(taskId, id);
+    }
+    if (!ids.size) return new Set();
+    const [scope, roots] = await Promise.all([this.access.scope(actor, workspaceId).catch(() => null), this.index.ownerRoots(workspaceId, [...ids.values()])]);
+    const reached = (id: string) => !!scope && roots.has(id) && this.access.canReach(scope, roots.get(id)!);
+    return new Set([...ids].filter(([, id]) => reached(id)).map(([taskId]) => taskId));
+  }
+
+  /** The titles of the tasks among `taskIds` whose runs they can see (`runsSeen`), as the files say now. */
+  async titlesSeen(actor: Actor, workspaceId: string, taskIds: readonly string[]): Promise<Map<string, string>> {
+    const seen = [...(await this.runsSeen(actor, workspaceId, taskIds))];
+    if (!seen.length) return new Map();
+    const titles = await this.index.ownerTitles(workspaceId, seen.map((taskId) => parseTaskId(taskId)!.id));
+    return new Map(seen.flatMap((taskId) => {
+      const title = titles.get(parseTaskId(taskId)!.id);
+      return title === undefined ? [] : [[taskId, title] as [string, string]];
+    }));
   }
 
   /** The tasks in In review whose run a person started: their Inbox. */
@@ -846,7 +903,7 @@ export class TasksService {
     view ??= showTask(parsed, read.version, lastGoodOf(row)).view;
     const [place, refs, parentRow] = await Promise.all([
       this.index.placeOf(workspaceId, read.node.rootId, read.node.path),
-      this.access.refs([view.assignee, view.reviewer, view.startedBy]),
+      this.access.refs(workspaceId, [view.assignee, view.reviewer, view.startedBy]),
       // The parent's title: from the row when it read the same parent, else from the parent's own row.
       view.parent && row.parent === view.parent && row.parent_root_id !== undefined
         ? Promise.resolve({ title: row.parent_title ?? null, rootId: row.parent_root_id ?? null })
@@ -879,17 +936,19 @@ export class TasksService {
       unreadFields: view.unreadFields,
       running: runningOf(row),
       lastRun: lastRunOf(row),
+      startedBy: refs(view.startedBy),
       description: parsed.description,
       version: read.version,
-      startedBy: refs(view.startedBy),
       createdAt: row.created_at ? new Date(row.created_at) : null,
       createdBy: toAuthorDto(row.created_by),
       updatedBy: toAuthorDto(read.node.updatedBy),
     };
   }
 
+  /** `rows`: of one workspace. */
   private async summaries(rows: TaskRow[], scope?: TaskScope): Promise<TaskSummaryDto[]> {
-    const refs = await this.access.refs(rows.flatMap((row) => [row.assignee, row.reviewer]));
+    if (!rows.length) return [];
+    const refs = await this.access.refs(rows[0]!.workspace_id, rows.flatMap((row) => [row.assignee, row.reviewer, row.started_by]));
     const reach: RootReach | undefined = scope ? (rootId) => this.access.canReach(scope, rootId) : undefined;
     return rows.map((row) => toTaskSummary(row, refs, reach));
   }
@@ -910,11 +969,11 @@ export class TasksService {
    */
   private async versionChanges(
     storage: TaskStorage,
-    nodeId: string,
+    row: TaskRow,
     versions: StorageVersion[],
     wanted: Set<number>,
-    fileName: string,
   ): Promise<Map<number, ChangeDto[]>> {
+    const fileName = basename(row.path);
     const ascending = [...versions].sort((a, b) => a.version - b.version);
     const window = ascending.slice(-(COMPARED_VERSIONS + 1));
     const read = new Set<number>();
@@ -928,13 +987,13 @@ export class TasksService {
     for (let i = 0; i < toRead.length; i += 5) {
       await Promise.all(
         toRead.slice(i, i + 5).map(async (v) => {
-          const content = await storage.files.readContent(nodeId, v.version, { maxBytes: MAX_TASK_FILE_BYTES }).catch(() => null);
+          const content = await storage.files.readContent(row.node_id, v.version, { maxBytes: MAX_TASK_FILE_BYTES }).catch(() => null);
           const text = content ? decodeText(content.bytes) : null;
           if (text !== null) parsed.set(v.version, parseTaskFile(text, fileName));
         }),
       );
     }
-    const refs = await this.access.refs([...parsed.values()].flatMap((p) => [p.assignee, p.reviewer]));
+    const refs = await this.access.refs(row.workspace_id, [...parsed.values()].flatMap((p) => [p.assignee, p.reviewer]));
     const changes = new Map<number, ChangeDto[]>();
     for (const [i, v] of window.entries()) {
       if (!wanted.has(v.version)) continue;

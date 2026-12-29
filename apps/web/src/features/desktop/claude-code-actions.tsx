@@ -95,16 +95,15 @@ export function useClaudeCodeActions() {
           <Fact icon={Key01Icon}>Makes a key for this computer: Claude Code on {status.data?.device ?? "this computer"}</Fact>
         </ul>
         {alreadyLabels ? null : (
-          <label className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/50 px-3 py-2.5 text-sm">
+          <label className="flex items-start gap-2.5 rounded-lg border border-line-raised bg-muted px-3 py-2.5 text-sm">
             <Checkbox checked={labelEdits} onCheckedChange={(checked) => setLabelEdits(checked === true)} className="mt-px" />
             <span className="flex flex-col gap-0.5">
               <span className="flex items-center gap-1.5 font-medium">
-                <HugeiconsIcon icon={Tag01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-agent" />
+                <HugeiconsIcon icon={Tag01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
                 Label Claude Code’s edits in Otterflo
               </span>
               <span className="text-xs text-muted-foreground">
-                Adds a hook to <code>~/.claude/settings.json</code>, backed up first, so its changes show as Claude Code’s, with Keep and
-                Rewind.
+                Adds a hook to <code>~/.claude/settings.json</code>, backed up first, so its changes show as Claude Code’s in History.
               </span>
             </span>
           </label>

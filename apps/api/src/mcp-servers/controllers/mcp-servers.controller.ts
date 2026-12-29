@@ -90,7 +90,7 @@ export class McpServersController {
   constructor(private readonly servers: McpServersService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Its page (P22)', description: 'The server, the caller’s connection, how many sign-ins it has, its tools with their state, rule and who sees them, and what the caller may do.' })
+  @ApiOperation({ summary: 'Its page (P22)', description: 'The server, the caller’s connection, how many sign-ins it has, its tools with their state, rule and who sees them, the newest 20 changes of those rules, and what the caller may do.' })
   @ApiOkResponse({ schema: { type: 'object' } })
   get(@CurrentActor() actor: Actor, @Param('serverId') serverId: string) {
     return this.servers.get(actor, serverId);

@@ -1,10 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { MANIFEST_FILE } from '@otterflo/design';
 import { type DataSource, type EntityManager, In, IsNull, Not, type Repository } from 'typeorm';
 import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, actorAgent, displayName } from '../../auth/lib/actor.js';
 import { conflict, forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
+import { nameInQuotes } from '../../common/lib/quoted-text.js';
 import { Run } from '../../runs/entities/run.entity.js';
 import type { RunWhere } from '../../runs/lib/run-types.js';
 import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
@@ -15,6 +17,7 @@ import { RunEventListeners } from '../../runs/services/run-event-listeners.js';
 import type { StoredRunEvent } from '../../runs/lib/run-events.js';
 import { ChatLeads } from './chat-leads.js';
 import { ChatAnswers } from './chat-answers.js';
+import { type AboutPerson, AboutKindsService } from './about-kinds.service.js';
 import { GITHUB_AGENT } from '../../github/lib/github-types.js';
 import { attachmentFor, canOpenPath, forOwnRun, HIDDEN_WORDS, hiddenBy, hiddenChats, isOwnSql, messageRoots, messageUses, newsHiddenBy, type Reader, readerOfMessage, type TeamRoot, unplacedNews } from '../../sharing/lib/hidden-parts.js';
 import { chatOfPath } from '../lib/chat-files.js';
@@ -30,8 +33,9 @@ import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
+import type { StorageNode } from '../../storage/lib/storage.types.js';
 import { SearchIndexService } from '../../search/services/search-index.service.js';
-import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
+import { StoragePublicClient, type StorageSession } from '../../storage/services/storage-public.client.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
 import { User } from '../../users/entities/user.entity.js';
 import { SessionsService } from '../../sessions/services/sessions.service.js';
@@ -44,6 +48,7 @@ import {
   type ListMessagesQueryDto,
   MESSAGES_PAGE,
   type MessageDto,
+  type PostMessageDto,
   type SendRunMessageDto,
   type ShareChatPersonDto,
   type ShareCheckResultDto,
@@ -51,16 +56,23 @@ import {
 import type { DeleteChatFacts } from '../../mcp/lib/approval-text.js';
 import { canDeleteChat, PIN_LIMIT, PIN_LIMIT_MESSAGE } from '../lib/chat-marks.js';
 import { reportFor } from '../lib/message-reports.js';
+import { aboutFor, type AboutThing, fileUses, type StoredAbout, storedAbout } from '../lib/message-about.js';
+import { fileOpen, type FilePlace, fileRootsNow, followedFile, KNOWN_FILE, unfollowedFolder } from '../lib/about-files.js';
+import { isPrivateRootId } from '../lib/chat-files.js';
 import { RATING_BY_RUN, ratingRefusal, type MessageRating } from '../lib/message-ratings.js';
 import type { MessageRatingDto } from '../dto/message-ratings.dto.js';
-import { batchInstruction, deliveryOf, movedStop, nextBatch, nextRunChoice, Offsets, refusedStart, sentSignedIn } from '../lib/queued-messages.js';
+import type { MessageAboutInputDto } from '../dto/message-about.dto.js';
+import { batchInstruction, deliveryOf, movedStop, namesMyFiles, nextBatch, nextRunChoice, Offsets, refusedStart, sentSignedIn } from '../lib/queued-messages.js';
 import { ChatMark } from '../entities/chat-mark.entity.js';
 import { ChatMember } from '../entities/chat-member.entity.js';
 import { ChatMessage, type MessageAttachment, type MessageSentWith } from '../entities/chat-message.entity.js';
 import { Chat } from '../entities/chat.entity.js';
+import { ChatEventsService } from './chat-events.service.js';
 import { ChatFilesService } from './chat-files.service.js';
 import { ChatRatingsService } from './chat-ratings.service.js';
 import { ChatFocusService } from '../../tasks/services/chat-focus.service.js';
+import { TaskStorageService } from '../../tasks/services/task-storage.js';
+import { PROJECT_FILE_NAME } from '../../tasks/lib/project-file.js';
 import { memoryActivity } from '../../memory/lib/memory-activity.js';
 
 /** A page of a chat's messages, oldest first. `hasMore`: older messages remain (page back with `before`). */
@@ -103,6 +115,8 @@ const toMessageDto = (message: ChatMessage): MessageDto => ({
   role: message.role,
   content: message.content,
   attachments: (message.attachments ?? []).map(({ nodeId, chatFile, myFile }) => (chatFile ? { nodeId, chatFile } : myFile ? { nodeId, myFile } : { nodeId })),
+  // What a person's message is about (contracts/product-api.md, "What a message is about"); null on every other message.
+  about: aboutFor(message.about, true, true),
   author: { userId: message.authorUserId, agent: message.authorAgent, name: message.authorName },
   runId: message.runId ?? null,
   // Posts and the session (contracts/agent-runs.md): an agent's message saved the old way is `legacy`.
@@ -114,6 +128,21 @@ const toMessageDto = (message: ChatMessage): MessageDto => ({
   delivery: deliveryOf(message),
   createdAt: message.createdAt,
 });
+
+/** The most files one message carries, attached by its sender or added for what it is about. */
+const MAX_ATTACHMENTS = 20;
+/** Folders storage is asked about at once. */
+const FOLDERS_AT_ONCE = 6;
+
+/** A file or folder a person can open, and its attachment as it is kept. */
+interface FoundFile {
+  node: StorageNode;
+  attachment: MessageAttachment;
+  /** The tree it was found in, as they open it. */
+  tree: StorageSession;
+}
+
+const factsOf = (node: StorageNode) => ({ name: node.name, size: node.size ?? null, mediaType: node.mediaType ?? null });
 
 /**
  * What words Otterflo wrote in a person's name tell of. A shared chat hides them, and what their run says after them,
@@ -141,6 +170,7 @@ const isSignedIn = (actor: Actor): boolean => !actor.apiKey && !actor.run && !ac
 @Injectable()
 export class ChatsService {
   private readonly logger = new Logger(ChatsService.name);
+  private readonly query = (sql: string, params: unknown[]): Promise<unknown> => this.dataSource.query(sql, params);
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
@@ -163,6 +193,8 @@ export class ChatsService {
     private readonly myFiles: MyFilesService,
     private readonly sessions: SessionsService,
     private readonly chatFiles: ChatFilesService,
+    // Someone wrote, for the others in the chat (contracts/agents-anywhere.md, "Keeping them current").
+    private readonly chatEvents: ChatEventsService,
     // A message to a lead waiting for the agents it started wakes it (contracts/agent-swarms.md, "Waiting and waking").
     private readonly waitingRuns: WaitingRuns,
     // Standing leads in the list, and typed answers to decision cards (contracts/agent-swarms.md, "A lead that stays", "Asking the person").
@@ -171,19 +203,50 @@ export class ChatsService {
     private readonly runEvents: RunEventListeners,
     // A chat's focus (contracts/product-api.md, "A chat's focus").
     private readonly focuses: ChatFocusService,
+    // Where a folder a message is about is now (lib/about-files.ts).
+    private readonly taskStorage: TaskStorageService,
     // Good answer and Bad answer (contracts/product-api.md, "Rating an answer").
     private readonly ratings: ChatRatingsService,
+    // What messages are about (contracts/product-api.md, "What a message is about"): files and chats are this module's.
+    private readonly aboutKinds: AboutKindsService,
   ) {
     // Messages still waiting when a run ends go to the chat's next run (contracts/agent-runs.md, "Messages while a run works").
     this.runs.onRunEnded((event) => this.settleQueued(event));
     // A message sent while an agent worked answers a decision card it names once the agent has it, never before.
     this.runEvents.add(['message.delivered'], (event) => this.answeredOnDelivery(event));
+    this.aboutKinds.set('node', {
+      resolve: (id, person) => this.aboutFile(id, person),
+      visible: async (items, reader) => {
+        const [now, folders] = await Promise.all([
+          fileRootsNow(this.query, items.map(({ about }) => followedFile(about))),
+          this.folderRootsNow(reader.workspaceId, items.flatMap(({ about }) => unfollowedFolder(about) ?? [])),
+        ]);
+        return items.map((item) => {
+          const folder = unfollowedFolder(item.about);
+          // In no team's folder any more: its sender alone still sees what they sent.
+          if (folder && !folders.has(folder)) return item.own;
+          return fileOpen(item, reader.roots, (folder ? folders.get(folder) : now.get(followedFile(item.about))) ?? null);
+        });
+      },
+    });
+    this.aboutKinds.set('chat', {
+      resolve: async (id, { actor, workspaceId }) => {
+        const found = await this.readers.find(id, actor.userId);
+        if (!found?.access || found.chat.workspaceId !== workspaceId) return null;
+        const name = found.chat.title?.trim() || 'New chat';
+        return { id: found.chat.id, name, uses: { chats: [found.chat.id] }, said: `the chat ${nameInQuotes(name)} (id ${found.chat.id})` };
+      },
+      visible: async (items, reader) => {
+        const readable = await readableChats(this.query, reader.workspaceId, reader.userId, items.map(({ about }) => about.id));
+        return items.map(({ about }) => readable.has(about.id));
+      },
+    });
   }
 
   /**
    * The caller's chats in a workspace, theirs and those shared with them, most recently active
-   * first. With `file`, only those with a message that attached the file or a run that changed it
-   * (the Files side panel's "This file", W92).
+   * first. With `file`, only those with a message that attached the file or is about it, or a run
+   * that changed it (the Files side panel's "This file", W92).
    */
   async list(actor: Actor, workspaceId: string, options: { file?: { nodeId: string; path?: string }; archived?: boolean } = {}): Promise<ChatDto[]> {
     const { role } = await this.access.membership(actor, workspaceId);
@@ -216,7 +279,7 @@ export class ChatsService {
     // At most LIST_LIMIT besides the pinned ones (a person has at most PIN_LIMIT of those).
     const pinnedCount = entities.filter((chat) => marks.get(chat.id)?.pinned).length;
     const chats = options.archived ? entities : entities.slice(0, pinnedCount + LIST_LIMIT);
-    const used = options.file ? await this.chatsUsingFile(workspaceId, actor.userId, chats.map((chat) => chat.id), options.file) : null;
+    const used = options.file ? await this.chatsUsingFile(actor, workspaceId, chats.map((chat) => chat.id), options.file) : null;
     const listed = used ? chats.filter((chat) => used.has(chat.id)) : chats;
     const ids = listed.map((chat) => chat.id);
     const [active, counts, leads, focuses] = await Promise.all([
@@ -242,26 +305,40 @@ export class ChatsService {
    * Of these chats, the ones that attached the file in a message or changed it in a run, as this
    * reader sees them: an attachment or a changed file that is hidden from them there doesn't count
    * (contracts/chat-sharing.md, "Hidden parts"). What they attached, or their own run changed, does.
+   * One that a message is only about counts while the caller could open it: the message itself tells
+   * them no more than that there is something (contracts/product-api.md, "What a message is about").
    */
-  private async chatsUsingFile(workspaceId: string, userId: string, chatIds: string[], file: { nodeId: string; path?: string }): Promise<Set<string>> {
+  private async chatsUsingFile(actor: Actor, workspaceId: string, chatIds: string[], file: { nodeId: string; path?: string }): Promise<Set<string>> {
     if (chatIds.length === 0) return new Set();
+    const { userId } = actor;
     const reader = await this.shareRoots.reader(workspaceId, userId);
-    const rows: Array<{ chat_id: string; attachment: MessageAttachment | null; own: boolean; answer: boolean }> = await this.dataSource.query(
-      `SELECT DISTINCT m."chat_id", a."value" AS "attachment", m."role" = 'user' AND m."author_user_id" = $4 AS "own", ${isOwnSql('m', '$4')} AS "answer"
+    const rows: Array<{ chat_id: string; attachment: MessageAttachment | null; about: StoredAbout | null; own: boolean; answer: boolean }> = await this.dataSource.query(
+      `SELECT DISTINCT m."chat_id", a."value" AS "attachment",
+         CASE WHEN a."value"->'about' = 'true'::jsonb THEN jsonb_set(m."about", '{parts}', '[]') END AS "about",
+         m."role" = 'user' AND m."author_user_id" = $4 AS "own", ${isOwnSql('m', '$4')} AS "answer"
         FROM "chat_messages" m, jsonb_array_elements(m."attachments") a
         WHERE m."chat_id" = ANY($1::uuid[]) AND m."attachments" @> jsonb_build_array(jsonb_build_object('nodeId', $2::text))
           AND a."value"->>'nodeId' = $2::text AND m."delivery_state" IS DISTINCT FROM 'removed'
        UNION
-       SELECT DISTINCT "chat_id", NULL::jsonb, "started_by" = $4, false FROM "runs"
+       SELECT DISTINCT "chat_id", NULL::jsonb, NULL::jsonb, "started_by" = $4, false FROM "runs"
         WHERE "chat_id" = ANY($1::uuid[]) AND $3::text IS NOT NULL AND "changed_files" ? $3::text`,
       [chatIds, file.nodeId, file.path ?? null, userId],
     );
     const opensPath = !!file.path && canOpenPath(file.path, reader);
     // A chat's own files are open to all its readers.
     const inChat = file.path ? chatOfPath(file.path) : null;
-    const opens = (attachment: MessageAttachment, as: Reader) => !('hidden' in attachmentFor(attachment, as, false));
-    const shown = rows.filter(({ chat_id, attachment, own, answer }) => own || (attachment ? opens(attachment, answer ? forOwnRun(reader) : reader) : opensPath || chat_id === inChat));
-    return new Set(shown.map((row) => row.chat_id));
+    const opens = ({ chat_id, attachment, own, answer }: (typeof rows)[number]) =>
+      own || (attachment ? !('hidden' in attachmentFor(attachment, answer ? forOwnRun(reader) : reader, false)) : opensPath || chat_id === inChat);
+    const shown = rows.filter((row) => !row.about && opens(row));
+    const used = new Set(shown.map((row) => row.chat_id));
+    const named = rows.filter((row) => row.about && !used.has(row.chat_id)).map((row) => ({ chatId: row.chat_id, about: row.about!, own: row.own === true && isSignedIn(actor) }));
+    if (!named.length) return used;
+    const [sources, accounts] = await Promise.all([this.sourceUses.reader(workspaceId, userId), this.pluginUses.reader(workspaceId, userId)]);
+    const seen = await this.aboutKinds.visible(named, { workspaceId, userId, roots: reader, sources, accounts });
+    named.forEach(({ chatId }, at) => {
+      if (seen[at]) used.add(chatId);
+    });
+    return used;
   }
 
   /** Starts a chat, with a focus when one is named: a team the caller is in, or a project they can open (400 otherwise). */
@@ -473,8 +550,8 @@ export class ChatsService {
 
   /**
    * A page of a chat's messages, oldest first: the newest `limit` (200 by default), and with
-   * `before` the ones before that message. `hasMore` says whether older ones remain. Each is
-   * shown as the caller reads it (hidden parts).
+   * `before` the ones before that message, or with `run` only that run's. `hasMore` says whether
+   * older ones remain. Each is shown as the caller reads it (hidden parts).
    */
   async listMessages(actor: Actor, chatId: string, query: ListMessagesQueryDto = {}): Promise<MessagesPage> {
     const { chat } = await this.find(actor, chatId);
@@ -488,6 +565,7 @@ export class ChatsService {
       .addOrderBy('m.id', 'DESC')
       // One more than the page, to know whether older messages remain.
       .limit(limit + 1);
+    if (query.run !== undefined) page.andWhere('m.runId = :run', { run: query.run });
     if (query.before !== undefined) {
       if (!(await this.messages.existsBy({ id: query.before, chatId: chat.id }))) throw invalid('before must be the id of a message in this chat.');
       // Compared in the database, at its full timestamp precision.
@@ -495,7 +573,7 @@ export class ChatsService {
     }
     const rows = await page.getMany();
     const shown = rows.slice(0, limit).reverse();
-    const messages = await this.shownTo(actor.userId, chat.workspaceId, shown);
+    const messages = await this.shownTo(actor, chat.workspaceId, shown);
     // The caller's own rating of each agent's answer they see (contracts/product-api.md, "Rating an answer").
     const mine = await this.ratings.mine(actor.userId, messages.filter((message) => !ratingRefusal(message)).map((message) => message.id));
     return {
@@ -522,7 +600,7 @@ export class ChatsService {
       await this.ratings.clear(actor.userId, found.id);
       return { messageId: found.id, rating: null };
     }
-    const [shown] = await this.shownTo(actor.userId, chat.workspaceId, [found]);
+    const [shown] = await this.shownTo(actor, chat.workspaceId, [found]);
     const refusal = ratingRefusal(shown ?? found);
     if (refusal) throw found.role === 'assistant' ? forbidden(refusal) : invalid(refusal);
     await this.ratings.set(chat, actor.userId, found.id, value);
@@ -536,17 +614,22 @@ export class ChatsService {
    * the message's `runId` names it. One run at a time per chat: a lead waiting for the agents it
    * started wakes with its own person's message, sent signed in; anyone else's answers `409`.
    * `options`: for words Otterflo wrote in the caller's name, what they tell of.
+   *
+   * With `answer: false` it is for the people in the chat (contracts/product-api.md, "A message for
+   * people only"): saved, and nothing starts. An agent at work goes on without it, a waiting lead
+   * waits on, and it answers no card; the chat's next run reads it.
    */
-  async postMessage(actor: Actor, chatId: string, input: CreateMessageDto, options: ToldOf = {}): Promise<MessageDto> {
+  async postMessage(actor: Actor, chatId: string, input: PostMessageDto, options: ToldOf = {}): Promise<MessageDto> {
     const { chat, access } = await this.find(actor, chatId);
     // 403 with whom to ask for reply access, and their request (contracts/chat-sharing.md, "Requesting access").
     if (access === 'view') throw await this.accessRequests.cannotReply(chat, actor);
-    const attachments = await this.attachmentsOf(actor, chat, input.attachments ?? []);
+    const forPeople = input.answer === false;
+    if (forPeople && input.agent) throw invalid('No agent answers a message with answer: false. Leave out agent, or answer.');
+    const { attachments, about } = await this.namedIn(actor, chat, input);
     // My files reach a run only when its person chose it, signed in (contracts/product-api.md, "Runs and My files").
     if (input.agent?.myFiles && !isSignedIn(actor)) throw invalid('Only you, signed in, can let a run read your own My files.');
-    const myFiles = input.agent?.myFiles === true || attachments.some((attachment) => attachment.myFile);
-    const agentId =
-      input.agent?.id ?? chat.agentId ?? (await this.agentSettings.resolved(chat.workspaceId)).defaultAgent ?? null;
+    const myFiles = input.agent?.myFiles === true || namesMyFiles({ attachments, about });
+    const agentId = forPeople ? null : (input.agent?.id ?? chat.agentId ?? (await this.agentSettings.resolved(chat.workspaceId)).defaultAgent ?? null);
     const { message, run, waiting } = await this.dataSource.transaction(async (tx) => {
       let run: Run | null = null;
       // Two messages sent at once take turns here, so only one starts a run; so does a deletion.
@@ -556,7 +639,7 @@ export class ChatsService {
       // person's, sent signed in, only. It acts with their access, accounts and budget, so anyone
       // else, and any API key or agent, finds the chat busy, as with a run at work
       // (contracts/agent-swarms.md, "Waiting and waking").
-      const going = await this.runs.goingInChat(chat.id, tx);
+      const going = forPeople ? null : await this.runs.goingInChat(chat.id, tx);
       const waiting = going?.status === 'waiting_helpers' && going.startedBy === actor.userId && isSignedIn(actor) ? going : null;
       if (agentId && going && !waiting) {
         throw conflict('The agent is still working on the last message. Wait for it to finish, or stop it.');
@@ -568,10 +651,12 @@ export class ChatsService {
           role: 'user',
           content: input.content,
           attachments,
+          about,
+          forPeople: forPeople || null,
           authorUserId: actor.userId,
           authorName: displayName(actor),
           authorAgent: actorAgent(actor),
-          ...(asked ? { sourceRoots: asked.roots, sourceUses: asked.sources, pluginUses: asked.plugins } : { sourceRoots: options.tellsOfRoots ?? null }),
+          ...(asked ? { sourceRoots: asked.roots, sourceUses: asked.sources, pluginUses: asked.plugins, sourceChats: asked.chats } : { sourceRoots: options.tellsOfRoots ?? null }),
         }),
       );
       if (waiting) {
@@ -614,14 +699,15 @@ export class ChatsService {
       return { message: saved, run, waiting };
     });
     this.searchIndex.messagePosted(message.id);
+    this.chatEvents.messagesChanged(chat);
     // A person's message opens or moves on the chat's memory window (contracts/memory.md, "Extraction").
     memoryActivity.happened({ kind: 'message', workspaceId: chat.workspaceId, chatId: chat.id });
     if (run) await this.runs.enqueue(run);
     // It is told what the message tells of as it wakes; the answer to its own card tells it nothing new.
-    if (waiting && message.sourceRoots && options.cardAnswer !== waiting.id) await this.runs.tellOf(waiting.id, message.sourceRoots, { sources: message.sourceUses, accounts: message.pluginUses });
-    if (waiting) await this.waitingRuns.wake(waiting.id, { messageId: message.id, from: displayName(actor), text: input.content });
-    // A message naming an open decision card answers it (contracts/agent-swarms.md, "Asking the person"); a card's own answer is one already.
-    if (!options.cardAnswer) await this.chatAnswers
+    if (waiting && message.sourceRoots && options.cardAnswer !== waiting.id) await this.runs.tellOf(waiting.id, message.sourceRoots, { sources: message.sourceUses, accounts: message.pluginUses, chats: message.sourceChats });
+    if (waiting) await this.waitingRuns.wake(waiting.id, { messageId: message.id, from: displayName(actor), text: await this.runs.wakingWords(waiting, actor, message) });
+    // A message naming an open decision card answers it (contracts/agent-swarms.md, "Asking the person"); a card's own answer is one already, and one for people only is none.
+    if (!options.cardAnswer && !forPeople) await this.chatAnswers
       .typed(actor, { chatId: chat.id, messageId: message.id, content: input.content, runId: (run as Run | null)?.id ?? waiting?.id ?? null })
       .catch((error: unknown) => this.logger.warn(`Chat ${chat.id}: a typed answer to a card was not recorded: ${String(error)}`));
     return toMessageDto(message);
@@ -646,7 +732,7 @@ export class ChatsService {
     if (access === 'view') throw await this.accessRequests.cannotReply(chat, actor);
     // As a chat message: My files reach a run only when its person chose it, signed in (contracts/product-api.md, "Runs and My files").
     if (input.agent?.myFiles && !isSignedIn(actor)) throw invalid('Only you, signed in, can let a run read your own My files.');
-    const attachments = await this.attachmentsOf(actor, chat, input.attachments ?? []);
+    const { attachments, about } = await this.namedIn(actor, chat, input);
     const { delivery, ...plain } = input;
     const sentWith: MessageSentWith = {
       agent: input.agent
@@ -674,7 +760,7 @@ export class ChatsService {
       if (!going || (mine && going.status === 'waiting_helpers')) return null;
       const into = mine ? going : null;
       // A run reads its person's own files only when it started with them: one it can't read is refused, never sent on unread.
-      if (into && !into.myFiles && attachments.some((attachment) => attachment.myFile)) {
+      if (into && !into.myFiles && namesMyFiles({ attachments, about })) {
         throw invalid(
           "This run can't read your own My files: it started without them. Attach the file from a shared folder, or send this after the run, with My files on.",
         );
@@ -685,6 +771,7 @@ export class ChatsService {
           role: 'user',
           content: input.content,
           attachments,
+          about,
           authorUserId: actor.userId,
           authorName: displayName(actor),
           authorAgent: actorAgent(actor),
@@ -703,10 +790,15 @@ export class ChatsService {
     if (!taken) return this.postMessage(actor, chat.id, plain, options);
     const { message, into } = taken;
     this.searchIndex.messagePosted(message.id);
+    this.chatEvents.messagesChanged(chat);
     memoryActivity.happened({ kind: 'message', workspaceId: chat.workspaceId, chatId: chat.id });
     if (into) {
       // Saved already: a control that can't go out now reaches the run from its context, or its end.
       await this.runs.deliverMessage(into, message).catch((error: unknown) => this.logger.warn(`Run ${into.id}: a message for it wasn't sent on: ${String(error)}`));
+      // Once its words are on their way: a call that waits for an answer to what they are about waits no longer (contracts/plugins.md, "A message about a card").
+      if (message.about) {
+        await this.aboutKinds.sentTo(message.about, into).catch((error: unknown) => this.logger.warn(`Run ${into.id}: its call waits on, with a message about it sent: ${String(error)}`));
+      }
     }
     return toMessageDto(message);
   }
@@ -727,6 +819,7 @@ export class ChatsService {
       await tx.update(ChatMessage, { id: message.id }, { deliveryState: 'removed' });
       return message;
     });
+    this.chatEvents.messagesChanged(chat);
     if (removed.runId) {
       await this.runs.dropMessage(removed.runId, removed.id).catch((error: unknown) => this.logger.warn(`Run ${removed.runId}: a removed message wasn't dropped: ${String(error)}`));
     }
@@ -936,8 +1029,9 @@ export class ChatsService {
 
   /**
    * For each person, the folders the chat used that they can't open, with how many of its
-   * attachments, steps and agent messages used each (and so will be hidden from them). Advice for
-   * the chat's creator before sharing: hiding happens whenever someone reads, whatever this said.
+   * attachments, things its messages are about, steps and agent messages used each (and so will be
+   * hidden from them). Advice for the chat's creator before sharing: hiding happens whenever
+   * someone reads, whatever this said.
    */
   async shareCheck(actor: Actor, chatId: string, userIds: string[]): Promise<ShareCheckResultDto> {
     const { chat, access } = await this.find(actor, chatId);
@@ -945,11 +1039,12 @@ export class ChatsService {
     const people = [...new Set(userIds)];
     await this.requireMembers(chat.workspaceId, people);
     const teams = await this.shareRoots.teams(chat.workspaceId);
-    const used = await this.chatUses.roots(chat, teams);
+    const abouts = await this.chatUses.abouts(chat, actor.userId);
+    const used = await this.chatUses.roots(chat, teams, abouts);
     const sources = await this.sourceUses.sources(chat.workspaceId);
-    const looks = sources.length ? await this.chatUses.sources(chat, sources) : [];
+    const looks = sources.length ? await this.chatUses.sources(chat, sources, abouts) : [];
     const accounts = await this.pluginUses.accounts(chat.workspaceId);
-    const calls = await this.chatUses.accounts(chat);
+    const calls = await this.chatUses.accounts(chat, abouts);
     return {
       people: await Promise.all(
         people.map(async (userId) => {
@@ -1101,34 +1196,96 @@ export class ChatsService {
   }
 
   /**
+   * What a message names: its attachments, and what it is about (contracts/product-api.md, "What a
+   * message is about"), whose file is attached too, so all that reads attachments has it.
+   */
+  private async namedIn(actor: Actor, chat: Chat, input: Pick<CreateMessageDto, 'attachments' | 'about'>): Promise<{ attachments: MessageAttachment[]; about: StoredAbout | null }> {
+    const attachments = await this.attachmentsOf(actor, chat, input.attachments ?? []);
+    const about = input.about ? await this.aboutOf(actor, chat, input.about) : null;
+    const file = about?.file;
+    if (file && attachments.length < MAX_ATTACHMENTS && !attachments.some((attachment) => attachment.nodeId.toLowerCase() === file.nodeId.toLowerCase())) {
+      attachments.push({ ...file, about: true });
+    }
+    return { attachments, about };
+  }
+
+  /**
+   * The thing a message is about, by its kind's rules, as it is kept. The caller must be able to
+   * open it: 400 otherwise, the same whether it is out of their reach, gone or never was. Its id
+   * isn't said back: a table's has its name, and a request's answer can go to someone else.
+   */
+  private async aboutOf(actor: Actor, chat: Chat, input: MessageAboutInputDto): Promise<StoredAbout> {
+    const thing = await this.aboutKinds.resolve(input.kind, input.id, { actor, workspaceId: chat.workspaceId, chat });
+    if (!thing) throw invalid("A message can be about only what you can open, and you can't open this.");
+    return storedAbout(input.kind, thing, input.parts ?? []);
+  }
+
+  /** A file or folder a message is about: whatever its sender could attach. */
+  private async aboutFile(id: string, { actor, workspaceId, chat }: AboutPerson): Promise<AboutThing | null> {
+    if (!isUuid(id)) return null;
+    try {
+      const found = await (await this.fileFinder(actor, chat))(id.toLowerCase());
+      if (!found) return null;
+      const file = await this.ownedBySender(actor, workspaceId, found);
+      const place = file.myFile || file.chatFile ? null : await this.placeOf(found);
+      return { id: file.nodeId, name: found.node.name, file, ...(place ? { rule: { ...place } } : {}), uses: fileUses(file) };
+    } catch (error) {
+      if (error instanceof StorageError && error.unavailable) throw storageUnavailable();
+      if (error instanceof StorageError && error.status === 403) return null;
+      throw error;
+    }
+  }
+
+  /** The team folder each of these folders is in now, by storage. One it can't tell of is in none. */
+  private async folderRootsNow(workspaceId: string, folderIds: readonly string[]): Promise<Map<string, string>> {
+    const roots = new Map<string, string>();
+    const ids = [...new Set(folderIds)];
+    if (!ids.length) return roots;
+    try {
+      const storage = await this.taskStorage.forIndex(workspaceId);
+      for (let i = 0; i < ids.length; i += FOLDERS_AT_ONCE) {
+        const nodes = await Promise.all(ids.slice(i, i + FOLDERS_AT_ONCE).map((id) => storage.node(id)));
+        for (const node of nodes) if (node && !isPrivateRootId(node.rootId)) roots.set(node.id, node.rootId);
+      }
+    } catch (error) {
+      this.logger.warn(`The folders messages are about were not found: ${String(error)}`);
+    }
+    return roots;
+  }
+
+  /** What tells where a file in a team's folder, or a design or project there, is later (lib/about-files.ts). */
+  private async placeOf({ node, tree }: FoundFile): Promise<FilePlace | null> {
+    const markers = node.kind === 'folder' ? await Promise.all([MANIFEST_FILE, PROJECT_FILE_NAME].map((name) => tree.resolve(`${node.path}/${name}`))) : [];
+    const marker = markers.find((file) => file?.kind === 'file');
+    if (node.kind === 'folder' && !marker) return null;
+    const followed = marker?.id ?? node.id;
+    const known = (await fileRootsNow(this.query, [followed])).has(followed);
+    return { ...(marker ? { marker: marker.id } : {}), ...(known ? KNOWN_FILE : { since: Date.now() }) };
+  }
+
+  /**
+   * What someone shared with the sender is kept as a file of their own (contracts/person-shares.md,
+   * "Agents"): the run starts with it in reach, and it and what comes of it are theirs alone.
+   */
+  private async ownedBySender(actor: Actor, workspaceId: string, { node, attachment }: FoundFile): Promise<MessageAttachment> {
+    if (attachment.chatFile || attachment.myFile || !isPrivateRootId(node.rootId)) return attachment;
+    const mine = (await this.myFiles.rootOf(workspaceId, actor.userId)) ?? (await this.myFiles.ensure(workspaceId, { userId: actor.userId, name: displayName(actor) }));
+    return { nodeId: attachment.nodeId, rootId: mine, myFile: factsOf(node) };
+  }
+
+  /**
    * The attachments with the share root each is in, so readers who can't open that folder get
    * them hidden. The caller must be able to open each one (400 otherwise).
    */
   private async attachmentsOf(actor: Actor, chat: Chat, attached: Array<{ nodeId: string }>): Promise<MessageAttachment[]> {
     if (!attached.length) return [];
-    const workspaceId = chat.workspaceId;
     try {
-      // The chat's own files first (pasted and dropped: its private root), then the person's folders,
-      // their own My files among them when they are signed in (contracts/product-api.md, "Runs and My files").
-      const chatFiles = chat.filesRootId
-        ? this.storage.withToken((await this.storageAccess.issueRoots(actor, workspaceId, { [chat.filesRootId]: ['list', 'read'] })).token)
-        : null;
-      const signedIn = isSignedIn(actor);
-      const mine = signedIn ? await this.myFiles.rootOf(workspaceId, actor.userId) : null;
-      let person: ReturnType<StoragePublicClient['withToken']> | null = null;
+      const find = await this.fileFinder(actor, chat);
       return await Promise.all(
         attached.map(async ({ nodeId }): Promise<MessageAttachment> => {
-          const own = chatFiles ? await chatFiles.node(nodeId) : null;
-          if (own) {
-            return { nodeId, rootId: own.rootId, chatFile: { name: own.name, size: own.size ?? null, mediaType: own.mediaType ?? null } };
-          }
-          person ??= this.storage.withToken((await this.storageAccess.issue(actor, workspaceId, undefined, signedIn ? { myFiles: 'read' } : {})).token);
-          const node = await person.node(nodeId);
-          if (!node) throw invalid(`You can attach only files and folders you can open; ${nodeId} isn't one.`);
-          if (mine && node.rootId === mine) {
-            return { nodeId, rootId: node.rootId, myFile: { name: node.name, size: node.size ?? null, mediaType: node.mediaType ?? null } };
-          }
-          return { nodeId, rootId: node.rootId };
+          const found = await find(nodeId);
+          if (!found) throw invalid(`You can attach only files and folders you can open; ${nodeId} isn't one.`);
+          return found.attachment;
         }),
       );
     } catch (error) {
@@ -1140,16 +1297,38 @@ export class ChatsService {
     }
   }
 
+  /** Looks files and folders up as this person opens them: each with its attachment as it is kept; null when they can't open it. */
+  private async fileFinder(actor: Actor, chat: Chat): Promise<(nodeId: string) => Promise<FoundFile | null>> {
+    const workspaceId = chat.workspaceId;
+    // The chat's own files first (pasted and dropped: its private root), then the person's folders,
+    // their own My files among them when they are signed in (contracts/product-api.md, "Runs and My files").
+    const chatFiles = chat.filesRootId
+      ? this.storage.withToken((await this.storageAccess.issueRoots(actor, workspaceId, { [chat.filesRootId]: ['list', 'read'] })).token)
+      : null;
+    const signedIn = isSignedIn(actor);
+    const mine = signedIn ? await this.myFiles.rootOf(workspaceId, actor.userId) : null;
+    let person: StorageSession | null = null;
+    return async (nodeId) => {
+      const own = chatFiles ? await chatFiles.node(nodeId) : null;
+      if (own) return { node: own, attachment: { nodeId, rootId: own.rootId, chatFile: factsOf(own) }, tree: chatFiles! };
+      person ??= this.storage.withToken((await this.storageAccess.issue(actor, workspaceId, undefined, signedIn ? { myFiles: 'read' } : {})).token);
+      const node = await person.node(nodeId);
+      if (!node) return null;
+      return { node, attachment: { nodeId, rootId: node.rootId, ...(mine && node.rootId === mine ? { myFile: factsOf(node) } : {}) }, tree: person };
+    };
+  }
+
   /** Of these messages of a chat, by id, the ones no agent wrote (a routine's, GitHub's, Otterflo's in a person's name) that are hidden from a reader of it. */
-  async hiddenNews(userId: string, workspaceId: string, messageIds: readonly string[]): Promise<Set<string>> {
+  async hiddenNews(actor: Actor, workspaceId: string, messageIds: readonly string[]): Promise<Set<string>> {
     const asked = { id: In([...messageIds]), role: 'user' as const };
     const news = await this.messages.findBy([{ ...asked, authorAgent: Not(IsNull()) }, { ...asked, sourceRoots: Not(IsNull()) }]);
-    return new Set((await this.shownTo(userId, workspaceId, news)).filter((message) => message.hidden).map((message) => message.id));
+    return new Set((await this.shownTo(actor, workspaceId, news)).filter((message) => message.hidden).map((message) => message.id));
   }
 
   /** Messages as one reader sees them: hidden parts per their access now. */
-  private async shownTo(userId: string, workspaceId: string, messages: ChatMessage[]): Promise<MessageDto[]> {
+  private async shownTo(actor: Actor, workspaceId: string, messages: ChatMessage[]): Promise<MessageDto[]> {
     if (!messages.length) return [];
+    const { userId } = actor;
     const teams = await this.shareRoots.teams(workspaceId);
     const reader = await this.shareRoots.reader(workspaceId, userId, teams, messages[0]?.chatId);
     const legacy = await this.legacyRoots(workspaceId, messages, teams);
@@ -1158,8 +1337,17 @@ export class ChatsService {
     const legacySources = await this.legacySources(workspaceId, messages, sources);
     const plugins = await this.pluginUses.reader(workspaceId, userId);
     // The chats its answers opened as chats quoted: each reader must be able to read them (contracts/chat-sharing.md).
-    const chats = await readableChats((sql, params) => this.dataSource.query(sql, params), workspaceId, userId, messages.flatMap((message) => message.sourceChats ?? []));
-    return messages.map((message) => shownMessage(message, reader, userId, legacy, sourceReader, legacySources, plugins, chats));
+    const chats = await readableChats(this.query, workspaceId, userId, messages.flatMap((message) => message.sourceChats ?? []));
+    // What the messages are about: whether this reader could open each now, one lookup per kind (contracts/product-api.md, "What a message is about").
+    const about = messages.filter((message) => message.role === 'user' && message.about);
+    const seen = about.length
+      ? await this.aboutKinds.visible(
+          about.map((message) => ({ about: message.about!, own: message.authorUserId === userId && isSignedIn(actor) })),
+          { workspaceId, userId, roots: reader, sources: sourceReader, accounts: plugins },
+        )
+      : [];
+    const open = new Set(about.filter((_message, at) => seen[at]).map((message) => message.id));
+    return messages.map((message) => shownMessage(message, reader, userId, legacy, sourceReader, legacySources, plugins, chats, open.has(message.id)));
   }
 
   /**
@@ -1226,8 +1414,10 @@ function shownMessage(
   plugins: PluginReader,
   /** Of the chats these messages quoted, those the reader can read. */
   chats: ReadonlySet<string>,
+  /** Whether the reader could open what the message is about. */
+  aboutOpen: boolean,
 ): MessageDto {
-  const dto = toMessageDto(message);
+  const dto = { ...toMessageDto(message), about: null };
   const personRoots = (message.authorUserId && legacy.get(message.authorUserId)) || [];
   if (message.role === 'assistant') {
     const roots = messageRoots(message.sourceRoots, personRoots);
@@ -1243,9 +1433,14 @@ function shownMessage(
   // A routine's message about a plugin event: the account's, as what followed it (contracts/routines.md, "Plugin").
   // GitHub's about a pull request: its repo's folder's (contracts/github.md, "Watching a pull request").
   // One Otterflo wrote in a person's name: what it tells of (`ToldOf`).
-  const news = newsHiddenBy(message, personRoots, reader, sources, plugins);
+  const news = newsHiddenBy(message, personRoots, reader, sources, plugins, chats);
   if (news) return { ...dto, content: newsLine(message), attachments: [], hidden: true, ...news };
-  return { ...dto, attachments: (message.attachments ?? []).map((attachment) => attachmentFor(attachment, reader, message.authorUserId === readerId)) };
+  const attachments = (message.attachments ?? []).flatMap((attachment) => {
+    const shown = attachmentFor(attachment, reader, message.authorUserId === readerId);
+    // The file it is about, which nobody attached: a reader who can't open it isn't told that it was a file, or whose.
+    return attachment.about && (!aboutOpen || 'hidden' in shown) ? [] : [shown];
+  });
+  return { ...dto, attachments, about: aboutFor(message.about, aboutOpen, message.authorUserId === readerId) };
 }
 
 /** What a reader gets in place of a message no agent wrote that is hidden from them: what it was, in one line. */

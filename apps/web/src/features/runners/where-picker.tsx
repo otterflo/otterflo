@@ -18,7 +18,7 @@ import { modelHint, type WhereOption } from "./where";
 export const showsWhere = (options: readonly WhereOption[]) => options.some((option) => option.kind === "runner");
 
 function Mark({ option }: { option: WhereOption }) {
-  return option.runner && option.presence ? <RunnerMark name={option.name} presence={option.presence} /> : <CloudMark />;
+  return option.runner && option.presence ? <RunnerMark presence={option.presence} /> : <CloudMark />;
 }
 
 function PresenceWord({ option }: { option: WhereOption }) {
@@ -31,16 +31,14 @@ function PresenceWord({ option }: { option: WhereOption }) {
 }
 
 /** One place: mark, name and state on the first line, the reason (when there is one) under it. */
-export function WhereOptionLabel({ option, selected = false }: { option: WhereOption; selected?: boolean }) {
+export function WhereOptionLabel({ option }: { option: WhereOption }) {
   const off = Boolean(option.reason);
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2" title={option.reason?.full}>
       <Mark option={option} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className={cn("truncate", off ? "text-muted-foreground" : selected ? "text-tint-foreground" : "text-foreground")}>
-            {option.name}
-          </span>
+          <span className={cn("truncate", off ? "text-muted-foreground" : "text-foreground")}>{option.name}</span>
           <PresenceWord option={option} />
         </span>
         {option.reason ? <span className="truncate text-xs leading-4 text-muted-foreground">{option.reason.short}</span> : null}
@@ -72,10 +70,10 @@ export function WhereMenuGroup({
             className={cn(
               "gap-2",
               option.reason && "h-auto min-h-[30px] py-1 data-disabled:opacity-100",
-              option.where === value && !option.reason && "bg-tint data-highlighted:bg-tint-hover",
+              option.where === value && !option.reason && "bg-selected data-highlighted:bg-selected-hover",
             )}
           >
-            <WhereOptionLabel option={option} selected={option.where === value} />
+            <WhereOptionLabel option={option} />
             {option.reason ? <BlockedIcon /> : null}
           </DropdownMenuRadioItem>
         ))}
@@ -88,7 +86,7 @@ function BlockedIcon() {
   return <HugeiconsIcon icon={UnavailableIcon} strokeWidth={1.5} aria-hidden className="absolute right-2 size-3.5 text-muted-foreground" />;
 }
 
-/** The task's Start menu: a "Where" list, the picked place on the tint, and the model hint under it. */
+/** The task's Start menu: a "Where" list, the picked place in gray, and the model hint under it. */
 export function WhereList({
   options,
   value,
@@ -117,12 +115,12 @@ export function WhereList({
               onClick={() => !option.reason && onChange(option.where)}
               className={cn(
                 "relative flex min-h-[30px] shrink-0 items-center gap-2 rounded-sm pr-8 pl-1.5 text-left text-sm outline-none transition-colors",
-                option.reason ? "cursor-not-allowed py-1" : selected ? "bg-tint focus-visible:bg-tint-hover" : "hover:bg-accent focus-visible:bg-accent",
+                option.reason ? "cursor-not-allowed py-1" : selected ? "bg-selected focus-visible:bg-selected-hover" : "hover:bg-accent focus-visible:bg-accent",
               )}
             >
-              <WhereOptionLabel option={option} selected={selected} />
+              <WhereOptionLabel option={option} />
               {selected && !option.reason ? (
-                <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="absolute right-2 size-3.5 text-tint-foreground" />
+                <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="absolute right-2 size-3.5 text-foreground" />
               ) : option.reason ? (
                 <BlockedIcon />
               ) : null}
@@ -177,7 +175,7 @@ export function WhereSelect({
             disabled={Boolean(option.reason)}
             className={cn(option.reason && "h-auto min-h-[30px] py-1 data-disabled:opacity-100")}
           >
-            <WhereOptionLabel option={option} selected={option.where === value} />
+            <WhereOptionLabel option={option} />
             {option.reason ? <BlockedIcon /> : null}
           </SelectItem>
         ))}

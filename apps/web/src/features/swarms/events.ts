@@ -1,5 +1,5 @@
 import { parseHelperRow, parseHelperRows } from "./parse";
-import { helperKey, isHiddenHelper, type HelperRow, type HelperState } from "./types";
+import { helperKey, isHiddenHelper, type HelperRow } from "./types";
 
 /*
  * A lead's own events about the agents it started (contracts/agent-swarms.md, "Events"): the chat
@@ -138,14 +138,4 @@ export function mergeHelperRows(listed: readonly HelperRow[], listedAt: number, 
     if (!keys.has(key) && live.rows[key]) merged.push(live.rows[key]!.row);
   }
   return merged;
-}
-
-/** Each state's count, for the tree's dots and the In flight page. */
-export function stateCounts(rows: readonly HelperRow[]): Partial<Record<HelperState, number>> {
-  const counts: Partial<Record<HelperState, number>> = {};
-  for (const row of rows) {
-    if (!row.state) continue;
-    counts[row.state] = (counts[row.state] ?? 0) + 1;
-  }
-  return counts;
 }

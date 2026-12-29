@@ -499,6 +499,25 @@ describe('task files written through the file tools', () => {
   });
 });
 
+describe('a version brought back through the file tools', () => {
+  it('tells of it with an Undo, and tells nothing when the file was as it asked already', async () => {
+    const { fake, files: workspace } = files();
+    const done: unknown[] = [];
+    workspace.onDone = (notice) => done.push(notice);
+    const path = '/General/plan.md';
+    await workspace.writeFile({ path, content: 'One\n' });
+    await workspace.writeFile({ path, content: 'Two\n', baseVersion: 1 });
+    await workspace.restoreVersion({ path, version: 1 });
+    expect(done).toEqual([expect.objectContaining({ undo: expect.objectContaining({ version: 2 }) })]);
+
+    // The storage service saves nothing then, and answers with the version that is there.
+    const node = fake.nodes.find((one) => one.name === 'plan.md')!;
+    fake.restore = async () => ({ node, version: (await fake.versions(node.id))[0]! }) as never;
+    expect(await workspace.restoreVersion({ path, version: 3 })).toMatchObject({ version: 3 });
+    expect(done).toHaveLength(1);
+  });
+});
+
 describe('files as base64 through the MCP tools (contracts/agent-runs.md, "Files as base64")', () => {
   const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 7)]);
   const XLSX = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('xl/workbook.xml'), Buffer.alloc(64, 0)]);

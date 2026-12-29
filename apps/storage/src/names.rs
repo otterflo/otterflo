@@ -87,6 +87,24 @@ pub fn split_path(path: &str) -> Result<Vec<&str>, ApiError> {
     Ok(names)
 }
 
+/// `name` with a number, for when it is taken: `report.pdf` is `report 2.pdf`, then `report 3.pdf`.
+/// The number goes before the ending, for files and folders alike, as in the web app
+/// (`nextFreeName` in `apps/web/src/lib/tree/names.ts`), so `Hero.design` stays a design. A name
+/// that would grow too long loses the end of what stands before the number.
+pub fn numbered(name: &str, number: u32) -> String {
+    let number = format!(" {number}");
+    let (stem, ending) = match name.rfind('.') {
+        // What is longer than half a name isn't an ending: cutting there would leave nothing.
+        Some(dot) if dot > 0 && name.len() - dot <= MAX_NAME_BYTES / 2 => name.split_at(dot),
+        _ => (name, ""),
+    };
+    let room = MAX_NAME_BYTES - number.len() - ending.len();
+    format!(
+        "{}{number}{ending}",
+        &stem[..stem.floor_char_boundary(room)]
+    )
+}
+
 /// `parent` + `/` + `name`.
 pub fn join(parent: &str, name: &str) -> String {
     let mut path = String::with_capacity(parent.len() + 1 + name.len());
@@ -154,6 +172,44 @@ mod tests {
         assert_eq!(name_key("οδος"), name_key("οδοσ"));
         assert_eq!(name_key("\u{212a}elvin"), name_key("kelvin"));
         assert_ne!(name_key("plan.md"), name_key("plan.mdx"));
+    }
+
+    #[test]
+    fn a_number_goes_before_the_ending() {
+        for (name, second) in [
+            ("report.pdf", "report 2.pdf"),
+            ("a.tar.gz", "a.tar 2.gz"),
+            ("README", "README 2"),
+            (".env", ".env 2"),
+            (".env.local", ".env 2.local"),
+            ("Hero.design", "Hero 2.design"),
+            ("plan 2.md", "plan 2 2.md"),
+            ("ends in a dot.", "ends in a dot 2."),
+        ] {
+            assert_eq!(numbered(name, 2), second);
+        }
+        assert_eq!(numbered("report.pdf", 117), "report 117.pdf");
+
+        // Whatever the name, every number of it is a name of its own.
+        for name in [
+            &"x".repeat(255),
+            &format!("{}.md", "x".repeat(252)),
+            &format!("{}.md", "\u{1f9a6}".repeat(63)),
+            &format!("a.{}", "x".repeat(253)),
+            &format!("{}.{}", "\u{e9}".repeat(64), "x".repeat(126)),
+            &format!(".{}", "\u{e9}".repeat(127)),
+        ] {
+            assert!(validate(name).is_ok(), "{name}");
+            let mut seen = std::collections::HashSet::from([name_key(name)]);
+            for number in [2, 3, 10, 999, u32::MAX] {
+                let numbered = numbered(name, number);
+                assert!(validate(&numbered).is_ok(), "{numbered}");
+                assert!(!numbered.starts_with(' '), "{numbered}");
+                assert!(seen.insert(name_key(&numbered)), "{numbered}");
+            }
+        }
+        let long = format!("{}.md", "x".repeat(252));
+        assert_eq!(numbered(&long, 2), format!("{} 2.md", "x".repeat(250)));
     }
 
     #[test]

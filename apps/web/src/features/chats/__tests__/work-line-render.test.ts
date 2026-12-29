@@ -10,8 +10,8 @@ import { at, pathIn } from "@/lib/links";
 import { IDS, itemsTree, NOW, seedItems, seedMissingTask, SLUG, TASK, WORKSPACE_ID } from "../item-cards/fixtures";
 import { applyRunEvents, emptyRunState, type RunState } from "../run-state";
 import { parseRunEvent, type RunEvent } from "../run-types";
-import { NameText, PlanLine, WorkLineView } from "../work-line";
-import { runPieces, type WorkLine } from "../work-lines";
+import { Checklist, NameText, PlanLine, WorkRows } from "../work-line";
+import { runPieces, turnSteps } from "../work-lines";
 
 /*
  * Workspace items in a run, as they render (server-side, no browser): the files, folders and tasks
@@ -79,21 +79,20 @@ describe("items named in a run", () => {
     expect(textOf(markup)).toBe("Read old.md and MKT-404");
   });
 
-  it("names the files in a folded line's summary as links", () => {
+  it("names the files in the steps as links", () => {
     const state = stateOf([
       ["step.started", { stepId: "s1", tool: { name: "read", server: "sandbox" }, title: "Read Marketing/campaigns/Launch plan.md", paths: [LAUNCH_PLAN] }],
       ["step.finished", { stepId: "s1", status: "ok", summary: "Done" }],
       ["message.completed", { messageId: "m-1", text: "Read it." }],
     ]);
-    const line = runPieces(state).find((piece) => piece.kind === "work")!;
-    const markup = render(createElement(WorkLineView, { line: (line as { line: WorkLine }).line, run: state, viewerId: "u-alex" }));
+    const markup = render(createElement(WorkRows, { steps: turnSteps(runPieces(state)), run: state, viewerId: "u-alex" }));
     expect(textOf(markup)).toContain("Read Launch plan.md");
     expect(links(markup)).toEqual([{ href: PLAN_HREF, text: "Launch plan.md" }]);
-    expect(markup).toContain('data-work-line="done"');
-    expect(markup).toContain('aria-label="Show every step"');
+    expect(markup).toContain('aria-label="Steps"');
+    // Its raw facts are one more click away.
+    expect(markup).toContain('aria-label="Show the details"');
     expect(markup).toContain('aria-expanded="false"');
-    expect(markup).not.toContain('aria-label="Steps"');
-    expect(markup).toContain("1 step");
+    expect(markup).not.toContain("data-step-details");
   });
 
   it("opens an item here on a plain click, and leaves ⌘, Ctrl and the middle button to the browser", () => {
@@ -148,15 +147,15 @@ describe("the plan line", () => {
         ],
       }),
     );
-    expect(markup.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|")).toContain("|Plan|2 of 4|·|Find 10 videos and check each link|");
+    expect(markup.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|")).toContain("|2 of 4|·|Find 10 videos and check each link|");
+    expect(markup).toContain('aria-label="Checklist, 2 of 4 done. Find 10 videos and check each link"');
     // Closed by default: the items show once it opens.
-    expect(markup).not.toContain('aria-label="Plan"');
+    expect(markup).not.toContain('aria-label="Checklist"');
   });
 
-  it("opens on its items while the agent works: done ones checked, with no change of weight", () => {
+  it("says each item's state in words, the one it is on, and changes no weight", () => {
     const markup = render(
-      createElement(PlanLine, {
-        defaultOpen: true,
+      createElement(Checklist, {
         entries: [
           { content: "Read the notes", status: "completed" },
           { content: "Tidy them", status: "in_progress" },
@@ -164,11 +163,19 @@ describe("the plan line", () => {
         ],
       }),
     );
-    expect(markup).toContain('aria-label="Plan"');
-    expect(markup).toContain('aria-label="Done"');
-    expect(markup).toContain('aria-label="In progress"');
-    expect(markup).toContain('aria-label="To do"');
-    expect(markup).not.toMatch(/font-(semibold|bold|medium)[^"]*"[^>]*>Read the notes/);
+    expect(markup).toContain('aria-label="Checklist"');
+    expect(textOf(markup)).toBe("Done: Read the notesDoing now: Tidy themTo do: Save them");
+    expect(markup.match(/aria-current="step"/g)).toHaveLength(1);
+    expect(markup).not.toMatch(/font-(semibold|bold|medium)/);
+  });
+
+  it("folds what is done in a long checklist, so the item it is on stays in view", () => {
+    const entries = Array.from({ length: 12 }, (_, index) => ({ content: `Item ${index + 1}`, status: index < 7 ? ("completed" as const) : index === 7 ? ("in_progress" as const) : ("pending" as const) }));
+    const markup = render(createElement(Checklist, { entries }));
+    expect(textOf(markup)).toContain("7 done");
+    expect(textOf(markup)).not.toContain("Item 7");
+    expect(textOf(markup)).toContain("Doing now: Item 8");
+    expect(markup.match(/<li /g)).toHaveLength(6);
   });
 });
 
@@ -181,12 +188,9 @@ describe("a script's calls", () => {
       ["step.finished", { stepId: "c1", status: "ok", summary: "Script completed" }],
       ["message.completed", { messageId: "m1", text: "Read it." }],
     ]);
-    const line = runPieces(state).find((piece) => piece.kind === "work")!;
-    const markup = render(createElement(WorkLineView, { line: (line as { line: WorkLine }).line, run: state, viewerId: "u-alex", defaultOpen: true }));
-    const rows = textOf(markup);
-    expect(rows).toContain("Ran a script");
-    // The call is under the script's row (closed), not a row of the line.
+    const markup = render(createElement(WorkRows, { steps: turnSteps(runPieces(state)), run: state, viewerId: "u-alex" }));
+    expect(textOf(markup)).toContain("Ran a script");
+    // The call is under the script's row (closed), not a row of its own.
     expect(markup.match(/<li /g)).toHaveLength(1);
-    expect(rows).toContain("2 steps");
   });
 });

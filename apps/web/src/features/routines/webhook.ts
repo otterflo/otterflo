@@ -1,5 +1,5 @@
 /*
- * "Try it" on a webhook routine (W52): how a sender signs a request, in curl, Node and Python,
+ * "Try it" on a webhook routine: how a sender signs a request, in curl, Node and Python,
  * as contracts/routines.md ("Webhook") says: `Otterflo-Signature: t=<unix seconds>,v1=<hex>`,
  * where v1 is HMAC-SHA256 with the secret over `<t>.<raw body>`. The secret is never written
  * into a snippet: each reads it from OTTERFLO_WEBHOOK_SECRET, so a copied snippet holds none.
@@ -15,8 +15,6 @@ export const SNIPPET_LANGUAGES: ReadonlyArray<{ id: SnippetLanguage; label: stri
 
 export const SECRET_VARIABLE = "OTTERFLO_WEBHOOK_SECRET";
 export const SIGNATURE_HEADER = "Otterflo-Signature";
-/** What a sender may send at most. */
-export const MAX_BODY_BYTES = 256 * 1024;
 
 const SAMPLE = '{"event":"test","message":"Hello from Otterflo"}';
 
@@ -69,9 +67,3 @@ export function signingSnippet(language: SnippetLanguage, url: string): string {
       ].join("\n");
   }
 }
-
-/** What each answer from the hook means, for the deliveries' Status column. */
-export const DELIVERY_STATUS: Record<202 | 429, { label: string; tone: "success" | "warning" }> = {
-  202: { label: "202", tone: "success" },
-  429: { label: "429", tone: "warning" },
-};

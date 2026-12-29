@@ -8,7 +8,11 @@ import { startTestApp, type TestApp } from './setup/test-app.js';
 type Person = Awaited<ReturnType<TestApp['signUp']>>;
 type Json = Record<string, any>;
 
-const DEFAULTS = { sidePanel: { order: [], collapsed: [] }, layout: { chatSide: 'center', filePanelWidth: null } };
+const DEFAULTS = {
+  sidePanel: { order: [], collapsed: [] },
+  layout: { chatSide: 'center', filePanelWidth: null, chatWidth: null },
+  menu: { hidden: [] },
+};
 
 describe('UI settings and favorites (e2e)', () => {
   let t: TestApp;
@@ -80,7 +84,8 @@ describe('UI settings and favorites (e2e)', () => {
       const both = (await sam.agent.get(settingsPath()).expect(200)).body;
       expect(both).toEqual({
         sidePanel: { order: ['chats', 'favorites', 'teamspaces'], collapsed: ['shared'] },
-        layout: { chatSide: 'right', filePanelWidth: 520 },
+        layout: { chatSide: 'right', filePanelWidth: 520, chatWidth: null },
+        menu: { hidden: [] },
         updatedAt: expect.any(String),
       });
       // At the same moment, too.
@@ -92,9 +97,19 @@ describe('UI settings and favorites (e2e)', () => {
       expect((await alex.agent.get(settingsPath()).expect(200)).body).toMatchObject(DEFAULTS);
     });
 
+    it('keeps how wide the chat is beside a page, for that person only', async () => {
+      const wide = await patch(sam, { layout: { chatWidth: 460 } }).expect(200);
+      expect(wide.body.layout).toEqual({ chatSide: 'right', filePanelWidth: 600, chatWidth: 460 });
+      // Another field changes, the width stays.
+      expect((await patch(sam, { layout: { chatSide: 'center' } }).expect(200)).body.layout).toEqual({ chatSide: 'center', filePanelWidth: 600, chatWidth: 460 });
+      expect((await sam.agent.get(settingsPath()).expect(200)).body.layout.chatWidth).toBe(460);
+      expect((await alex.agent.get(settingsPath()).expect(200)).body.layout.chatWidth).toBeNull();
+      expect((await patch(sam, { layout: { chatSide: 'right', chatWidth: null } }).expect(200)).body.layout).toEqual({ chatSide: 'right', filePanelWidth: 600, chatWidth: null });
+    });
+
     it('puts a field, or a whole group, back to its default with null; an empty body changes nothing', async () => {
-      expect((await patch(sam, { layout: { filePanelWidth: null } }).expect(200)).body.layout).toEqual({ chatSide: 'right', filePanelWidth: null });
-      expect((await patch(sam, {}).expect(200)).body.layout).toEqual({ chatSide: 'right', filePanelWidth: null });
+      expect((await patch(sam, { layout: { filePanelWidth: null } }).expect(200)).body.layout).toEqual({ chatSide: 'right', filePanelWidth: null, chatWidth: null });
+      expect((await patch(sam, {}).expect(200)).body.layout).toEqual({ chatSide: 'right', filePanelWidth: null, chatWidth: null });
       expect((await patch(sam, { sidePanel: null }).expect(200)).body.sidePanel).toEqual({ order: [], collapsed: [] });
       expect((await patch(sam, { layout: null }).expect(200)).body).toMatchObject(DEFAULTS);
       const row = await t.db.query(`SELECT settings FROM ui_settings WHERE workspace_id = $1 AND user_id = $2`, [ws, sam.userId]);
@@ -112,13 +127,25 @@ describe('UI settings and favorites (e2e)', () => {
         [{ layout: { chatSide: 'left' } }, /"center" or "right"/],
         [{ layout: { filePanelWidth: 100 } }, /240 to 1600/],
         [{ layout: { filePanelWidth: 300.5 } }, /whole number/],
+        [{ layout: { chatWidth: 319 } }, /layout\.chatWidth .* 320 to 720/],
+        [{ layout: { chatSide: 'right', chatWidth: 721 } }, /320 to 720/],
+        [{ layout: { chatWidth: '460' } }, /whole number/],
         [{ layout: 'wide' }, /layout must be an object/],
+        [{ menu: { hidden: ['home'] } }, /^Only tasks, design and code can be taken out of the menu\.$/],
+        [{ menu: { hidden: ['code', 'plugins'] } }, /^Only tasks, design and code/],
+        [{ menu: { hidden: ['code', 'code'] } }, /menu\.hidden names "code" twice/],
+        [{ menu: { hidden: ['tasks', 'design', 'code', 'tasks'] } }, /at most 3/],
+        [{ menu: { hidden: 'code' } }, /must be a list of sections/],
+        [{ menu: { shown: ['code'] } }, /menu has no "shown"/],
+        // One part that doesn't fit, and the rest of the body isn't saved either.
+        [{ sidePanel: { order: ['private'] }, menu: { hidden: ['nowhere'] } }, /^Only tasks, design and code/],
+        [{ menu: { hidden: ['code'] }, layout: { chatWidth: 1 } }, /320 to 720/],
       ] as const) {
         const res = await patch(alex, body).expect(400);
         expect(res.body.error.code).toBe('invalid');
         expect(res.body.error.message).toMatch(message);
       }
-      expect((await alex.agent.get(settingsPath()).expect(200)).body.sidePanel.order).toEqual(['teamspaces', 'chats']);
+      expect((await alex.agent.get(settingsPath()).expect(200)).body).toMatchObject({ sidePanel: { order: ['teamspaces', 'chats'] }, layout: DEFAULTS.layout, menu: DEFAULTS.menu });
     });
 
     it('answers 403 to an API key and 404 to someone outside the workspace', async () => {
@@ -126,6 +153,7 @@ describe('UI settings and favorites (e2e)', () => {
       for (const call of [
         t.browser().get(settingsPath()),
         t.browser().patch(settingsPath()).send({ layout: { chatSide: 'right' } }),
+        t.browser().patch(settingsPath()).send({ menu: { hidden: ['code'] } }),
         t.browser().get(favoritesPath()),
         t.browser().post(favoritesPath()).send({ kind: 'node', id: general.rootId }),
       ]) {
@@ -134,7 +162,95 @@ describe('UI settings and favorites (e2e)', () => {
       }
       await dana.agent.get(settingsPath()).expect(404);
       await dana.agent.patch(settingsPath()).send({ layout: { chatSide: 'right' } }).expect(404);
+      await dana.agent.patch(settingsPath()).send({ menu: { hidden: ['code'] } }).expect(404);
       await dana.agent.get(favoritesPath()).expect(404);
+    });
+  });
+
+  describe('what is in the menu', () => {
+    const column = async (person: Person, workspaceId = ws) =>
+      (await t.db.query(`SELECT hidden_apps FROM ui_settings WHERE workspace_id = $1 AND user_id = $2`, [workspaceId, person.userId])).rows[0]?.hidden_apps;
+    const menu = async (person: Person, workspaceId = ws) =>
+      (await person.agent.get(`/v1/workspaces/${workspaceId}/ui-settings`).expect(200)).body.menu as Json;
+
+    it('takes sections out of the menu, and puts them back', async () => {
+      const without = await patch(sam, { menu: { hidden: ['code', 'design'] } }).expect(200);
+      expect(without.body.menu).toEqual({ hidden: ['code', 'design'] });
+      expect(await menu(sam)).toEqual({ hidden: ['code', 'design'] });
+      // The list is replaced whole.
+      expect((await patch(sam, { menu: { hidden: ['tasks'] } }).expect(200)).body.menu).toEqual({ hidden: ['tasks'] });
+      expect(await column(sam)).toEqual(['tasks']);
+      // A menu that names nothing changes nothing.
+      expect((await patch(sam, { menu: {} }).expect(200)).body.menu).toEqual({ hidden: ['tasks'] });
+      // All shown again, in each of the ways to say it.
+      for (const all of [{ menu: { hidden: [] } }, { menu: { hidden: null } }, { menu: null }]) {
+        await patch(sam, { menu: { hidden: ['tasks', 'design', 'code'] } }).expect(200);
+        expect((await patch(sam, all).expect(200)).body.menu).toEqual({ hidden: [] });
+        expect(await column(sam)).toBeNull();
+      }
+    });
+
+    it('stays when another part is saved, and leaves the others as they are', async () => {
+      await patch(sam, { sidePanel: { order: ['chats', 'private'] }, layout: { chatSide: 'right' }, menu: { hidden: ['code'] } }).expect(200);
+      const saved = await patch(sam, { sidePanel: { collapsed: ['chats'] } }).expect(200);
+      expect(saved.body).toMatchObject({ sidePanel: { order: ['chats', 'private'], collapsed: ['chats'] }, layout: { chatSide: 'right' }, menu: { hidden: ['code'] } });
+      const hidden = await patch(sam, { menu: { hidden: ['design'] } }).expect(200);
+      expect(hidden.body).toMatchObject({ sidePanel: { order: ['chats', 'private'], collapsed: ['chats'] }, layout: { chatSide: 'right' }, menu: { hidden: ['design'] } });
+      // Putting the other groups back to how they start isn't about the menu.
+      expect((await patch(sam, { sidePanel: null, layout: null }).expect(200)).body).toMatchObject({ ...DEFAULTS, menu: { hidden: ['design'] } });
+    });
+
+    it('stays when the version before this one saves the side panel', async () => {
+      await patch(sam, { menu: { hidden: ['design', 'code'] } }).expect(200);
+      // Its statement, word for word: it makes the document anew from the two groups it knows.
+      await t.db.query(
+        `INSERT INTO "ui_settings" ("workspace_id", "user_id", "settings", "updated_at")
+         VALUES ($1, $2, $3::jsonb, now())
+         ON CONFLICT ("workspace_id", "user_id") DO UPDATE SET
+           "settings" = jsonb_strip_nulls(jsonb_build_object(
+             'sidePanel', (CASE WHEN $4::boolean THEN '{}'::jsonb ELSE COALESCE("ui_settings"."settings" -> 'sidePanel', '{}'::jsonb) END) || $5::jsonb,
+             'layout', (CASE WHEN $6::boolean THEN '{}'::jsonb ELSE COALESCE("ui_settings"."settings" -> 'layout', '{}'::jsonb) END) || $7::jsonb
+           )),
+           "updated_at" = now()
+         RETURNING "settings", "updated_at"`,
+        [ws, sam.userId, JSON.stringify({ sidePanel: { order: ['private'] }, layout: {} }), false, JSON.stringify({ order: ['private'] }), false, '{}'],
+      );
+      const after = (await sam.agent.get(settingsPath()).expect(200)).body as Json;
+      expect(after.sidePanel.order).toEqual(['private']);
+      expect(after.menu).toEqual({ hidden: ['design', 'code'] });
+    });
+
+    it('is saved by two tabs at once, each its own part', async () => {
+      await patch(sam, { sidePanel: null, menu: null }).expect(200);
+      await Promise.all([
+        patch(sam, { menu: { hidden: ['tasks'] } }).expect(200),
+        patch(sam, { sidePanel: { order: ['private', 'chats'] } }).expect(200),
+        patch(sam, { layout: { chatWidth: 500 } }).expect(200),
+      ]);
+      expect((await sam.agent.get(settingsPath()).expect(200)).body).toMatchObject({
+        sidePanel: { order: ['private', 'chats'] },
+        layout: { chatWidth: 500 },
+        menu: { hidden: ['tasks'] },
+      });
+    });
+
+    it('is each person’s own, in each workspace', async () => {
+      const others = [await t.createWorkspace(sam.agent, 'Acme West'), await t.createWorkspace(sam.agent, 'Acme East')];
+      await sam.agent.patch(`/v1/workspaces/${others[0]!.id}/ui-settings`).send({ menu: { hidden: ['code'] } }).expect(200);
+      await patch(sam, { menu: { hidden: ['tasks', 'code'] } }).expect(200);
+      expect(await menu(sam)).toEqual({ hidden: ['tasks', 'code'] });
+      expect(await menu(sam, others[0]!.id)).toEqual({ hidden: ['code'] });
+      expect(await menu(sam, others[1]!.id)).toEqual({ hidden: [] });
+      // Alex owns the workspace, and has a menu of their own.
+      expect(await menu(alex)).toEqual({ hidden: [] });
+      await alex.agent.patch(`/v1/workspaces/${others[0]!.id}/ui-settings`).send({ menu: { hidden: ['code'] } }).expect(404);
+    });
+
+    it('shows a section this version does not know, taken out by a later one', async () => {
+      await patch(sam, { menu: { hidden: ['code'] } }).expect(200);
+      await t.db.query(`UPDATE ui_settings SET hidden_apps = '{apps,code}' WHERE workspace_id = $1 AND user_id = $2`, [ws, sam.userId]);
+      expect(await menu(sam)).toEqual({ hidden: ['code'] });
+      await patch(sam, { menu: null, sidePanel: null, layout: null }).expect(200);
     });
   });
 

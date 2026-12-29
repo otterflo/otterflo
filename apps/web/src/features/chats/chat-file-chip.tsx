@@ -3,12 +3,13 @@ import { Button } from "@otterflo/ui/components/button";
 import { Input } from "@otterflo/ui/components/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Download01Icon, Folder01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { Download01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { ChatFile } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { findChild } from "@/lib/tree/tree-state";
+import { findChild, getNode } from "@/lib/tree/tree-state";
+import { FolderMark } from "@/features/files/folder-mark";
 import { NodeIcon } from "@/features/files/node-icon";
 import { useCanWrite } from "@/features/files/use-teams";
 import { copyToFiles, saveTargets, type SaveTarget } from "./chat-files";
@@ -46,7 +47,7 @@ export function ChatFileChip({ chatId, nodeId, file, align = "start" }: { chatId
         {thumbnail ? (
           <img src={thumbnail} alt="" className="size-4 shrink-0 rounded-[3px] object-cover" />
         ) : (
-          <NodeIcon name={file.name} mediaType={file.mediaType} role="file" strokeWidth={1.75} className="size-3.5 shrink-0" />
+          <NodeIcon name={file.name} mediaType={file.mediaType} role="file" className="size-3.5 shrink-0" />
         )}
         <span className="truncate">{file.name}</span>
       </PopoverTrigger>
@@ -148,21 +149,24 @@ export function ChatFileCard({
           {targets.length === 0 ? (
             <span className="px-1 py-1.5 text-xs text-muted-foreground">{query ? "No folder by that name" : "No folder you can change"}</span>
           ) : (
-            targets.map((target) => (
-              <button
-                key={target.id}
-                type="button"
-                role="listitem"
-                disabled={!storage || busy !== null}
-                onClick={() => void save(target)}
-                className={cn(
-                  "flex h-7 shrink-0 items-center gap-1.5 rounded-sm px-1 text-left text-xs text-foreground outline-none hover:bg-accent focus-visible:bg-accent disabled:text-muted-foreground",
-                )}
-              >
-                <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="truncate">{target.path.slice(1)}</span>
-              </button>
-            ))
+            targets.map((target) => {
+              const folder = getNode(tree, target.id);
+              return (
+                <button
+                  key={target.id}
+                  type="button"
+                  role="listitem"
+                  disabled={!storage || busy !== null}
+                  onClick={() => void save(target)}
+                  className={cn(
+                    "flex h-7 shrink-0 items-center gap-1.5 rounded-sm px-1 text-left text-xs text-foreground outline-none hover:bg-accent focus-visible:bg-accent disabled:text-muted-foreground",
+                  )}
+                >
+                  {folder ? <FolderMark folder={folder} state={tree} size="xs" /> : null}
+                  <span className="truncate">{target.path.slice(1)}</span>
+                </button>
+              );
+            })
           )}
         </div>
       </div>

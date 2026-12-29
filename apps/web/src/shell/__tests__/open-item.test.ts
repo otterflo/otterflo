@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { at } from "@/lib/links";
 import { emptyTree, loadTree } from "@/lib/tree/tree-state";
+import { tableTabId } from "@/features/sources/table-tab";
 import { fullTree, node } from "@/test/fixtures";
 import { itemOfRef, needsLookup, openingHref, openingOf, ownOpening, projectTasksOpening, taskFileOf, type ActivityId, type OpenItem } from "../open-item";
 
@@ -107,30 +108,55 @@ describe("where an item opens", () => {
     for (const from of ["chats", "search", "inbox", "routines", "plugins", "settings", null]) expect(where(from), String(from)).toEqual(OWN);
   });
 
-  it("keeps a file named in a chat beside that chat in Files, from Files or from Chats", () => {
+  it("keeps a file named in a chat beside that chat: in Files from Files, in Chats from Chats, its link always to its own page", () => {
     const fromFiles = where("files", CHAT);
     expect(fromFiles.task).toEqual(["files", `/w/acme/files/mkt-1-find-leads-t1?chat=${CHAT}`]);
     expect(fromFiles.design).toEqual(["files", `/w/acme/files/social-posts-p?chat=${CHAT}`]);
     expect(fromFiles.file).toEqual(["files", `/w/acme/files/brief-brief?chat=${CHAT}`]);
     expect(fromFiles.table).toEqual(["files", `/w/acme/tables/prod-database-${SOURCE_HEX}/public.contacts?chat=${CHAT}`]);
     const fromChats = where("chats", CHAT);
-    expect(fromChats.file).toEqual(["files", `/w/acme/files/brief-brief?chat=${CHAT}`]);
+    expect(fromChats.file).toEqual(["chats", `/w/acme/files/brief-brief?chat=${CHAT}`]);
+    expect(fromChats.design).toEqual(["chats", `/w/acme/design/social-posts-p?chat=${CHAT}`]);
+    expect(fromChats.inDesign).toEqual(["chats", `/w/acme/design/social-posts-p?chat=${CHAT}`]);
+    expect(fromChats.table).toEqual(["chats", `/w/acme/tables/prod-database-${SOURCE_HEX}/public.contacts?chat=${CHAT}`]);
+    // A folder shows in Files' tree.
     expect(fromChats.folder).toEqual(["files", `/w/acme/files/photos-f?chat=${CHAT}`]);
-    // Tasks and Design have no chat beside.
-    expect(fromChats.task).toEqual(OWN.task);
-    expect(fromChats.design).toEqual(OWN.design);
   });
 
-  it("says how: a page, a folder shown in Files' tree, a chat beside what Files shows", () => {
+  it("takes the chat an item was named in along to the item's own page", () => {
+    for (const from of ["chats", "tasks", "design", "inbox", null]) {
+      const opened = where(from, CHAT);
+      for (const kind of ["task", "project", "routine", "database", "account"] as const) {
+        expect(opened[kind], `${kind} from ${from}`).toEqual([OWN[kind][0], `${OWN[kind][1]}?chat=${CHAT}`]);
+      }
+    }
+    expect(where("tasks", CHAT).design).toEqual(["design", `${OWN.design[1]}?chat=${CHAT}`]);
+    expect(where("design", CHAT).file).toEqual(["files", `${OWN.file[1]}?chat=${CHAT}`]);
+  });
+
+  it("says how: a page, something beside a chat on Chats, a folder shown in Files' tree, a chat beside the page", () => {
     const context = { tree, chat: CHAT };
     expect(openingOf("files", items.task, context)).toEqual({ how: "go", activity: "files", to: at.file(items.task.file), file: "t1", chat: CHAT });
     expect(openingOf("files", items.design, context)).toEqual({ how: "go", activity: "files", to: at.file(tree.nodes.get("p")!), file: "p", chat: CHAT });
     expect(openingOf("files", items.folder, context)).toEqual({ how: "reveal", activity: "files", folder: "f", link: at.file(tree.nodes.get("f")!) });
     expect(openingOf("files", items.project, context)).toEqual({ how: "reveal", activity: "files", folder: "launch", link: at.file(items.project.folder) });
-    expect(openingOf("files", items.chat, context)).toEqual({ how: "beside", activity: "files", chat: CHAT });
     // From elsewhere a folder opens Files at its home, shown in the tree, beside the chat it was named in.
     expect(openingOf("chats", items.folder, context)).toEqual({ how: "go", activity: "files", to: at.home(), reveal: "f", link: at.file(tree.nodes.get("f")!), chat: CHAT });
-    expect(openingOf("search", items.design, context)).toEqual({ how: "go", activity: "design", to: at.design(tree.nodes.get("p")!) });
+    expect(openingOf("search", items.design, context)).toEqual({ how: "go", activity: "design", to: at.design(tree.nodes.get("p")!), chat: CHAT });
+    // On Chats the person stays: the tab it would have in Files opens beside the chat.
+    expect(openingOf("chats", items.file, context)).toEqual({ how: "atChat", activity: "chats", chat: CHAT, file: "brief", link: at.file(tree.nodes.get("brief")!) });
+    expect(openingOf("chats", items.inDesign, context)).toEqual({ how: "atChat", activity: "chats", chat: CHAT, file: "p", link: at.design(tree.nodes.get("p")!) });
+    expect(openingOf("chats", items.table, context)).toMatchObject({ how: "atChat", file: tableTabId(SOURCE, "public.contacts") });
+    // Picked from the list or in ⌘K, not from a chat: Files, as from anywhere else.
+    expect(openingOf("chats", items.file, { tree })).toEqual({ how: "go", activity: "files", to: at.file(tree.nodes.get("brief")!), file: "brief" });
+  });
+
+  it("shows a chat beside the page, wherever the person is; a link to it leads to its own page, in Files to the chat there", () => {
+    for (const from of ["files", "tasks", "design", "chats", "inbox", "plugins", null]) {
+      expect(openingOf(from, items.chat, { tree }), String(from)).toEqual({ how: "beside", activity: from === "files" ? "files" : "chats", chat: CHAT, link: at.chat(items.chat.chat) });
+    }
+    // "Open in Chats" says so.
+    expect(ownOpening(items.chat, { tree })).toEqual({ how: "go", activity: "chats", to: at.chat(items.chat.chat) });
   });
 
   it("opens a task or a project in Tasks from Files when Files doesn't know its file or folder", () => {
@@ -144,6 +170,15 @@ describe("where an item opens", () => {
     expect(needsLookup("chats", { kind: "task", id: "MKT-1" })).toBe(false);
     expect(needsLookup("tasks", { kind: "project", project: { id: PROJECT } })).toBe(false);
     expect(needsLookup("files", items.chat)).toBe(false);
+  });
+
+  it("opens the Guide on its own page, a team folder's part with its team, the chat it was named in beside it", () => {
+    for (const from of ["files", "chats", "tasks", null] as ActivityId[]) {
+      const whole = openingOf(from, { kind: "guide", teamId: null }, { tree, chat: CHAT });
+      expect(whole, String(from)).toMatchObject({ how: "go", activity: "files", to: at.guide(), chat: CHAT });
+      expect(openingHref("acme", whole)).toBe(`/w/acme/guide?chat=${CHAT}`);
+      expect(openingHref("acme", openingOf(from, { kind: "guide", teamId: "m" }, { tree, chat: null }))).toBe("/w/acme/guide?team=m");
+    }
   });
 
   it("takes a node the tree doesn't have yet as a file", () => {
@@ -187,22 +222,23 @@ describe("a project's Tasks tab", () => {
   });
 });
 
-describe("a turn's changes and a pull request", () => {
+describe("a code change", () => {
   const MOUNT = "1b77c0de-0000-4000-8000-0000000000aa";
   const MOUNT_HEX = "1b77c0de0000400080000000000000aa";
-  const RUN = "6f1c0d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f";
 
-  it("open in Files beside the chat, from anywhere: the changes at Home's address, the pull request at its own", () => {
-    for (const from of ["files", "chats", "tasks", null] as ActivityId[]) {
-      const changes = openingOf(from, { kind: "changes", runId: RUN, turn: 2, mountId: MOUNT }, { tree, chat: CHAT });
-      expect(changes).toEqual({ how: "go", activity: "files", to: at.home(), file: `changes:${RUN}:2:${MOUNT}`, chat: CHAT });
-      const pull = openingOf(from, { kind: "pull", mountId: MOUNT, number: 318, repo: "acme/api" }, { tree, chat: CHAT });
-      expect(pull).toEqual({ how: "go", activity: "files", to: at.pull({ id: MOUNT, repo: "acme/api" }, 318), file: `pull:${MOUNT}:318`, chat: CHAT });
+  it("opens in Code from everywhere, also from Chats, and takes the chat along", () => {
+    const mount = { id: MOUNT, repo: "api" };
+    for (const from of ["files", "tasks", "code", "plugins", "chats", null] as ActivityId[]) {
+      const pull = openingOf(from, { kind: "pull", mountId: MOUNT, number: 318, repo: "api" }, { tree, chat: CHAT });
+      expect(pull).toEqual({ how: "go", activity: "code", to: at.pull(mount, 318), chat: CHAT });
+      const work = openingOf(from, { kind: "change", mountId: MOUNT, repo: "api", from: { chatId: CHAT }, tab: "turns", turn: "run-1:2" }, { tree, chat: CHAT });
+      expect(work).toEqual({ how: "go", activity: "code", to: at.branch(mount, { chatId: CHAT }, "turns"), search: { turn: "run-1:2" }, chat: CHAT });
     }
   });
 
-  it("opens a pull request's Files tab at a file", () => {
-    const opening = ownOpening({ kind: "pull", mountId: MOUNT, number: 318, tab: "files", path: "src/app.ts" }, { tree });
-    expect(openingHref("acme", opening)).toBe(`/w/acme/repos/${MOUNT_HEX}/pulls/318/files?path=src%2Fapp.ts`);
+  it("opens a pull request's code at a file, wherever it is named", () => {
+    const item: OpenItem = { kind: "pull", mountId: MOUNT, number: 318, tab: "files", path: "src/app.ts" };
+    expect(openingHref("acme", ownOpening(item, { tree }))).toBe(`/w/acme/repos/${MOUNT_HEX}/pulls/318/files?path=src%2Fapp.ts`);
+    expect(openingOf("chats", item, { tree, chat: CHAT })).toMatchObject({ how: "go", activity: "code", chat: CHAT, search: { path: "src/app.ts" } });
   });
 });

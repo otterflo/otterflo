@@ -1,23 +1,25 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import type { DataSource, EntityManager } from 'typeorm';
+import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { isUuid } from '../../common/lib/ids.js';
 import type { CommentMention } from '../../comments/entities/file-comment.entity.js';
 import { renderMentions } from '../../comments/lib/comment-text.js';
 import type { ReviewDecision } from '../../file-reviews/entities/file-review.entity.js';
 import type { FileReviewState } from '../../inbox/lib/review-state.js';
+import { RoutineFoldersService } from '../../routines/services/routine-folders.service.js';
 import type { RunAgent, RunFileChanges, RunStatus } from '../../runs/lib/run-types.js';
-import { StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
-import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
-import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { FilesHomeDto, FilesHomeVisitDto, HomeChangeDto, HomeCommentDto, HomeRunDto, HomeSuggestionDto } from '../dto/files-home.dto.js';
 import { afterBaseline, type ChangeEvent, isHiddenPath, mayHaveGone, parseChangeEvent, type Reader, sinceVisit, visibleEvents, withoutHidden } from '../lib/changes.js';
+import type { HomeInclude } from '../lib/home-include.js';
+import { runLines } from '../lib/run-lines.js';
 import { runHomeState } from '../lib/run-state.js';
 import { agentChangedFor, changeSuggestions, MAX_SUGGESTIONS, newestOfFiles, RECENT_REASON_MS, rankSuggestions, stillThere, type Suggestion } from '../lib/suggestions.js';
-import { afterSeen, baselineOf, FIRST_VISIT_WINDOW_MS, type Visit } from '../lib/visits.js';
+import { afterSeen, baselineOf, FIRST_VISIT_WINDOW_MS, readVisit, toVisit, type VisitRow } from '../lib/visits.js';
+import { RepoChangesService } from './repo-changes.service.js';
+import { VisibleFilesService } from './visible-files.service.js';
 
 /** The workspace's newest changes Home reads, at most. */
 const SCAN = 1500;
@@ -28,17 +30,8 @@ const MAX_RUNS = 100;
 /** Comments read, and the files of theirs checked with the storage service, at most. */
 const COMMENT_SCAN = 200;
 const COMMENT_FILES = 40;
-/** Storage lookups at once. */
-const LOOKUPS_AT_ONCE = 6;
 /** A comment's text on Home, at most. */
 const COMMENT_CHARS = 280;
-
-interface VisitRow {
-  last_seen_at: Date;
-  last_seen_seq: string;
-  previous_seen_at: Date | null;
-  previous_seen_seq: string | null;
-}
 
 interface RunRow {
   id: string;
@@ -52,6 +45,9 @@ interface RunRow {
   file_changes: RunFileChanges | null;
   review_done_at: Date | null;
   person_name: string | null;
+  routine_id: string | null;
+  routine_name: string | null;
+  routine_team_id: string | null;
 }
 
 interface CommentRow {
@@ -66,22 +62,15 @@ interface CommentRow {
   created_at: Date;
 }
 
-const toVisit = (row: VisitRow | undefined): Visit | null =>
-  row
-    ? {
-        last: { at: new Date(row.last_seen_at), seq: Number(row.last_seen_seq) },
-        previous: row.previous_seen_at ? { at: new Date(row.previous_seen_at), seq: Number(row.previous_seen_seq ?? 0) } : null,
-      }
-    : null;
-
 /** The rows a raw query answers: TypeORM gives `[rows, count]` for an UPDATE … RETURNING. */
 const rowsOf = <T>(result: unknown): T[] => (Array.isArray(result) && Array.isArray(result[0]) ? (result[0] as T[]) : (result as T[]));
 
-const toChangeDto = (event: ChangeEvent): HomeChangeDto => ({
+const toChangeDto = (event: ChangeEvent, reader: Reader): HomeChangeDto => ({
   seq: event.seq,
   nodeId: event.nodeId,
   rootId: event.rootId,
-  fromRootId: event.fromRootId,
+  // Where it came from is for those who can open that folder too, as in History.
+  fromRootId: event.fromRootId && reader.roots.has(event.fromRootId) ? event.fromRootId : null,
   parentId: event.parentId,
   kind: event.kind,
   nodeKind: event.nodeKind,
@@ -127,21 +116,23 @@ export class FilesHomeService {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly access: WorkspaceAccessService,
-    private readonly storageAccess: StorageAccessService,
-    private readonly storage: StoragePublicClient,
+    private readonly files: VisibleFilesService,
+    private readonly repoChanges: RepoChangesService,
+    private readonly folders: RoutineFoldersService,
   ) {}
 
-  async home(actor: Actor, workspaceId: string): Promise<FilesHomeDto> {
+  /** Files Home for the caller. `include` asks for more than the usual answer (lib/home-include.ts). */
+  async home(actor: Actor, workspaceId: string, include: ReadonlySet<HomeInclude> = new Set()): Promise<FilesHomeDto> {
     const { role } = await this.access.membership(actor, workspaceId);
     const now = new Date();
     const [visit, personRoots, rows] = await Promise.all([
-      this.visit(this.dataSource.manager, workspaceId, actor.userId),
-      this.personRoots(workspaceId),
+      readVisit((sql, params) => this.dataSource.query(sql, params), workspaceId, actor.userId),
+      this.files.personRoots(workspaceId),
       this.dataSource.query(`SELECT "seq", "event" FROM "activity" WHERE "workspace_id" = $1 ORDER BY "seq" DESC LIMIT $2`, [workspaceId, SCAN]) as Promise<
         Array<{ seq: string; event: unknown }>
       >,
     ]);
-    const reader = await this.reader(actor, workspaceId, role, personRoots);
+    const reader = await this.files.reader(actor, workspaceId, role, personRoots);
     const baseline = baselineOf(visit, now);
 
     const scanned = rows.flatMap((row) => parseChangeEvent(row.event, Number(row.seq)) ?? []);
@@ -153,17 +144,18 @@ export class FilesHomeService {
       ...new Set(visible.flatMap((event) => (afterBaseline(event, baseline, now) ? (inDoubt.get(event.nodeId) ?? []) : []))),
     ]);
     const there = visible.filter((event) => !inDoubt.has(event.nodeId) || folders?.has(inDoubt.get(event.nodeId)!));
-    const { events, more } = sinceVisit(there, { userId: actor.userId, baseline, now, limit: MAX_CHANGES, scanned, complete: rows.length < SCAN });
+    const { events, more } = sinceVisit(there, { userId: actor.userId, baseline, now, limit: MAX_CHANGES, scanned, complete: rows.length < SCAN, own: include.has('own') });
 
     const agentChanged = agentChangedFor(newestOfFiles(visible), actor.userId).map((event) => event.nodeId);
     const commentsFrom = new Date(Math.min(baseline?.at.getTime() ?? now.getTime() - FIRST_VISIT_WINDOW_MS, now.getTime() - RECENT_REASON_MS));
-    const [runs, reviewed, comments] = await Promise.all([
-      this.runs(workspaceId, actor.userId, events),
+    const feedFrom = baseline?.at.getTime() ?? now.getTime() - FIRST_VISIT_WINDOW_MS;
+    const [runs, reviewed, comments, repoChanges] = await Promise.all([
+      this.runs(workspaceId, actor.userId, events, include),
       this.reviewedVersions(workspaceId, actor.userId, agentChanged),
       this.comments(actor, workspaceId, commentsFrom),
+      include.has('repos') ? this.repoChanges.since(workspaceId, reader, new Date(feedFrom)) : null,
     ]);
 
-    const feedFrom = baseline?.at.getTime() ?? now.getTime() - FIRST_VISIT_WINDOW_MS;
     const recentFrom = now.getTime() - RECENT_REASON_MS;
     const commented: Suggestion[] = [];
     for (const comment of comments) {
@@ -196,13 +188,14 @@ export class FilesHomeService {
     return {
       since: baseline ? baseline.at.toISOString() : null,
       suggestions: suggestions.map(toSuggestionDto),
-      changes: events.map(toChangeDto),
+      changes: events.map((event) => toChangeDto(event, reader)),
       runs,
       comments: comments
         .filter((comment) => Date.parse(comment.at) > feedFrom)
         .slice(0, MAX_COMMENTS)
         .map(({ version: _version, ...comment }) => comment),
       more,
+      ...(repoChanges ? { repoChanges } : {}),
     };
   }
 
@@ -225,7 +218,7 @@ export class FilesHomeService {
         ),
       );
       if (inserted.length) return toVisit(inserted[0])!;
-      const visit = afterSeen(await this.visit(tx, workspaceId, actor.userId, true), now, seq);
+      const visit = afterSeen(await readVisit((sql, params) => tx.query(sql, params), workspaceId, actor.userId, { lock: true }), now, seq);
       await tx.query(
         `UPDATE "files_home_visits" SET "last_seen_at" = $3, "last_seen_seq" = $4, "previous_seen_at" = $5, "previous_seen_seq" = $6
          WHERE "workspace_id" = $1 AND "user_id" = $2`,
@@ -234,45 +227,6 @@ export class FilesHomeService {
       return visit;
     });
     return { since: next.previous ? next.previous.at.toISOString() : null, lastSeenAt: next.last.at.toISOString() };
-  }
-
-  private async visit(manager: EntityManager, workspaceId: string, userId: string, lock = false): Promise<Visit | null> {
-    const rows: VisitRow[] = await manager.query(
-      `SELECT "last_seen_at", "last_seen_seq", "previous_seen_at", "previous_seen_seq" FROM "files_home_visits"
-       WHERE "workspace_id" = $1 AND "user_id" = $2${lock ? ' FOR UPDATE' : ''}`,
-      [workspaceId, userId],
-    );
-    return toVisit(rows[0]);
-  }
-
-  /** Each My files root in the workspace, and whose it is. */
-  private async personRoots(workspaceId: string): Promise<Map<string, string>> {
-    const rows: Array<{ root_id: string; user_id: string }> = await this.dataSource.query(
-      `SELECT "root_id", "user_id" FROM "person_roots" WHERE "workspace_id" = $1`,
-      [workspaceId],
-    );
-    return new Map(rows.map((row) => [row.root_id, row.user_id]));
-  }
-
-  /**
-   * The share roots the caller can open now, as storage tokens grant them: every team folder for
-   * owners and admins, General and their teams' for members, and their own My files from a
-   * signed-in session (an API key's token never names it).
-   */
-  private async reader(actor: Actor, workspaceId: string, role: string, personRoots: ReadonlyMap<string, string>): Promise<Reader> {
-    const rows: Array<{ root_id: string }> =
-      role === 'member'
-        ? await this.dataSource.query(
-            `SELECT t."root_id" FROM "teams" t WHERE t."workspace_id" = $1
-               AND (t."is_general" OR EXISTS (SELECT 1 FROM "team_members" tm WHERE tm."team_id" = t."id" AND tm."user_id" = $2))`,
-            [workspaceId, actor.userId],
-          )
-        : await this.dataSource.query(`SELECT "root_id" FROM "teams" WHERE "workspace_id" = $1`, [workspaceId]);
-    const roots = new Set(rows.map((row) => row.root_id));
-    if (!actor.apiKey) {
-      for (const [rootId, userId] of personRoots) if (userId === actor.userId) roots.add(rootId);
-    }
-    return { userId: actor.userId, roots };
   }
 
   /** The newest version the person kept or rewound of each of these files. */
@@ -285,14 +239,18 @@ export class FilesHomeService {
     return new Map(rows.map((row) => [row.node_id, row.version]));
   }
 
-  /** The runs the changes name, with where each stands for its person. Chats and tasks only on the caller's own. */
-  private async runs(workspaceId: string, userId: string, events: readonly ChangeEvent[]): Promise<HomeRunDto[]> {
+  /**
+   * The runs the changes name, with where each stands for its person; with `lines` what each
+   * changed, and with `routines` what started it. Chats and tasks only on the caller's own.
+   */
+  private async runs(workspaceId: string, userId: string, events: readonly ChangeEvent[], include: ReadonlySet<HomeInclude>): Promise<HomeRunDto[]> {
     const ids = [...new Set(events.flatMap((event) => (event.by.runId ? [event.by.runId] : [])))].slice(0, MAX_RUNS);
     if (!ids.length) return [];
     const rows: RunRow[] = await this.dataSource.query(
       `SELECT r."id", r."status", r."chat_id", r."task_id", r."agent", r."started_by", r."finished_at", r."changed_files",
-              r."file_changes", r."review_done_at", u."name" AS "person_name"
-       FROM "runs" r LEFT JOIN "users" u ON u."id" = r."started_by"
+              r."file_changes", r."review_done_at", u."name" AS "person_name",
+              o."id" AS "routine_id", o."name" AS "routine_name", o."team_id" AS "routine_team_id"
+       FROM "runs" r LEFT JOIN "users" u ON u."id" = r."started_by" LEFT JOIN "routines" o ON o."id" = r."routine_id"
        WHERE r."workspace_id" = $1 AND r."id" = ANY($2::uuid[])`,
       [workspaceId, ids],
     );
@@ -311,11 +269,14 @@ export class FilesHomeService {
       mine.set(review.node_id, { version: review.version, decision: review.decision, decidedAt: new Date(review.decided_at) });
       byPerson.set(review.user_id, mine);
     }
+    // A routine is seen by whoever can read its folder, as in History and on the Routines page.
+    const reach = include.has('routines') && rows.some((row) => row.routine_id) ? await this.folders.reach(workspaceId, userId) : null;
     const order = new Map(ids.map((id, index) => [id, index]));
     return rows
       .sort((a, b) => order.get(a.id)! - order.get(b.id)!)
       .map((row) => {
         const own = row.started_by === userId;
+        const sees = reach && row.routine_team_id && this.folders.canRead(reach, row.routine_team_id);
         return {
           id: row.id,
           status: row.status,
@@ -328,6 +289,8 @@ export class FilesHomeService {
           chatId: own ? row.chat_id : null,
           taskId: own ? row.task_id : null,
           finishedAt: row.finished_at ? new Date(row.finished_at).toISOString() : null,
+          ...(include.has('lines') ? { lines: runLines(row.id, row.file_changes, events) } : {}),
+          ...(include.has('routines') ? { routine: sees ? { id: row.routine_id!, name: row.routine_name! } : null } : {}),
         };
       });
   }
@@ -376,30 +339,13 @@ export class FilesHomeService {
     });
   }
 
-  /** The nodes the caller can see now, by id: the storage service's answer, as the caller. */
   /** The nodes the person can open now, by id; null when the storage service didn't answer. */
   private async visibleNodes(actor: Actor, workspaceId: string, nodeIds: readonly string[]): Promise<Map<string, StorageNode> | null> {
-    const found = new Map<string, StorageNode>();
-    if (!nodeIds.length) return found;
     try {
-      const { token } = await this.storageAccess.issue(actor, workspaceId, undefined, actor.apiKey ? {} : { myFiles: 'read' });
-      const session = this.storage.withToken(token);
-      for (let i = 0; i < nodeIds.length; i += LOOKUPS_AT_ONCE) {
-        await Promise.all(
-          nodeIds.slice(i, i + LOOKUPS_AT_ONCE).map(async (nodeId) => {
-            const node = await session.node(nodeId).catch((error: unknown) => {
-              // 403 and 404: the caller can't see it, or it is gone.
-              if (error instanceof StorageError && (error.status === 403 || error.status === 404)) return null;
-              throw error;
-            });
-            if (node) found.set(nodeId, node);
-          }),
-        );
-      }
+      return await this.files.visibleNodes(actor, workspaceId, nodeIds);
     } catch (error) {
       this.logger.warn(`Files Home: the storage service didn't answer (${error instanceof Error ? error.message : String(error)})`);
       return null;
     }
-    return found;
   }
 }

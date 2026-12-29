@@ -1,6 +1,6 @@
 import type { DiffFile } from '@otterflo/diff';
 import { describe, expect, it } from 'vitest';
-import { CAPS, type DescriptionInputs, descriptionPrompt, diffText, readOpenAnswer, readRewriteAnswer } from '../description-prompt.js';
+import { CAPS, type DescriptionInputs, descriptionPrompt, diffText, filesRead, readOpenAnswer, readRewriteAnswer, readRewriteFiles } from '../description-prompt.js';
 
 const file = (path: string, lines: number, extra: Partial<DiffFile> = {}): DiffFile => ({
   path,
@@ -67,7 +67,7 @@ describe("the AI-written description's prompt (contracts/pull-request-review.md,
     const diff = diffText(many, CAPS.diff);
     expect(diff.length).toBeLessThanOrEqual(CAPS.diff);
     expect(diff.indexOf('src/f79.ts')).toBeLessThan(diff.indexOf('src/f78.ts'));
-    const huge = descriptionPrompt('rewrite', { ...inputs, diff: many, earlierSummaries: Array.from({ length: 3 }, () => 'y'.repeat(2_000)), description: 'z'.repeat(8_000), conversation: { kind: 'chat', title: 'w'.repeat(4_000) } });
+    const huge = descriptionPrompt('rewrite', { ...inputs, diff: many, earlierSummaries: Array.from({ length: 3 }, () => 'y'.repeat(2_000)), description: 'z'.repeat(8_000), conversation: { kind: 'task', title: 'ACME-142', description: 'w'.repeat(4_000) } });
     expect(huge.system.length + huge.messages[0]!.content.length).toBeLessThanOrEqual(CAPS.prompt);
   });
 
@@ -81,5 +81,34 @@ describe("the AI-written description's prompt (contracts/pull-request-review.md,
     expect(readRewriteAnswer('  Words.  ')).toBe('Words.');
     expect(readRewriteAnswer('')).toBeNull();
     expect(readRewriteAnswer('w'.repeat(9_000))).toHaveLength(CAPS.answer);
+  });
+
+  it('asks for what changed in each file in the same answer, and reads it apart', () => {
+    const files = [{ path: 'src/rate-limit.ts', what: 'Tells callers when to try again' }];
+    for (const mode of ['open', 'rewrite'] as const) expect(descriptionPrompt(mode, inputs).system).toMatch(/what changed in each file[\s\S]*At most 80 characters/);
+    expect(readOpenAnswer(JSON.stringify({ title: 'T', body: 'B', files }))).toEqual({ title: 'T', body: 'B', files });
+    // The model reached its limit in the files: the title and body are whole.
+    expect(readOpenAnswer('{"title": "T", "body": "Reads \\"files\\": from here.", "files": [{"path": "src/ra')).toEqual({ title: 'T', body: 'Reads "files": from here.' });
+    expect(readOpenAnswer('{"title": "T", "body": "Cut in the bo')).toBeNull();
+
+    const rewritten = `Words.\n\n**Changes**\n- Reads <files> too\n\n<files>${JSON.stringify(files)}</files>`;
+    expect(readRewriteAnswer(rewritten)).toBe('Words.\n\n**Changes**\n- Reads <files> too');
+    expect(readRewriteFiles(rewritten)).toEqual(files);
+    expect(readRewriteAnswer(rewritten.slice(0, -30))).toBe('Words.\n\n**Changes**\n- Reads <files> too');
+    expect(readRewriteFiles(rewritten.slice(0, -30))).toBeNull();
+    // One without them is a description all the same; one with nothing else isn't.
+    expect(readRewriteFiles('Words. <files> is a tag.')).toBeNull();
+    expect(readRewriteAnswer('Words. <files> is a tag.')).toBe('Words. <files> is a tag.');
+    expect(readRewriteAnswer('<files>[]</files>')).toBeNull();
+  });
+
+  it('knows which files a prompt has the changes of', () => {
+    const [read, lock] = inputs.diff as [DiffFile, DiffFile];
+    expect(filesRead(descriptionPrompt('open', inputs), inputs.diff)).toEqual([read]);
+    // Too much for the diff's part: the last ones are named in the list of files only.
+    const many = Array.from({ length: 80 }, (_, i) => file(`src/f${i}.ts`, 30 + i));
+    const seen = filesRead(descriptionPrompt('open', { ...inputs, files: many, diff: many }), [...many, lock]).map((one) => one.path);
+    expect(seen).toContain('src/f79.ts');
+    expect(seen).not.toContain('src/f0.ts');
   });
 });

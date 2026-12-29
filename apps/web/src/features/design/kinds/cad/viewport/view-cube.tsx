@@ -47,7 +47,7 @@ export function ViewCube({ basis, onPick }: { basis: { right: Vec3; up: Vec3; to
             type="button"
             aria-label={`Look from the ${face.label.toLowerCase()}`}
             onClick={() => onPick(face.preset)}
-            className="pointer-events-auto absolute inset-0 flex items-center justify-center border border-border-focus/50 bg-background/95 text-[10px] leading-none font-medium text-muted-foreground transition-colors outline-none select-none [backface-visibility:hidden] hover:bg-tint hover:text-tint-foreground focus-visible:bg-tint dark:bg-sidebar/95 dark:hover:bg-tint dark:hover:text-foreground"
+            className="pointer-events-auto absolute inset-0 flex items-center justify-center border border-border-focus/50 bg-background/95 text-[10px] leading-none font-medium text-muted-foreground transition-colors outline-none select-none [backface-visibility:hidden] hover:bg-selected hover:text-foreground focus-visible:bg-selected focus-visible:text-foreground"
             style={{ transform: faceMatrix(face) }}
           >
             {face.label}

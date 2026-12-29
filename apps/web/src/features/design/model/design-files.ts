@@ -43,12 +43,17 @@ export interface ResolveIds {
   known?: ReadonlyMap<string, string>;
 }
 
+/** The design's artboard files, in no order: every `.html` file in artboards/. Files at the design's top (index.html) never are. */
+export function artboardNodes(state: TreeState, folderId: string): TreeNode[] {
+  const folder = findChild(state, folderId, ARTBOARDS_FOLDER);
+  return folder?.kind === "folder" ? childrenOf(state, folder.id).filter((child) => child.kind === "file" && isArtboardFileName(child.name)) : [];
+}
+
 export function designFiles(state: TreeState, folderId: string, resolve: ResolveIds = {}): DesignFiles {
   const manifest = findChild(state, folderId, MANIFEST_NAME);
   const artboardsFolder = findChild(state, folderId, ARTBOARDS_FOLDER);
   const assetsFolder = findChild(state, folderId, ASSETS_FOLDER);
-  // Every `.html` file in artboards/ is an artboard; files at the design's top (index.html) never are.
-  const files = artboardsFolder?.kind === "folder" ? childrenOf(state, artboardsFolder.id).filter((child) => child.kind === "file" && isArtboardFileName(child.name)) : [];
+  const files = artboardNodes(state, folderId);
   const byNode = new Map(files.map((file) => [file.id, file]));
   const artboards: ArtboardFile[] = resolveArtboardFiles(
     files.map((file) => ({ nodeId: file.id, name: file.name })),
@@ -84,6 +89,12 @@ export function orderArtboards<T extends { id: string }>(artboards: readonly T[]
     .filter((artboard) => !seen.has(artboard.id))
     .sort((a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true, sensitivity: "base" }) || (a.id < b.id ? -1 : 1));
   return [...listed, ...rest];
+}
+
+/** The order with an artboard in it: at the place it had, or at the end. */
+export function orderWith(order: readonly string[], id: string, at = order.length): string[] {
+  const others = order.filter((each) => each !== id);
+  return [...others.slice(0, at), id, ...others.slice(at)];
 }
 
 /** The brand kit's folder and its tokens.json, if the tree has them. */

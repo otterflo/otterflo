@@ -3,9 +3,8 @@ import { describe, expect, it } from "vitest";
 import { pluginsActivity } from "../activity";
 
 /*
- * The Plugins section's addresses (P16, P17): `/plugins` is the Plugins page (Discover renamed),
- * Discover's old address goes there with its query, the old home's `?connect=` goes to
- * `/plugins/home`, and Skills sits at `/plugins/skills`.
+ * The Plugins section's addresses: `/plugins` is every app and what is connected, its two old
+ * addresses go there with their query, and `?connect=` starts on the app's own page.
  */
 const routes = pluginsActivity.routes(createRootRoute() as unknown as AnyRoute) as unknown as Array<{ options: { path: string; beforeLoad?: (context: unknown) => unknown } }>;
 const route = (path: string) => routes.find((candidate) => candidate.options.path === path)!;
@@ -21,7 +20,7 @@ function redirectOf(path: string, pathname: string, searchStr: string, search: R
 }
 
 describe("the Plugins section's addresses", () => {
-  it("has the Plugins page, the old home, Discover's old address, app pages and Skills", () => {
+  it("has the Plugins page, its old addresses, app pages and Skills", () => {
     const paths = routes.map((candidate) => candidate.options.path);
     for (const path of ["/plugins", "/plugins/home", "/plugins/discover", "/plugins/discover/$provider", "/plugins/skills", "/plugins/lookups"]) expect(paths).toContain(path);
     // Static segments come before `/plugins/$source`, a database's page.
@@ -37,8 +36,15 @@ describe("the Plugins section's addresses", () => {
     expect(redirectOf("/plugins/discover", "/w/acme/plugins/discover", "")).toBe("/w/acme/plugins");
   });
 
-  it("sends the old home's Connect on a request to the old home, and leaves the Plugins page alone otherwise", () => {
-    expect(redirectOf("/plugins", "/w/acme/plugins", "?connect=notion&owner=me", { connect: "notion", owner: "me" })).toBe("/w/acme/plugins/home?connect=notion&owner=me");
+  it("sends the old home to the Plugins page, with its query", () => {
+    expect(redirectOf("/plugins/home", "/w/acme/plugins/home", "?connect=notion&owner=me")).toBe("/w/acme/plugins?connect=notion&owner=me");
+    expect(redirectOf("/plugins/home", "/w/acme/plugins/home/", "")).toBe("/w/acme/plugins");
+  });
+
+  it("starts connecting on the app's own page, and leaves the Plugins page alone otherwise", () => {
+    expect(redirectOf("/plugins", "/w/acme/plugins", "?connect=notion", { connect: "notion" })).toBe("/w/acme/plugins/discover/notion?connect=1");
+    expect(redirectOf("/plugins", "/w/acme/plugins", "?connect=notion&owner=me", { connect: "notion", owner: "me" })).toBe("/w/acme/plugins/discover/notion?connect=1&owner=me");
+    expect(redirectOf("/plugins", "/w/acme/plugins", "?connect=../../evil", { connect: "../../evil" })).toBeNull();
     expect(redirectOf("/plugins", "/w/acme/plugins", "?tab=connected", { tab: "connected" })).toBeNull();
   });
 });

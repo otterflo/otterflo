@@ -11,7 +11,7 @@ const draft = {
   password: "abcd efgh ijkl mnop",
 };
 
-describe("W123, the IMAP form", () => {
+describe("the IMAP form", () => {
   it("guesses the sending server from the incoming one", () => {
     expect(guessSmtpHost("imap.acme.example")).toBe("smtp.acme.example");
     expect(guessSmtpHost("mail.acme.example")).toBe("mail.acme.example");
@@ -40,7 +40,7 @@ describe("W123, the IMAP form", () => {
       port: "A port from 1 to 65535.",
       username: expect.stringContaining("email address"),
       password: "Paste the app password.",
-      usedBy: "Pick a team.",
+      usedBy: "Pick a team folder.",
     });
     expect(imapProblems({ ...draft, password: "naïve" }).password).toBe("That doesn't look like an app password.");
   });
@@ -73,7 +73,7 @@ describe("W123, the IMAP form", () => {
   });
 });
 
-describe("W123's settings lookup", () => {
+describe("the lookup of a mailbox's servers", () => {
   const found = (overrides: Partial<MailLookup> = {}): MailLookup => ({
     email: "sales@acme.example",
     from: "cloud",

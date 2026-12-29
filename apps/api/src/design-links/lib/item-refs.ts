@@ -6,6 +6,8 @@ export interface RefChange {
   workspaceId: string;
   nodeId: string;
   rootId: string;
+  /** On a move into another share root, the root the node left; null otherwise. */
+  fromRootId: string | null;
   kind: string;
   nodeKind: 'file' | 'folder';
   /** The node's path after the change; null when the event doesn't say. */

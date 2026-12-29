@@ -1,7 +1,10 @@
-import { plural } from "../format";
+import type { TagTone } from "@otterflo/ui/components/tag";
+import type { MadeBy } from "@/features/code/change-view";
+import { summarizeChecks } from "../format";
+import type { RepoPull } from "../types";
 import type { PullList, PullListChecks, PullListFilters, PullListSort, PullListState, PullListView, PullRow } from "./types";
 
-// The words of the repo page's pull request list (G12). Plain functions, tested without a DOM.
+// The words of a repository's pull request list. Plain functions, tested without a DOM.
 
 const NUMBER = new Intl.NumberFormat("en-US");
 
@@ -16,89 +19,74 @@ export function rangeText(list: Pick<PullList, "offset" | "total" | "items">): s
 
 export const STATE_LABEL: Record<PullListState, string> = { open: "Open", closed: "Closed" };
 
-/** The quick views, in G12's order. */
-export const VIEWS: readonly PullListView[] = ["all", "review", "mine", "agents", "failing"];
-
-/** A quick view's label: "All open", "All closed" on Closed. */
-export function viewLabel(view: PullListView, state: PullListState): string {
-  switch (view) {
-    case "all":
-      return state === "open" ? "All open" : "All closed";
-    case "review":
-      return "Needs your review";
-    case "mine":
-      return "Yours";
-    case "agents":
-      return "From agents";
-    case "failing":
-      return "Checks failing";
-  }
-}
+/** The quick views, in order. Without one it is all of them. */
+export const VIEW_LABEL: Record<Exclude<PullListView, "all">, string> = { review: "Needs your review", mine: "Yours", agents: "From agents", failing: "Checks failing" };
 
 export const CHECKS_LABEL: Record<PullListChecks, string> = { passing: "Passing", failing: "Failing", running: "Running" };
 
 export const SORT_LABEL: Record<PullListSort, string> = { updated: "Recently updated", created: "Newest", oldest: "Oldest", comments: "Most commented" };
 
-/** A row's checks lane: its words and tone; nothing for a pull request without checks. */
-export function checksLane(checks: PullRow["checks"]): { text: string; tone: "failed" | "running" | "passed" } | null {
-  switch (checks.state) {
-    case "failed":
-      return { text: `${plural(checks.failed, "check")} failed`, tone: "failed" };
-    case "running":
-      return { text: "Checks running", tone: "running" };
-    case "passed":
-      return { text: "Checks pass", tone: "passed" };
-    case "none":
-      return null;
-  }
+/** A login as GitHub allows it. */
+export const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+
+/** A pull request as its row draws it, from this list or from an older server's. */
+export interface PullLine extends Pick<PullRow, "number" | "title" | "url" | "state" | "draft" | "branch" | "checks" | "review" | "comments"> {
+  by: MadeBy & { agent: { id: string; name: string } | null };
+  /** The person's picture on GitHub. */
+  picture: string | null;
+  at: string | null;
 }
 
-/** A row's review lane: Draft wins, then GitHub's decision. */
-export function reviewLane(row: Pick<PullRow, "draft" | "review" | "state">): { text: string; tone: "draft" | "approved" | "changes" | "needed" } | null {
-  if (row.draft && row.state === "open") return { text: "Draft", tone: "draft" };
-  switch (row.review) {
-    case "approved":
-      return { text: "Approved", tone: "approved" };
-    case "changes_requested":
-      return { text: "Changes requested", tone: "changes" };
-    case "review_required":
-      return row.state === "open" ? { text: "Review needed", tone: "needed" } : null;
-    default:
-      return null;
-  }
+/** A bot's name without the ending GitHub gives it. */
+const plainLogin = (login: string) => login.replace(/\[bot\]$/i, "");
+
+export function lineOf(row: PullRow): PullLine {
+  const { author, openedFor, updatedAt, createdAt, ...rest } = row;
+  const name = author ? author.name?.trim() || plainLogin(author.login) : "Someone";
+  return {
+    ...rest,
+    by: openedFor ? { agent: { id: "otterflo", name: "Otterflo" }, person: openedFor } : { agent: null, person: { userId: null, name } },
+    picture: openedFor ? null : (author?.avatarUrl ?? null),
+    at: updatedAt ?? createdAt,
+  };
 }
 
-/** Who a row names: "Otterflo for Alex Morgan", else the author's name, else their login. */
-export function rowWho(row: Pick<PullRow, "openedFor" | "author">): string {
-  if (row.openedFor) return `Otterflo for ${row.openedFor.name}`;
-  if (!row.author) return "Someone";
-  return row.author.name?.trim() || row.author.login;
+/** The same from a server that only lists what is open. */
+export function lineOfOpen(pull: RepoPull): PullLine {
+  const { state, failed, total } = summarizeChecks(pull.checks);
+  const running = pull.checks.filter((check) => check.status !== "completed").length;
+  return {
+    number: pull.number,
+    title: pull.title,
+    url: pull.url,
+    state: pull.state ?? "open",
+    draft: pull.draft ?? false,
+    branch: pull.branch,
+    by: { agent: pull.by?.agent ?? null, person: pull.by ? { userId: null, name: pull.by.name } : null },
+    picture: null,
+    checks: { state, total, failed, running, passed: total - failed - running },
+    review: null,
+    comments: null,
+    at: pull.updatedAt ?? pull.createdAt ?? null,
+  };
 }
 
-/** "AM" from "Alex Morgan"; "SA" from "samtaylor". */
-export function initials(name: string): string {
-  const words = name.replace(/\[bot\]$/i, "").trim().split(/[\s._-]+/).filter(Boolean);
-  if (words.length >= 2) return `${words[0]![0]}${words[1]![0]}`.toUpperCase();
-  return (words[0] ?? "?").slice(0, 2).toUpperCase();
-}
-
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
-const SHORT_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
-
-/** When a row was updated, G12's way: "just now", "2 hours ago", "yesterday", "6 days ago", "Nov 30". */
-export function updatedText(iso: string | null | undefined, now: Date = new Date()): string {
-  if (!iso) return "";
-  const at = new Date(iso);
-  const age = now.getTime() - at.getTime();
-  if (Number.isNaN(age)) return "";
-  if (age < MINUTE) return "just now";
-  if (age < HOUR) return `${plural(Math.floor(age / MINUTE), "minute")} ago`;
-  if (age < DAY) return `${plural(Math.floor(age / HOUR), "hour")} ago`;
-  if (age < 2 * DAY) return "yesterday";
-  if (age < 30 * DAY) return `${Math.floor(age / DAY)} days ago`;
-  return SHORT_DAY.format(at);
+/**
+ * How it stands, what matters most first: in a narrow row only that one shows. Checks that pass are what
+ * everybody expects, so a mark says them, not a tag. What GitHub didn't say isn't there.
+ */
+export function pullTags({ state, draft, checks, review }: Pick<PullLine, "state" | "draft" | "checks" | "review">): Array<{ tone: TagTone; text: string }> {
+  const tags: Array<{ tone: TagTone; text: string }> = [];
+  if (state === "merged") tags.push({ tone: "green", text: "Merged" });
+  if (state === "closed") tags.push({ tone: "gray", text: "Closed" });
+  if (checks.state === "failed") tags.push({ tone: "red", text: checks.failed === 1 ? "Check failed" : `${countText(checks.failed)} checks failed` });
+  if (state !== "open") return tags;
+  if (draft) tags.push({ tone: "gray", text: "Draft" });
+  else if (review === "changes_requested") tags.push({ tone: "gray", text: "Changes requested" });
+  else if (review === "approved") tags.push({ tone: "green", text: "Approved" });
+  else if (review === "review_required") tags.push({ tone: "gray", text: "Needs a review" });
+  if (checks.state === "running") tags.push({ tone: "gray", text: "Checks running" });
+  return tags;
 }
 
 /** Whether any filter besides the state and the view is on. */

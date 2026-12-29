@@ -4,8 +4,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import type { GithubAccount } from "@/features/github/accounts";
 
-let preview = true;
-vi.mock("@/features/github/git-preview", () => ({ gitPreview: () => preview }));
 vi.mock("@/lib/api", () => ({ api: { request: vi.fn(() => new Promise(() => undefined)) } }));
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
@@ -43,23 +41,5 @@ describe("Settings › Connected accounts", () => {
     expect(html).toContain(">Connected accounts</h1>");
     expect(html).toContain('data-slot="skeleton"');
     expect(html).not.toContain('aria-label="GitHub"');
-  });
-});
-
-describe("Settings' navigation", () => {
-  it("lists Connected accounts right after Account, while git parity is in development", async () => {
-    vi.resetModules();
-    preview = true;
-    const { SETTINGS_NAV } = await import("../settings-layout");
-    const pages = SETTINGS_NAV[0]!.items.map((item) => item.page);
-    expect(pages.slice(0, 2)).toEqual(["account", "connected-accounts"]);
-    expect(SETTINGS_NAV[0]!.items[1]!.label).toBe("Connected accounts");
-  });
-
-  it("leaves it out until then", async () => {
-    vi.resetModules();
-    preview = false;
-    const { SETTINGS_NAV } = await import("../settings-layout");
-    expect(SETTINGS_NAV.flatMap((group) => group.items.map((item) => item.page))).not.toContain("connected-accounts");
   });
 });

@@ -16,7 +16,7 @@ import { agentsText } from "./words";
 export const NOTICE_EVERY_MS = 30_000;
 
 /** What the person has on screen, in a window they are looking at; null when they look at nothing of ours. */
-export type Viewing = { chatId: string | null; taskId: string | null } | null;
+export type Viewing = { chatId: string | null; taskId: string | null; /** What the Inbox has open: a lead's group, or one card. */ item?: string | null } | null;
 
 export interface AgentsNotice {
   /** `agents:<workspaceId>:<tree>`: names the notification, and a tree's next one replaces it. */
@@ -47,9 +47,10 @@ const treeOf = (group: LeadGroup) => group.key.replace(/^agents:/, "");
 
 const same = (a: string | null | undefined, b: string | null | undefined) => Boolean(a && b && a.toLowerCase() === b.toLowerCase());
 
-/** Whether the person is looking at the tree: its lead's chat or task, or the task of one of the agents asking. */
-export function isViewing(group: Pick<LeadGroup, "lead" | "cards">, viewing: Viewing): boolean {
+/** Whether the person is looking at the tree: its group in the Inbox, its lead's chat or task, or the task of one of the agents asking. */
+export function isViewing(group: Pick<LeadGroup, "key" | "lead" | "cards">, viewing: Viewing): boolean {
   if (!viewing) return false;
+  if (viewing.item && (viewing.item === group.key || group.cards.some((card) => viewing.item === `approval:${card.id}`))) return true;
   if (same(group.lead.chatId, viewing.chatId) || same(group.lead.taskId, viewing.taskId)) return true;
   return group.cards.some((card) => same(card.run?.taskId, viewing.taskId) || same(card.run?.chatId, viewing.chatId));
 }

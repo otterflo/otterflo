@@ -188,6 +188,16 @@ describe("Settings › Otterflo Cloud › Storage (W135a)", () => {
     expect(html).toContain("Encryption is off");
     expect(html).toContain("Otterflo Cloud stores this server’s files as they are. To turn it on, move them to a new store.");
     expect(html).not.toContain("Download the storage key");
+    expect(html).not.toContain("the storage key");
+  });
+
+  it("claims nothing about encryption to a member, who isn’t told how the files are kept", () => {
+    const html = render(createElement(CloudStoragePage), (client) => {
+      client.setQueryData(cloudKeys.link, { ...LINKED, canManage: false, usage: null });
+    });
+    expect(html).toContain("This server’s files in Otterflo Cloud.");
+    expect(html).toContain("STORAGE_ENCRYPTION on this server says whether it encrypts files before they leave.");
+    for (const claim of ["encrypted here before they leave", "Encrypted chunks", "it can’t read", "stored as they are", "the storage key", "Encryption is off"]) expect(html).not.toContain(claim);
   });
 });
 

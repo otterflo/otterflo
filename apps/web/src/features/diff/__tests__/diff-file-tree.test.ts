@@ -28,30 +28,36 @@ describe("the tree", () => {
     ]);
   });
 
-  it("tints the picked file, never bolder, and dots the files new to you", () => {
+  it("fills the picked file gray, never bolder, and dots the files new to you", () => {
     const html = render({ variant: "tree", activePath: "src/middleware/rate-limit.ts", newToYou: new Set(["docs/rate-limits.md", "CHANGELOG.md"]) });
-    expect(html).toContain('aria-selected="true"');
-    expect(html.split('aria-selected="true"').length - 1).toBe(1);
-    expect(html).toMatch(/aria-selected="true"[^>]*class="[^"]*bg-tint/);
-    expect(html).not.toMatch(/aria-selected="true"[^>]*font-(medium|semibold|bold)/);
+    expect(html.match(/aria-current="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/aria-current="true"[^>]*aria-label="src\/middleware\/rate-limit.ts"/);
+    expect(html).not.toMatch(/font-(medium|semibold|bold)/);
     expect(html.split('aria-label="New to you"').length - 1).toBe(2);
-    // Indented 18 a level.
-    expect(html).toContain('style="padding-left:40px"');
+  });
+
+  it("puts each file under its folder, and says of a folder whether it is open", () => {
+    const html = render({ variant: "tree" });
+    const left = (name: string) => Number(new RegExp(`style="padding-left:(\\d+)px"(?:(?!padding-left).)*?>${name}<`).exec(html)![1]);
+    expect(left("rate-limits.md") - left("docs")).toBe(37);
+    expect(left("__tests__") - left("src/middleware")).toBe(16);
+    expect(html.match(/<button[^>]*aria-expanded="true"/g)).toHaveLength(4);
   });
 });
 
 describe("the list", () => {
-  it("counts the viewed files and checks their boxes", () => {
+  it("has the folder under the name, and checks the boxes of what was viewed", () => {
     const html = render({
       variant: "list",
       onToggleViewed: () => undefined,
       viewed: { "CHANGELOG.md": { viewed: true, stale: false }, "docs/rate-limits.md": { viewed: true, stale: true } },
     });
-    expect(html).toContain(`1 of ${files.length} viewed`);
-    expect(html).toContain('aria-checked="true" aria-label="Viewed CHANGELOG.md"');
-    // Changed since it was viewed: unchecked again.
-    expect(html).toContain('aria-checked="false" aria-label="Viewed docs/rate-limits.md"');
-    expect(html).toContain('role="progressbar"');
+    const box = (path: string) => new RegExp(`<[^>]*aria-label="Viewed ${path}"[^>]*>`).exec(html)![0];
+    expect(box("CHANGELOG.md")).toContain('aria-checked="true"');
+    // Changed since it was viewed: unchecked again, and it says why.
+    expect(box("docs/rate-limits.md")).toContain('aria-checked="false"');
+    expect(box("docs/rate-limits.md")).toContain('title="Changed since you viewed it"');
+    expect(html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")).toContain("rate-limit.ts +10 −3 src/middleware");
   });
 
   it("has no boxes without onToggleViewed", () => {

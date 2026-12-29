@@ -15,7 +15,7 @@ Images are for pictures. Charts, diagrams and layouts with text are better built
 - **Somewhere you name**: "save it as Marketing/Spring launch/hero.png". A file already there gets a new version, so the agent then follows your rule for saving files too: if saving files asks first, so does that image. If the model makes a JPEG instead of a PNG, it goes beside the name you gave, never over another file. A place the agent can't write is refused before anything is spent.
 - **In a design**, the agent can also add the image to the design's assets, so it can place it on an artboard. It follows your rule for adding images to designs.
 
-The run shows each image as a line with a small preview, such as **Generated hero.png · Undo**, and its step names the file it saved and its type. Undo deletes the image, or brings back the version it replaced. In a shared chat, someone who can't open the folder the image is in sees the line hidden.
+The run shows each image as a line with a small preview, such as **Generated hero.png · Undo**, and its step names the file it saved and its type. Undo deletes the image, after asking, or brings back the version it replaced. In a shared chat, someone who can't open the folder the image is in sees the line hidden.
 
 If a run has read your own accounts, such as your mail, it asks you before it saves an image where others can see it, or adds one to a design others can open. The card says where. If the place the agent named turns out to be one it can't write, the image is kept in the run's own folder only when saving there wouldn't have asked you.
 
@@ -47,4 +47,4 @@ The image model turns down some requests, such as ones its safety rules block. T
 
 ## Turning it off
 
-Settings › Agent rules › **Generate images**: **Allowed** (the default), **Ask** or **Off**. In **Ask before changes** and **Accept edits**, agents ask before each image.
+Settings › Agent rules › **Generate images**: **Always allow** (the default), **Ask first** or **Blocked**. In **Ask before changes** and **Accept edits**, agents ask before each image.

@@ -1,16 +1,13 @@
-import { describePlugin } from "./plugin-triggers";
-import { describeSchedule } from "./cron";
 import { emptyDraft, LIMITS, type RoutineDraft } from "./form";
-import { describeEvent, triggerDraft } from "./triggers";
+import { triggerDraft } from "./triggers";
 import type { EventKind, RunMode, Trigger } from "./types";
 import { EVENT_KINDS } from "./types";
 
 /*
- * A routine an agent asks to create (W53): the MCP tool `create_routine` (contracts/routines.md,
- * "MCP tools") holds its call for the person's approval, and the approval card shows what it
- * would make instead of the raw input. "Edit in full" opens the same routine in the form. Plain
- * functions over the tool's input, which comes from the agent: every field is checked, never
- * trusted.
+ * A routine an agent asks to make: its call of `create_routine` (contracts/routines.md, "MCP tools")
+ * waits for the person's yes, and the card shows what it would make instead of the raw input. "Edit in
+ * full" opens the same routine in the form. Plain functions over the tool's input, which comes from the
+ * agent: every field is checked, never trusted.
  */
 
 export const PROPOSAL_TOOLS = new Set(["create_routine"]);
@@ -25,7 +22,8 @@ export interface RoutineProposal {
   action: { kind: "chat" } | { kind: "task"; title: string; description: string; status: string };
   agent: string | null;
   model: { provider: string; id: string } | null;
-  mode: RunMode;
+  /** null: it named none, and the routine gets the one the agent works in. */
+  mode: RunMode | null;
   budget: { maxCostCents: number | null; maxMinutes: number | null };
   maxRunsPerDay: number;
 }
@@ -88,24 +86,10 @@ export function readProposal(input: unknown): RoutineProposal | null {
         : { kind: "chat" },
     agent: text(value.agent, 64),
     model: model && typeof model.provider === "string" && typeof model.id === "string" ? { provider: model.provider, id: model.id } : null,
-    mode: MODES.includes(value.mode as RunMode) ? (value.mode as RunMode) : "auto",
+    mode: MODES.includes(value.mode as RunMode) ? (value.mode as RunMode) : null,
     budget: { maxCostCents: whole(budget.maxCostCents, 1, 1_000_000), maxMinutes: whole(budget.maxMinutes, 1, 24 * 60) },
     maxRunsPerDay: whole(value.maxRunsPerDay, 1, LIMITS.maxRunsPerDay) ?? LIMITS.defaultRunsPerDay,
   };
-}
-
-/** The first trigger in words, for the card's title: "Morning brief, weekdays at 8:00". */
-export function proposalTriggerWords(trigger: Trigger): string {
-  switch (trigger.kind) {
-    case "schedule":
-      return describeSchedule(trigger.cron, trigger.timeZone);
-    case "event":
-      return describeEvent(trigger);
-    case "webhook":
-      return "On a signed webhook";
-    case "plugin":
-      return describePlugin(trigger, trigger.account?.handle ?? null);
-  }
 }
 
 /** A team the person can see, by the name, key or id the agent gave. */
@@ -137,7 +121,7 @@ export function draftFromProposal(
     }),
     action: proposal.action.kind,
     ...(proposal.action.kind === "task" ? { taskTitle: proposal.action.title, taskDescription: proposal.action.description, taskStatus: proposal.action.status } : {}),
-    mode: proposal.mode,
+    mode: proposal.mode ?? base.mode,
     budget: proposal.budget.maxCostCents ? (proposal.budget.maxCostCents / 100).toFixed(2) : "",
     maxMinutes: proposal.budget.maxMinutes,
     maxRunsPerDay: proposal.maxRunsPerDay,

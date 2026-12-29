@@ -3,7 +3,7 @@ import { EFFORTS, effortHints, effortLabels, isEffort, type Effort } from "@/lib
 
 /*
  * Effort as a form row's select (contracts/model-routing.md, "Effort"): where a task run, a
- * routine or a settings screen picks its model. The composer uses EffortMenu instead. With
+ * routine or a settings screen picks its model. The message box has EffortChip instead. With
  * `defaultLabel`, an empty value means "the default" and can be picked back. With `labelId`, the
  * row's own label names it; without one, it is "Effort".
  */
@@ -39,7 +39,7 @@ export function EffortSelect({
       <SelectTrigger className={className} {...(labelId ? { "aria-labelledby": labelId } : { "aria-label": "Effort" })}>
         <SelectValue>{(picked: string) => (isEffort(picked) ? effortLabels[picked] : (defaultLabel ?? effortLabels.medium))}</SelectValue>
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent className="w-max min-w-(--anchor-width) max-w-[min(420px,var(--available-width))]">
         {defaultLabel ? <SelectItem value={DEFAULT_EFFORT_VALUE}>{defaultLabel}</SelectItem> : null}
         {EFFORTS.map((level) => (
           <SelectItem key={level} value={level}>

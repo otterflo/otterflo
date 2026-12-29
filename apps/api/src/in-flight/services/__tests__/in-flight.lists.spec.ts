@@ -19,7 +19,8 @@ describe("In flight's lists (contracts/agent-swarms.md, \"In flight\")", () => {
       ],
     };
     const github = { headChecks: async () => new Map() };
-    const service = new InFlightService(dataSource, access as never, approvals as never, activeRuns as never, null as never, null as never, github as never);
+    const shareRoots = { rootsOf: async () => [] };
+    const service = new InFlightService(dataSource, access as never, approvals as never, activeRuns as never, null as never, null as never, github as never, shareRoots as never);
     const answer = await service.of({ userId: 'u-alex', name: 'Alex Morgan', email: 'alex@acme.example', image: null, apiKey: null, activeWorkspaceId: 'w-1' }, 'w-1');
     expect(answer.cards.map((card) => card.id)).toEqual(['old', 'new']);
     expect(answer.runs.map((run) => run.id)).toEqual(['mine']);

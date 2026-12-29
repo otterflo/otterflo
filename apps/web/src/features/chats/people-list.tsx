@@ -1,6 +1,5 @@
-import type { ReactNode } from "react";
-import { Avatar, AvatarFallback, AvatarImage } from "@otterflo/ui/components/avatar";
-import { Button } from "@otterflo/ui/components/button";
+import { useId } from "react";
+import { ChoiceButton } from "@otterflo/ui/components/choice-button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,8 +9,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
-import { ArrowDown01Icon, HugeiconsIcon, Message01Icon, UserRemove01Icon, ViewIcon } from "@otterflo/ui/lib/icons";
-import { initials } from "@/lib/api/use-workspace";
+import { HugeiconsIcon, Message01Icon, UserRemove01Icon, ViewIcon } from "@otterflo/ui/lib/icons";
+import { MayWords, PersonRow } from "@/features/people/person-row";
 import type { ChatAccess, ChatMember, ChatMembers } from "./api";
 import { firstName } from "./format";
 
@@ -32,37 +31,6 @@ export function addedLine(member: Pick<ChatMember, "addedBy" | "addedAt">, viewe
   return day ? `Added by ${who} · ${day}` : `Added by ${who}`;
 }
 
-function PersonRow({
-  name,
-  image,
-  you,
-  detail,
-  children,
-}: {
-  name: string;
-  image: string | null;
-  you: boolean;
-  detail: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex h-10 shrink-0 items-center gap-2.5">
-      <Avatar size="sm" aria-hidden>
-        {image ? <AvatarImage src={image} alt="" /> : null}
-        <AvatarFallback className="bg-background text-[9px] leading-3">{initials(name)}</AvatarFallback>
-      </Avatar>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-medium text-foreground">
-          {name}
-          {you ? <span className="font-normal text-muted-foreground"> (you)</span> : null}
-        </span>
-        <span className="truncate text-xs text-muted-foreground">{detail}</span>
-      </span>
-      {children}
-    </div>
-  );
-}
-
 export function PeopleWithAccess({
   members,
   viewerId,
@@ -75,58 +43,56 @@ export function PeopleWithAccess({
   onChange?: (member: ChatMember, access: ChatAccess) => void;
   onRemove?: (member: ChatMember) => void;
 }) {
+  const heading = useId();
   return (
-    <div className="flex flex-col">
-      <div className="flex h-6 shrink-0 items-center gap-1.5 text-xs">
-        <span className="font-medium text-muted-foreground">People with access</span>
-        <span className="text-muted-foreground tabular-nums">{members.members.length + 1}</span>
+    <div className="flex flex-col gap-1">
+      <div id={heading} className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        People with access
+        <span className="tabular-nums">{members.members.length + 1}</span>
       </div>
-      <PersonRow name={members.creator.name} image={members.creator.image} you={members.creator.userId === viewerId} detail="Created this chat">
-        <span className="pr-2 text-sm text-muted-foreground">Creator</span>
-      </PersonRow>
-      {members.members.map((member) => (
-        <PersonRow
-          key={member.userId}
-          name={member.name}
-          image={member.image}
-          you={member.userId === viewerId}
-          detail={addedLine(member, viewerId)}
-        >
-          {onChange ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={<Button variant="ghost" size="sm" aria-label={`What ${firstName(member.name)} can do`} className="h-6.5 pr-1.5 pl-2 text-sm font-normal" />}
-              >
-                {ACCESS_LABEL[member.access]}
-                <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} data-icon="inline-end" className="text-muted-foreground" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-46">
-                <DropdownMenuRadioGroup value={member.access} onValueChange={(value) => onChange(member, value as ChatAccess)}>
-                  <DropdownMenuRadioItem value="view">
-                    <HugeiconsIcon icon={ViewIcon} strokeWidth={1.5} />
-                    Can view
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="reply">
-                    <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} />
-                    Can reply
-                  </DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-                {onRemove ? (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="destructive" onClick={() => onRemove(member)}>
-                      <HugeiconsIcon icon={UserRemove01Icon} strokeWidth={1.5} />
-                      Remove from chat
-                    </DropdownMenuItem>
-                  </>
-                ) : null}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : (
-            <span className="pr-2 text-sm text-muted-foreground">{ACCESS_LABEL[member.access]}</span>
-          )}
+      <ul aria-labelledby={heading} className="flex flex-col gap-0.5">
+        <PersonRow name={members.creator.name} picture={members.creator.image} you={members.creator.userId === viewerId} line="Created this chat">
+          <MayWords>Creator</MayWords>
         </PersonRow>
-      ))}
+        {members.members.map((member) => (
+          <PersonRow key={member.userId} name={member.name} picture={member.image} you={member.userId === viewerId} line={addedLine(member, viewerId)}>
+            {onChange ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <ChoiceButton variant="ghost" className="px-2" aria-label={`What ${firstName(member.name)} can do: ${ACCESS_LABEL[member.access]}`}>
+                      {ACCESS_LABEL[member.access]}
+                    </ChoiceButton>
+                  }
+                />
+                <DropdownMenuContent align="end" className="w-46">
+                  <DropdownMenuRadioGroup value={member.access} onValueChange={(value) => onChange(member, value as ChatAccess)}>
+                    <DropdownMenuRadioItem value="view">
+                      <HugeiconsIcon icon={ViewIcon} strokeWidth={1.5} />
+                      Can view
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="reply">
+                      <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} />
+                      Can reply
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                  {onRemove ? (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem variant="destructive" onClick={() => onRemove(member)}>
+                        <HugeiconsIcon icon={UserRemove01Icon} strokeWidth={1.5} />
+                        Remove from chat
+                      </DropdownMenuItem>
+                    </>
+                  ) : null}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <MayWords>{ACCESS_LABEL[member.access]}</MayWords>
+            )}
+          </PersonRow>
+        ))}
+      </ul>
     </div>
   );
 }

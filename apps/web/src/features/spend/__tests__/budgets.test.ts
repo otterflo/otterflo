@@ -95,7 +95,7 @@ describe("the Saved line", () => {
         ],
         now,
       ),
-    ).toBe("Saved · Dana Brooks, 10:42");
+    ).toBe("Saved · Dana Brooks, 10:42 AM");
     expect(savedLabel([{ updatedAt: "2026-11-03T10:00:00", updatedBy: null }], now)).toBe("Saved · Nov 3");
     expect(savedLabel([], now)).toBeNull();
   });

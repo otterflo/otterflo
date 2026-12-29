@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ApprovalCard } from "../approval-card";
-import { approvalInputText, canAllow, goesOut, isAskRun, offersAlwaysAllow, previewLines, writesToAnApp } from "../approval-text";
+import { approvalInputText, canAllow, changesRules, goesOut, isAskRun, offersAlwaysAllow, previewLines, writesToAnApp } from "../approval-text";
 import { approvalKeyDecision } from "../keys";
 import { applyRunEvent, emptyRunState } from "../run-state";
 import { parseApproval, parseRunEvent, type Approval } from "../run-types";
@@ -105,9 +105,9 @@ describe("approval input", () => {
     const html = card(live);
     expect(html).toContain("Part of this input was cut, so you can&#x27;t allow it.");
     expect(answers(html)).toEqual([
-      ["Deny", false],
-      ["Always allow", true],
       ["Allow once", true],
+      ["Always allow", true],
+      ["Deny", false],
     ]);
     expect(approvalKeyDecision(commandEnter, { inApprovalCard: false, fieldText: null, platform: "mac", allowable: canAllow(live) })).toBeNull();
     // The mark is the card's to say, not a line in the request.
@@ -126,9 +126,9 @@ describe("approval input", () => {
     const raw = cutWriteFile() as unknown as Approval;
     expect(canAllow(raw)).toBe(false);
     expect(answers(card(raw))).toEqual([
-      ["Deny", false],
-      ["Always allow", true],
       ["Allow once", true],
+      ["Always allow", true],
+      ["Deny", false],
     ]);
     expect(parseApproval({ ...cutWriteFile(), input: { path: "/General/plan.md", content: "Short" } })?.inputTruncated).toBeUndefined();
   });
@@ -138,9 +138,9 @@ describe("approval input", () => {
     expect(canAllow(approval())).toBe(true);
     expect(whole).not.toContain("was cut");
     expect(answers(whole)).toEqual([
-      ["Deny", false],
-      ["Always allow", false],
       ["Allow once", false],
+      ["Always allow", false],
+      ["Deny", false],
     ]);
   });
 
@@ -169,10 +169,10 @@ describe("a card in a run in Ask", () => {
 
   it("offers Allow once and Deny, never Always allow, which would stop the tool asking for the rest of the run", () => {
     const texts = (html: string) => buttons(html).map((button) => button.text.replace(/[⌘⌥⌫↵]|Ctrl|Alt/g, "").trim());
-    expect(texts(askCard(approval(), { permissionMode: "ask" })).filter((text) => /allow|deny/i.test(text))).toEqual(["Deny", "Allow once"]);
+    expect(texts(askCard(approval(), { permissionMode: "ask" })).filter((text) => /allow|deny/i.test(text))).toEqual(["Allow once", "Deny"]);
     // Any other run keeps it.
-    expect(texts(askCard(approval(), { permissionMode: null })).filter((text) => /allow|deny/i.test(text))).toEqual(["Deny", "Always allow", "Allow once"]);
-    expect(texts(askCard(approval(), null)).filter((text) => /allow|deny/i.test(text))).toEqual(["Deny", "Always allow", "Allow once"]);
+    expect(texts(askCard(approval(), { permissionMode: null })).filter((text) => /allow|deny/i.test(text))).toEqual(["Allow once", "Always allow", "Deny"]);
+    expect(texts(askCard(approval(), null)).filter((text) => /allow|deny/i.test(text))).toEqual(["Allow once", "Always allow", "Deny"]);
   });
 
   it("says so in the rule every screen uses, and ⌥⌘↵ from the chat does nothing there", () => {
@@ -238,5 +238,41 @@ describe("a card for something that goes out through an app", () => {
     expect(read).toContain("Others can read this chat");
     expect(goesOut({ tool: "send_email", details: sentence })).toBe(true);
     expect(goesOut({ tool: "search_threads", details: `${sentence} ${read}` })).toBe(false);
+  });
+});
+
+describe("a card that would change what agents may do with an account", () => {
+  const rules = approval({
+    tool: "change_plugin_rules",
+    title: "Change 2 rules for what agents may do in “Acme Slack”?",
+    details: "Post and reply: Ask first → Always allow\nUpload a file: Ask first → Blocked\nFor every agent and routine, for everyone who can use it.",
+    input: { plugin: "Acme Slack", changes: [{ ability: "post", rule: "allowed" }, { api: "slack.files.upload", rule: "off" }] },
+  });
+
+  it("says each rule in Otterflo's words, all of them, and not the agent's call", () => {
+    const html = card(rules);
+    expect(html).toContain("Change 2 rules for what agents may do in “Acme Slack”?");
+    const words = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    for (const line of ["Post and reply Ask first becomes Always allow", "Upload a file Ask first becomes Blocked", "For every agent and routine, for everyone who can use it."]) expect(words).toContain(line);
+    expect(html).not.toMatch(/slack\.files\.upload|&quot;|Show full input/);
+  });
+
+  it("offers a yes for this once, and takes it only from inside the card", () => {
+    expect(buttons(card(rules)).map((button) => button.text).filter((text) => /always/i.test(text))).toEqual([]);
+    expect(goesOut(rules)).toBe(true);
+    expect(card(rules)).toContain("data-goes-out");
+    const commandEnter = { key: "Enter", code: "Enter", metaKey: true, altKey: false, ctrlKey: false, shiftKey: false };
+    expect(approvalKeyDecision(commandEnter, { inApprovalCard: false, fieldText: "", platform: "mac", ownKeysOnly: goesOut(rules) })).toBeNull();
+  });
+
+  it("isn't one whose tool is only called the same: that shows its call", () => {
+    expect(changesRules({ ...rules, tool: "otterflo:change_plugin_rules" })).toBe(true);
+    // Of an app of the person's own on their Mac, and of another server.
+    const own = approval({ ...rules, details: "It uses change_plugin_rules on crm, one of your Claude Code's MCP servers." });
+    for (const other of [own, approval({ ...rules, tool: "crm:change_plugin_rules" })]) {
+      expect(changesRules(other)).toBe(false);
+      expect(card(other)).toContain("slack.files.upload");
+    }
+    expect(goesOut(own)).toBe(true);
   });
 });

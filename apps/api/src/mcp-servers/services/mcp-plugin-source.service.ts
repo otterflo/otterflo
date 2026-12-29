@@ -6,6 +6,7 @@ import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { ToolError } from '../../mcp/lib/paths.js';
 import type { PluginRule } from '../../plugins/lib/abilities.js';
+import { CustomPluginError } from '../../plugins/lib/custom-plugin-error.js';
 import { type McpPluginServer, type McpPluginSource, type McpPluginTool, PluginCallsService } from '../../plugins/services/plugin-calls.service.js';
 import { entriesReach, type Reach } from '../../plugins/services/plugin-accounts.service.js';
 import type { RunPluginScope } from '../../runs/services/run-storage.service.js';
@@ -99,23 +100,23 @@ export class McpPluginSourceService implements McpPluginSource, OnModuleInit {
   /** Calls a tool with the person's connection (the shared one, or none); a refused sign-in says who must sign in again. */
   async call(serverId: string, userId: string, tool: string, input: Record<string, unknown>, signal?: AbortSignal) {
     const server = await this.connections.server(serverId);
-    if (!server || server.status !== 'active') throw new ToolError('This custom plugin is no longer there.');
+    if (!server || server.status !== 'active') throw new CustomPluginError('not_found', 'This custom plugin is no longer there.');
     const connection = server.auth === 'none' ? null : await this.connections.connectionFor(server, userId);
-    if (server.auth !== 'none' && (!connection || connection.status !== 'connected')) throw new ToolError(`Nobody is signed in to ${server.name} for this run. Sign in to it in Plugins.`);
+    if (server.auth !== 'none' && (!connection || connection.status !== 'connected')) {
+      throw new CustomPluginError('account_needs_reconnect', `Nobody is signed in to ${server.name} for this run. Sign in to it in Plugins.`);
+    }
     try {
       const result = await this.connections.call(server, connection, tool, input, signal);
       return { isError: result.isError === true, content: Array.isArray(result.content) ? result.content : [], ...(result.structuredContent !== undefined ? { structuredContent: result.structuredContent } : {}) };
     } catch (error) {
       if (error instanceof ConnectionProblem && error.kind === 'needs_sign_in') {
         const who = server.sharing === 'shared' ? 'An owner or admin needs to' : 'The person you work for needs to';
-        throw new ToolError(`${error.message} ${who} sign in to ${server.name} again in Plugins. The call did not run.`);
+        throw new CustomPluginError('account_needs_reconnect', `${error.message} ${who} sign in to ${server.name} again in Plugins. The call did not run.`);
       }
-      if (error instanceof ConnectionProblem) {
-        const message = `${error.message} The call did not run. Try again shortly.`;
-        // For a tool that only reads. A change's caller hears that nobody can tell (lib/lost-answers.ts).
-        throw error.kind === 'unanswered' ? new Error(message) : new ToolError(message);
-      }
-      throw new ToolError(`${server.name} couldn’t run ${tool}: ${error instanceof Error ? error.message.slice(0, 300) : 'it failed'}.`);
+      if (error instanceof ConnectionProblem && error.kind !== 'unanswered') throw new CustomPluginError('plugin_unreachable', `${error.message} The call did not run. Try again shortly.`);
+      if (error instanceof ConnectionProblem) throw new CustomPluginError('server_error', `${error.message} Try again shortly.`);
+      // From before the tool was called: the call itself ends in one of the above.
+      throw new CustomPluginError('failed', `${server.name} couldn’t run ${tool}: ${error instanceof Error ? error.message.slice(0, 300) : 'it failed'}.`);
     }
   }
 }

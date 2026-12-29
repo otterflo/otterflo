@@ -39,14 +39,6 @@ export function groupByTable<T extends { schema: string; table: string }>(
 /** A table's name as the list shows it: the schema only when it isn't `public`. */
 export const tableLabel = (schema: string, table: string) => (schema === "public" ? table : `${schema}.${table}`);
 
-/** One column's level counted once: visible to everyone, hidden from everyone, or anything between. */
-export function countedLevel(column: { default: "visible" | "hidden"; audiences: Readonly<Record<string, Level>> }, audienceIds: readonly string[]): Level {
-  const levels = [column.default, ...audienceIds.map((id) => column.audiences[id] ?? "hidden")];
-  if (levels.every((level) => level === "visible")) return "visible";
-  if (levels.every((level) => level === "hidden")) return "hidden";
-  return "masked";
-}
-
 // The admin's changes to the dry run ------------------------------------------------------
 
 /** Changes by column key, merged onto each column's recommendation and sent as `overrides`. */

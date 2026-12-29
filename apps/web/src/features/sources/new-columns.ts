@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { InboxRow } from "@/features/inbox/rows";
+import { at } from "@/lib/links";
+import type { InboxCrumb, InboxLine, InboxLineContext, InboxPlace, InboxRow } from "@/features/inbox/rows";
 import { MASKS, type Level, type LevelCounts, type Mask, type NameKind, type NewColumnsPolicy } from "./api";
 import { countsText } from "./recommended";
 
@@ -8,7 +9,7 @@ import { countsText } from "./recommended";
  * The Inbox's `new_columns` items (contracts/data-sources.md, "New columns"): a database's
  * introspection found columns it didn't have, and each got the recommended rules or stayed hidden
  * until reviewed, as the database's setting says. For owners and admins; each marks their own
- * done. Plain functions; ./inbox-rows.tsx draws them.
+ * done. Plain functions; ./inbox-view.tsx draws the open one.
  */
 
 const ws = (workspaceId: string) => `/v1/workspaces/${encodeURIComponent(workspaceId)}`;
@@ -122,6 +123,32 @@ export function newColumnsTables(notice: Pick<NewColumnsNotice, "columns">): str
   if (tables.length <= 2) return tables.join(" and ");
   return `${tables.slice(0, 2).join(", ")} and ${tables.length - 2} more`;
 }
+
+/** An item as a line in the Inbox's side panel. */
+export function newColumnsLine({ notice }: NewColumnsRow, { handled }: InboxLineContext): InboxLine {
+  return {
+    face: { icon: "database" },
+    title: newColumnsTitle(notice),
+    from: "Databases",
+    note: handled ? "Done" : newColumnsTables(notice) || null,
+    // Nobody sees them yet: the one thing about them that can't wait forever.
+    tag: !handled && notice.policy === "hidden" ? { tone: "gray", label: "Hidden" } : null,
+    teamId: notice.database.teamId || null,
+  };
+}
+
+/** "Larkspur › New columns". */
+export const newColumnsCrumbs = ({ notice: { database } }: NewColumnsRow): InboxCrumb[] => [
+  { label: database.name, icon: "database", leads: { target: at.database(database) } },
+  { label: "New columns" },
+];
+
+/** The database's rules, with only these columns. */
+export const newColumnsPlace = ({ notice }: NewColumnsRow): InboxPlace => ({
+  label: "Look at the rules",
+  target: at.database(notice.database),
+  search: { tab: "masking", notice: notice.id },
+});
 
 export const newColumnsApi = {
   list: async (workspaceId: string, query: { status: "open" | "handled" | "all"; since?: string | null }): Promise<NewColumnsNotice[]> => {

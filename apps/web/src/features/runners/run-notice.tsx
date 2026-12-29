@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { KeyTooltip } from "@otterflo/ui/components/tooltip";
-import { AlertCircleIcon, ArrowDown01Icon, Clock01Icon, HugeiconsIcon, RepeatIcon } from "@otterflo/ui/lib/icons";
+import { AlertCircleIcon, ArrowDown01Icon, HugeiconsIcon, RepeatIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { RunnerMark } from "./runner-mark";
 import { presenceOf } from "./status";
@@ -9,7 +10,7 @@ import type { Runner } from "./types";
 import type { RunnerEnding, RunnerWait } from "./run-wait";
 
 /*
- * A run and its remote runner (W103): the box that says a run waits for its runner, with the
+ * A run and its remote runner: the box that says a run waits for its runner, with the
  * 10 minutes it has left, and the body of a run that ended because of its runner, with Start
  * again and Start elsewhere. Chat run cards and task run cards share them.
  */
@@ -25,7 +26,7 @@ export function endingRunnerName(ending: RunnerEnding, runner: Pick<Runner, "nam
 }
 
 /**
- * W103, left: "Waiting for Build server · offline 4 min · starts when it's back", Stop at the
+ * "Waiting for Build server · offline 4 min · starts when it's back", Stop at the
  * right when the person may stop it, then a thin bar of its 10 minutes and when it ends.
  */
 export function RunnerWaitNotice({
@@ -50,12 +51,12 @@ export function RunnerWaitNotice({
 }) {
   const presence = runner ? presenceOf(runner) : "offline";
   return (
-    <div role="status" className={cn("flex flex-col gap-2.5 rounded-lg border border-border bg-background px-3 py-2.5", className)}>
-      <div className="flex items-center gap-2.5">
-        <RunnerMark name={runner?.name ?? "runner"} presence={presence} size="lg" className="size-8 rounded-md [&>svg]:size-4" />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm font-medium text-foreground">{wait.title}</span>
-          <span className="truncate text-xs text-muted-foreground">{wait.detail}</span>
+    <div role="status" className={cn("flex min-w-0 flex-col gap-3 rounded-lg border border-line-raised bg-card p-3", className)}>
+      <div className="flex min-w-0 flex-wrap items-start gap-2.5">
+        <RunnerMark presence={presence} className="mt-px" />
+        <span className="flex min-w-0 flex-[1_1_160px] flex-col gap-1">
+          <span className="text-sm font-medium wrap-anywhere text-foreground">{wait.title}</span>
+          <span className="text-[12px] leading-4 text-muted-foreground">{wait.detail}</span>
         </span>
         {onStop ? (
           <KeyTooltip keys={stopKeys ?? ""}>
@@ -67,14 +68,14 @@ export function RunnerWaitNotice({
         ) : null}
       </div>
       {wait.deadline ? (
-        <div className="flex items-center gap-2.5">
-          <span aria-hidden className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          <span aria-hidden className="h-1 min-w-24 flex-1 overflow-hidden rounded-full bg-meter-track">
             <span
-              className={cn("block h-full rounded-full", wait.tone === "busy" ? "bg-agent" : "bg-muted-foreground/60")}
+              className={cn("block h-full rounded-full", wait.tone === "busy" ? "bg-agent" : "bg-line-number")}
               style={{ width: `${Math.round((wait.elapsed ?? 0) * 100)}%` }}
             />
           </span>
-          <span className="shrink-0 text-xs text-muted-foreground">{wait.deadline}</span>
+          <span className="text-[12px] leading-4 text-muted-foreground">{wait.deadline}</span>
         </div>
       ) : null}
     </div>
@@ -83,12 +84,12 @@ export function RunnerWaitNotice({
 
 /** The "Ended" badge in a run card's header. */
 export function EndedBadge() {
-  return <span className="inline-flex h-[18px] shrink-0 items-center rounded-sm bg-destructive/10 px-1.5 text-2xs font-medium text-destructive">Ended</span>;
+  return <span className="inline-flex h-[18px] shrink-0 items-center rounded-sm bg-tag-red px-1.5 text-2xs font-medium text-destructive">Ended</span>;
 }
 
 /**
- * W103, middle: the API's sentence with the red mark, what ran and for how long, then Start
- * again (⌘↵, while focus is in the card) and Start elsewhere. A removed runner can't take the run
+ * The API's sentence with the red mark, what ran and for how long, then Start
+ * again (⌘↵, only while focus is in here) and Start elsewhere. A removed runner can't take the run
  * again, so only Start elsewhere shows then.
  */
 export function RunnerEndedBody({
@@ -109,33 +110,30 @@ export function RunnerEndedBody({
 }) {
   const again = ending.canStartAgain ? onStartAgain : undefined;
   return (
-    <div className="flex flex-col gap-2">
-      <p className="flex items-start gap-2 text-sm text-foreground">
-        <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
-        <span>{error}</span>
-      </p>
-      {context ? (
-        <p className="flex items-center gap-1.5 pl-6 text-xs text-muted-foreground">
-          <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-          <span className="truncate">{context}</span>
-        </p>
-      ) : null}
+    <ShortcutScope className="flex min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 items-start gap-2.5 text-sm">
+        <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <p className="wrap-anywhere text-foreground">{error}</p>
+          {context ? <p className="text-[12px] leading-4 wrap-anywhere text-muted-foreground">{context}</p> : null}
+        </div>
+      </div>
       {again || onStartElsewhere ? (
-        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 pl-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {again ? (
-            <Button size="sm" shortcut="mod+enter" loading={starting} onClick={again}>
+            <Button shortcut="mod+enter" loading={starting} onClick={again}>
               <HugeiconsIcon icon={RepeatIcon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
               Start again
             </Button>
           ) : null}
           {onStartElsewhere ? (
-            <Button size="sm" variant={again ? "outline" : "default"} onClick={onStartElsewhere}>
+            <Button variant={again ? "outline" : "default"} onClick={onStartElsewhere}>
               Start elsewhere
               <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} data-icon="inline-end" className="size-3.5" />
             </Button>
           ) : null}
         </div>
       ) : null}
-    </div>
+    </ShortcutScope>
   );
 }

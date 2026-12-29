@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { FieldError } from "@otterflo/ui/components/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@otterflo/ui/components/input-group";
+import { composing } from "@otterflo/ui/lib/composing";
 import { cn } from "@otterflo/ui/lib/utils";
+import { sayUnsaved, useSaveOnLeave } from "@/features/settings/save-on-leave";
 import { budgetInputText, parseBudgetInput } from "./budgets";
 import type { BudgetLevel } from "./usage";
 
@@ -12,41 +14,40 @@ import type { BudgetLevel } from "./usage";
 
 /**
  * A budget's state as a 16px mark: a rounded square that fills from the bottom as the month's
- * spend grows (blue, yellow from 80%), and a solid red square with a bar once it is spent.
+ * spend grows, and a solid red square with a bar once it is spent.
  */
 export function BudgetGauge({ percent, level, className }: { percent: number; level: BudgetLevel; className?: string }) {
   if (level === "spent") {
     return (
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className={cn("shrink-0", className)}>
         <rect x="1" y="1" width="14" height="14" rx="4.5" className="fill-destructive" />
-        <path d="M5 8H11" fill="none" stroke="#FFFFFF" strokeWidth="1.75" strokeLinecap="round" />
+        <path d="M5 8H11" fill="none" stroke="var(--background)" strokeWidth="1.75" strokeLinecap="round" />
       </svg>
     );
   }
-  const tone = level === "warning" ? "warning" : "primary";
   // The fill's top edge, from 12.5 (empty) up to 3.5 (full).
   const top = 12.5 - 9 * Math.min(1, Math.max(0, percent / 100));
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className={cn("shrink-0", className)}>
-      <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="4" fill="none" strokeWidth="1.5" className={tone === "warning" ? "stroke-warning" : "stroke-primary"} />
+      <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="4" fill="none" strokeWidth="1.5" className="stroke-primary" />
       {top < 12.4 ? (
         <path
           d={`M3.5 ${top.toFixed(2)}H12.5V10.25C12.5 11.49 11.49 12.5 10.25 12.5H5.75C4.51 12.5 3.5 11.49 3.5 10.25V${top.toFixed(2)}Z`}
-          className={tone === "warning" ? "fill-warning" : "fill-primary"}
+          className="fill-primary"
         />
       ) : null}
     </svg>
   );
 }
 
-/** The text color that goes with a level: ink, yellow at 80%, red once spent. */
+/** The text color that goes with a level: quiet, ink from 80%, red once spent. Never amber, which waits for somebody. */
 export function levelText(level: BudgetLevel): string {
-  return level === "spent" ? "text-destructive" : level === "warning" ? "text-warning" : "text-muted-foreground";
+  return level === "spent" ? "text-destructive" : level === "warning" ? "text-foreground" : "text-muted-foreground";
 }
 
-/** The bar's fill color for a level. */
+/** The bar's fill for a level: the main color until it is full, then red. */
 export function levelFill(level: BudgetLevel): string {
-  return level === "spent" ? "bg-destructive" : level === "warning" ? "bg-warning" : "bg-primary";
+  return level === "spent" ? "bg-destructive" : "bg-primary";
 }
 
 /**
@@ -78,13 +79,13 @@ export function BudgetBar({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent}
-      className={cn("relative shrink-0 bg-accent", thick ? "h-2 rounded-[4px]" : "h-1.5 rounded-[3px]", className)}
+      className={cn("relative shrink-0 bg-meter-track", thick ? "h-2 rounded-[4px]" : "h-1.5 rounded-[3px]", className)}
     >
       <div className={cn("absolute inset-y-0 left-0", thick ? "rounded-[4px]" : "rounded-[3px]", levelFill(level))} style={{ width: `${percent}%` }} />
       {marker !== undefined && level !== "spent" ? (
         <div
           aria-hidden
-          className={cn("absolute w-px", thick ? "-top-0.75 h-3.5 w-0.5 rounded-[1px] bg-warning" : "-top-0.5 h-2.5 bg-border-focus")}
+          className={cn("absolute w-px", thick ? "-top-0.75 h-3.5 w-0.5 rounded-[1px] bg-line-number" : "-top-0.5 h-2.5 bg-line-number")}
           style={{ left: `${Math.round(marker * 1000) / 10}%` }}
         />
       ) : null}
@@ -124,6 +125,7 @@ export function MoneyField({
   const [saved, setSaved] = useState(shown);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const { typed, there } = useSaveOnLeave(() => void commit());
   // A new value from outside (a refetch, another tab) replaces an untouched draft.
   if (shown !== saved && !saving) {
     setSaved(shown);
@@ -131,6 +133,7 @@ export function MoneyField({
   }
 
   async function commit() {
+    typed.current = false;
     const input = parseBudgetInput(draft);
     if (input.kind === "invalid") {
       setError(input.message);
@@ -156,7 +159,9 @@ export function MoneyField({
       }
       setError(null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't save. Try again.");
+      const message = caught instanceof Error ? caught.message : "Couldn't save. Try again.";
+      if (there.current) setError(message);
+      else sayUnsaved(message);
     } finally {
       setSaving(false);
     }
@@ -176,16 +181,19 @@ export function MoneyField({
           placeholder={placeholder}
           aria-invalid={error ? true : undefined}
           onChange={(event) => {
+            typed.current = true;
             setDraft(event.target.value);
             if (error) setError(null);
           }}
           onBlur={() => void commit()}
           onKeyDown={(event) => {
+            if (composing(event.nativeEvent)) return;
             if (event.key === "Enter") {
               event.preventDefault();
               void commit();
             } else if (event.key === "Escape" && (draft !== shown || error)) {
               event.preventDefault();
+              typed.current = false;
               setDraft(shown);
               setError(null);
             }

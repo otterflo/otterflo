@@ -1,6 +1,7 @@
-import { useMemo, type ComponentProps, type ComponentType } from "react";
+import { createContext, useContext, useMemo, type ComponentProps, type ComponentType } from "react";
 import type { Components, ExtraProps, Options } from "react-markdown";
 import { Markdown } from "@/lib/markdown";
+import { RecordComing } from "./record-bits";
 import { parseRecord, RECORD_LANGUAGE } from "./record-parse";
 import { RecordBlock } from "./record-block";
 
@@ -10,8 +11,8 @@ import { RecordBlock } from "./record-block";
  * answers use (item cards, ../item-cards/chat-items.tsx): it wraps them and changes only `pre`.
  * A block that isn't a valid record, and any other code block, is drawn by the part it wraps.
  *
- * A record's body (and a row's text) goes through the same renderer with the wrapped parts, in
- * reading size: so a record inside a record's body stays code.
+ * A record's body (and a row's text) goes through the same renderer with the wrapped parts, as the
+ * answer around it: so a record inside a record's body stays code.
  */
 
 type HastNode = NonNullable<ExtraProps["node"]>;
@@ -31,11 +32,16 @@ export function recordBlockText(node: HastNode | undefined): string | null {
   return code.children.map(textOf).join("").trim();
 }
 
+/** The answer is being written and ends inside a record's block: the card's place is kept until all of it is there. */
+export const RecordComingContext = createContext(false);
+
 type Pre = ComponentType<ComponentProps<"pre"> & ExtraProps>;
 
 function RecordPre({ props, Fallback, inner, rehypePlugins }: { props: ComponentProps<"pre"> & ExtraProps; Fallback: Pre | "pre"; inner?: (parts: Components) => Components; rehypePlugins?: Options["rehypePlugins"] }) {
   const text = recordBlockText(props.node);
   const record = useMemo(() => (text === null ? null : parseRecord(text)), [text]);
+  const coming = useContext(RecordComingContext);
+  if (text !== null && !record && coming) return <RecordComing />;
   if (text === null || !record) {
     if (Fallback === "pre") {
       const { node: _node, ...rest } = props;
@@ -43,7 +49,7 @@ function RecordPre({ props, Fallback, inner, rehypePlugins }: { props: Component
     }
     return <Fallback {...props} />;
   }
-  return <RecordBlock record={record} text={text} renderBody={(body) => <Markdown text={body} components={inner} rehypePlugins={rehypePlugins} reading />} />;
+  return <RecordBlock record={record} text={text} renderBody={(body) => <Markdown text={body} components={inner} rehypePlugins={rehypePlugins} size="chat" />} />;
 }
 
 /**

@@ -9,19 +9,17 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
-import { ArrowDown01Icon, ArrowRight01Icon, HugeiconsIcon, LaptopIcon } from "@otterflo/ui/lib/icons";
+import { ArrowDown01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { OutMark } from "@/features/cloud/cloud-bits";
 import { isDesktop } from "./bridge";
-import { FinderFolder } from "./folder-glyphs";
 import { desktopAppOffer, type DesktopAppOffer } from "./mac-app";
 import { browserArch, browserArchAsked, browserOs } from "./platform";
 
 /*
  * "Get the desktop app" for people in a browser (./mac-app.ts), for their own OS: a link button
- * (Linux: a menu of its packages), the quiet links under it, and the strip under Files Home's ways
- * in. The Help menu and Settings › Account use the same offer. Inside the Otterflo app none of
- * them shows.
+ * (Linux: a menu of its packages) and the quiet links under it. Settings › Account, the Help menu
+ * and Home's "Finish setting up" use the same offer. Inside the Otterflo app none of them shows.
  */
 
 /** The app to offer in this window, for the browser's OS, or null inside the app. */
@@ -113,32 +111,5 @@ export function DesktopAppLinks({ offer, className }: { offer: DesktopAppOffer; 
       </span>
       {offer.note ? <span>{offer.note}</span> : null}
     </span>
-  );
-}
-
-/**
- * Files Home's fourth way in for a new workspace, under its three cards and as wide as them: the
- * workspace on the visitor's computer (a drive in Finder on the Mac, a folder elsewhere), what the
- * app runs on, and Get the … app.
- */
-export function MacAppStrip({ className }: { className?: string }) {
-  const offer = useDesktopAppOffer();
-  if (!offer) return null;
-  return (
-    <div className={cn("flex w-full max-w-[740px] flex-wrap items-center gap-x-4 gap-y-2.5 rounded-xl border border-border px-4 py-3", className)}>
-      <span aria-hidden className="flex shrink-0 items-center gap-2">
-        <span className="flex size-7 items-center justify-center rounded-[7px] border border-border bg-background text-muted-foreground">
-          <HugeiconsIcon icon={LaptopIcon} strokeWidth={1.5} className="size-4" />
-        </span>
-        <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} className="size-3.5 text-muted-foreground" />
-        <FinderFolder size={26} />
-      </span>
-      <span className="flex min-w-[220px] flex-1 flex-col gap-px">
-        <span className="text-sm font-medium">{offer.workspaceLine}</span>
-        <span className="text-xs text-muted-foreground">{offer.needs}</span>
-        <DesktopAppLinks offer={offer} className="pt-0.5" />
-      </span>
-      <GetDesktopAppButton offer={offer} />
-    </div>
   );
 }

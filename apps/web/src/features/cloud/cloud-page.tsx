@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Badge } from "@otterflo/ui/components/badge";
 import { Button, buttonVariants } from "@otterflo/ui/components/button";
-import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Switch } from "@otterflo/ui/components/switch";
 import {
@@ -17,23 +17,24 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { at } from "@/lib/links";
 import { openBlankTab, sendTabTo } from "@/features/plugins/hand-off";
-import { LoadError, SettingsPage } from "@/features/settings/settings-page";
+import { CardHead, CardHeadSkeleton, CardStrip, EmptyBox, LoadError, PageNote, SettingsCard, SettingsPage, SettingsSection } from "@/features/settings/settings-page";
 import { cloudLinkQuery, cloudUsesQuery, invalidateCloud, storageKeyQuery, useRotateKey, useSetService } from "./api";
 import { BackupDialog } from "./backup-dialog";
 import { CloudBanners, WHAT_LEAVES_URL, type CloudPageSearch } from "./banners";
 import {
   CloudTile,
+  Diagram,
   DiagramArrow,
+  DiagramMark,
   NeverStored,
   OutLink,
   OutMark,
-  Pill,
   SendsChip,
   ServerPill,
   ServerTile,
   ServiceTile,
-  StatusWord,
-  ViewOnlyPill,
+  StatusTag,
+  ViewOnlyTag,
 } from "./cloud-bits";
 import {
   KEY_SOURCE_LABEL,
@@ -102,24 +103,20 @@ export function OtterfloCloudPage() {
       description="Optional services for this server, with one key. Every workspace on it can use them."
       action={data?.server ? <ServerPill host={data.server.host} /> : null}
     >
-      <div className="flex flex-col gap-6">
-        <CloudBanners place="cloud" onAction={act} />
-        {link.isPending ? (
-          <CardSkeleton />
-        ) : link.isError ? (
-          <LoadError error={link.error} onRetry={() => void link.refetch()} />
-        ) : data!.mode !== "self_hosted" ? (
-          <p className="rounded-xl border border-border px-5 py-4 text-sm text-muted-foreground">
-            {data!.mode === "hosted" ? "Hosted Otterflo includes the services its plan has." : "This server doesn’t use Otterflo Cloud."}
-          </p>
-        ) : !data!.canManage ? (
-          <MemberView link={data!} />
-        ) : isLinked(data) ? (
-          <LinkedView link={data!} onUnlink={() => setUnlinking(true)} onStorageOn={() => setBackingUp(true)} />
-        ) : (
-          <NotLinkedView onLink={flow.start} onPaste={() => setPasting(true)} host={data!.server?.host ?? ""} />
-        )}
-      </div>
+      <CloudBanners place="cloud" onAction={act} />
+      {link.isPending ? (
+        <CardHeadSkeleton />
+      ) : link.isError ? (
+        <LoadError error={link.error} onRetry={() => void link.refetch()} />
+      ) : data!.mode !== "self_hosted" ? (
+        <EmptyBox>{data!.mode === "hosted" ? "Hosted Otterflo includes the services its plan has." : "This server doesn’t use Otterflo Cloud."}</EmptyBox>
+      ) : !data!.canManage ? (
+        <MemberView link={data!} />
+      ) : isLinked(data) ? (
+        <LinkedView link={data!} onUnlink={() => setUnlinking(true)} onStorageOn={() => setBackingUp(true)} />
+      ) : (
+        <NotLinkedView onLink={flow.start} onPaste={() => setPasting(true)} host={data!.server?.host ?? ""} />
+      )}
       {flow.dialog}
       <PasteKeyDialog open={pasting} onClose={() => setPasting(false)} />
       {data ? <UnlinkDialog link={data} open={unlinking} onClose={() => setUnlinking(false)} /> : null}
@@ -128,104 +125,87 @@ export function OtterfloCloudPage() {
   );
 }
 
-function CardSkeleton() {
-  return (
-    <div aria-hidden className="flex h-[73px] items-center gap-3.5 rounded-xl border border-border px-5">
-      <Skeleton className="size-10 rounded-lg" />
-      <div className="flex flex-col gap-2">
-        <Skeleton className="h-3 w-56" />
-        <Skeleton className="h-2.5 w-80" />
-      </div>
-    </div>
-  );
-}
-
 // W126: not linked, for a server admin ----------------------------------------------------------
 
 function NotLinkedView({ onLink, onPaste, host }: { onLink: () => void; onPaste: () => void; host: string }) {
   return (
     <>
-      <section aria-label="Link this server" className="flex flex-col rounded-xl border border-border bg-background">
-        <div className="flex items-center gap-3.5 py-4 pr-4 pl-5">
-          <CloudTile size={40} />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <div className="flex items-center gap-2">
-              <h2 className="text-[15px] leading-[22px] font-semibold text-foreground">Link this server to Otterflo Cloud</h2>
-              <StatusWord tone="muted">Not linked</StatusWord>
-            </div>
-            <p className="text-xs text-muted-foreground">Your server works without it. Turn on only what you need.</p>
-          </div>
-          <Button variant="outline" className="h-8 shrink-0 px-3" onClick={onPaste}>
-            Paste a key instead
-          </Button>
-          <Button className="h-8 shrink-0 px-3" onClick={onLink}>
-            Link this server
-            <OutMark />
-          </Button>
-        </div>
-        <div aria-hidden className="flex items-center justify-center gap-4 rounded-b-xl border-t border-border bg-sidebar px-6 py-5.5">
-          <span className="flex w-37.5 shrink-0 flex-col items-center gap-2">
-            <ServerTile />
-            <span className="flex flex-col items-center">
-              <span className="text-xs font-medium text-foreground">This server</span>
-              <span className="text-2xs text-muted-foreground">{host}</span>
-            </span>
-          </span>
+      <SettingsCard>
+        <CardHead
+          mark={<CloudTile size={40} />}
+          title="Link this server to Otterflo Cloud"
+          status={<StatusTag tone="muted">Not linked</StatusTag>}
+          line="Your server works without it. Turn on only what you need."
+          action={
+            <>
+              <Button variant="outline" onClick={onPaste}>
+                Paste a key instead
+              </Button>
+              <Button onClick={onLink}>
+                Link this server
+                <OutMark />
+              </Button>
+            </>
+          }
+        />
+        <Diagram className="rounded-b-[11px] border-t border-border bg-muted">
+          <DiagramMark mark={<ServerTile />} name="This server" line={host} />
           <DiagramArrow width={72} label="One key" above={<HugeiconsIcon icon={Key01Icon} strokeWidth={1.6} className="size-5 text-muted-foreground" />} />
-          <span className="flex w-32.5 shrink-0 flex-col items-center gap-2">
-            <CloudTile size={48} />
-            <span className="flex flex-col items-center">
-              <span className="text-xs font-medium text-foreground">Otterflo Cloud</span>
-              <span className="text-2xs text-muted-foreground">app.otterflo.com</span>
+          <DiagramMark mark={<CloudTile size={48} />} name="Otterflo Cloud" line="app.otterflo.com" />
+          {/* Where there's no room for them, the services are in the table under it. */}
+          <span className="contents @max-[760px]/page:hidden">
+            <DiagramArrow width={56} label="Pick any" />
+            <span className="flex items-start gap-3.5">
+              {CLOUD_SERVICES.map((service) => (
+                <span key={service} className="flex w-14 shrink-0 flex-col items-center gap-2">
+                  <ServiceTile service={service} size={48} />
+                  <span className="text-xs font-medium text-foreground">{SERVICE_NAMES[service]}</span>
+                </span>
+              ))}
             </span>
           </span>
-          <DiagramArrow width={56} label="Pick any" />
-          <span className="flex items-start gap-3.5">
-            {CLOUD_SERVICES.map((service) => (
-              <span key={service} className="flex w-14 shrink-0 flex-col items-center gap-2">
-                <ServiceTile service={service} size={48} />
-                <span className="text-xs font-medium text-foreground">{SERVICE_NAMES[service]}</span>
-              </span>
-            ))}
-          </span>
-        </div>
-      </section>
-      <section aria-label="Services" className="flex flex-col rounded-xl border border-border bg-background">
-        <div className="flex items-center gap-4 rounded-t-xl border-b border-border bg-sidebar px-5 py-2.5 text-xs font-medium text-muted-foreground">
-          <span className="min-w-0 flex-1">Service</span>
-          <span className="w-59 shrink-0">Without it, your server uses</span>
-          <span className="w-71 shrink-0">What goes to the cloud</span>
-        </div>
-        <ul className="flex flex-col">
-          {CLOUD_SERVICES.map((service) => {
-            const about = SERVICE_ABOUT[service];
-            return (
-              <li key={service} className="flex items-center gap-4 border-b border-border px-5 py-3.5">
-                <span className="flex min-w-0 flex-1 items-center gap-3">
-                  <ServiceTile service={service} />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="text-sm font-medium text-foreground">{SERVICE_NAMES[service]}</span>
-                    <span className="text-xs text-muted-foreground">{about.line}</span>
+        </Diagram>
+      </SettingsCard>
+      <section aria-label="Services">
+        <SettingsCard>
+          <div aria-hidden className="flex h-9 items-center gap-4 border-b border-border px-5 text-xs text-muted-foreground @max-[960px]/page:hidden">
+            <span className="min-w-0 flex-1">Service</span>
+            <span className="w-56 shrink-0">Without it, your server uses</span>
+            <span className="w-74 shrink-0">What goes to the cloud</span>
+          </div>
+          <ul className="flex flex-col">
+            {CLOUD_SERVICES.map((service) => {
+              const about = SERVICE_ABOUT[service];
+              return (
+                <li key={service} className="flex items-center gap-4 border-b border-border px-5 py-3.5 last:border-b-0 @max-[960px]/page:flex-col @max-[960px]/page:items-stretch @max-[960px]/page:gap-2">
+                  <span className="flex min-w-0 flex-1 items-center gap-3">
+                    <ServiceTile service={service} />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-sm font-medium text-foreground">{SERVICE_NAMES[service]}</span>
+                      <span className="text-xs text-muted-foreground">{about.line}</span>
+                    </span>
                   </span>
-                </span>
-                <span className="w-59 shrink-0 text-xs text-foreground">{about.without}</span>
-                <span className="flex w-71 shrink-0 flex-wrap gap-1.5">
-                  {about.sends.map((sent) => (
-                    <SendsChip key={sent.text} icon={sent.icon}>
-                      {sent.text}
-                    </SendsChip>
-                  ))}
-                  {about.neverStored ? <NeverStored /> : null}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-        <div className="flex items-center gap-2.5 rounded-b-xl bg-sidebar px-5 py-3">
-          <HugeiconsIcon icon={SecurityCheckIcon} strokeWidth={1.6} aria-hidden className="size-3.75 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 text-xs text-muted-foreground">Rules, approvals and budgets stay on this server. The cloud never gets your people’s names or emails.</span>
-          <OutLink href={WHAT_LEAVES_URL}>What leaves your server</OutLink>
-        </div>
+                  <span className="w-56 shrink-0 text-xs text-foreground @max-[960px]/page:w-auto @max-[960px]/page:pl-11">
+                    <span className="sr-only @max-[960px]/page:not-sr-only">Without it: </span>
+                    {about.without}
+                  </span>
+                  <span className="flex w-74 shrink-0 flex-wrap items-center gap-1.5 @max-[960px]/page:w-auto @max-[960px]/page:pl-11">
+                    <span className="sr-only text-xs @max-[960px]/page:not-sr-only">To the cloud: </span>
+                    {about.sends.map((sent) => (
+                      <SendsChip key={sent.text} icon={sent.icon}>
+                        {sent.text}
+                      </SendsChip>
+                    ))}
+                    {about.neverStored ? <NeverStored /> : null}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <CardStrip icon={SecurityCheckIcon} action={<OutLink href={WHAT_LEAVES_URL}>What leaves your server</OutLink>}>
+            Rules, approvals and budgets stay on this server. The cloud never gets your people’s names or emails.
+          </CardStrip>
+        </SettingsCard>
       </section>
     </>
   );
@@ -237,92 +217,97 @@ function LinkedView({ link, onUnlink, onStorageOn }: { link: CloudLink; onUnlink
   const rotate = useRotateKey();
   const word = statusWord(link);
   const plan = planLabel(link.account?.plan);
-  const fromSettings = link.key?.source === "environment";
   return (
     <>
-      <section aria-label="The link" className="flex flex-col rounded-xl border border-border bg-background">
-        <div className="flex items-center gap-3.5 py-4 pr-4 pl-5">
-          <CloudTile size={40} />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <div className="flex items-center gap-2">
-              <h2 className="truncate text-[15px] leading-[22px] font-semibold text-foreground">{link.account?.name ?? "Otterflo Cloud"}</h2>
-              {plan ? <Pill tone="tint">{plan}</Pill> : null}
-              <StatusWord tone={word.tone}>{word.text}</StatusWord>
-            </div>
-            <p className="text-xs text-muted-foreground">{linkedLine(link)}</p>
-          </div>
-          {link.links ? (
-            <a href={link.links.manage} target="_blank" rel="noreferrer" className={cn(buttonVariants({ variant: "outline" }), "h-8 shrink-0 px-3")}>
-              Manage on app.otterflo.com
-              <OutMark className="text-muted-foreground" />
-            </a>
-          ) : null}
-        </div>
-        {fromSettings ? (
-          <div className="flex items-center gap-3 rounded-b-xl border-t border-border bg-sidebar px-5 py-3">
-            <HugeiconsIcon icon={FilterHorizontalIcon} strokeWidth={1.7} aria-hidden className="size-4.5 shrink-0 text-muted-foreground" />
-            <div className="flex min-w-0 flex-1 flex-col gap-px">
-              <p className="text-sm font-medium text-foreground">Linked by this server’s settings</p>
-              <p className="text-xs text-muted-foreground">The key comes from OTTERFLO_CLOUD_KEY. To change or remove it, edit the server’s settings.</p>
-            </div>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2.5 rounded-b-xl border-t border-border bg-sidebar py-2.5 pr-4 pl-5">
-            <HugeiconsIcon icon={Key01Icon} strokeWidth={1.7} aria-hidden className="size-3.75 shrink-0 text-muted-foreground" />
-            <span className="text-xs text-muted-foreground">Key</span>
-            {link.key ? (
+      <section aria-label="The link">
+        <SettingsCard>
+          <CardHead
+            mark={<CloudTile size={40} />}
+            title={link.account?.name ?? "Otterflo Cloud"}
+            status={
               <>
-                <code className="text-xs text-foreground">{keyShown(link.key.last4)}</code>
-                <Pill>{KEY_SOURCE_LABEL[link.key.source]}</Pill>
+                {plan ? <Badge variant="secondary">{plan}</Badge> : null}
+                <StatusTag tone={word.tone}>{word.text}</StatusTag>
               </>
-            ) : null}
-            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">· sealed on this server</span>
-            <Button
-              variant="ghost"
-              className="h-7 shrink-0 px-2.5"
-              loading={rotate.isPending}
-              onClick={() =>
-                rotate.mutate(undefined, {
-                  onSuccess: (next) => toast.success("Key rotated", { description: next.key ? `Now ending ${next.key.last4}. The old one stops at the new one’s first use.` : undefined }),
-                  onError: (error) => toast.error("Couldn’t rotate the key", { description: error instanceof Error ? error.message : undefined }),
-                })
+            }
+            line={linkedLine(link)}
+            action={
+              link.links ? (
+                <a href={link.links.manage} target="_blank" rel="noreferrer" className={cn(buttonVariants({ variant: "outline" }))}>
+                  Manage on app.otterflo.com
+                  <OutMark className="text-muted-foreground" />
+                </a>
+              ) : null
+            }
+          />
+          {link.key?.source === "environment" ? (
+            <CardStrip icon={FilterHorizontalIcon}>
+              <p className="text-sm font-medium text-foreground">Linked by this server’s settings</p>
+              <p className="wrap-anywhere">The key comes from OTTERFLO_CLOUD_KEY. To change or remove it, edit the server’s settings.</p>
+            </CardStrip>
+          ) : (
+            <CardStrip
+              icon={Key01Icon}
+              action={
+                <>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    loading={rotate.isPending}
+                    onClick={() =>
+                      rotate.mutate(undefined, {
+                        onSuccess: (next) => toast.success("Key rotated", { description: next.key ? `Now ending ${next.key.last4}. The old one stops at the new one’s first use.` : undefined }),
+                        onError: (error) => toast.error("Couldn’t rotate the key", { description: error instanceof Error ? error.message : undefined }),
+                      })
+                    }
+                  >
+                    <HugeiconsIcon icon={ReloadIcon} strokeWidth={1.75} data-icon="inline-start" />
+                    Rotate key
+                  </Button>
+                  <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={onUnlink}>
+                    Unlink
+                  </Button>
+                </>
               }
             >
-              <HugeiconsIcon icon={ReloadIcon} strokeWidth={1.8} data-icon="inline-start" className="size-3.25" />
-              Rotate key
-            </Button>
-            <Button variant="ghost" className="h-7 shrink-0 px-2.5 text-destructive hover:text-destructive" onClick={onUnlink}>
-              Unlink
-            </Button>
-          </div>
-        )}
+              <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <span>Key</span>
+                {link.key ? (
+                  <>
+                    <code className="font-sans text-foreground">{keyShown(link.key.last4)}</code>
+                    <Badge variant="secondary">{KEY_SOURCE_LABEL[link.key.source]}</Badge>
+                  </>
+                ) : null}
+                <span>· sealed on this server</span>
+              </span>
+            </CardStrip>
+          )}
+        </SettingsCard>
       </section>
-      <ServicesCard link={link} onStorageOn={onStorageOn} />
-      <div className="flex items-center gap-2 px-1">
-        <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.7} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 text-xs text-muted-foreground">Turning a service off works at once. Members see the link and its services, not the key or usage.</span>
-        <OutLink href={WHAT_LEAVES_URL}>What leaves your server</OutLink>
-      </div>
+      <Services link={link} onStorageOn={onStorageOn} />
     </>
   );
 }
 
-/** W129's Services card, with W131's states in place of the usage. */
-function ServicesCard({ link, onStorageOn }: { link: CloudLink; onStorageOn: () => void }) {
+/** W129's services, with W131's states in place of the usage. */
+function Services({ link, onStorageOn }: { link: CloudLink; onStorageOn: () => void }) {
   const queryClient = useQueryClient();
   const setService = useSetService();
   const uses = useQuery(cloudUsesQuery());
-  const [busy, setBusy] = useState<CloudServiceName | null>(null);
+  /** What was asked of a service, until the server has answered. */
+  const [asked, setAsked] = useState<Partial<Record<CloudServiceName, boolean>>>({});
 
   const toggle = (service: CloudServiceName, on: boolean) => {
+    if (asked[service] !== undefined) return;
     const view = link.services[service];
     // Approving happens on app.otterflo.com, in a tab opened on the click.
     const tab = on && !view.approved ? openBlankTab() : null;
-    setBusy(service);
-    setService.mutate(
-      { service, on },
-      {
-        onSuccess: (answer) => {
+    setAsked((all) => ({ ...all, [service]: on }));
+    // Not callbacks of `mutate`: those of a first service would be dropped when a second one is switched.
+    setService
+      .mutateAsync({ service, on })
+      .then(
+        (answer) => {
           if ("url" in answer && typeof answer.url === "string") {
             sendTabTo(tab, answer.url);
             toast.message(`Approve ${SERVICE_NAMES[service]} on app.otterflo.com`, { description: "It turns on here once the account says yes." });
@@ -334,119 +319,114 @@ function ServicesCard({ link, onStorageOn }: { link: CloudLink; onStorageOn: () 
             void queryClient.fetchQuery(storageKeyQuery()).then((key) => key.needsBackup && onStorageOn()).catch(() => undefined);
           }
         },
-        onError: (error) => {
+        (error: unknown) => {
           tab?.close();
           toast.error(`Couldn’t turn ${SERVICE_NAMES[service]} ${on ? "on" : "off"}`, { description: error instanceof Error ? error.message : undefined });
         },
-        onSettled: () => setBusy(null),
-      },
-    );
+      )
+      .finally(() => setAsked(({ [service]: _, ...rest }) => rest));
   };
 
   const limitFor = (service: CloudServiceName) => link.limits.find((limit) => limit.service === service && limit.state === "reached")?.resetsAt ?? null;
   return (
-    <section aria-label="Services" className="flex flex-col rounded-xl border border-border bg-background">
-      <div className="flex items-center gap-4 rounded-t-xl border-b border-border bg-sidebar px-5 py-2.5 text-xs font-medium text-muted-foreground">
-        <span className="min-w-0 flex-1">Services</span>
-        <span className="w-70 shrink-0">{link.usage ? `This month · resets ${resetsOn(link.usage.month)}` : "This month"}</span>
-        <span className="w-9 shrink-0 text-right">On</span>
-      </div>
-      <ul className="flex flex-col">
-        {CLOUD_SERVICES.map((service) => {
-          const view = link.services[service];
-          const line = serviceLine(service, view, { githubLogins: uses.data?.github.logins, resetsAt: limitFor(service) });
-          const figure = view.state === "ok" ? usageFigure(service, link.usage) : null;
-          const locked = switchLocked(service, view);
-          const muted = view.state === "off";
-          return (
-            <li key={service} className="flex items-center gap-4 border-b border-border px-5 py-3.5 last:border-b-0">
-              <span className="flex min-w-0 flex-1 items-center gap-3">
-                <ServiceTile service={service} muted={muted && service !== "github"} />
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-foreground">{SERVICE_NAMES[service]}</span>
-                    {service === "storage" && view.inUse ? (
-                      <Pill size={18}>In use</Pill>
-                    ) : null}
+    <SettingsSection title="Services" aside={link.usage ? `This month · resets ${resetsOn(link.usage.month)}` : undefined}>
+      <SettingsCard>
+        <ul className="flex flex-col">
+          {CLOUD_SERVICES.map((service) => {
+            const view = link.services[service];
+            const line = serviceLine(service, view, { githubLogins: uses.data?.github.logins, resetsAt: limitFor(service) });
+            const locked = switchLocked(service, view);
+            return (
+              <li
+                key={service}
+                className="grid grid-cols-[minmax(0,1fr)_280px_auto] items-center gap-x-4 gap-y-2.5 border-b border-border px-5 py-3.5 last:border-b-0 @max-[760px]/page:grid-cols-[minmax(0,1fr)_236px_auto] @max-[620px]/page:grid-cols-[minmax(0,1fr)_auto]"
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <ServiceTile service={service} muted={view.state === "off" && service !== "github"} />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-foreground">{SERVICE_NAMES[service]}</span>
+                      {service === "storage" && view.inUse ? <Badge variant="secondary">In use</Badge> : null}
+                    </span>
+                    <span className={cn("text-xs wrap-anywhere", line.tone === "warning" ? "text-foreground" : "text-muted-foreground")}>{line.text}</span>
                   </span>
-                  <span className={cn("text-xs", line.tone === "warning" ? "text-warning" : "text-muted-foreground")}>{line.text}</span>
                 </span>
-              </span>
-              <span className="flex w-70 shrink-0 items-center gap-3">
-                <UsageCell service={service} link={link} figure={figure} onApprove={() => toggle(service, true)} />
-              </span>
-              <span className="flex w-9 shrink-0 justify-end">
+                <Usage service={service} link={link} onApprove={() => toggle(service, true)} />
                 <Switch
                   aria-label={`${SERVICE_NAMES[service]} ${view.on ? "on" : "off"}`}
-                  checked={view.on && view.approved}
-                  disabled={locked || busy === service}
+                  aria-busy={asked[service] !== undefined || undefined}
+                  checked={view.approved && (asked[service] ?? view.on)}
+                  disabled={locked}
                   title={locked ? "Move the files out first (otterflo-storage migrate)" : undefined}
-                  className={cn(locked && "data-disabled:opacity-45")}
                   onCheckedChange={(checked) => toggle(service, checked)}
                 />
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+              </li>
+            );
+          })}
+        </ul>
+      </SettingsCard>
+      <PageNote icon={InformationCircleIcon}>
+        Turning a service off works at once. Members see the link and its services, not the key or usage.{" "}
+        <OutLink href={WHAT_LEAVES_URL} className="inline-flex">
+          What leaves your server
+        </OutLink>
+      </PageNote>
+    </SettingsSection>
   );
 }
 
-function UsageCell({
-  service,
-  link,
-  figure,
-  onApprove,
-}: {
-  service: CloudServiceName;
-  link: CloudLink;
-  figure: ReturnType<typeof usageFigure>;
-  onApprove: () => void;
-}) {
+/** Beside the service's name, and under it in a narrow page, where a service with nothing to say keeps no room. */
+const USAGE_CELL = "flex min-w-0 items-center gap-3 @max-[620px]/page:col-span-full @max-[620px]/page:row-start-2 @max-[620px]/page:pl-11";
+
+function Usage({ service, link, onApprove }: { service: CloudServiceName; link: CloudLink; onApprove: () => void }) {
   const view = link.services[service];
   if (view.state === "not_approved") {
     return (
-      <button type="button" onClick={onApprove} className="flex items-center gap-1 text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
-        Approve on app.otterflo.com
-        <OutMark className="size-2.75" />
-      </button>
+      <span className={USAGE_CELL}>
+        <button type="button" onClick={onApprove} className="flex items-center gap-1 text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
+          Approve on app.otterflo.com
+          <OutMark className="size-2.75" />
+        </button>
+      </span>
     );
   }
-  if (view.state === "off") return <span className="text-xs text-muted-foreground">—</span>;
-  if (view.state === "unavailable") return <span className="text-xs text-muted-foreground">{link.checkedAt ? `Checked ${minutesAgo(link.checkedAt)}` : "—"}</span>;
+  if (view.state === "unavailable" && link.checkedAt) return <span className={cn(USAGE_CELL, "text-xs text-muted-foreground")}>Checked {minutesAgo(link.checkedAt)}</span>;
   if (view.state === "plan_limit") {
     return (
-      <span className="flex flex-col gap-1.5">
-        <span className="flex items-baseline gap-1.5">
-          <span className="text-md font-semibold text-foreground">100%</span>
-          <span className="text-xs text-muted-foreground">{service === "models" ? "of the allowance" : "of the plan"}</span>
-        </span>
-        <span aria-hidden className="h-1 w-65 rounded-[2px] bg-warning" />
+      <span className={USAGE_CELL}>
+        <UsageFigure value="100%" unit={service === "models" ? "of the allowance" : "of the plan"} percent={100} />
       </span>
     );
   }
-  if (!figure) return <span className="text-xs text-muted-foreground">—</span>;
+  const figure = view.state === "ok" ? usageFigure(service, link.usage) : null;
+  if (!figure) return <span className="text-xs text-muted-foreground @max-[620px]/page:hidden">—</span>;
   return (
-    <>
-      <span className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <span className="flex items-baseline gap-1.5">
-          <span className="shrink-0 text-md font-semibold whitespace-pre text-foreground">{figure.value}</span>
-          <span className="truncate text-xs text-muted-foreground">{figure.unit}</span>
-        </span>
-        {figure.percent !== null ? (
-          <span aria-hidden className="flex h-1 w-65 rounded-[2px] bg-border">
-            <span className="h-1 rounded-[2px] bg-primary" style={{ width: `${figure.percent}%` }} />
-          </span>
-        ) : null}
-      </span>
+    <span className={USAGE_CELL}>
+      <UsageFigure {...figure} />
       {service === "storage" ? (
         <Link {...at.settings("otterflo-cloud/storage")} className="flex shrink-0 items-center gap-0.5 text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
           Storage
           <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3.5" />
         </Link>
       ) : null}
-    </>
+    </span>
+  );
+}
+
+/** "62% of the allowance · 4.1M tokens" over its bar, which keeps its color until it is full. */
+function UsageFigure({ value, unit, percent }: { value: string; unit: string; percent: number | null }) {
+  return (
+    <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+        <span className="shrink-0 text-md font-semibold whitespace-pre text-foreground tabular-nums">{value}</span>
+        <span className="text-xs text-muted-foreground">{unit}</span>
+      </span>
+      {percent !== null ? (
+        <span aria-hidden className="flex h-1 max-w-65 overflow-hidden rounded-[2px] bg-meter-track">
+          <span className={cn("h-1 rounded-[2px]", percent >= 100 ? "bg-destructive" : "bg-primary")} style={{ width: `${percent}%` }} />
+        </span>
+      ) : null}
+    </span>
   );
 }
 
@@ -455,45 +435,41 @@ function UsageCell({
 function MemberView({ link }: { link: CloudLink }) {
   if (!isLinked(link)) {
     return (
-      <section aria-label="Otterflo Cloud" className="flex items-center gap-3.5 rounded-xl border border-dashed border-border-focus bg-background px-5 py-4">
-        <CloudTile size={40} muted />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 className="text-[15px] leading-[22px] font-semibold text-foreground">Not linked</h2>
-          <p className="text-xs text-muted-foreground">This server runs on its own. A server admin can link it to Otterflo Cloud.</p>
-        </div>
-        <ViewOnlyPill />
+      <section aria-label="Otterflo Cloud">
+        <SettingsCard>
+          <CardHead mark={<CloudTile size={40} muted />} title="Not linked" line="This server runs on its own. A server admin can link it to Otterflo Cloud." action={<ViewOnlyTag />} />
+        </SettingsCard>
       </section>
     );
   }
   const word = statusWord(link);
   return (
-    <section aria-label="Otterflo Cloud" className="flex flex-col rounded-xl border border-border bg-background">
-      <div className="flex items-center gap-3.5 px-5 py-4">
-        <CloudTile size={40} />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex items-center gap-2">
-            <h2 className="text-[15px] leading-[22px] font-semibold text-foreground">Linked to Otterflo Cloud</h2>
-            <StatusWord tone={word.tone}>{word.text}</StatusWord>
-          </div>
-          <p className="text-xs text-muted-foreground">{memberLine(link)}</p>
-        </div>
-        <ViewOnlyPill />
-      </div>
-      <ul className="flex gap-3 rounded-b-xl border-t border-border bg-sidebar px-5 py-4">
-        {CLOUD_SERVICES.map((service) => {
-          const view = link.services[service];
-          const on = view.on && view.approved;
-          return (
-            <li key={service} className="flex min-w-0 flex-1 basis-0 items-center gap-2.5 rounded-lg border border-border bg-background px-3 py-2.5">
-              <ServiceTile service={service} size={26} muted={!on && service !== "github"} />
-              <span className="flex min-w-0 flex-col">
-                <span className="text-sm font-medium text-foreground">{SERVICE_NAMES[service]}</span>
-                <span className={cn("text-xs", on ? "text-success" : "text-muted-foreground")}>{on ? "On" : "Off"}</span>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+    <section aria-label="Otterflo Cloud">
+      <SettingsCard>
+        <CardHead
+          mark={<CloudTile size={40} />}
+          title="Linked to Otterflo Cloud"
+          // What waits, waits for a server admin.
+          status={<StatusTag tone={word.tone === "warning" ? "muted" : word.tone}>{word.text}</StatusTag>}
+          line={memberLine(link)}
+          action={<ViewOnlyTag />}
+        />
+        <ul className="grid grid-cols-4 border-t border-border px-5 py-1.5 @max-[620px]/page:grid-cols-2">
+          {CLOUD_SERVICES.map((service) => {
+            const view = link.services[service];
+            const on = view.on && view.approved;
+            return (
+              <li key={service} className="flex min-w-0 items-center gap-2.5 py-2.5">
+                <ServiceTile service={service} size={26} muted={!on && service !== "github"} />
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-sm font-medium text-foreground">{SERVICE_NAMES[service]}</span>
+                  <span className={cn("text-xs", on ? "text-success" : "text-muted-foreground")}>{on ? "On" : "Off"}</span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </SettingsCard>
     </section>
   );
 }

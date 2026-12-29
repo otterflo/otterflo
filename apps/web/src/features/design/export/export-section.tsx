@@ -8,7 +8,7 @@ import { useExporter } from "./use-export";
 
 /*
  * The inspector's Export section (W105, order 80): the selected artboard as PNG, JPG, SVG or
- * PDF at 1x, 2x or 3x, downloaded. The toolbar's Export (⇧⌘E) does the whole design.
+ * PDF at 1x, 2x or 3x, downloaded. Share (⇧⌘E) does the whole design.
  */
 
 const SECTION_FORMATS = EXPORT_FORMATS.filter((format) => format !== "slides");

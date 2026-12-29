@@ -5,18 +5,19 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/http/errors";
 import type { AccessRequest } from "../access-requests";
 import { HiddenApprovalRow } from "../approval-card";
-import { HiddenFileChip, QueuedPersonMessage } from "../chat-lines";
 import { StopButton } from "../composer";
 import { HiddenAnswer } from "../hidden-line";
+import { HiddenFile } from "../message-files";
 import { NoAccess } from "../no-access";
 import { emptyRunState, type RunState, type StepView } from "../run-state";
 import { parseApproval } from "../run-types";
-import { ToolSteps } from "../tool-steps";
-import { ViewOnlyBar } from "../view-only-bar";
+import { MessageInQueue } from "../sent-while-working";
+import { WorkRows } from "../work-line";
+import { runPieces, turnSteps } from "../work-lines";
 
 /*
- * The W28 to W36 and W46 states as they render (server-side, no browser): what a reader sees of a
- * hidden part, the stop popover's trigger, the view-only bar and the request-access screens.
+ * A shared chat as it renders (server-side, no browser): what a reader sees of a hidden part, the
+ * stop popover's trigger and the request-access screens.
  */
 
 const alex = { userId: "u-alex", name: "Alex Morgan" };
@@ -32,7 +33,7 @@ const step = (stepId: string, change: Partial<StepView> = {}): StepView => ({
   ...change,
 });
 
-describe("hidden parts as a reader sees them (W28)", () => {
+describe("hidden parts as a reader sees them", () => {
   it("says an answer is hidden and where it came from, and nothing of it", () => {
     const folder = html(createElement(HiddenAnswer, { sources: ["Customer data"] }));
     expect(folder).toContain("Answer hidden");
@@ -47,7 +48,7 @@ describe("hidden parts as a reader sees them (W28)", () => {
   });
 
   it("lists places as 'A, B and C', each comma against its place, not set apart by the row's gap", () => {
-    const text = (markup: string) => markup.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+    const text = (markup: string) => markup.replace(/<[^>]+>/g, "|").replace(/\|[| ]*/g, "|");
     const three = html(createElement(HiddenAnswer, { sources: ["Customer data", "Customer success", "Sales"] }));
     expect(text(three)).toContain("|Customer data|,|Customer success|and|Sales|");
     // The comma shares a wrapper with its place, so no gap comes between them.
@@ -57,27 +58,26 @@ describe("hidden parts as a reader sees them (W28)", () => {
     expect(two).not.toContain(">,<");
   });
 
-  it("folds hidden steps into one line per place, says whose access, and who a hidden step waits for", () => {
+  it("folds hidden steps into one line per place, and says who a hidden step waits for", () => {
     const run: RunState = {
       ...emptyRunState("run-1"),
       stepApproval: { s4: "a-1" },
       approvals: { "a-1": parseApproval({ id: "a-1", runId: "run-1", requestedFor: sam, status: "pending", hidden: true, sources: ["Customer data"] })! },
+      blocks: [
+        {
+          kind: "steps",
+          key: "steps-1",
+          steps: [
+            step("churn-notes"),
+            step("s2", { hidden: "Customer data", hiddenKind: "folder", title: "" }),
+            step("s3", { hidden: "Customer data", hiddenKind: "folder", title: "" }),
+            step("s4", { hidden: "Customer data", hiddenKind: "folder", title: "", status: "running" }),
+          ],
+        },
+      ],
     };
-    const markup = html(
-      createElement(ToolSteps, {
-        steps: [
-          step("churn-notes"),
-          step("s2", { hidden: "Customer data", hiddenKind: "folder", title: "" }),
-          step("s3", { hidden: "Customer data", hiddenKind: "folder", title: "" }),
-          step("s4", { hidden: "Customer data", hiddenKind: "folder", title: "", status: "running" }),
-        ],
-        run,
-        viewerId: sam.userId,
-        accessNote: "with Alex's access",
-      }),
-    );
+    const markup = html(createElement(WorkRows, { steps: turnSteps(runPieces(run)), run, viewerId: sam.userId }));
     expect(markup).toContain("Read churn-notes.md");
-    expect(markup).toContain("with Alex&#x27;s access");
     expect(markup).toContain("2 steps in");
     expect(markup).toContain("A step in");
     expect(markup).toContain("Waiting for you");
@@ -98,14 +98,14 @@ describe("hidden parts as a reader sees them (W28)", () => {
   });
 
   it("names a person's hidden files by their folder, and one from before sharing as a file they can't open", () => {
-    const inFolder = html(createElement(HiddenFileChip, { folder: "Customer data" }));
+    const inFolder = html(createElement(HiddenFile, { folder: "Customer data" }));
     expect(inFolder).toContain("A file in");
     expect(inFolder).toContain("Customer data");
-    expect(html(createElement(HiddenFileChip, { folder: null }))).toContain("A file you can&#x27;t open");
+    expect(html(createElement(HiddenFile, { folder: null }))).toContain("A file you can&#x27;t open");
   });
 });
 
-describe("someone else's run (W31)", () => {
+describe("someone else's run", () => {
   it("shows Stop off, with the reason for screen readers", () => {
     const markup = html(
       createElement(StopButton, {
@@ -121,13 +121,12 @@ describe("someone else's run (W31)", () => {
     expect(markup).toContain("Only Alex or an admin can stop it");
   });
 
-  it("shows a queued message with Edit and Cancel", () => {
+  it("shows a queued message, which goes back to the box or is taken back", () => {
     const markup = html(
-      createElement(QueuedPersonMessage, {
-        name: "Robin Stone",
-        content: "Can you also flag accounts with no logins this month?",
+      createElement(MessageInQueue, {
+        message: { chatId: "chat-1", input: { content: "Can you also flag accounts with no logins this month?", agent: { id: "claude-code" } } },
+        first: true,
         agentName: "Claude Code",
-        error: undefined,
         onEdit: () => {},
         onCancel: () => {},
         onRetry: () => {},
@@ -135,21 +134,11 @@ describe("someone else's run (W31)", () => {
     );
     expect(markup).toContain("Sends when Claude Code finishes");
     expect(markup).toContain(">Edit<");
-    expect(markup).toContain(">Cancel<");
+    expect(markup).toContain(">Take back<");
   });
 });
 
-describe("view only (W32)", () => {
-  it("puts the bar in place of the composer, with a request for reply", () => {
-    const markup = html(createElement(ViewOnlyBar, { chatId: "chat-1", creatorName: "Dana Brooks" }));
-    expect(markup).toContain("You can view this chat");
-    expect(markup).toContain("Dana shared it to read, not to reply. Only Dana can change that.");
-    expect(markup).toContain("Ask Dana to let you reply");
-    expect(markup).not.toContain("textarea");
-  });
-});
-
-describe("a chat the person can't open (W35, W46)", () => {
+describe("a chat the person can't open", () => {
   const forbidden = (details: Record<string, unknown>) =>
     new ApiError("api", 403, "forbidden", "Alex Morgan hasn't shared this chat with you.", { error: { code: "forbidden", details } });
   const base = { creator: alex, askFrom: "creator", canRequestAccess: true, request: null };
@@ -180,6 +169,8 @@ describe("a chat the person can't open (W35, W46)", () => {
     expect(markup).toContain("Request sent to Alex");
     expect(markup).toContain("It&#x27;s in Alex&#x27;s Inbox. You&#x27;ll hear back here and in yours.");
     expect(markup).toContain("Waiting");
+    // Amber is for what waits for the reader, and this waits for Alex.
+    expect(markup).not.toMatch(/amber|text-warning/);
     expect(markup).toContain("Can reply");
     expect(markup).toContain("I&#x27;m taking over the Ferro &amp; Sons renewal.");
     // ⌘⌫ still cancels it; the key is in the tooltip, not a chip.

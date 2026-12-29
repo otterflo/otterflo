@@ -1,8 +1,5 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { applyBuild, BUILD_ATTRIBUTE, BUILD_CSS, drawnOids, RESET_CSS, shadowContent, type BuildTarget } from "../artboard-html";
-import { ArtboardLabel } from "../canvas";
+import { applyBuild, BUILD_ATTRIBUTE, BUILD_CSS, drawnOids, keepOutOfTabs, RESET_CSS, shadowContent, type BuildTarget } from "../artboard-html";
 
 /** A drawn layer, as much of one as applyBuild touches. */
 class FakeLayer implements BuildTarget {
@@ -54,6 +51,14 @@ describe("the build on the drawn DOM", () => {
   });
 });
 
+describe("a drawn button", () => {
+  it("is no stop for the Tab key", () => {
+    const button = { tabIndex: 0 };
+    keepOutOfTabs({ querySelectorAll: (selector: string) => (selector === "button" ? [button] : []) });
+    expect(button.tabIndex).toBe(-1);
+  });
+});
+
 describe("the build's stylesheet", () => {
   it("goes into every artboard's shadow root, after the reset and before the kit", () => {
     const content = shadowContent("<div data-artboard></div>", ":host { --brand-primary: #4338CA; }");
@@ -88,32 +93,5 @@ describe("the build's stylesheet", () => {
     }
     expect(end).toBe(BUILD_CSS.lastIndexOf("}"));
     for (const match of BUILD_CSS.matchAll(new RegExp(`\\[${BUILD_ATTRIBUTE}=`, "g"))) expect(match.index).toBeGreaterThan(start);
-  });
-});
-
-describe("the frame loader beside an artboard's name", () => {
-  const label = (loader: Parameters<typeof ArtboardLabel>[0]["loader"], extra: Partial<Parameters<typeof ArtboardLabel>[0]> = {}) =>
-    renderToStaticMarkup(createElement(ArtboardLabel, { artboard: "home0001", name: "Home", selected: false, loader, size: { width: 390, height: 844 }, ...extra }));
-
-  it("moves the sea at the frame size with “Designing” while the agent writes", () => {
-    const markup = label("working");
-    expect(markup).toContain('data-frame-loader="working"');
-    expect(markup).toContain('data-state="working"');
-    expect(markup).toContain('data-size="frame"');
-    expect(markup).toContain("Designing");
-    // The name stays in ink.
-    expect(markup).toMatch(/text-foreground"[^>]*>Home</);
-  });
-
-  it("lies flat and gray, without words, then fades", () => {
-    expect(label("flat")).toContain('data-state="done"');
-    expect(label("flat")).not.toContain("Designing");
-    expect(label("fading")).toMatch(/data-frame-loader="fading"[^>]*opacity-0|opacity-0[^>]*data-frame-loader="fading"/);
-  });
-
-  it("shows New or the size when no agent writes it", () => {
-    expect(label(null, { isNew: true })).toContain(">New<");
-    expect(label(null)).toContain("390×844");
-    expect(label(null)).not.toContain("halftone-sea");
   });
 });

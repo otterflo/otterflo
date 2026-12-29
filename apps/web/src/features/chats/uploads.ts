@@ -5,7 +5,7 @@ import { isApiError } from "@/lib/http/errors";
  * dropping files into a message"): an image pasted from the clipboard, any files dropped from the
  * desktop. Each is uploaded into the chat's own files (chat-uploader.ts), never the Files tree, and
  * rides along like any attached file. Plain functions here, so paste, drop and the chips' states are tested without a
- * browser; use-chat-uploads.ts does the uploading.
+ * browser; draft-uploads.ts does the uploading.
  */
 
 /** At most this many files per message, counting pasted and dropped ones (contracts/product-api.md). */

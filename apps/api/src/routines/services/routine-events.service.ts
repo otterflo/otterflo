@@ -226,6 +226,7 @@ const byText = (by: Author | null) => (by ? (by.agent ? `${by.agent.name} for ${
 function toFiringChange(change: RoutineChange): FiringChange {
   return {
     key: `${change.kind}:${change.nodeId}:${change.version ?? ''}:${change.task?.to ?? ''}`,
+    rootId: change.rootId,
     kind: change.kind,
     path: change.path,
     ...(change.task

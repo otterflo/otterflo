@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createMcpServer } from '../../../mcp/lib/mcp-server.js';
 import type { TaskTools } from '../../../tasks/services/task-tools.js';
 import { McpServer } from '@modelcontextprotocol/server';
+import { registerPluginRuleTool } from '../../../plugins/lib/plugin-rule-tool.js';
 import { registerPluginTools } from '../../../plugins/lib/plugin-tools.js';
 import { registerSkillTools } from '../../../skills/lib/skill-tools.js';
 import { registerImageTools } from '../../../images/lib/image-tools.js';
@@ -247,6 +248,7 @@ describe('where the plugin tools work', () => {
   it('knows every plugin tool, and every argument of each', async () => {
     const server = new McpServer({ name: 'otterflo', version: '0' });
     registerPluginTools(server, () => ({}) as never, {}, undefined);
+    registerPluginRuleTool(server, {} as never, {});
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await server.connect(serverSide);
     const client = new Client({ name: 'test', version: '1' });

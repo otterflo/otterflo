@@ -3,15 +3,6 @@ import { cn } from "cn"
 
 // These marks identify objects. Permissions, connection health and progress are separate labels.
 const marks = {
-  connection: (
-    <>
-      <path fill="#5F98FC" d="M2 6C2 .1 20 .1 20 6C20 11.9 2 11.9 2 6Z" />
-      <path fill="#2764D8" d="M2 9C5.5 12.9 16.6 12.9 20 9V11H16C13.2 11 12 13 12 16C5.7 16 2 14.2 2 12.4Z" />
-      <path fill="#244FAF" d="M2 15.6Q5.4 18.4 12 18V21.8C6 21.8 2 20.1 2 18Z" />
-      <path d="M16.2 12.4V15M20.6 12.4V15M18.4 19V22" stroke="#244FAF" strokeWidth="2.25" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-      <path fill="#2764D8" d="M14 14.7H22.8V16.6A4.4 4.4 0 0 1 14 16.6Z" />
-    </>
-  ),
   table: (
     <>
       <rect x="1.7" y="3.1" width="20.6" height="17.8" rx="2.7" fill="#2764D8" />
@@ -41,22 +32,6 @@ const marks = {
       <path fill="#fff" d="M3.6 10H9.2V13.4H3.6ZM3.6 15.4H9.2V18.9H3.6ZM11.4 15.4H16.4V18.9H11.4Z" />
       <path fill="#BCEADD" d="M8 4H19V13H8Z" />
       <path d="M11 11L21 2M14.8 2H21.5V8.5" stroke="#0B8276" strokeWidth="2.9" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-    </>
-  ),
-  repository: (
-    <>
-      <path fill="#41536F" d="M1 6A3 3 0 0 1 4 3H9L12 6H20Q23 6 23 9V18Q23 21 20 21H4Q1 21 1 18Z" />
-      <path d="M8 9V17M8 14Q16 14 16 9" stroke="#fff" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="8" cy="9" r="1.75" fill="#fff" />
-      <circle cx="16" cy="9" r="1.75" fill="#fff" />
-      <circle cx="8" cy="17" r="1.75" fill="#fff" />
-    </>
-  ),
-  plugin: (
-    <>
-      <path fill="#7748D4" d="M6.2 8H17.8Q20 8 20 10C20 14 17 18.5 13.5 18.5V22.4H10.5V18.5C7 18.5 4 14 4 10Q4 8 6.2 8Z" />
-      <path d="M8.1 8V2.5M15.9 8V2.5" stroke="#7748D4" strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M8.6 11.6H15.4" stroke="#fff" strokeWidth="1.9" fill="none" strokeLinecap="round" strokeLinejoin="round" />
     </>
   ),
   imap: (

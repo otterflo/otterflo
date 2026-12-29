@@ -13,6 +13,8 @@ export const PLUGIN_RULES = ['allowed', 'needs_approval', 'ask', 'off'] as const
 export type PluginRule = (typeof PLUGIN_RULES)[number];
 /** A rule as a call applies it: Needs approval settled to Allowed or Ask. */
 export type SettledRule = Exclude<PluginRule, 'needs_approval'>;
+/** The rules' names, as people read them. */
+export const RULE_NAMES: Readonly<Record<PluginRule, string>> = { allowed: 'Always allow', needs_approval: 'Allow in Auto', ask: 'Ask first', off: 'Blocked' };
 
 export const isAbility = (value: unknown): value is AbilityId => typeof value === 'string' && (ABILITY_IDS as readonly string[]).includes(value);
 export const isPluginRule = (value: unknown): value is PluginRule => typeof value === 'string' && (PLUGIN_RULES as readonly string[]).includes(value);
@@ -47,11 +49,12 @@ export interface AccountRules {
   api_rules: Record<string, string>;
 }
 
+const takesRule = (ability: AbilityId, set: unknown): set is PluginRule => isPluginRule(set) && abilityTakes(ability).includes(set);
+
 /** An account's rule for an ability: its own, else the default (the strict modes' with `strict`, defaultAbilityRule). */
 export function accountRule(account: Pick<AccountRules, 'rules'>, ability: AbilityId, strict = false): PluginRule {
   const set = account.rules?.[ability];
-  if (isPluginRule(set) && abilityTakes(ability).includes(set)) return set;
-  return defaultAbilityRule(ability, strict);
+  return takesRule(ability, set) ? set : defaultAbilityRule(ability, strict);
 }
 
 /**
@@ -60,9 +63,27 @@ export function accountRule(account: Pick<AccountRules, 'rules'>, ability: Abili
  */
 export function accountApiRule(account: AccountRules, api: string, ability: AbilityId, strict = false): PluginRule {
   const set = account.api_rules?.[api];
-  if (isPluginRule(set) && abilityTakes(ability).includes(set)) return set;
-  return accountRule(account, ability, strict);
+  return takesRule(ability, set) ? set : accountRule(account, ability, strict);
 }
+
+/**
+ * The rules as people read them: a rule that isn't the same in every mode is Needs approval, so a
+ * draft or an organizing change with no rule set is, which runs in Auto and asks in the modes where
+ * changes ask.
+ */
+const shown = (rule: (strict: boolean) => PluginRule): PluginRule => (rule(false) === rule(true) ? rule(false) : 'needs_approval');
+
+/** An account's rule for an ability as people read it. */
+export const shownRule = (account: Pick<AccountRules, 'rules'>, ability: AbilityId): PluginRule => shown((strict) => accountRule(account, ability, strict));
+
+/** A tool's rule on an account as people read it. */
+export const shownApiRule = (account: AccountRules, api: string, ability: AbilityId): PluginRule => shown((strict) => accountApiRule(account, api, ability, strict));
+
+/** Whether someone set an account a rule for an ability, one the ability takes. */
+export const hasRule = (account: Pick<AccountRules, 'rules'>, ability: AbilityId): boolean => takesRule(ability, account.rules?.[ability]);
+
+/** Whether someone set one of an account's tools a rule of its own, one its ability takes. */
+export const hasApiRule = (account: Pick<AccountRules, 'api_rules'>, api: string, ability: AbilityId): boolean => takesRule(ability, account.api_rules?.[api]);
 
 const STRICT: Record<PluginRule, number> = { allowed: 0, needs_approval: 1, ask: 2, off: 3 };
 /** The stricter of two rules. */

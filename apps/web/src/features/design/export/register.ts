@@ -1,12 +1,10 @@
 import { registerDesignExtension } from "../extensions";
-import { ExportAction } from "./export-popover";
 import { ExportSection } from "./export-section";
 
 /*
- * Export and share (W110): the toolbar's Export popover (⇧⌘E) and the inspector's Export
- * section for the selected artboard (order 80).
+ * The inspector's Export section for the selected artboard (W110, order 80). Share, with the files of the
+ * whole design (⇧⌘E), stands in the strip under it (export-popover.tsx).
  */
 registerDesignExtension({
-  toolbarActions: [{ id: "export", order: 90, Component: ExportAction }],
   inspectorSections: [{ id: "export", order: 80, applies: (api) => api.selection.artboard !== null, Component: ExportSection }],
 });

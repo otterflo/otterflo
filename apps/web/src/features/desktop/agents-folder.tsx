@@ -1,8 +1,10 @@
 import { useEffect } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { toast } from "@otterflo/ui/components/sonner";
+import { Tag } from "@otterflo/ui/components/tag";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Alert02Icon, FileBlockIcon, HugeiconsIcon, LockIcon } from "@otterflo/ui/lib/icons";
+import { Alert02Icon, FileBlockIcon, HugeiconsIcon, SquareLock02Icon } from "@otterflo/ui/lib/icons";
+import { NoticeCard } from "@/features/cloud/cloud-bits";
 import { isStringArray, readStored, writeStored } from "@/lib/local-storage";
 import type { DesktopDrive, FolderRow } from "./bridge";
 import { useDesktopAgents } from "./agents-card";
@@ -22,18 +24,8 @@ export function ReadOnlyTag({ row }: { row: FolderRow }) {
   if (row.kind !== "team" || !readOnlyOf(row)) return null;
   return (
     <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            tabIndex={0}
-            className="flex h-[18px] shrink-0 items-center gap-1 rounded-[4px] bg-muted px-1.5 text-[11px] font-medium text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-        }
-      >
-        <HugeiconsIcon icon={LockIcon} strokeWidth={2} aria-hidden className="size-[11px]" />
-        Read only for you
-      </TooltipTrigger>
-      <TooltipContent className="h-auto max-w-72 py-1.5 whitespace-normal">
+      <TooltipTrigger render={<Tag tone="gray" icon={SquareLock02Icon} tabIndex={0} className="outline-none focus-visible:text-foreground" />}>Read only for you</TooltipTrigger>
+      <TooltipContent>
         You can open {row.name}’s files but not change them, so they’re read only on this computer too. Ask an owner or admin for access to change them.
       </TooltipContent>
     </Tooltip>
@@ -54,34 +46,29 @@ export function CantSyncRows({
   revealLabel?: string;
 }) {
   const rows = row.kind === "team" ? cantSyncOf(row) : [];
-  if (rows.length === 0) return null;
-  return (
-    <>
-      {rows.map((item) => (
-        <div
-          role="row"
-          key={item.path}
-          className="flex min-h-[38px] shrink-0 items-center gap-3 border-b border-border bg-warning/[0.04] py-1.5 pr-4 last:rounded-b-xl last:border-b-0"
-          style={{ paddingLeft: 16 + (row.depth + 1) * 24 }}
-        >
-          <span role="cell" className="flex min-w-0 grow items-center gap-2">
-            <HugeiconsIcon icon={FileBlockIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-warning" />
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate text-sm">{baseName(item.path)}</span>
-              <span className="text-xs text-muted-foreground">{cantSyncLine(item)}</span>
-            </span>
-          </span>
-          <span role="cell" className="flex shrink-0 items-center">
-            {root ? (
-              <Button variant="outline" size="sm" className="h-[22px] rounded-[5px] bg-background px-2 text-xs font-medium" onClick={() => onReveal(localPath(root, item.path))}>
-                {revealLabel}
-              </Button>
-            ) : null}
-          </span>
-        </div>
-      ))}
-    </>
-  );
+  return rows.map((item) => (
+    <div
+      role="row"
+      key={item.path}
+      className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border py-2 pr-5"
+      style={{ paddingLeft: 20 + (row.depth + 1) * 24 }}
+    >
+      <span role="cell" className="flex min-w-0 flex-[1_1_200px] items-start gap-2">
+        <HugeiconsIcon icon={FileBlockIcon} strokeWidth={1.5} aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <span className="flex min-w-0 flex-col">
+          <span className="text-sm wrap-anywhere">{baseName(item.path)}</span>
+          <span className="text-xs text-muted-foreground">{cantSyncLine(item)}</span>
+        </span>
+      </span>
+      {root ? (
+        <span role="cell" className="flex shrink-0 items-center">
+          <Button variant="outline" size="sm" onClick={() => onReveal(localPath(root, item.path))}>
+            {revealLabel}
+          </Button>
+        </span>
+      ) : null}
+    </div>
+  ));
 }
 
 /** "Something keeps changing AGENTS.md on this computer.", from the Agents card's data. */
@@ -90,16 +77,13 @@ export function AgentFilesProblem({ drive }: { drive: DesktopDrive }) {
   const problem = view.data?.problem;
   if (!problem) return null;
   return (
-    <div role="alert" className="flex items-center gap-2.5 rounded-xl border border-warning/30 bg-warning/[0.06] px-4 py-3">
-      <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="size-4 shrink-0 text-warning" />
-      <div className="flex min-w-0 grow flex-col gap-0.5">
-        <span className="text-sm font-medium">{problem}</span>
-        <span className="text-xs text-muted-foreground">
-          Otterflo writes AGENTS.md, CLAUDE.md and the agents’ files here, read only, and puts them back when they change. It stopped putting this one back until
-          its next update, so an app or a script on this computer may be changing it.
-        </span>
-      </div>
-    </div>
+    <NoticeCard
+      role="alert"
+      tone="destructive"
+      icon={<HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} />}
+      title={problem}
+      line="Otterflo writes AGENTS.md, CLAUDE.md and the agents’ files here, read only, and puts them back when they change. It stopped putting this one back until its next update, so an app or a script on this computer may be changing it."
+    />
   );
 }
 
@@ -114,7 +98,7 @@ export function useKeptAsideToasts(rows: readonly FolderRow[] | undefined) {
     const fresh = untoldKeptAside(all, told);
     if (fresh.length === 0) return;
     for (const item of fresh) {
-      toast(item.message.endsWith(".") ? item.message : `${item.message}.`, { icon: <HugeiconsIcon icon={LockIcon} strokeWidth={2} className="size-4 text-muted-foreground" /> });
+      toast(item.message.endsWith(".") ? item.message : `${item.message}.`, { icon: <HugeiconsIcon icon={SquareLock02Icon} strokeWidth={2} className="size-4 text-muted-foreground" /> });
       told.add(item.path);
     }
     // The last 200 are enough to tell each once.

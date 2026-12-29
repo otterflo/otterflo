@@ -1,4 +1,4 @@
-import type { ArtboardBox } from "../extensions";
+import type { ArtboardBox, CanvasArtboard } from "../extensions";
 import { toScreen, type Point, type Rect, type Viewport } from "./geometry";
 
 /*
@@ -10,6 +10,8 @@ export class CanvasController {
   readonly hosts = new Map<string, HTMLElement>();
   viewport: HTMLElement | null = null;
   view: Viewport = { x: 0, y: 0, zoom: 1 };
+  /** Lets go of what is being dragged, as it was before (Escape). False when nothing is. */
+  letGo: () => boolean = () => false;
   /** Each artboard's corner on the canvas (data-x, data-y). */
   places = new Map<string, Point>();
   #listeners = new Set<() => void>();
@@ -52,6 +54,13 @@ export class CanvasController {
     const size = this.size(artboard);
     if (!place || !size) return null;
     return { x: place.x, y: place.y, ...size };
+  }
+
+  /** The same, also for an artboard that isn't drawn (the HTML view): then it is as its HTML says. */
+  rectOf({ id, tree }: Pick<CanvasArtboard, "id" | "tree">): Rect {
+    const drawn = this.size(id);
+    const width = tree.width ?? drawn?.width ?? 1080;
+    return { x: tree.x, y: tree.y, width, height: tree.height ?? drawn?.height ?? width };
   }
 
   /** An element's box in its artboard's pixels. */

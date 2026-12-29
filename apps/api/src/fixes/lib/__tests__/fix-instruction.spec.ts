@@ -7,7 +7,7 @@ const problem: FileProblem = {
   nodeId: '00000000-0000-4000-8000-000000000001',
   rootId: '00000000-0000-4000-8000-000000000002',
   version: 4,
-  problem: 'The status "doing!" isn\'t one Otterflo knows. Pick Backlog, Todo, In progress, In review, Done or Canceled.',
+  problem: 'The status "doing!" isn\'t one Otterflo knows. Pick Backlog, To do, In progress, In review, Done or Canceled.',
   lastGood: null,
 };
 

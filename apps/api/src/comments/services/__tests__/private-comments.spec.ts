@@ -74,22 +74,23 @@ describe('asking an agent in a comment on a file from a Private', () => {
 
 describe('asking an agent in a comment', () => {
   const prompt: CommentPromptInput = { personName: 'Alex Morgan', path: '/Private/plan.md', design: false, anchor: null, body: '@Otterflo shorter, please', thread: [], threadId: 'c1' };
-  /** The root of somebody's own Private, and one of a team's folder. */
-  const PRIVATE = '0b7f6a52-93c1-8d4e-a1b2-5c6d7e8f9a0b';
-  const TEAM = '0b7f6a52-93c1-4d4e-a1b2-5c6d7e8f9a0b';
-  const agentOf = async (actor: Actor, rootId: string) => {
+  const PRIVATE = '3f0d3f36-6a5c-8d0a-9a55-0c5b2f3f9a11';
+  const TEAM = '3f0d3f36-6a5c-4d0a-9a55-0c5b2f3f9a12';
+  /** Who the message asks, and what it is kept with. */
+  const asked = async (actor: Actor, rootId: string) => {
     const postMessage = vi.fn(async () => ({}));
     const runs = new CommentRunsService({} as never, { create: async () => ({ id: 'chat' }), postMessage } as never);
     await expect(runs.start(actor, 'w', 'otterflo', prompt, rootId)).resolves.toBe('chat');
-    return (postMessage.mock.calls as unknown as Array<[Actor, string, { agent: unknown }]>)[0]![2].agent;
+    const [, , message, options] = postMessage.mock.calls[0] as unknown as [Actor, string, { agent: unknown }, unknown];
+    return [message.agent, options];
   };
 
   it('lets the run read the person’s Private when the file is there', async () => {
-    expect(await agentOf(alex, PRIVATE)).toEqual({ id: 'otterflo', myFiles: true });
+    expect(await asked(alex, PRIVATE)).toEqual([{ id: 'otterflo', myFiles: true }, { tellsOfRoots: [PRIVATE] }]);
   });
 
   it('leaves it out for a file in a team folder, and for an API key', async () => {
-    expect(await agentOf(alex, TEAM)).toEqual({ id: 'otterflo' });
-    expect(await agentOf(script, PRIVATE)).toEqual({ id: 'otterflo' });
+    expect(await asked(alex, TEAM)).toEqual([{ id: 'otterflo' }, { tellsOfRoots: [TEAM] }]);
+    expect((await asked(script, PRIVATE))[0]).toEqual({ id: 'otterflo' });
   });
 });

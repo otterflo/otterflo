@@ -71,7 +71,7 @@ export function RawText({ text }: { text: string }) {
           const number = first + index;
           return (
             <div key={number} className="absolute left-0 flex min-w-full pr-4" style={{ top: number * LINE_HEIGHT, height: LINE_HEIGHT }}>
-              <span aria-hidden className="shrink-0 pr-4 pl-3 text-right text-muted-foreground/70 select-none" style={{ width: `${gutter}ch` }}>
+              <span aria-hidden className="shrink-0 pr-4 pl-3 text-right text-line-number select-none" style={{ width: `${gutter}ch` }}>
                 {number + 1}
               </span>
               <span className="whitespace-pre text-foreground">{lines[number] || " "}</span>

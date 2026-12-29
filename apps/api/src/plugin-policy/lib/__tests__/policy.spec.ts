@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allowedIn, applyPolicy, isPolicyKey, keysToSeed, mergeTools, permits, policyOf, PolicyInputError, PolicySnapshot, readTools, sharedPolicy, toolCounts, type PolicyTools } from '../policy.js';
+import { allowedIn, applyPolicy, isPolicyKey, keysToSeed, mergeTools, permits, PolicyInputError, policyOf, PolicySnapshot, type PolicyTools, readTools, sharedPolicy, toolCounts } from '../policy.js';
 
 describe('which apps teams can use', () => {
   it('allows every app in any mode unless a row says no', () => {
@@ -51,11 +51,6 @@ describe("a call's rule under the policy", () => {
     const snapshot = new PolicySnapshot('any', [{ key: 'google-ads', allowed: true, tools }]);
     expect(snapshot.apply('google-ads', 'ads.budget.update', 'ask', 'spend')).toEqual({ rule: 'ask', policy: asks });
     expect(snapshot.apply('google-ads', 'ads.budget.update', 'ask', 'change').rule).toBe('allowed');
-  });
-
-  it('has none for a tool named like something every object has', () => {
-    const snapshot = new PolicySnapshot('any', [{ key: 'google-ads', allowed: true, tools: {} }]);
-    for (const name of ['constructor', 'toString', 'valueOf', '__proto__']) expect(snapshot.apply('google-ads', name, 'off')).toEqual({ rule: 'off', policy: null });
   });
 
   it('never lets an account change a locked tool, nor loosen a floor', () => {
@@ -137,5 +132,12 @@ describe('a snapshot', () => {
     expect(snapshot.apply('hubspot', 'hubspot.emails.send', 'allowed')).toEqual({ rule: 'off', policy: { kind: 'lock', rule: 'off' } });
     expect(snapshot.apply('hubspot', 'hubspot.contacts.create', 'allowed').rule).toBe('ask');
     expect(snapshot.apply('hubspot', 'hubspot.deals.update', 'needs_approval')).toEqual({ rule: 'needs_approval', policy: null });
+  });
+
+  it('reads a tool’s name as a name: a custom plugin may call one "constructor"', () => {
+    expect(snapshot.apply('hubspot', 'constructor', 'ask')).toEqual({ rule: 'ask', policy: null });
+    expect(snapshot.apply('slack', 'toString', 'allowed')).toEqual({ rule: 'allowed', policy: null });
+    expect(policyOf(undefined, 'constructor')).toBeNull();
+    expect(policyOf({ constructor: { kind: 'lock', rule: 'off' } } as unknown as PolicyTools, 'constructor')).toEqual({ kind: 'lock', rule: 'off' });
   });
 });

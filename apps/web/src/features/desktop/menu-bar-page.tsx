@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Button } from "@otterflo/ui/components/button";
+import { OtterAppIcon } from "@otterflo/ui/components/otter-app-icon";
 import { toast } from "@otterflo/ui/components/sonner";
-import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   Add01Icon,
@@ -23,8 +24,6 @@ import { FinderFolder } from "./folder-glyphs";
 import { menuBarSummary } from "./menu-bar";
 import { addAccount as addAccountInBrowser } from "./sign-in";
 import { useBridge, useClaudeCode, useDesktopAccounts, useDesktopDrives, useDesktopPlatform, useDesktopUpdates, useSyncStatus } from "./queries";
-
-const TINTS = ["bg-tint text-primary", "bg-success/15 text-success", "bg-agent-tint text-agent-foreground", "bg-muted text-muted-foreground"];
 
 /**
  * The menu bar extra's panel (D12), in its own small window under the otter: what's syncing, each
@@ -77,9 +76,9 @@ export function MenuBarPage() {
   });
 
   return (
-    <div ref={panel} className="flex w-full flex-col rounded-xl border border-black/12 bg-popover p-1.5 text-popover-foreground dark:border-white/12">
+    <div ref={panel} className="flex w-full flex-col rounded-xl border border-line-raised bg-popover p-1.5 text-popover-foreground">
       <div className="flex items-center gap-2.5 px-2.5 pt-2 pb-2.5">
-        <OtterMark variant="tile" size={28} />
+        <OtterAppIcon size={28} />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-sm font-semibold">{summary.title}</span>
           {summary.detail ? (
@@ -87,20 +86,15 @@ export function MenuBarPage() {
           ) : null}
         </div>
         {summary.conflict ? (
-          <button
-            type="button"
-            onClick={() => open("conflict")}
-            className="flex h-6 shrink-0 items-center rounded-sm border border-border bg-background px-2 text-xs font-medium outline-none hover:bg-accent focus-visible:border-border-focus"
-          >
+          <Button variant="outline" size="sm" onClick={() => open("conflict")}>
             Resolve
-          </button>
+          </Button>
         ) : null}
       </div>
-      {(accounts.data ?? []).map((account, index) => (
+      {(accounts.data ?? []).map((account) => (
         <AccountGroup
           key={account.userId}
           account={account}
-          tint={TINTS[index % TINTS.length]!}
           drives={(drives.data ?? []).filter((drive) => drive.userId === account.userId)}
           sync={sync.data ?? []}
           canOpenClaude={claude.data?.installed ?? false}
@@ -147,7 +141,7 @@ export function MenuBarPage() {
 function Separator() {
   return (
     <div aria-hidden className="flex h-[9px] shrink-0 items-center">
-      <div className="h-px flex-1 bg-black/8 dark:bg-white/10" />
+      <div className="h-px flex-1 bg-border" />
     </div>
   );
 }
@@ -170,20 +164,19 @@ function Row({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="flex h-[26px] shrink-0 items-center gap-2 rounded-sm px-2.5 text-left text-sm outline-none hover:bg-black/5 focus-visible:bg-black/5 disabled:pointer-events-none disabled:text-muted-foreground dark:hover:bg-white/8 dark:focus-visible:bg-white/8"
+      className="group/row flex h-[26px] shrink-0 items-center gap-2 rounded-sm px-2.5 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:text-muted-foreground"
     >
-      <span aria-hidden className="flex w-3.5 shrink-0 justify-center text-foreground/80">
+      <span aria-hidden className="flex w-3.5 shrink-0 justify-center text-muted-foreground group-hover/row:text-foreground group-focus-visible/row:text-foreground">
         {icon}
       </span>
       <span className="min-w-0 flex-1 truncate">{children}</span>
-      {shortcut ? <span className="shrink-0 text-xs text-border-focus">{shortcut}</span> : null}
+      {shortcut ? <span className="shrink-0 text-xs text-muted-foreground">{shortcut}</span> : null}
     </button>
   );
 }
 
 function AccountGroup({
   account,
-  tint,
   drives,
   sync,
   canOpenClaude,
@@ -191,7 +184,6 @@ function AccountGroup({
   onClaude,
 }: {
   account: DesktopAccount;
-  tint: string;
   drives: DesktopDrive[];
   sync: DriveSyncStatus[];
   canOpenClaude: boolean;
@@ -202,7 +194,7 @@ function AccountGroup({
     <>
       <Separator />
       <div className="flex h-[26px] shrink-0 items-center gap-2 px-2.5">
-        <span aria-hidden className={cn("flex size-4 shrink-0 items-center justify-center rounded-full text-[8px] leading-[10px] font-bold", tint)}>
+        <span aria-hidden className="flex size-4 shrink-0 items-center justify-center rounded-full bg-face text-[8px] leading-[10px] font-bold text-face-foreground">
           {accountInitials(account)}
         </span>
         <span className="truncate text-xs font-semibold text-muted-foreground">{account.email}</span>
@@ -238,7 +230,7 @@ function DriveRow({
   const platform = useDesktopPlatform();
   if (!drive.on) {
     return (
-      <div className="flex h-[26px] shrink-0 items-center gap-2 px-2.5 text-border-focus">
+      <div className="flex h-[26px] shrink-0 items-center gap-2 px-2.5 text-muted-foreground">
         <span aria-hidden className="size-3.5 shrink-0 rounded-[4px] border-[1.5px] border-dashed border-border-focus/70" />
         <span className="min-w-0 flex-1 truncate text-sm">{drive.name}</span>
         <span className="shrink-0 text-xs">{platform.drives ? "Not a drive" : "Not synced"}</span>
@@ -250,24 +242,24 @@ function DriveRow({
   const quiet = !syncing && conflicts === 0;
   const text = status?.state === "paused" ? "Paused" : status?.state === "offline" ? "Offline" : drive.keepOnThisMac ? "Up to date · kept on this Mac" : "Up to date";
   return (
-    <div className="group/drive flex h-[26px] shrink-0 items-center gap-2 rounded-sm pr-1 pl-2.5 hover:bg-black/5 dark:hover:bg-white/8">
+    <div className="group/drive flex h-[26px] shrink-0 items-center gap-2 rounded-sm pr-1 pl-2.5 hover:bg-accent">
       {drive.mode === "folder" ? (
         // D25: a workspace folder shows as a folder, with its path.
         <>
           <FinderFolder size={15} />
           <span className="min-w-0 flex-1 truncate text-sm">
-            {drive.name} <span className="text-xs text-border-focus">{drive.displayPath}</span>
+            {drive.name} <span className="text-xs text-muted-foreground">{drive.displayPath}</span>
           </span>
         </>
       ) : (
         <>
-          <OtterMark variant="tile" size={14} />
+          <OtterAppIcon size={15} />
           <span className="min-w-0 flex-1 truncate text-sm">{drive.name}</span>
         </>
       )}
-      {syncing ? <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={2.25} aria-label="Syncing" className="size-[13px] shrink-0 text-primary" /> : null}
+      {syncing ? <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={2.25} aria-label="Syncing" className="size-[13px] shrink-0 text-link" /> : null}
       {conflicts > 0 ? <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-label="Conflict" className="size-[13px] shrink-0 text-warning" /> : null}
-      {quiet ? <span className="shrink-0 pr-1.5 text-xs text-border-focus group-hover/drive:hidden">{text}</span> : null}
+      {quiet ? <span className="shrink-0 pr-1.5 text-xs text-muted-foreground group-hover/drive:hidden">{text}</span> : null}
       <span className={cn("shrink-0 items-center gap-1", quiet ? "hidden group-hover/drive:flex" : "flex")}>
         <IconButton label="Open folder" onClick={onReveal}>
           <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} className="size-[13px]" />
@@ -291,7 +283,7 @@ function IconButton({ label, onClick, children }: { label: string; onClick: () =
             type="button"
             aria-label={label}
             onClick={onClick}
-            className="flex size-[22px] items-center justify-center rounded-[5px] border border-black/8 bg-background outline-none hover:border-border-focus focus-visible:border-border-focus dark:border-white/10"
+            className="flex size-[22px] items-center justify-center rounded-[5px] border border-input bg-field outline-none hover:border-border-focus focus-visible:border-border-focus"
           />
         }
       >

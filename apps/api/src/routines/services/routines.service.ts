@@ -8,6 +8,7 @@ import { AgentSettingsService, type ResolvedAgentSettings } from '../../agent-se
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { higher, looserMode, requireSignedIn, switchedOn } from '../../auth/lib/looser.js';
 import { Chat } from '../../chats/entities/chat.entity.js';
+import { readableChats } from '../../chats/lib/readable-chats.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
@@ -22,10 +23,13 @@ import { RunnerTargetsService } from '../../runners/services/runner-targets.serv
 import { cappedMode, modeRank } from '../../runs/lib/run-modes.js';
 import { DEFAULT_RUN_MODE, MODE_NAMES, type RunMode } from '../../runs/lib/run-types.js';
 import { SearchIndexService } from '../../search/services/search-index.service.js';
+import { OwnAccountUsesService } from '../../sharing/services/own-account-uses.service.js';
 import { checkCap } from '../../spend/lib/role-caps.js';
 import { spendError } from '../../spend/lib/spend-errors.js';
 import { RoutineHelperLimits } from '../../swarms/services/swarm-seams.js';
+import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 import { User } from '../../users/entities/user.entity.js';
+import { primaryRole } from '../../workspaces/services/workspace-access.service.js';
 import type {
   RoutineActionInputDto,
   RoutineAgentInputDto,
@@ -40,28 +44,31 @@ import type {
 import { RoutineFiring } from '../entities/routine-firing.entity.js';
 import { Routine } from '../entities/routine.entity.js';
 import type { RoutineKeeperInputDto, RoutineLaneInputDto } from '../dto/routine-lanes.dto.js';
-import { firedIn, folderOfChange, withoutCause } from '../lib/fired-in.js';
+import { type AskedIn, keepAskedChat } from '../lib/asked-chat.js';
+import { firedIn, folderOfChange, type Move, withoutCause } from '../lib/fired-in.js';
 import { defaultDeadlineZone, LANE_TASK_ACTION, LaneError, normalizeKeeper, normalizeLanes } from '../lib/lanes.js';
-import { type Action, type Keeper, type Lane, type RoutineAgent, type RoutineBudget, LIMITS, type Trigger } from '../lib/routine-types.js';
+import { lockRoutine } from '../lib/routine-lock.js';
+import { type Allowance, leastOf, type Raise, type RaiseKind, raisesBetween, readsTheSame, unaskedRaise, unaskedSecond } from '../lib/routine-raises.js';
+import { type Action, type Keeper, type Lane, type RoutineAgent, type RoutineBudget, LIMITS, OWN_PAUSES, shownChange, type Trigger } from '../lib/routine-types.js';
+import { byActor, type ChangedBy, changeBetween, describeRoutine, recordVersion, sameFields, SECRET_REPLACED, type VersionField } from '../lib/routine-versions.js';
 import { newHookId, newWebhookSecret } from '../lib/signature.js';
 import { hasWebhook, nextRunOf, normalizeTriggers, TriggerError, type TriggerInput, withNextSlots } from '../lib/triggers.js';
+import { endGivenUp, waitsUntil } from '../lib/waiting-starts.js';
 import { nodeOf, RoutineChangesService } from './routine-changes.service.js';
 import { RoutineFoldersService, type FolderRef, type Reach, type TeamFolder } from './routine-folders.service.js';
 import { RoutineNoticesService } from './routine-notices.service.js';
 import { RoutinePluginsService } from './routine-plugins.service.js';
 import { RoutineListeningService } from './routine-listening.service.js';
 import { RoutineLanesService } from './routine-lanes.service.js';
+import { goneRun, RoutineRunsService } from './routine-runs.service.js';
 import { providerName } from '../../plugins/services/plugin-accounts.service.js';
 import type { FiringPlugin, PluginTrigger } from '../lib/routine-types.js';
 import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
 /** Creates in one workspace take turns, so its 100 can't be passed (two-key form, "ofau"). */
 const WORKSPACE_LOCK = 0x6f66_6175;
-/** Firings and changes of one routine take turns (two-key form, "ofaf"). */
-export const ROUTINE_LOCK = 0x6f66_6166;
-
-export const lockRoutine = (manager: EntityManager, routineId: string) =>
-  manager.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [ROUTINE_LOCK, routineId]);
+/** How often a change is worked out again when the routine changed under it, before the caller is told. */
+const UPDATE_TRIES = 5;
 
 /** Who is asking about one routine, in its workspace. */
 export interface RoutineView {
@@ -73,15 +80,27 @@ export interface RoutineView {
   canManage: boolean;
 }
 
-/** What changed, of a firing: without each change's key, and without the files in `gone`. */
-const changesOf = (row: RoutineFiring, gone: ReadonlySet<string> = new Set()): FiringDto['changes'] =>
-  row.changes ? row.changes.filter((change) => !gone.has(nodeOf(change))).map(({ key: _key, ...change }) => change) : null;
-
 /** The routine and what goes with it once saved: the webhook secret, shown once. */
 interface Saved {
   routine: Routine;
   webhookSecret?: string;
   newChat?: string;
+}
+
+interface Changing {
+  /** Who the change is recorded as, when it isn't the caller themselves: their agent, with its run and chat. */
+  by?: ChangedBy;
+  /**
+   * For an agent's change: what its person was asked about on a card. One that raises anything else
+   * by the time it is saved is refused (contracts/routines.md, "A routine's own rules").
+   */
+  asked?: ReadonlySet<RaiseKind>;
+}
+
+/** A change to a routine there is already. */
+interface ChangingOne extends Changing {
+  /** Called once something really changed and is saved: a call can ask for what is so already. */
+  saved?: () => void;
 }
 
 type RunLimits = Pick<Routine, 'mode' | 'planFirst' | 'maxHelpers'>;
@@ -123,6 +142,8 @@ export class RoutinesService implements OnModuleInit {
     private readonly runLocations: RunLocationSettingsService,
     private readonly lanes: RoutineLanesService,
     private readonly helperLimits: RoutineHelperLimits,
+    private readonly routineRuns: RoutineRunsService,
+    private readonly ownAccounts: OwnAccountUsesService,
     private readonly changes: RoutineChangesService,
   ) {
     this.sealer = keyring.sealer('routine-webhook-secret');
@@ -157,6 +178,14 @@ export class RoutinesService implements OnModuleInit {
     return { routine, reach, isOwner, canManage: isOwner || reach.role !== 'member' };
   }
 
+  /** Of these routines, the ones a person may see now, by id: `view`'s rule, in one look for them all. */
+  async seen(workspaceId: string, userId: string, routineIds: readonly string[]): Promise<Map<string, Routine>> {
+    const ids = [...new Set(routineIds.filter(isUuid))];
+    if (!ids.length) return new Map();
+    const [reach, rows] = await Promise.all([this.folders.reach(workspaceId, userId), this.routines.findBy({ id: In(ids), workspaceId })]);
+    return new Map(rows.filter((row) => this.folders.canRead(reach, row.teamId)).map((row) => [row.id, row]));
+  }
+
   private async reachIn(actor: Actor, workspaceId: string): Promise<Reach> {
     const missing = notFound('Workspace not found.');
     if (!isUuid(workspaceId)) throw missing;
@@ -166,7 +195,7 @@ export class RoutinesService implements OnModuleInit {
     return reach;
   }
 
-  private async ownerName(routine: Pick<Routine, 'ownerId'>): Promise<string> {
+  async ownerName(routine: Pick<Routine, 'ownerId'>): Promise<string> {
     const user = await this.users.findOneBy({ id: routine.ownerId });
     return user ? displayName(user) : 'its owner';
   }
@@ -184,6 +213,20 @@ export class RoutinesService implements OnModuleInit {
     if (!view.canManage) throw forbidden("Only the routine's owner, or an owner or admin of the workspace, can do that.");
   }
 
+  /** The routine as it is under its lock, for a caller who still manages it: someone may have taken it over or deleted it since. */
+  private async lockedForManaging(tx: EntityManager, view: RoutineView, actor: Actor): Promise<Routine> {
+    const fresh = await this.locked(tx, view.routine.id);
+    this.requireManage({ ...view, routine: fresh, canManage: fresh.ownerId === actor.userId || view.reach.role !== 'member' });
+    return fresh;
+  }
+
+  private async locked(tx: EntityManager, routineId: string): Promise<Routine> {
+    await lockRoutine(tx, routineId);
+    const fresh = await tx.findOneBy(Routine, { id: routineId });
+    if (!fresh) throw notFound('Routine not found.');
+    return fresh;
+  }
+
   // --- reading ---------------------------------------------------------------------------------
 
   async list(actor: Actor, workspaceId: string, query: ListRoutinesQueryDto = {}): Promise<RoutineDto[]> {
@@ -198,7 +241,7 @@ export class RoutinesService implements OnModuleInit {
 
   async get(actor: Actor, routineId: string): Promise<RoutineDto> {
     const view = await this.view(actor, routineId);
-    return (await this.toDtos([view.routine], actor, view.reach))[0]!;
+    return this.dtoWith({ routine: view.routine }, actor, view.reach);
   }
 
   async firingsOf(actor: Actor, routineId: string, query: ListFiringsQueryDto = {}): Promise<FiringDto[]> {
@@ -211,7 +254,7 @@ export class RoutinesService implements OnModuleInit {
       order: { createdAt: 'DESC', id: 'DESC' },
       take: Math.min(Math.max(query.limit ?? 50, 1), 200),
     });
-    return this.firingsFor(actor, view, rows);
+    return this.firingsFor(rows, actor, view);
   }
 
   /** One firing, as its list shows it: a run's "Started by" (W155). */
@@ -219,38 +262,37 @@ export class RoutinesService implements OnModuleInit {
     const view = await this.view(actor, routineId);
     const row = isUuid(firingId) ? await this.firings.findOneBy({ id: firingId, routineId: view.routine.id }) : null;
     if (!row) throw notFound('Firing not found.');
-    return (await this.firingsFor(actor, view, [row]))[0]!;
+    return (await this.firingsFor([row], actor, view))[0]!;
+  }
+
+  /** A routine's firings as this person sees them, without the names of what has left its team folder since. */
+  private async firingsFor(rows: RoutineFiring[], actor: Actor, view: Pick<RoutineView, 'routine' | 'reach' | 'isOwner'>): Promise<FiringDto[]> {
+    const gone = await this.changes.goneFor(actor, view.routine, rows.flatMap((row) => row.changes ?? []));
+    return this.changes.withoutPlacesGone(view.routine.teamId, await this.firingDtos(rows, actor, view, gone));
   }
 
   /**
-   * A routine's firings as this person sees them, without the names of what has left its team folder since. Whether
-   * one was in a folder they can't open goes by all its changes, so what has left is taken out only after that.
-   */
-  private async firingsFor(actor: Actor, view: RoutineView, rows: RoutineFiring[]): Promise<FiringDto[]> {
-    const { routine } = view;
-    const gone = await this.changes.goneFor(actor, routine, rows.flatMap((row) => row.changes ?? []));
-    const shown = (await this.firingDtos(rows, view)).map((firing, i) => (firing.changes ? { ...firing, changes: changesOf(rows[i]!, gone) } : firing));
-    return this.changes.withoutPlacesGone(routine.teamId, shown);
-  }
-
-  /**
-   * Firings of one routine as the caller sees them: the webhook body only for the owner, and what fired one in a
+   * Firings of one routine as the caller sees them: the webhook body only for the owner, how its run
+   * went as RoutineRunsService says, no change of a file in `gone`, and what fired it while it was in a
    * folder they can't open not at all.
    */
-  async firingDtos(rows: RoutineFiring[], view: Pick<RoutineView, 'routine' | 'reach' | 'isOwner'>): Promise<FiringDto[]> {
-    const { isOwner } = view;
-    const runIds = rows.flatMap((row) => (row.runId ? [row.runId] : []));
+  async firingDtos(
+    rows: RoutineFiring[],
+    actor: Actor,
+    view: Pick<RoutineView, 'routine' | 'reach' | 'isOwner'>,
+    gone: ReadonlySet<string> = new Set(),
+  ): Promise<FiringDto[]> {
+    const { routine, reach, isOwner } = view;
+    const runs = rows.flatMap((row) => (row.runId ? [{ id: row.runId, ownerId: routine.ownerId }] : []));
     const userIds = [...new Set(rows.flatMap((row) => (row.byUserId ? [row.byUserId] : [])))];
-    const [runs, users] = await Promise.all([
-      runIds.length
-        ? (this.dataSource.query(`SELECT "id", "status" FROM "runs" WHERE "id" = ANY($1::uuid[])`, [runIds]) as Promise<Array<{ id: string; status: string }>>)
-        : Promise.resolve([]),
+    const [described, users] = await Promise.all([
+      this.routineRuns.describe({ actor, workspaceId: routine.workspaceId, role: reach.role ?? 'member' }, runs),
       userIds.length ? this.users.findBy({ id: In(userIds) }) : Promise.resolve([]),
     ]);
-    const runStatus = new Map(runs.map((run) => [run.id, run.status]));
     const names = new Map(users.map((user) => [user.id, displayName(user)]));
     // Each lane's result, and a kept routine's (contracts/routines.md, "Results").
     const results = await this.lanes.resultsOf(rows.map((row) => row.id));
+    const now = new Date();
     const firings = rows.map((row): FiringDto => ({
       id: row.id,
       routineId: row.routineId,
@@ -260,9 +302,11 @@ export class RoutinesService implements OnModuleInit {
       status: row.status,
       reason: row.reason,
       error: row.error,
-      run: row.runId ? { id: row.runId, status: runStatus.get(row.runId) ?? row.runStatus ?? 'queued' } : null,
+      retryUntil: waitsUntil(row, routine, now),
+      run: row.runId ? (described.get(row.runId)?.run ?? goneRun(row.runId, row.runStatus)) : null,
+      wrote: (row.runId && described.get(row.runId)?.wrote) || null,
       summary: row.summary,
-      changes: changesOf(row),
+      changes: row.changes ? row.changes.filter((change) => !gone.has(nodeOf(change))).map(shownChange) : null,
       total: row.total,
       payload: isOwner ? row.payload : null,
       by: row.byUserId ? { userId: row.byUserId, name: names.get(row.byUserId) ?? 'Former member' } : null,
@@ -271,22 +315,27 @@ export class RoutinesService implements OnModuleInit {
       results: results.get(row.id) ?? null,
       createdAt: row.createdAt,
     }));
-    return this.causesFor(firings, view);
+    const elsewhere = await this.firedElsewhere(rows, firings, view);
+    return firings.map((firing) => (elsewhere.has(firing.id) ? withoutCause(firing, (teamId) => this.folders.canRead(reach, teamId)) : firing));
   }
 
-  /** The firings without what fired one in a folder the caller can't open: the routine was moved since. */
-  private async causesFor(firings: FiringDto[], { routine, reach }: Pick<RoutineView, 'routine' | 'reach'>): Promise<FiringDto[]> {
-    // Owners and admins open every team folder.
-    if (reach.role !== 'member' || !firings.length) return firings;
-    const taskIds = [...new Set(firings.flatMap((firing) => (firing.github ? [String(firing.github.taskId)] : [])))];
-    const [teams, tasks] = await Promise.all([
+  /** Which of a routine's firings belong to a folder the caller can't open, by their ids: it moved since. */
+  private async firedElsewhere(rows: RoutineFiring[], firings: FiringDto[], { routine, reach }: Pick<RoutineView, 'routine' | 'reach'>): Promise<Set<string>> {
+    // Whoever opens every folder has nothing to look up.
+    if (!rows.length || !this.folders.readable(reach)) return new Set();
+    const taskIds = [...new Set(rows.flatMap((row) => (row.github ? [row.github.taskId] : [])))];
+    const [moves, teams, tasks] = await Promise.all([
+      this.dataSource.query<Move[]>(
+        `SELECT "created_at" AS "at", "before"->'folder'->>'teamId' AS "from" FROM "routine_versions" WHERE "routine_id" = $1 AND 'folder' = ANY("fields") ORDER BY "version"`,
+        [routine.id],
+      ),
       this.folders.teams(routine.workspaceId).then((found) => [...found.values()]),
       taskIds.length
-        ? (this.dataSource.query(
+        ? this.dataSource.query<Array<{ task_id: string; team_id: string }>>(
             `SELECT ti."task_id", t."id" AS "team_id" FROM "task_ids" ti JOIN "teams" t ON t."workspace_id" = ti."workspace_id" AND t."root_id" = ti."root_id"
              WHERE ti."workspace_id" = $1 AND ti."task_id" = ANY($2::text[])`,
             [routine.workspaceId, taskIds],
-          ) as Promise<Array<{ task_id: string; team_id: string }>>)
+          )
         : Promise.resolve([]),
     ]);
     const opens = (teamId: string | null) => !!teamId && this.folders.canRead(reach, teamId);
@@ -294,7 +343,7 @@ export class RoutinesService implements OnModuleInit {
     const closed = teams.filter((team) => !opens(team.id));
     // Why a firing was skipped can name the folder it was in: "Alex Morgan can no longer open /Finance."
     const names = (error: string | null) => closed.some((team) => error?.includes(`/${team.name}`));
-    return firings.map((firing) => (firedIn(firing, folderOf, teamOfTask).every(opens) && !names(firing.error) ? firing : withoutCause(firing, opens)));
+    return new Set(rows.filter((row, i) => names(row.error) || !firedIn(row, firings[i]!, routine.teamId, moves, folderOf, teamOfTask).every(opens)).map((row) => row.id));
   }
 
   // --- changing --------------------------------------------------------------------------------
@@ -304,8 +353,12 @@ export class RoutinesService implements OnModuleInit {
     actor: Actor,
     workspaceId: string,
     input: CreateRoutineDto,
-    /** `defaultMode`: the mode with none picked, instead of the default (an agent's own, for create_routine). */
-    options: { inTransaction?: (tx: EntityManager, saved: Routine) => Promise<void>; defaultMode?: RunMode } = {},
+    /**
+     * `defaultMode`: the mode with none picked, instead of the default (an agent's own, for create_routine).
+     * `askedIn`: the chat an agent was asked for it in, which it keeps as its own when that is safe.
+     * `onlyTeam`: with `asked`, the one team whose routines the agent sees, for a task's run.
+     */
+    options: { inTransaction?: (tx: EntityManager, saved: Routine) => Promise<void>; defaultMode?: RunMode; askedIn?: AskedIn | null; onlyTeam?: string | null } & Changing = {},
   ): Promise<RoutineDto> {
     const reach = await this.reachIn(actor, workspaceId);
     const id = randomUUID();
@@ -330,6 +383,8 @@ export class RoutinesService implements OnModuleInit {
     await this.lanes.check({ workspaceId, ownerReach: reach, folder, lanes, keeper, action, triggers, maxRunsPerDay, teams });
     const maxHelpers = await this.maxHelpersFor(workspaceId, input.limits?.maxHelpers ?? 0);
     const secret = hasWebhook(triggers) ? newWebhookSecret() : null;
+    // Never a chat whose run read someone's own account: that counts for the chat's later runs, so all the routine's would ask before each change others can read.
+    const askedIn = action.kind === 'chat' && options.askedIn && !(await this.ownAccounts.ofRun(options.askedIn.runId)).length ? options.askedIn : null;
 
     const saved = await this.dataSource.transaction(async (tx) => {
       await tx.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [WORKSPACE_LOCK, workspaceId]);
@@ -337,7 +392,12 @@ export class RoutinesService implements OnModuleInit {
       if (count >= LIMITS.perWorkspace) {
         throw conflict(`This workspace has ${LIMITS.perWorkspace} routines, the most it can have. Delete one before you add another.`);
       }
-      const chatId = action.kind === 'chat' ? await this.newChat(tx, workspaceId, actor.userId, input.name, agent.id) : null;
+      if (options.asked) {
+        const { raises } = await this.overNamesakes(tx, actor, workspaceId, input, { defaultMode: mode, teamId: options.onlyTeam ?? null, reach, settings });
+        refuseUnasked(raises, options.asked, unaskedSecond);
+      }
+      const kept = askedIn && (await keepAskedChat(tx, askedIn, { workspaceId, ownerId: actor.userId, name: input.name, rootId: folder.rootId })) ? askedIn.chatId : null;
+      const chatId = action.kind === 'chat' ? (kept ?? (await this.newChat(tx, workspaceId, actor.userId, input.name, agent.id))) : null;
       const routine = await tx.save(
         tx.create(Routine, {
           id,
@@ -370,6 +430,7 @@ export class RoutinesService implements OnModuleInit {
           consecutiveFailures: 0,
         }),
       );
+      await recordVersion(tx, { routine, kind: 'created', by: options.by ?? byActor(actor) });
       await options.inTransaction?.(tx, routine);
       return routine;
     });
@@ -378,10 +439,32 @@ export class RoutinesService implements OnModuleInit {
     return this.dtoWith({ routine: saved, ...(secret ? { webhookSecret: secret } : {}) }, actor, reach);
   }
 
-  /** Changes what a routine does: its owner's alone. */
-  async update(actor: Actor, routineId: string, input: UpdateRoutineDto): Promise<RoutineDto> {
-    const view = await this.view(actor, routineId);
-    await this.requireOwner(view, 'change what it does');
+  /**
+   * Changes what a routine does: its owner's alone. Worked out from the routine as it was read; one
+   * that changed since is read again, so nobody's change is lost or put down to someone else.
+   * `resumes`: the same call turns it on again next, so all it wasn't asked about is refused here, with nothing saved.
+   */
+  async update(actor: Actor, routineId: string, input: UpdateRoutineDto, options: ChangingOne & { resumes?: boolean } = {}): Promise<RoutineDto> {
+    for (let tries = 1; tries <= UPDATE_TRIES; tries += 1) {
+      const view = await this.view(actor, routineId);
+      await this.requireOwner(view, 'change what it does');
+      const { patch, secret, settings } = await this.changesFor(actor, view, input);
+      if (options.asked) {
+        const resume = options.resumes ? await this.pausedByAnother(view.routine, actor) : [];
+        refuseUnasked([...this.raisesIn(view, patch, settings), ...resume], options.asked);
+      }
+      const saved = await this.saveChanges(actor, view.routine, patch, options.by ?? byActor(actor));
+      if (!saved) continue;
+      if (saved.changed) options.saved?.();
+      if (saved.newChat) this.searchIndex.chatChanged(saved.newChat);
+      this.pluginsChanged(view.routine.triggers, saved.routine.triggers);
+      return this.dtoWith({ routine: saved.routine, ...(secret ? { webhookSecret: secret } : {}) }, actor, view.reach);
+    }
+    throw conflict('This routine is being changed by someone else right now. Try again in a moment.');
+  }
+
+  /** What a request changes in a routine, checked against what it does now; with a webhook that is new, its secret. */
+  private async changesFor(actor: Actor, view: RoutineView, input: UpdateRoutineDto): Promise<{ patch: Partial<Routine>; secret: string | null; settings: ResolvedAgentSettings }> {
     const current = view.routine;
     const workspaceId = current.workspaceId;
     const settings = await this.settings.resolved(workspaceId);
@@ -401,6 +484,8 @@ export class RoutinesService implements OnModuleInit {
     if (input.agent) patch.agent = await this.agentFor(workspaceId, input.agent, settings, current.agent, view.reach.role);
     if (input.mode !== undefined) patch.mode = this.modeFor(input.mode, settings);
     if (input.planFirst !== undefined) patch.planFirst = input.planFirst;
+    // One limit alone keeps the other as it is now: when that changes meanwhile, `update` works all of this out again.
+    if (input.budget !== undefined) patch.budget = this.budgetFor(input.budget, view.reach, settings, current.budget);
     if (input.instruction !== undefined) patch.instruction = input.instruction;
     if (input.action !== undefined) patch.action = this.actionFor(input.action, current.action);
     if (input.limits?.maxRunsPerDay !== undefined) patch.maxRunsPerDay = input.limits.maxRunsPerDay;
@@ -442,42 +527,141 @@ export class RoutinesService implements OnModuleInit {
       const folder = movedTo ?? (await this.folderFor(workspaceId, current.teamId, current.projectId));
       await this.plugins.checkTriggers(workspaceId, current.ownerId, folder, (patch.action ?? current.action).kind, patch.triggers ?? current.triggers);
     }
-    const saved = await this.dataSource.transaction(async (tx) => {
-      await lockRoutine(tx, current.id);
-      const fresh = await tx.findOneByOrFail(Routine, { id: current.id });
+    // An agent changes a routine as its own mode lets it (routine-tools.service.ts).
+    if (!actor.run && !actor.connection && goesFurther(current, { ...current, ...patch })) requireSignedIn(actor);
+    return { patch, secret, settings };
+  }
+
+  // --- what an agent's change raises (contracts/routines.md, "A routine's own rules") -----------
+
+  /**
+   * What an agent's change would raise, and every field it changes, checked as `update` and `resume`
+   * check it: a change that can't go ahead throws, so nobody is asked about it.
+   */
+  async raisesOf(actor: Actor, routineId: string, input: UpdateRoutineDto, resumes: boolean): Promise<{ raises: Raise[]; fields: VersionField[] }> {
+    const view = await this.view(actor, routineId);
+    const raises: Raise[] = [];
+    let fields: VersionField[] = [];
+    if (Object.keys(input).length) {
+      await this.requireOwner(view, 'change what it does');
+      const { patch, settings } = await this.changesFor(actor, view, input);
+      raises.push(...this.raisesIn(view, patch, settings));
+      fields = changeBetween(describeRoutine(view.routine), describeRoutine({ ...view.routine, ...patch }))?.fields ?? [];
+    }
+    if (resumes && view.routine.state !== 'active') {
+      this.requireManage(view);
+      raises.push(...(await this.pausedByAnother(view.routine, actor)));
+    }
+    return { raises, fields };
+  }
+
+  /**
+   * What an agent's new routine would have more of than the ones of that name there are already, and
+   * whether another person paused one: of the ones the caller sees, in `teamId` alone for a task's run.
+   */
+  async raisesOverNamesakes(actor: Actor, workspaceId: string, input: CreateRoutineDto, options: { defaultMode: RunMode; teamId: string | null }): Promise<{ raises: Raise[]; namesakes: number }> {
+    const reach = await this.reachIn(actor, workspaceId);
+    return this.overNamesakes(this.dataSource.manager, actor, workspaceId, input, { ...options, reach, settings: await this.settings.resolved(workspaceId) });
+  }
+
+  private async overNamesakes(
+    manager: EntityManager,
+    actor: Actor,
+    workspaceId: string,
+    input: CreateRoutineDto,
+    { defaultMode, teamId, reach, settings }: { defaultMode: RunMode; teamId: string | null; reach: Reach; settings: ResolvedAgentSettings },
+  ): Promise<{ raises: Raise[]; namesakes: number }> {
+    const rows = await manager.find(Routine, { where: { workspaceId, ...(teamId ? { teamId } : {}) }, order: { createdAt: 'DESC' } });
+    const namesakes = rows.filter((row) => readsTheSame(row.name, input.name) && this.folders.canRead(reach, row.teamId));
+    if (!namesakes.length) return { raises: [], namesakes: 0 };
+    const made = allowanceOf(
+      {
+        mode: input.mode ?? cappedMode(defaultMode, settings.maxRunMode),
+        planFirst: input.planFirst === true,
+        budget: { maxCostCents: input.budget?.maxCostCents ?? null, maxMinutes: input.budget?.maxMinutes ?? null },
+        maxRunsPerDay: input.limits?.maxRunsPerDay ?? LIMITS.defaultRunsPerDay,
+      },
+      reach.role,
+      settings,
+    );
+    const roles = await this.rolesOf(manager, workspaceId, namesakes.map((row) => row.ownerId));
+    // Held against all of them at once: the card says everything it has more of, and who paused the newest that is paused.
+    const raises = raisesBetween(leastOf(namesakes.map((row) => allowanceOf(row, roles.get(row.ownerId) ?? null, settings))), made);
+    for (const row of namesakes) {
+      const paused = await this.pausedByAnother(row, actor, manager);
+      if (paused.length) return { raises: [...raises, ...paused], namesakes: namesakes.length };
+    }
+    return { raises, namesakes: namesakes.length };
+  }
+
+  private async rolesOf(manager: EntityManager, workspaceId: string, userIds: readonly string[]): Promise<Map<string, WorkspaceRole>> {
+    const rows: Array<{ user_id: string; role: string }> = await manager.query(
+      `SELECT "user_id", "role" FROM "workspace_members" WHERE "workspace_id" = $1 AND "user_id" = ANY($2::uuid[])`,
+      [workspaceId, [...new Set(userIds)]],
+    );
+    return new Map(rows.map((row) => [row.user_id, primaryRole(row.role)]));
+  }
+
+  private raisesIn(view: RoutineView, patch: Partial<Routine>, settings: ResolvedAgentSettings): Raise[] {
+    const allowance = (routine: Routine) => allowanceOf(routine, view.reach.role, settings);
+    return raisesBetween(allowance(view.routine), allowance({ ...view.routine, ...patch }));
+  }
+
+  /** Turning a routine on again that another person paused counts as a raise. One Otterflo paused, or the caller themselves, doesn't. */
+  private async pausedByAnother(routine: Routine, actor: Actor, manager: EntityManager = this.dataSource.manager): Promise<Raise[]> {
+    if (routine.state !== 'paused' || routine.pausedBy === actor.userId) return [];
+    // Otterflo's own pauses name nobody. A person's reason with nobody's name counts: their account is gone.
+    if (!routine.pausedBy && routine.pausedReason && OWN_PAUSES.includes(routine.pausedReason)) return [];
+    const user = routine.pausedBy ? await manager.findOneBy(User, { id: routine.pausedBy }) : null;
+    return [{ kind: 'resume', pausedBy: user ? displayName(user) : 'Someone who left' }];
+  }
+
+  /**
+   * Saves changes worked out from `from`, with their version, under the routine's lock. Null when it
+   * does something else by now: they have to be worked out again.
+   */
+  private async saveChanges(actor: Actor, from: Routine, patch: Partial<Routine>, by: ChangedBy): Promise<{ routine: Routine; newChat: string | null; changed: boolean } | null> {
+    return this.dataSource.transaction(async (tx) => {
+      const fresh = await this.locked(tx, from.id);
       if (fresh.ownerId !== actor.userId) throw forbidden('This routine was taken over meanwhile, so only its new owner can change it.');
-      // An agent changes a routine as its own mode lets it (routine-tools.service.ts).
-      if (!actor.run && !actor.connection && goesFurther(fresh, { ...fresh, ...patch })) requireSignedIn(actor);
-      if (input.budget !== undefined) patch.budget = this.budgetFor(input.budget, view.reach, settings, fresh.budget);
+      const was = describeRoutine(fresh);
+      if (!sameFields(was, describeRoutine(from))) return null;
       const action = patch.action ?? fresh.action;
       // A chat action needs a chat of its owner's.
-      if (action.kind === 'chat' && !(await this.ownChat(tx, fresh.chatId, fresh.ownerId))) {
-        patch.chatId = await this.newChat(tx, workspaceId, fresh.ownerId, patch.name ?? fresh.name, (patch.agent ?? fresh.agent).id);
-      }
-      await tx.update(Routine, { id: fresh.id }, { ...patch, updatedAt: () => 'now()' } as never);
-      return tx.findOneByOrFail(Routine, { id: fresh.id });
+      const newChat =
+        action.kind === 'chat' && !(await this.ownChat(tx, fresh.chatId, fresh.ownerId))
+          ? await this.newChat(tx, fresh.workspaceId, fresh.ownerId, patch.name ?? fresh.name, (patch.agent ?? fresh.agent).id)
+          : null;
+      await tx.update(Routine, { id: fresh.id }, { ...patch, ...(newChat ? { chatId: newChat } : {}), updatedAt: () => 'now()' } as never);
+      const routine = await tx.findOneByOrFail(Routine, { id: fresh.id });
+      const change = changeBetween(was, describeRoutine(routine));
+      if (change) await recordVersion(tx, { routine, kind: 'changed', by, change });
+      return { routine, newChat, changed: change !== null };
     });
-    if (patch.chatId) this.searchIndex.chatChanged(patch.chatId);
-    this.pluginsChanged(current.triggers, saved.triggers);
-    return this.dtoWith({ routine: saved, ...(secret ? { webhookSecret: secret } : {}) }, actor, view.reach);
   }
 
   async remove(actor: Actor, routineId: string): Promise<void> {
     const view = await this.view(actor, routineId);
     this.requireManage(view);
-    await this.routines.delete({ id: view.routine.id });
+    // In its turn, as every change of it: one that is being saved is saved first, and the next finds it gone.
+    await this.dataSource.transaction(async (tx) => {
+      const routine = await this.lockedForManaging(tx, view, actor);
+      await tx.delete(Routine, { id: routine.id });
+    });
     this.pluginsChanged(view.routine.triggers);
   }
 
-  async pause(actor: Actor, routineId: string): Promise<RoutineDto> {
+  async pause(actor: Actor, routineId: string, options: ChangingOne = {}): Promise<RoutineDto> {
     const view = await this.view(actor, routineId);
     this.requireManage(view);
-    await this.routines
-      .createQueryBuilder()
-      .update()
-      .set({ state: 'paused', pausedReason: 'manual', pausedAt: () => 'now()', pausedBy: actor.userId, updatedAt: () => 'now()' })
-      .where('id = :id AND state = :state', { id: view.routine.id, state: 'active' })
-      .execute();
+    const paused = await this.dataSource.transaction(async (tx) => {
+      const routine = await this.lockedForManaging(tx, view, actor);
+      if (routine.state !== 'active') return false;
+      await tx.update(Routine, { id: routine.id }, { state: 'paused', pausedReason: 'manual', pausedAt: () => 'now()', pausedBy: actor.userId, updatedAt: () => 'now()' } as never);
+      await recordVersion(tx, { routine, kind: 'paused', reason: 'manual', by: options.by ?? byActor(actor) });
+      return true;
+    });
+    if (paused) options.saved?.();
     this.pluginsChanged(view.routine.triggers);
     return this.get(actor, routineId);
   }
@@ -488,24 +672,32 @@ export class RoutinesService implements OnModuleInit {
    * change what it does. One whose owner left comes back only through a take-over (409). One
    * paused for `lost_access` resumes; the access check runs again at its next firing.
    */
-  async resume(actor: Actor, routineId: string): Promise<RoutineDto> {
+  async resume(actor: Actor, routineId: string, options: ChangingOne = {}): Promise<RoutineDto> {
     const view = await this.view(actor, routineId);
     this.requireManage(view);
-    const routine = view.routine;
-    if (routine.state === 'active') return this.get(actor, routineId);
-    const ownerReach = await this.folders.reach(routine.workspaceId, routine.ownerId);
-    if (routine.pausedReason === 'owner_left' || !ownerReach.role) {
-      throw conflict(
-        `${await this.ownerName(routine)} is no longer a member of this workspace, so it can't act for them. Take it over to keep it running, or delete it.`,
-        { details: { pausedReason: 'owner_left' } },
+    const resumed = await this.dataSource.transaction(async (tx) => {
+      const routine = await this.lockedForManaging(tx, view, actor);
+      if (routine.state === 'active') return false;
+      if (options.asked) refuseUnasked(await this.pausedByAnother(routine, actor), options.asked);
+      const ownerReach = await this.folders.reach(routine.workspaceId, routine.ownerId, tx);
+      if (routine.pausedReason === 'owner_left' || !ownerReach.role) {
+        throw conflict(
+          `${await this.ownerName(routine)} is no longer a member of this workspace, so it can't act for them. Take it over to keep it running, or delete it.`,
+          { details: { pausedReason: 'owner_left' } },
+        );
+      }
+      const triggers = withNextSlots(routine.triggers, new Date());
+      await endGivenUp(tx, routine.id);
+      await tx.update(
+        Routine,
+        { id: routine.id },
+        { state: 'active', pausedReason: null, pausedAt: null, pausedBy: null, consecutiveFailures: 0, triggers, nextRunAt: nextRunOf(triggers), updatedAt: () => 'now()' } as never,
       );
-    }
-    const triggers = withNextSlots(routine.triggers, new Date());
-    await this.routines.update(
-      { id: routine.id },
-      { state: 'active', pausedReason: null, pausedAt: null, pausedBy: null, consecutiveFailures: 0, triggers, nextRunAt: nextRunOf(triggers), updatedAt: () => 'now()' } as never,
-    );
-    this.pluginsChanged(triggers);
+      await recordVersion(tx, { routine, kind: 'resumed', by: options.by ?? byActor(actor) });
+      return true;
+    });
+    if (resumed) options.saved?.();
+    this.pluginsChanged(view.routine.triggers);
     return this.get(actor, routineId);
   }
 
@@ -515,13 +707,14 @@ export class RoutinesService implements OnModuleInit {
    */
   async takeOver(actor: Actor, routineId: string): Promise<RoutineDto> {
     const view = await this.view(actor, routineId);
-    if (view.isOwner) throw invalid('This routine is already yours.');
+    const theirsAlready = () => invalid('This routine is already yours.');
+    if (view.isOwner) throw theirsAlready();
     if (view.reach.role === 'member') throw forbidden('Only owners and admins can take over a routine.');
-    const secret = hasWebhook(view.routine.triggers) ? newWebhookSecret() : null;
     const result = await this.dataSource.transaction(async (tx) => {
-      await lockRoutine(tx, view.routine.id);
-      const fresh = await tx.findOneByOrFail(Routine, { id: view.routine.id });
+      const fresh = await this.locked(tx, view.routine.id);
+      if (fresh.ownerId === actor.userId) throw theirsAlready();
       const previousOwner = fresh.ownerId;
+      const secret = hasWebhook(fresh.triggers) ? newWebhookSecret() : null;
       const chatId = fresh.action.kind === 'chat' ? await this.newChat(tx, fresh.workspaceId, actor.userId, fresh.name, fresh.agent.id) : fresh.chatId;
       await tx.update(Routine, { id: fresh.id }, {
         ownerId: actor.userId,
@@ -534,6 +727,7 @@ export class RoutinesService implements OnModuleInit {
         ...(secret ? { hookId: newHookId(), webhookSecretSealed: this.sealer.seal(secret, fresh.id) } : {}),
         updatedAt: () => 'now()',
       } as never);
+      await recordVersion(tx, { routine: fresh, kind: 'taken_over', by: byActor(actor) });
       const stillMember = (await this.folders.reach(fresh.workspaceId, previousOwner, tx)).role !== null;
       await this.notices.add(
         {
@@ -545,23 +739,26 @@ export class RoutinesService implements OnModuleInit {
         },
         tx,
       );
-      return { routine: await tx.findOneByOrFail(Routine, { id: fresh.id }), chatId: chatId !== fresh.chatId ? chatId : null };
+      return { routine: await tx.findOneByOrFail(Routine, { id: fresh.id }), chatId: chatId !== fresh.chatId ? chatId : null, secret };
     });
     if (result.chatId) this.searchIndex.chatChanged(result.chatId);
     this.pluginsChanged(result.routine.triggers);
-    return this.dtoWith({ routine: result.routine, ...(secret ? { webhookSecret: secret } : {}) }, actor, view.reach);
+    return this.dtoWith({ routine: result.routine, ...(result.secret ? { webhookSecret: result.secret } : {}) }, actor, view.reach);
   }
 
   async rotateSecret(actor: Actor, routineId: string): Promise<WebhookSecretDto> {
     const view = await this.view(actor, routineId);
     await this.requireOwner(view, 'rotate its webhook secret');
-    if (!hasWebhook(view.routine.triggers) || !view.routine.hookId) throw invalid('This routine has no webhook trigger.');
     const secret = newWebhookSecret();
-    await this.routines.update(
-      { id: view.routine.id },
-      { webhookSecretSealed: this.sealer.seal(secret, view.routine.id), updatedAt: () => 'now()' } as never,
-    );
-    return { hookId: view.routine.hookId, url: this.hookUrl(view.routine.hookId), secret };
+    const hookId = await this.dataSource.transaction(async (tx) => {
+      const routine = await this.locked(tx, view.routine.id);
+      if (routine.ownerId !== actor.userId) throw forbidden('This routine was taken over meanwhile, so only its new owner can rotate its webhook secret.');
+      if (!hasWebhook(routine.triggers) || !routine.hookId) throw invalid('This routine has no webhook trigger.');
+      await tx.update(Routine, { id: routine.id }, { webhookSecretSealed: this.sealer.seal(secret, routine.id), updatedAt: () => 'now()' } as never);
+      await recordVersion(tx, { routine, kind: 'changed', by: byActor(actor), change: SECRET_REPLACED });
+      return routine.hookId;
+    });
+    return { hookId, url: this.hookUrl(hookId), secret };
   }
 
   // --- helpers ---------------------------------------------------------------------------------
@@ -725,9 +922,14 @@ export class RoutinesService implements OnModuleInit {
     return manager.existsBy(Chat, { id: chatId, createdBy: ownerId, deletedAt: IsNull() });
   }
 
+  /** One routine as the caller sees it, with its month so far and, just made, its webhook secret. */
   private async dtoWith(saved: Saved, actor: Actor, reach: Reach): Promise<RoutineDto> {
-    const [dto] = await this.toDtos([saved.routine], actor, reach);
-    return saved.webhookSecret ? { ...dto!, webhookSecret: saved.webhookSecret } : dto!;
+    const { routine, webhookSecret } = saved;
+    const [[dto], month] = await Promise.all([
+      this.toDtos([routine], actor, reach),
+      this.routineRuns.month({ actor, workspaceId: routine.workspaceId, role: reach.role ?? 'member' }, routine),
+    ]);
+    return { ...dto!, month, ...(webhookSecret ? { webhookSecret } : {}) };
   }
 
   /** The names of the routines these copies were combined into, for a caller who can see them. */
@@ -738,8 +940,8 @@ export class RoutinesService implements OnModuleInit {
     return new Map(found.filter((row) => this.folders.canRead(reach, row.teamId)).map((row) => [row.id, row.name]));
   }
 
-  /** Routines as the caller sees them, with names, folders, today's runs and the last firing, in a few queries. */
-  async toDtos(rows: Routine[], actor: Pick<Actor, 'userId'>, reach: Reach): Promise<RoutineDto[]> {
+  /** Routines as the caller sees them, with names, folders, today's runs, the last firing and the last run, in a few queries. */
+  private async toDtos(rows: Routine[], actor: Actor, reach: Reach): Promise<RoutineDto[]> {
     if (!rows.length) return [];
     const workspaceId = rows[0]!.workspaceId;
     const ids = rows.map((row) => row.id);
@@ -747,7 +949,7 @@ export class RoutinesService implements OnModuleInit {
     const combined = await this.combinedNames(rows, reach);
     const pluginIds = rows.flatMap((row) => row.triggers.flatMap((trigger) => (trigger.kind === 'plugin' ? [trigger.accountId] : [])));
     const pluginAccounts = pluginIds.length ? await this.plugins.accountsByIds(workspaceId, pluginIds) : new Map();
-    const [teams, projects, users, today, last] = await Promise.all([
+    const [teams, projects, users, today, last, lastRuns, changes, chats] = await Promise.all([
       this.folders.teams(workspaceId),
       this.folders.projects(workspaceId, rows.flatMap((row) => (row.projectId ? [row.projectId] : []))),
       this.users.findBy({ id: In(userIds) }),
@@ -758,15 +960,28 @@ export class RoutinesService implements OnModuleInit {
         [ids],
       ) as Promise<Array<{ routine_id: string; count: number }>>,
       this.dataSource.query(
-        `SELECT DISTINCT ON ("routine_id") "routine_id", "id", "trigger_kind", "status", "reason", "created_at", "run_id"
-         FROM "routine_firings" WHERE "routine_id" = ANY($1::uuid[])
-         ORDER BY "routine_id", "created_at" DESC, "id" DESC`,
+        `SELECT f.* FROM unnest($1::uuid[]) r("id")
+         CROSS JOIN LATERAL (
+           SELECT "routine_id", "id", "trigger_kind", "status", "reason", "created_at", "run_id", "retry_until" FROM "routine_firings"
+           WHERE "routine_id" = r."id" ORDER BY "created_at" DESC, "id" DESC LIMIT 1) f`,
         [ids],
-      ) as Promise<Array<{ routine_id: string; id: string; trigger_kind: RoutineFiring['triggerKind']; status: RoutineFiring['status']; reason: RoutineFiring['reason']; created_at: Date; run_id: string | null }>>,
+      ) as Promise<Array<{ routine_id: string; id: string; trigger_kind: RoutineFiring['triggerKind']; status: RoutineFiring['status']; reason: RoutineFiring['reason']; created_at: Date; run_id: string | null; retry_until: Date | null }>>,
+      this.routineRuns.lastRuns({ actor, workspaceId, role: reach.role ?? 'member' }, rows),
+      // The newest change each caller may see: one made in a folder they can open (RoutineVersionsService).
+      this.dataSource.query(
+        `SELECT r."id", v."created_at" FROM unnest($1::uuid[]) r("id")
+         CROSS JOIN LATERAL (
+           SELECT "created_at" FROM "routine_versions"
+           WHERE "routine_id" = r."id" AND ($2::uuid[] IS NULL OR "team_id" = ANY($2)) ORDER BY "version" DESC LIMIT 1) v`,
+        [ids, this.folders.readable(reach)],
+      ) as Promise<Array<{ id: string; created_at: Date }>>,
+      readableChats((sql, params) => this.dataSource.query(sql, params), workspaceId, actor.userId, rows.flatMap((row) => (row.chatId ? [row.chatId] : []))),
     ]);
     const names = new Map(users.map((user) => [user.id, displayName(user)]));
     const runsToday = new Map(today.map((row) => [row.routine_id, row.count]));
     const lastFiring = new Map(last.map((row) => [row.routine_id, row]));
+    const changedAt = new Map(changes.map((row) => [row.id, row.created_at]));
+    const now = new Date();
     return rows.map((row) => {
       const team = teams.get(row.teamId);
       const known = row.projectId ? projects.get(row.projectId) : null;
@@ -797,7 +1012,7 @@ export class RoutinesService implements OnModuleInit {
         planFirst: row.planFirst === true,
         budget: { maxCostCents: row.budget?.maxCostCents ?? null, maxMinutes: row.budget?.maxMinutes ?? null },
         instruction: row.instruction,
-        action: row.action.kind === 'chat' ? { kind: 'chat', chatId: row.chatId } : { kind: 'task', title: row.action.title, description: row.action.description, status: row.action.status },
+        action: row.action.kind === 'chat' ? { kind: 'chat', chatId: row.chatId && (isOwner || chats.has(row.chatId)) ? row.chatId : null } : { kind: 'task', title: row.action.title, description: row.action.description, status: row.action.status },
         triggers: row.triggers.map((trigger) => {
           switch (trigger.kind) {
             case 'schedule':
@@ -831,12 +1046,24 @@ export class RoutinesService implements OnModuleInit {
         runsToday: runsToday.get(row.id) ?? 0,
         nextRunAt: row.state === 'active' ? row.nextRunAt : null,
         lastFiring: latest
-          ? { id: latest.id, kind: latest.trigger_kind, status: latest.status, reason: latest.reason, at: latest.created_at, runId: latest.run_id }
+          ? {
+              id: latest.id,
+              kind: latest.trigger_kind,
+              status: latest.status,
+              reason: latest.reason,
+              retryUntil: waitsUntil({ status: latest.status, triggerKind: latest.trigger_kind, retryUntil: latest.retry_until, createdAt: latest.created_at }, row, now),
+              at: latest.created_at,
+              runId: latest.run_id,
+            }
           : null,
+        lastRun: lastRuns.get(row.id) ?? null,
+        // Only where one is asked for (dtoWith).
+        month: null,
         canEdit: isOwner,
         canManage: isOwner || (reach.role !== null && reach.role !== 'member'),
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
+        changedAt: changedAt.get(row.id) ?? null,
       };
     });
   }
@@ -846,6 +1073,23 @@ export class RoutinesService implements OnModuleInit {
 function keepersOf(row: Routine): string[] {
   const keeper = row.keeper ? [row.keeper.userId, ...(row.keeper.backupUserId ? [row.keeper.backupUserId] : [])] : [];
   return [...keeper, ...row.lanes.flatMap((lane) => (lane.keeperId ? [lane.keeperId] : []))];
+}
+
+/** What a routine may use: with no budget of its own, what its runs get, the workspace's default within its owner's role's cap (RunsService.prepare). */
+function allowanceOf(routine: Pick<Routine, 'mode' | 'planFirst' | 'budget' | 'maxRunsPerDay'>, role: Reach['role'], settings: ResolvedAgentSettings): Allowance {
+  return {
+    mode: routine.mode,
+    planFirst: routine.planFirst === true,
+    maxCostCents: routine.budget?.maxCostCents ?? Math.min(settings.defaultBudget.maxCostCents, settings.runBudgetCaps[role ?? 'member']),
+    maxMinutes: routine.budget?.maxMinutes ?? settings.defaultBudget.maxMinutes,
+    maxRunsPerDay: routine.maxRunsPerDay,
+  };
+}
+
+/** An agent's change is refused when it would raise what its person wasn't asked about: the routine changed since, or while their card waited. */
+function refuseUnasked(raises: readonly Raise[], asked: ReadonlySet<RaiseKind>, words = unaskedRaise): void {
+  const unasked = raises.filter((raise) => !asked.has(raise.kind));
+  if (unasked.length) throw conflict(words(unasked));
 }
 
 /** A routine's lanes and keeper as clients see them (contracts/routines.md, "Lanes", "Keeper"). */

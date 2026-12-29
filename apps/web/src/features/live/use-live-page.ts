@@ -7,6 +7,7 @@ import type { PageBody } from "@/lib/live/protocol";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { getNode } from "@/lib/tree/tree-state";
 import { useLiveSession, useLiveStatus, usePresence } from "./hooks";
+import { leaveBehind } from "./left-behind";
 import type { PageRoom, PageRoomSnapshot } from "./page-room";
 
 /*
@@ -49,6 +50,7 @@ export function useLivePage(options: { nodeId: string; body: PageBody; enabled: 
         latestVersion: () => getNode(storage.tree.getState(), nodeId)?.version ?? null,
         // Edits the room never got stay as the file's draft, saved as a version like any other.
         onLeftover: (text, baseVersion) => {
+          if (!getNode(storage.tree.getState(), nodeId)) return leaveBehind(nodeId, { text, baseVersion });
           const files = filesStore(workspaceId);
           if (!files.getSnapshot().drafts[nodeId]) files.setDraft(nodeId, { text, baseVersion });
         },
@@ -58,7 +60,7 @@ export function useLivePage(options: { nodeId: string; body: PageBody; enabled: 
     return () => {
       canceled = true;
       setRoom(null);
-      next?.dispose();
+      next?.dispose({ gone: !getNode(storage.tree.getState(), nodeId) });
     };
   }, [canJoin, session, storage, nodeId, body, queryClient]);
 
@@ -72,6 +74,18 @@ export function useLivePage(options: { nodeId: string; body: PageBody; enabled: 
 
   const noSubscribe = useMemo(() => () => () => {}, []);
   const snapshot = useSyncExternalStore(room?.subscribe ?? noSubscribe, () => room?.getSnapshot() ?? null);
+
+  // Written without a connection, the words are only here: ask before the page goes away with them.
+  const unsaved = snapshot?.unsaved ?? false;
+  useEffect(() => {
+    if (!room || !unsaved) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (room.holdsUnsent()) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [room, unsaved]);
+
   if (!room || !snapshot) return null;
   return { room, snapshot };
 }

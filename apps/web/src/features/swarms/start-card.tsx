@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useContext } from "react";
-import { Alert02Icon, HugeiconsIcon, LockKeyIcon } from "@otterflo/ui/lib/icons";
+import { LockKeyIcon } from "@otterflo/ui/lib/icons";
 import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import { ActiveWorkspaceContext } from "@/lib/api/use-workspace";
+import { CardNote } from "@/features/chats/waiting-card";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import type { StartCard, StartRow } from "./types";
 import { estimateLine, money, planWarning, privateContextLine, startSummary } from "./words";
@@ -22,26 +23,24 @@ function sliceText(slice: StartRow["slice"]): string | null {
   return [slice.maxCostCents ? money(slice.maxCostCents) : null, slice.maxMinutes ? `${slice.maxMinutes} min` : null].filter(Boolean).join(" · ") || null;
 }
 
-/** "/Engineering/web/src/pricing", or "/Engineering/web/src/pricing and 2 more". */
-function scopeText(scope: StartRow["scope"]): string | null {
-  const paths = scope?.write ?? [];
-  if (paths.length === 0) return null;
-  return paths.length === 1 ? paths[0]! : `${paths[0]} and ${paths.length - 1} more`;
-}
-
 export function StartRowView({ row, logoFor }: { row: StartRow; logoFor: LogoFor }) {
-  const meta = [row.agent ? agentDisplayName(row.agent) : null, row.team, row.where?.name ?? null, scopeText(row.scope)].filter(Boolean);
-  const slice = sliceText(row.slice);
+  const meta = [row.agent ? agentDisplayName(row.agent) : null, row.team, row.where?.name ?? null, sliceText(row.slice)].filter(Boolean);
+  // Where it may write, every folder of it: this is what a yes gives it.
+  const writes = row.scope?.write ?? [];
   return (
-    <li className="flex items-start gap-2.5 border-b border-border px-3 py-2 last:border-b-0">
-      <span className="pt-px">
-        <AgentLogo agent={row.agent ? logoFor(row.agent.id) : null} size={18} builtInMark="sparkle" />
-      </span>
+    <li className="flex min-w-0 items-start gap-2.5 py-1.5">
+      <AgentLogo agent={row.agent ? logoFor(row.agent.id) : null} size={16} className="mt-0.5" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-sm text-foreground">{row.retry ? `Again: ${row.title}` : row.title}</span>
-        {meta.length ? <span className="truncate text-xs text-muted-foreground">{meta.join(" · ")}</span> : null}
+        <span dir="auto" className="text-sm wrap-anywhere text-foreground">
+          {row.retry ? `Again: ${row.title}` : row.title}
+        </span>
+        {meta.length ? <span className="text-[12px] leading-4 wrap-anywhere text-muted-foreground tabular-nums">{meta.join(" · ")}</span> : null}
+        {writes.map((path) => (
+          <span key={path} className="text-[12px] leading-4 wrap-anywhere text-muted-foreground">
+            {path}
+          </span>
+        ))}
       </span>
-      {slice ? <span className="shrink-0 pt-0.5 text-xs text-muted-foreground tabular-nums">{slice}</span> : null}
     </li>
   );
 }
@@ -56,36 +55,25 @@ export function StartAgentsView({ card, workspaceName, logoFor, cut = null }: { 
   // Our own words when the card says enough to write them; else the API's.
   const summary = startSummary(card) ?? card.words;
   return (
-    <div className="flex flex-col gap-2">
-      {summary ? <p className="text-xs text-foreground">{summary}</p> : null}
-      <ul aria-label="Subagents it would start" className="flex flex-col rounded-md border border-border bg-background">
+    <div className="flex min-w-0 flex-col gap-2">
+      {summary ? <p className="text-xs wrap-anywhere text-foreground">{summary}</p> : null}
+      <ul aria-label="Subagents it would start" className="flex min-w-0 flex-col rounded-md bg-muted px-3 py-1">
         {card.rows.map((row, index) => (
           <StartRowView key={`${row.title}-${index}`} row={row} logoFor={logoFor} />
         ))}
       </ul>
-      {card.estimate ? <p className="text-xs text-muted-foreground">{estimateLine(card.estimate, workspaceName)}</p> : null}
-      {card.plan ? (
-        <p className="flex items-start gap-1.5 text-xs text-warning">
-          <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          <span>{planWarning(card.plan, card.rows.length)}</span>
-        </p>
-      ) : null}
-      {card.privateContext ? (
-        <p className="flex items-start gap-1.5 text-xs text-warning">
-          <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          <span>{privateContextLine(card.privateContext, card.rows.length)}</span>
-        </p>
-      ) : null}
+      {card.estimate ? <p className="text-xs wrap-anywhere text-muted-foreground">{estimateLine(card.estimate, workspaceName)}</p> : null}
+      {card.plan ? <CardNote>{planWarning(card.plan, card.rows.length)}</CardNote> : null}
+      {card.privateContext ? <CardNote icon={LockKeyIcon}>{privateContextLine(card.privateContext, card.rows.length)}</CardNote> : null}
       {card.notes.map((note) => (
-        <p key={note} className="text-xs text-muted-foreground">
+        <p key={note} className="text-xs wrap-anywhere text-muted-foreground">
           {note}
         </p>
       ))}
       {cut ? (
-        <p className="flex items-start gap-1.5 text-xs text-warning">
-          <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          <span>{cut.mine ? `Part of this call was cut, so you can't allow it. Deny it and ask ${cut.agentName} to start fewer subagents at once.` : "Part of this call was cut, so it can't be allowed."}</span>
-        </p>
+        <CardNote>
+          {cut.mine ? `Part of this call was cut, so you can't allow it. Deny it and ask ${cut.agentName} to start fewer subagents at once.` : "Part of this call was cut, so it can't be allowed."}
+        </CardNote>
       ) : null}
     </div>
   );

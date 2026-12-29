@@ -1,6 +1,6 @@
 /*
  * Memory as the product API answers it (contracts/memory.md, "REST", "Shapes"): one fact per line
- * of a MEMORY.md file, the files as parts, Ask first's suggestions, Recently remembered, the
+ * of a MEMORY.md file, the files as parts, Ask first's suggestions, what was saved lately, the
  * forgotten ones, settings, and the chat lines. Field names follow the contract exactly; the API
  * keeps `team` and `teamId` where screens say "teamspace".
  */
@@ -115,7 +115,7 @@ export interface MemorySuggestion {
   handledAt: string | null;
 }
 
-/** A row of Recently remembered. */
+/** What was saved lately, for the Guide's history. */
 export interface RecentMemory {
   memory: Memory;
   savedAt: string;

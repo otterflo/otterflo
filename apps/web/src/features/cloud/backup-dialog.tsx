@@ -3,12 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@otterflo/ui/components/button";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Download04Icon, HugeiconsIcon, Key01Icon, SquareLock01Icon, Note01Icon, UserIcon } from "@otterflo/ui/lib/icons";
+import { desktopBridge } from "@/features/desktop/bridge";
+import { addAccount } from "@/features/desktop/sign-in";
 import { useSignOut } from "@/lib/api/queries";
 import { cloudLinkQuery, downloadStorageKey, isReauthenticate, storageKeyQuery, useKeptStorageKey } from "./api";
-import { DiagramArrow } from "./cloud-bits";
+import { CommandBox, DiagramArrow } from "./cloud-bits";
 import { currentVersion } from "./format";
 
 /**
@@ -49,82 +51,88 @@ function BackupContent({ onClose }: { onClose: () => void }) {
   };
 
   const signInAgain = () => {
+    const app = desktopBridge();
+    if (app) {
+      // The app's session is its own, so it signs in its own way: a new one, for this account. Nothing
+      // waits for it here, because a browser tab that is closed never answers.
+      void addAccount(app, { announce: true }).then((account) => {
+        if (account) setReauth(false);
+      });
+      return;
+    }
     const back = `${window.location.pathname}${window.location.pathname.endsWith("/storage") ? "?backup=1" : ""}`;
-    signOut.mutate(undefined, { onSettled: () => void navigate({ to: "/sign-in", search: { redirect: back } }) });
+    // Not a callback of `mutate`: that one is dropped when the dialog closes before the server answers,
+    // and the page would stay open with nobody signed in.
+    void signOut
+      .mutateAsync()
+      .catch(() => undefined)
+      .then(() => navigate({ to: "/sign-in", search: { redirect: back } }));
   };
 
   return (
-    <DialogContent className="gap-0 p-0 sm:max-w-[560px]" showCloseButton={false}>
-      <div className="flex items-start gap-3 px-5 pt-5 pb-1">
-        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-foreground text-background">
-          <HugeiconsIcon icon={Key01Icon} strokeWidth={1.8} className="size-4.5" />
-        </span>
-        <div className="flex min-w-0 flex-col gap-1">
-          <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">Back up the storage key</DialogTitle>
-          <DialogDescription className="text-sm text-muted-foreground">
-            Files are encrypted on this server before they go to Otterflo Cloud. This key is the only way to open them.
-          </DialogDescription>
-        </div>
-      </div>
-      <div aria-hidden className="flex items-center justify-center gap-2.5 px-5 pt-5 pb-1">
-        <span className="flex w-30 shrink-0 flex-col items-center gap-1.5">
+    <DialogContent className="sm:max-w-[560px]" showCloseButton={false}>
+      <DialogHeader>
+        <DialogTitle>Back up the storage key</DialogTitle>
+        <DialogDescription>Files are encrypted on this server before they go to Otterflo Cloud. This key is the only way to open them.</DialogDescription>
+      </DialogHeader>
+      <div aria-hidden className="flex items-center justify-center gap-2.5 py-1">
+        <span className="flex max-w-30 min-w-0 flex-1 flex-col items-center gap-1.5 text-center">
           <span className="flex size-10 items-center justify-center rounded-lg bg-muted text-foreground">
             <HugeiconsIcon icon={Key01Icon} strokeWidth={1.7} className="size-5" />
           </span>
           <span className="text-xs font-medium text-foreground">On this server</span>
         </span>
         <DiagramArrow width={70} above={<span className="text-2xs text-muted-foreground">a copy</span>} />
-        <span className="flex w-37.5 shrink-0 flex-col items-center gap-1.5">
+        <span className="flex max-w-37.5 min-w-0 flex-1 flex-col items-center gap-1.5 text-center">
           <span className="flex size-10 items-center justify-center rounded-lg bg-tint text-tint-foreground">
             <HugeiconsIcon icon={SquareLock01Icon} strokeWidth={1.7} className="size-5" />
           </span>
           <span className="text-xs font-medium text-foreground">A password manager</span>
         </span>
         <span className="pb-5 text-xs text-muted-foreground">or</span>
-        <span className="flex w-30 shrink-0 flex-col items-center gap-1.5">
+        <span className="flex max-w-30 min-w-0 flex-1 flex-col items-center gap-1.5 text-center">
           <span className="flex size-10 items-center justify-center rounded-lg bg-tint text-tint-foreground">
             <HugeiconsIcon icon={Note01Icon} strokeWidth={1.7} className="size-5" />
           </span>
           <span className="text-xs font-medium text-foreground">An offline copy</span>
         </span>
       </div>
-      <div className="flex flex-col gap-2.5 px-5 pt-4">
+      <div className="flex flex-col gap-2.5">
         {reauth ? (
-          <div className="flex items-center gap-3 rounded-lg border border-border bg-background py-3 pr-3 pl-4">
-            <HugeiconsIcon icon={UserIcon} strokeWidth={1.7} aria-hidden className="size-4.5 shrink-0 text-foreground" />
-            <span className="min-w-0 flex-1 text-sm text-foreground">Sign in again to download the storage key</span>
-            <Button className="h-7 shrink-0 px-2.5" loading={signOut.isPending} onClick={signInAgain}>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-line-raised px-3.5 py-3">
+            <HugeiconsIcon icon={UserIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-[1_1_200px] text-sm text-foreground">Sign in again to download the storage key</span>
+            <Button variant="outline" loading={signOut.isPending} onClick={signInAgain}>
               Sign in
             </Button>
           </div>
         ) : (
-          <div className="flex items-center gap-3 rounded-lg border border-border px-3.5 py-3">
-            <span className="flex min-w-0 flex-1 flex-col gap-px">
-              <span className="truncate text-sm font-medium text-foreground">storage-key · {host}</span>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-line-raised px-3.5 py-3">
+            <span className="flex min-w-0 flex-[1_1_200px] flex-col gap-px">
+              <span className="text-sm font-medium wrap-anywhere text-foreground">storage-key · {host}</span>
               <span className="text-xs text-muted-foreground">{version ? `v${version} · ` : ""}each download is recorded</span>
             </span>
-            <Button className="h-8 shrink-0 px-3" loading={downloading} disabled={key.data?.encryption === "off"} onClick={download}>
-              <HugeiconsIcon icon={Download04Icon} strokeWidth={2} data-icon="inline-start" className="size-3.25" />
+            <Button variant="outline" loading={downloading} disabled={key.data?.encryption === "off"} onClick={download}>
+              <HugeiconsIcon icon={Download04Icon} strokeWidth={1.75} data-icon="inline-start" />
               Download the storage key
             </Button>
           </div>
         )}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
           <span className="shrink-0 text-xs text-muted-foreground">Or on the server</span>
-          <code className="flex min-w-0 flex-1 rounded-sm bg-muted px-2 py-1.5 font-mono text-xs text-foreground">otterflo-storage key export</code>
+          <CommandBox command="otterflo-storage key export" className="flex-[1_1_240px]" />
         </div>
-        <label className="flex cursor-pointer items-center gap-2.5 pt-1.5">
+        <label className="flex cursor-default items-center gap-2.5 pt-1.5">
           <Checkbox checked={checked} onCheckedChange={(next) => setChecked(next === true)} />
           <span className="text-sm text-foreground">I kept a copy outside this server. If I lose it, nobody can open these files.</span>
         </label>
       </div>
-      <div className="mt-5 flex items-center gap-2 rounded-b-xl border-t border-border bg-sidebar px-5 py-3">
-        <span className="min-w-0 flex-1 text-xs text-muted-foreground">A server restored from a backup needs this same key.</span>
-        <Button variant="outline" className="h-8 px-3" onClick={onClose}>
+      <DialogFooter>
+        <span className="mr-auto text-xs text-muted-foreground">A server restored from a backup needs this same key.</span>
+        <Button variant="outline" onClick={onClose}>
           Later
         </Button>
         <Button
-          className="h-8 px-3"
           disabled={!checked || version === null}
           loading={kept.isPending}
           onClick={() =>
@@ -140,7 +148,7 @@ function BackupContent({ onClose }: { onClose: () => void }) {
         >
           Done
         </Button>
-      </div>
+      </DialogFooter>
     </DialogContent>
   );
 }

@@ -2,56 +2,59 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { errorMessage } from "./api";
-import { BoardView } from "./board-view";
-import { ListView } from "./list-view";
+import { isOpenTask, leftOut } from "./counts";
 import { projectsQuery, useWorkspaceTasks } from "./queries";
-import { Breadcrumb, EmptyState, PageHeader } from "./task-bits";
-import { applyFilter, NO_FILTER, TaskFilterMenu, type TaskFilter } from "./task-filter";
-import type { TaskView, TeamTasksSearch } from "./task-paths";
+import { useCanAddTasks, useCanChangeTask } from "./task-files";
+import { applyFilter, filterCount, NO_FILTER, type TaskFilter } from "./task-filter";
+import { useTaskLook } from "./task-look";
+import type { TeamTasksSearch } from "./task-paths";
+import { NoTasksAtAll } from "./tasks-empty";
+import { countLine, TasksPageHead } from "./tasks-page-head";
 import { tasksUi } from "./tasks-ui";
-import type { TaskStatus } from "./types";
-import { NewTaskButton, ViewSwitch } from "./team-tasks-page";
+import { TasksView } from "./tasks-view";
 
-/** Every task across the workspace that the person can see, as a board or a list, each with its team. */
+/** Every task across the workspace that the person can see, as a list or a board, each with its team folder. */
 export function AllTasksPage() {
   const { me, workspace } = useActiveWorkspace();
   const search = useSearch({ strict: false }) as TeamTasksSearch;
   const navigate = useNavigate();
   const tasks = useWorkspaceTasks(workspace.id);
   const projects = useQuery(projectsQuery(workspace.id));
+  const look = useTaskLook(workspace.id, "team");
+  const canChange = useCanChangeTask();
+  const canAdd = useCanAddTasks()();
   const [filter, setFilter] = useState<TaskFilter>(NO_FILTER);
-  const view: TaskView = search.view ?? "list";
+  const view = search.view ?? "list";
 
-  const projectsById = useMemo(() => new Map((projects.data ?? []).map((project) => [project.id, project])), [projects.data]);
-  const shown = useMemo(() => applyFilter(tasks.data ?? [], filter, me.user.id), [tasks.data, filter, me.user.id]);
-  const add = (status?: TaskStatus) => tasksUi.openQuickCreate({ status });
+  const all = tasks.data;
+  const shown = useMemo(() => all && applyFilter(all, filter, me.user.id), [all, filter, me.user.id]);
+  const cut = useMemo(() => leftOut(all ?? []), [all]);
 
+  if (all?.length === 0) return <NoTasksAtAll newTask={canAdd ? {} : null} />;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader
-        actions={
-          <>
-            <ViewSwitch
-              view={view}
-              onChange={(next) => void navigate({ to: ".", search: { view: next === "list" ? undefined : next }, replace: true })}
-            />
-            <TaskFilterMenu filter={filter} onChange={setFilter} projects={projects.data ?? []} />
-            <NewTaskButton defaults={{}} />
-          </>
-        }
-      >
-        <Breadcrumb team={null} crumbs={[{ label: "All tasks" }]} />
-      </PageHeader>
-      {tasks.isError ? (
-        <EmptyState title="Can't show these tasks" note={errorMessage(tasks.error)} />
-      ) : view === "board" ? (
-        <BoardView tasks={shown} loading={tasks.isPending} onAdd={(status) => add(status)} />
-      ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <ListView tasks={shown} projects={projectsById} loading={tasks.isPending} onAdd={(status) => add(status)} lane="team" />
-        </div>
-      )}
-    </div>
+    <>
+      <TasksPageHead
+        title="All tasks"
+        count={all && shown ? countLine(shown.filter(isOpenTask).length, all.filter(isOpenTask).length, cut.open) : null}
+        view={view}
+        onView={(next) => void navigate({ to: ".", search: (previous: object) => ({ ...previous, view: next === "list" ? undefined : next }) as never, replace: true })}
+        filter={filter}
+        onFilter={setFilter}
+        projects={projects.data ?? []}
+        newTask={canAdd ? {} : null}
+      />
+      <TasksView
+        tasks={shown}
+        error={tasks.error}
+        onRetry={() => void tasks.refetch()}
+        view={view}
+        look={look}
+        cut={cut}
+        canChange={canChange}
+        onAdd={canAdd ? (status) => tasksUi.openQuickCreate({ status }) : undefined}
+        filtered={filterCount(filter) > 0}
+        onClearFilters={() => setFilter(NO_FILTER)}
+      />
+    </>
   );
 }

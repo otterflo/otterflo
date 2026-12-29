@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { childrenOf, emptyTree, loadTree } from "@/lib/tree/tree-state";
 import { fullTree, node } from "@/test/fixtures";
-import { dropFolderOf, explorerRows, type ExplorerRow } from "../explorer-rows";
+import { dropFolderOfNode, explorerRows, type ExplorerRow } from "../explorer-rows";
 
 /*
  * The side panel's trees show the folders as they are on disk (contracts/side-panel.md): in a
@@ -44,7 +44,9 @@ const ids = (rows: ExplorerRow[]) =>
           ? `sources:${row.root.id}`
           : row.type === "heading"
             ? `— ${row.heading}`
-            : `create:${row.parentId}`,
+            : row.type === "drop"
+              ? `drop:${row.root.id}`
+              : `create:${row.parentId}`,
   );
 
 describe("the side panel's trees", () => {
@@ -137,13 +139,12 @@ describe("a teamspace's Projects and Not in a project labels in Home's tree", ()
 
   it("moves what's dropped on the Projects label into the real Projects folder", () => {
     const rows = explorerRows(teams, [root("m")], new Set(["m"]), null, labeled);
-    const label = rows.find((row) => row.type === "heading" && row.heading === "projects")!;
-    const rest = rows.find((row) => row.type === "heading" && row.heading === "rest")!;
-    expect(dropFolderOf(teams, label)).toBe("m-projects");
-    expect(dropFolderOf(teams, rest)).toBeNull();
+    const headings = rows.filter((row) => row.type === "heading");
+    // Which folder each label stands for; tree-drops.test.ts lets something go on them.
+    expect(headings.map((row) => dropFolderOfNode(teams, row.heading === "projects" ? row.folder : row.root))).toEqual(["m-projects", "m"]);
     // A row drops as before: a folder itself, a file into its folder.
-    expect(dropFolderOf(teams, rows.find((row) => row.type === "node" && row.node.id === "m-brand")!)).toBe("m-brand");
-    expect(dropFolderOf(teams, rows.find((row) => row.type === "node" && row.node.id === "m-plan")!)).toBe("m");
+    expect(dropFolderOfNode(teams, root("m-brand"))).toBe("m-brand");
+    expect(dropFolderOfNode(teams, root("m-plan"))).toBe("m");
   });
 
   it("leaves Private as it is", () => {

@@ -58,7 +58,7 @@ describe("connection strings", () => {
   });
 
   it("checks a source's name", () => {
-    expect(sourceNameProblem("  ")).toBe("Name it, as it shows in the tree.");
+    expect(sourceNameProblem("  ")).toBe("Give it a name.");
     expect(sourceNameProblem("x".repeat(81))).toBe("Use at most 80 characters.");
     expect(sourceNameProblem("prod database")).toBeNull();
   });

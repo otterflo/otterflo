@@ -230,6 +230,7 @@ export class MockStorage {
     if (method === 'POST' && path === '/v1/files') {
       return this.createFile(access, url.searchParams.get('parentId') ?? '', url.searchParams.get('name') ?? '', body, req.headers['content-type'] ?? null);
     }
+    if (method === 'POST' && (match = path.match(/^\/v1\/nodes\/([^/]+)\/undelete$/))) return this.undelete(access, match[1]!);
     if ((match = path.match(/^\/v1\/nodes\/([^/]+)(\/[a-z]+)?$/))) {
       const node = this.node(access, match[1]!, 'list');
       const sub = match[2];
@@ -673,6 +674,33 @@ export class MockStorage {
     return undefined;
   }
 
+  /**
+   * Brings back what one delete took (one event, for the node itself), with a number in its name
+   * when that is taken since. What had been deleted in it before has its own mark, and stays
+   * deleted. Here it takes write in the team folder: who else may, and the limits, are tested in
+   * apps/storage (tests/undelete.rs).
+   */
+  private async undelete(access: Access, id: string): Promise<RouteResult> {
+    const node = this.nodes.get(id);
+    const parent = node?.parentId ? this.nodes.get(node.parentId) : undefined;
+    if (!node || !parent || node.workspaceId !== access.workspaceId || !this.isDeleted(node) || !this.can(access, node.rootId, 'write')) {
+      throw new HttpError(404, 'not_found', 'Node not found');
+    }
+    if (this.isDeleted(parent)) throw new HttpError(409, 'parent_gone', 'The folder it was in is deleted too. Bring that folder back first.');
+    this.refuseInside(parent);
+    const dot = node.name.lastIndexOf('.');
+    const [stem, ending] = dot > 0 ? [node.name.slice(0, dot), node.name.slice(dot)] : [node.name, ''];
+    for (let number = 2; this.isTaken(parent, node.name); number++) node.name = `${stem} ${number}${ending}`;
+    node.deleted = false;
+    // A file is still by whoever wrote its last version.
+    if (node.kind === 'folder') {
+      node.updatedAt = now();
+      node.updatedBy = access.author;
+    }
+    await this.emit(node, 'restore', access.author);
+    return [201, this.viewFor(access, node)];
+  }
+
   private readContent(access: Access, node: MockNode, rawVersion: string | null): RouteResult {
     this.require(access, node, 'read');
     if (node.kind !== 'file') throw new HttpError(400, 'invalid', 'Not a file');
@@ -693,6 +721,10 @@ export class MockStorage {
   private async restore(access: Access, node: MockNode, body: Record<string, unknown>): Promise<RouteResult> {
     this.require(access, node, 'write');
     this.refuseInside(node);
+    const latest = node.versions.at(-1)!;
+    const base = body.baseVersion ?? latest.version;
+    if (!Number.isInteger(base) || Number(base) < 1) throw new HttpError(400, 'invalid', 'baseVersion counts from 1');
+    if (base !== latest.version) throw new HttpError(409, 'conflict', 'Someone else saved first', { current: versionView(latest) });
     const from = node.versions.find((v) => v.version === Number(body.version));
     if (!from) throw new HttpError(404, 'not_found', 'No such version');
     const version = this.addVersion(node, from.content, from.mediaType, access.author, from.version);
@@ -727,11 +759,12 @@ export class MockStorage {
     return version;
   }
 
+  private isTaken(parent: MockNode, name: string): boolean {
+    return [...this.nodes.values()].some((n) => n.parentId === parent.id && !n.deleted && n.name.toLowerCase() === name.toLowerCase());
+  }
+
   private freeName(parent: MockNode, name: string): string {
-    const taken = [...this.nodes.values()].some(
-      (n) => n.parentId === parent.id && !n.deleted && n.name.toLowerCase() === name.toLowerCase(),
-    );
-    if (taken) throw new HttpError(409, 'name_taken', 'That name is taken in this folder');
+    if (this.isTaken(parent, name)) throw new HttpError(409, 'name_taken', 'That name is taken in this folder');
     return name;
   }
 

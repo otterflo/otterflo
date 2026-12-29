@@ -27,10 +27,10 @@ export function AnyDesignPreview({ node, embedded = false }: { node: TreeNode; e
 /** A CAD model, a circuit board or a kind this build doesn't know: its picture, name and kind. */
 export function KindDesignPreview({ node, kind, source }: { node: Pick<TreeNode, "id" | "name">; kind: Exclude<DesignKindRef, { id: "ui" }>; source: PictureSource }) {
   const label = isKindId(kind.id) ? kindBasics(kind.id).label : "A design this version of Otterflo doesn't know";
-  const mark = <KindMark kind={kind} strokeWidth={1.25} className="size-10" />;
+  const mark = <KindMark kind={kind} className="size-10" />;
   return (
     <div className="flex w-full max-w-[880px] flex-col gap-3.5">
-      <div className="flex aspect-[16/10] items-center justify-center overflow-hidden rounded-xl border border-border bg-sidebar">
+      <div className="flex aspect-[16/10] items-center justify-center overflow-hidden rounded-xl border border-line-raised bg-muted">
         <DesignPicture source={source} designId={node.id} fallback={mark} />
       </div>
       <div className="flex min-w-0 flex-col gap-1">

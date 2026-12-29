@@ -64,7 +64,7 @@ export class SwarmTurnsService implements OnModuleInit {
   onModuleInit(): void {
     this.contextParts.set('swarm', (run) => this.contextOf(run));
     this.contextParts.set('budget', (run) => this.leadBudget(run));
-    this.contextParts.setHistory((run, base) => this.historyOf(run, base));
+    this.contextParts.setHistory((run, base, about) => this.historyOf(run, base, about));
     this.waitingRuns.set((runId, message) => this.wake(runId, 'message', message));
   }
 
@@ -285,10 +285,11 @@ export class SwarmTurnsService implements OnModuleInit {
 
   /**
    * A woken lead's history (contracts/agent-swarms.md, "Runner protocol"): the conversation before
-   * the run, then the run's own turns: each prompt as `user`, each turn's last text as `assistant`,
-   * with the titles of its steps. The turn it wakes for is prompted with `wake.text`, not here.
+   * the run, then the run's own turns: each prompt as `user` (the first with the lines for what its
+   * messages are about), each turn's last text as `assistant`, with the titles of its steps. The turn
+   * it wakes for is prompted with `wake.text`, not here.
    */
-  async historyOf(run: Run, base: HistoryEntry[]): Promise<HistoryEntry[]> {
+  async historyOf(run: Run, base: HistoryEntry[], about: readonly string[] = []): Promise<HistoryEntry[]> {
     if (!run.wokenAt) return base;
     const swarm = await this.dataSource.getRepository(Swarm).findOne({ where: { leadRunId: run.id } });
     if (!swarm) return base;
@@ -297,7 +298,7 @@ export class SwarmTurnsService implements OnModuleInit {
       [run.id],
     );
     const person = await this.runs.personName(run);
-    return [...base, ...turnsHistory({ instruction: run.instruction, agent: run.agent.name, person, events: rows, prompts: swarm.prompts ?? [], current: swarm.wake?.turn ?? null })];
+    return [...base, ...turnsHistory({ instruction: run.instruction, about, agent: run.agent.name, person, events: rows, prompts: swarm.prompts ?? [], current: swarm.wake?.turn ?? null })];
   }
 }
 
@@ -308,19 +309,20 @@ export class SwarmTurnsService implements OnModuleInit {
 export const OLD_PROMPT = 'Otterflo woke you with news from your helpers. Read what they brought back with get_helper_result.';
 
 /**
- * A run's own turns as history entries: the first prompt (its instruction), then for each turn its
- * texts and step titles, then the prompt the API gave for the next turn. The turn being started now
- * (`current`) is left out: its prompt is the wake's text.
+ * A run's own turns as history entries: the first prompt (its instruction, then the lines for what
+ * its messages are about), then for each turn its texts and step titles, then the prompt the API gave
+ * for the next turn. The turn being started now (`current`) is left out: its prompt is the wake's text.
  */
 export function turnsHistory(input: {
   instruction: string;
+  about?: readonly string[];
   agent: string;
   person: string;
   events: ReadonlyArray<{ type: string; data: Record<string, unknown> }>;
   prompts: ReadonlyArray<{ turn: number; text: string; quoted?: boolean }>;
   current: number | null;
 }): HistoryEntry[] {
-  const entries: HistoryEntry[] = [{ role: 'user', content: cut(input.instruction, TURN_CHARS).text, name: input.person }];
+  const entries: HistoryEntry[] = [{ role: 'user', content: [cut(input.instruction, TURN_CHARS).text, ...(input.about ?? [])].join('\n\n'), name: input.person }];
   let texts: string[] = [];
   let steps: string[] = [];
   let turn = 1;

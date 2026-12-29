@@ -6,7 +6,7 @@ import { templateSizes, thumbnailLayout, type ThumbnailRect } from "./thumbnails
 
 /*
  * A template card (W111): a drawing of the template's artboards at their presets' proportions,
- * in the kit's colors, then its name and what it holds. The selected card has the blue ring
+ * in the kit's colors, then its name and what it holds. The selected card has a line in the main color
  * and a check.
  */
 
@@ -118,15 +118,20 @@ export function TemplateCard({
       type="button"
       role="radio"
       aria-checked={selected}
+      tabIndex={selected ? 0 : -1}
+      data-template={template.id}
       onClick={onSelect}
       onDoubleClick={onConfirm}
       className={cn(
-        "group/template flex w-[189px] shrink-0 flex-col overflow-hidden rounded-lg text-left shadow-[inset_0_0_0_1px_var(--color-border)] outline-none transition-shadow",
-        "hover:shadow-[inset_0_0_0_1px_var(--color-border-focus)] focus-visible:shadow-[inset_0_0_0_1px_var(--color-border-focus)]",
-        selected && "shadow-[inset_0_0_0_1.5px_var(--color-primary)] hover:shadow-[inset_0_0_0_1.5px_var(--color-primary)] focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-primary-hover)]",
+        "group/template relative flex min-w-0 flex-col overflow-hidden rounded-lg text-left outline-none",
+        // Its line lies over the picture, which reaches the card's edge.
+        "after:pointer-events-none after:absolute after:inset-0 after:rounded-lg after:transition-shadow",
+        selected
+          ? "after:shadow-[inset_0_0_0_1.5px_var(--primary)] focus-visible:after:shadow-[inset_0_0_0_1.5px_var(--primary-hover)]"
+          : "after:shadow-[inset_0_0_0_1px_var(--line-raised)] hover:after:shadow-[inset_0_0_0_1px_var(--border-focus)] focus-visible:after:shadow-[inset_0_0_0_1px_var(--border-focus)]",
       )}
     >
-      <div className={cn("flex h-[100px] shrink-0 items-center justify-center", selected ? "bg-tint" : "bg-muted")}>
+      <div className={cn("flex h-[100px] shrink-0 items-center justify-center overflow-hidden", selected ? "bg-primary/8 group-focus-visible/template:bg-primary/14" : "bg-muted")}>
         <TemplateThumbnail template={template} presets={presets} kit={kit} />
       </div>
       <div className="flex flex-col gap-px px-2.5 py-2">
@@ -134,8 +139,8 @@ export function TemplateCard({
           <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{template.name}</span>
           {selected ? (
             <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden className="shrink-0">
-              <circle cx="12" cy="12" r="9" fill="var(--color-primary)" />
-              <path d="M8 12.5L10.8 15L16 9.5" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              <circle cx="12" cy="12" r="9" fill="var(--primary)" />
+              <path d="M8 12.5L10.8 15L16 9.5" fill="none" stroke="var(--primary-foreground)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           ) : null}
         </div>

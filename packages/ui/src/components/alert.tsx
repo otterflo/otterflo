@@ -15,9 +15,9 @@ const alertVariants = cva(
       variant: {
         default: "border-border bg-muted text-foreground *:[svg]:text-muted-foreground",
         destructive:
-          "border-destructive/20 bg-destructive/6 text-destructive *:data-[slot=alert-description]:text-destructive dark:bg-destructive/10",
+          "border-destructive/20 bg-destructive/8 text-destructive *:data-[slot=alert-description]:text-destructive",
         warning:
-          "border-warning/25 bg-warning/6 text-warning *:data-[slot=alert-description]:text-warning dark:bg-warning/10",
+          "border-warning/25 bg-warning/8 text-warning *:data-[slot=alert-description]:text-warning",
       },
     },
     defaultVariants: {

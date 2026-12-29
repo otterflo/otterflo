@@ -3,13 +3,13 @@
 
 export type PluginKind = "account" | "github" | "database";
 
-/** W120's sections, in the order the page shows them ("Groups"). */
+/** The sections, in the order the page shows them ("Groups"). */
 export type PluginGroup = "email" | "dev_and_chat" | "social" | "ads" | "analytics" | "commerce" | "files_and_data" | "more";
 
 /**
- * What agents may do with an ability: "Runs", "Needs approval" (runs in Auto, asks in the other
- * modes), "Asks first" (in every mode, Auto too), "Off" (contracts/plugins.md, "Rules"). GitHub's
- * and databases' tool rules never take Needs approval.
+ * What agents may do with an ability (contracts/plugins.md, "Rules"). `needs_approval` runs in Auto and
+ * asks in the other modes, `ask` asks in every mode. GitHub's and databases' tool rules never take
+ * `needs_approval`. How people read them: `ruleWords` (@otterflo/ui/lib/rule-words).
  */
 export type Rule = "allowed" | "needs_approval" | "ask" | "off";
 
@@ -27,7 +27,7 @@ export interface UsedByEntry {
 /** What a PATCH or a connect sends for `usedBy`. */
 export type UsedByInput = Pick<UsedByEntry, "teamId" | "folder">;
 
-/** The row's summary (W120's right column): "Reads run · sending asks", or "Read-only". */
+/** The row's summary: "Reads run · sending asks", or "Read-only". */
 export interface PluginRuleSummary {
   reads: Rule;
   /** The provider's headline change: `{ ability: "send", label: "sending", rule: "ask" }`; null when it has none. */
@@ -171,7 +171,7 @@ export interface AppApiGroup {
   items: AppApi[];
 }
 
-/** `GET …/plugins/catalog/:provider` (P13). */
+/** `GET …/plugins/catalog/:provider`. */
 export interface AppPage {
   entry: CatalogEntry;
   summary: string;
@@ -181,7 +181,7 @@ export interface AppPage {
   canAnswer: Array<{ lookup: string; title: string; category: string }>;
   requests: PluginRequest[];
   connectedSummary: ConnectedRow | null;
-  /** The workspace's policy for the app (P18), for owners and admins; null for members. */
+  /** The workspace's policy for the app, for owners and admins; null for members. */
   policy?: AppPolicy | null;
 }
 
@@ -199,7 +199,7 @@ export interface ToolPolicy {
 /** An app's tools' policies, by API id; a tool not here is up to each account ("Teams decide"). */
 export type PolicyTools = Record<string, ToolPolicy>;
 
-/** P18's panel: the mode, whether teams can use the app, its tools' policies and its accounts. */
+/** The policy panel: the mode, whether teams can use the app, its tools' policies and its accounts. */
 export interface AppPolicy {
   mode: PolicyMode;
   allowed: boolean;
@@ -209,7 +209,7 @@ export interface AppPolicy {
   floors: number;
 }
 
-/** An app on the policy page (P19): a catalog provider or a custom server (`mcp:<id>`). */
+/** An app on the policy page: a catalog provider or a custom server (`mcp:<id>`). */
 export interface PolicyApp {
   key: string;
   name: string;
@@ -236,7 +236,7 @@ export interface PluginPolicy {
 
 export type ConnectedStatus = "connected" | "needs_attention" | "unused";
 
-/** A row of `GET …/plugins/connected` (P15). */
+/** A row of `GET …/plugins/connected`. */
 export interface ConnectedRow {
   provider: string;
   providerName: string;
@@ -259,15 +259,47 @@ export interface Ability {
   id: string;
   label: string;
   effect: "read" | "write";
+  /** What is set for it. With none set, `own` false, drafts and organizing say `allowed` here: ./abilities.ts, `abilityRule`. */
   rule: Rule;
   /** The rule with none set. */
   default: Rule;
+  /** Someone set this rule. An older server doesn't say. */
+  own?: boolean;
   /** The rules it can take: `spend` never takes `allowed`. */
   takes: Rule[];
   /** How many APIs it covers. */
   apis: number;
   /** The workspace's lock or floor, when every API of it shares one. */
   policy?: ToolPolicy | null;
+}
+
+/**
+ * One rule of an account or a custom plugin that changed (contracts/plugins.md, "What changed"). `from`
+ * and `to` are what really held, with the workspace's policy counted. All lines of one save share `at`.
+ */
+export interface RuleChangeLine {
+  /** The ability whose rule it is, or null when it is one tool's: `api`. */
+  ability: string | null;
+  api: string | null;
+  /** The words it was shown with then. */
+  label: string;
+  from: Rule;
+  to: Rule;
+  /** Null: that person's account is gone. */
+  by: { userId: string; name: string } | null;
+  /** An agent changed it, for that person. */
+  agent: boolean;
+  /** The person changed the workspace's policy, and not this plugin's own rules. */
+  policy: boolean;
+  at: string;
+}
+
+/** What changed about a plugin's rules. Both are missing where the server doesn't say, an older one or somebody else's own account. */
+export interface ChangedRules {
+  /** The newest 20, the newest first. */
+  ruleChanges?: RuleChangeLine[];
+  /** When the newest was. Null: none is known, which isn't the same as never. */
+  changedAt?: string | null;
 }
 
 export type MailSecurity = "tls" | "starttls";
@@ -280,7 +312,7 @@ export interface MailServer {
 }
 
 /** An app account (contracts/plugins.md, "Accounts"): the plugin's fields and its own. */
-export interface Account extends Plugin {
+export interface Account extends Plugin, ChangedRules {
   kind: "account";
   handle: string;
   accountKind: AccountKind | null;
@@ -328,8 +360,13 @@ export interface AccountTrigger {
   hint: string;
 }
 
+/** A change made in place on an account's page. Who can use it goes with the names the page shows. */
+export interface AccountEdit extends Pick<AccountPatch, "rules" | "apiRules"> {
+  usedBy?: UsedByEntry[];
+}
+
 export interface AccountPatch {
-  /** Moves it (P20): `workspace` shares it with the team (`usedBy` required), `me` makes it the caller's own. */
+  /** Moves it: `workspace` shares it with the team (`usedBy` required), `me` makes it the caller's own. */
   owner?: OwnerChoice;
   /** Its new name: one line, 1 to 60 characters, unique for the provider in the workspace (409 when taken). */
   name?: string;
@@ -365,7 +402,7 @@ export interface ApiKeyInput extends ConnectInput {
 }
 
 /**
- * `GET …/plugins/accounts/imap/settings?email=` (W123's lookup): where a mailbox's servers are,
+ * `GET …/plugins/accounts/imap/settings?email=` (the lookup): where a mailbox's servers are,
  * from Otterflo Cloud's list on a linked server or this server's own (`from`).
  */
 export interface MailLookup {
@@ -398,7 +435,7 @@ export interface ConnectFlow {
 }
 
 /**
- * Why a flow failed (W151): `signedInAs` is the provider account the person signed in as
+ * Why a flow failed: `signedInAs` is the provider account the person signed in as
  * (`bound_in_workspace`, `wrong_account`), `expected` the one a reconnect is for, `account` the
  * account here that already holds it, when the person may open it, and `adminConsentUrl` the link
  * the organization's admin opens to approve Otterflo (`admin_consent_required`).
@@ -412,7 +449,7 @@ export interface FlowError {
   adminConsentUrl?: string | null;
 }
 
-/** What W123's form sends (contracts/plugins.md, "The form"). */
+/** What the IMAP form sends (contracts/plugins.md, "The form"). */
 export interface ImapForm {
   owner: OwnerChoice;
   /** The mailbox's name here ("Acme support inbox"); left out: the default. */
@@ -441,7 +478,7 @@ export interface MailCheckResult {
   checks: MailCheck[];
 }
 
-// Actions (W122) --------------------------------------------------------------------------------
+// Actions --------------------------------------------------------------------------------
 
 /** `refused`: an Off rule refused the call ("Off · didn't run"). */
 export type ActionOutcome = "ran" | "allowed" | "waiting" | "denied" | "expired" | "failed" | "canceled" | "refused";
@@ -473,7 +510,7 @@ export interface PluginAction {
   at: string;
 }
 
-// Write cards (W125) ----------------------------------------------------------------------------
+// Write cards ----------------------------------------------------------------------------
 
 export interface EmailPreview {
   kind: "email";
@@ -551,9 +588,13 @@ export interface PluginApproval {
   waitsUntil: string | null;
   /** Its call's hold ended unanswered: the card waits for its person past the run (contracts/plugins.md, "Waiting actions"). */
   waiting?: boolean;
+  /** The card it took the place of: its agent changed what it wants to send (contracts/plugins.md, "Changing a card that waits"). */
+  replaces?: string;
+  /** On that one, which is `canceled` now: the card in its place. */
+  replacedBy?: string;
 }
 
-// The Plugins activity (W142, W142b; contracts/plugins.md, "The Plugins activity") ----------------
+// The Plugins activity (contracts/plugins.md, "The Plugins activity") ----------------
 
 export type LatelyOutcome = ActionOutcome | "running";
 
@@ -688,7 +729,7 @@ export interface TeamPlugins {
   nudges: TeamPluginNudge[];
 }
 
-/** `GET /v1/plugins/accounts/:id/owner-change?to=`: what moving it stops (P20's confirm). */
+/** `GET /v1/plugins/accounts/:id/owner-change?to=`: what moving it stops (the confirm). */
 export interface OwnerChangePreview {
   to: OwnerChoice;
   /** The teams and folders that use it now and won't (→ me). */

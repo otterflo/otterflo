@@ -1,15 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { FieldError } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
+import { OtterAppIcon } from "@otterflo/ui/components/otter-app-icon";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import {
   AlertCircleIcon,
   CancelCircleIcon,
   CheckmarkCircle02Icon,
   HugeiconsIcon,
-  LaptopIcon,
   PlugSocketIcon,
   Shield01Icon,
   StopWatchIcon,
@@ -17,15 +18,16 @@ import {
   Unlink01Icon,
   UserBlock01Icon,
 } from "@otterflo/ui/lib/icons";
-import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { cn } from "@otterflo/ui/lib/utils";
 import { isFramed } from "@/features/auth/desktop-link";
+import { SHEET_BUTTON, SHEET_FIELD, SHEET_PADDING } from "@/features/auth/guest-frame";
 import { FormAlert } from "@/features/auth/sign-in";
 import { PersonAvatar } from "@/features/settings/settings-page";
 import { AgentLogo } from "@/lib/agents/agent-logo";
 import { meQuery, queryKeys, useSignOut } from "@/lib/api/queries";
 import type { Me } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
+import { failureText } from "@/lib/http/failure-text";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
 import { allowConsent, consentInfoQuery, denyConsent } from "./api";
 import { CARD, ConsentFrame, Footnote, IconTile, SignInCard, StatusCard } from "./consent-frame";
@@ -173,10 +175,10 @@ function AskCard({ query, me, info, onStep }: { query: string; me: Me; info: Con
         </div>
       }
     >
-      <form noValidate onSubmit={submit} aria-labelledby="consent-title" className={cn(CARD, "gap-5 px-7 pt-7 pb-6")}>
+      <form noValidate onSubmit={submit} aria-labelledby="consent-title" className={cn(CARD, SHEET_PADDING, "gap-5")}>
         <div aria-hidden className="flex items-center justify-center gap-3.5">
           <AgentLogo agent={client.agent} size={44} className="rounded-xl" />
-          <svg width="64" height="12" viewBox="0 0 64 12" className="shrink-0 text-border-focus">
+          <svg width="64" height="12" viewBox="0 0 64 12" className="shrink-0 text-line-number">
             <path
               d="M2 6H58M53 1.5L58 6L53 10.5"
               fill="none"
@@ -190,7 +192,7 @@ function AskCard({ query, me, info, onStep }: { query: string; me: Me; info: Con
           {workspace ? (
             <WorkspaceAvatar name={workspace.name} logo={summary?.logo} color={summary?.color} size={32} className="size-11 rounded-xl text-lg leading-5" />
           ) : (
-            <OtterMark variant="tile" size={44} />
+            <OtterAppIcon size={44} />
           )}
         </div>
 
@@ -206,7 +208,7 @@ function AskCard({ query, me, info, onStep }: { query: string; me: Me; info: Con
             <PersonAvatar name={me.user.name || me.user.email} image={me.user.image} />
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-sm font-semibold">{me.user.name || me.user.email}</span>
-              <span className="truncate text-xs text-muted-foreground">{me.user.email}</span>
+              <span className="truncate text-xs text-muted-foreground" title={me.user.email}>{me.user.email}</span>
             </div>
             <button
               type="button"
@@ -214,7 +216,7 @@ function AskCard({ query, me, info, onStep }: { query: string; me: Me; info: Con
               onClick={() => signOut.mutate()}
               className="shrink-0 text-xs font-medium text-link outline-none hover:underline focus-visible:underline disabled:opacity-50"
             >
-              Not you?<span className="max-sm:hidden"> Use another account</span>
+              Not you?<span className="max-sm:sr-only"> Use another account</span>
             </button>
           </div>
           <WorkspaceRow info={info} me={me} value={workspaceId} onChange={setWorkspaceId} disabled={busy} />
@@ -251,16 +253,16 @@ function AskCard({ query, me, info, onStep }: { query: string; me: Me; info: Con
           <Button
             type="button"
             variant="outline"
-            size="lg"
+            size="page"
             shortcut="escape"
-            className="h-9 flex-1 rounded-md"
+            className={cn(SHEET_BUTTON, "flex-1")}
             disabled={allow.isPending}
             loading={cancel.isPending}
             onClick={() => cancel.mutate()}
           >
             Cancel
           </Button>
-          <Button type="submit" size="lg" shortcut="mod+enter" className="h-9 flex-1 rounded-md" disabled={cancel.isPending} loading={allow.isPending}>
+          <Button type="submit" size="page" shortcut="mod+enter" className={cn(SHEET_BUTTON, "flex-1")} disabled={cancel.isPending} loading={allow.isPending}>
             Allow
           </Button>
         </div>
@@ -286,7 +288,7 @@ function SourceLine({ source }: { source: ReturnType<typeof sourceLine> }) {
     <div className="flex flex-col items-center gap-1">
       <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{source.text}</p>
       {source.returnsTo ? <p className="text-xs text-muted-foreground">Returns to {source.returnsTo}</p> : null}
-      <p className="flex items-center gap-1.5 text-xs font-medium text-warning">
+      <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">
         <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
         Only continue if you just started this.
       </p>
@@ -368,7 +370,7 @@ function DeviceRow({
 }) {
   const icon = (
     <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted">
-      <HugeiconsIcon icon={LaptopIcon} strokeWidth={1.75} className="size-4" />
+      <ColorIcon name="computer" />
     </span>
   );
   if (fixed) {
@@ -400,7 +402,7 @@ function DeviceRow({
         aria-invalid={error ? true : undefined}
         aria-describedby="consent-device-hint"
         onChange={(event) => onChange(event.target.value)}
-        className="h-8.5"
+        className={SHEET_FIELD}
       />
       <FieldError>{error}</FieldError>
       {offered.length > 0 ? (
@@ -411,7 +413,7 @@ function DeviceRow({
               type="button"
               disabled={disabled}
               onClick={() => onChange(suggestion)}
-              className="flex h-6 max-w-full items-center gap-1 rounded-full border border-border px-2.5 text-xs font-medium outline-none hover:bg-muted focus-visible:border-border-focus disabled:opacity-50"
+              className="flex h-6 max-w-full items-center gap-1 rounded-full border border-border px-2.5 text-xs font-medium outline-none hover:bg-accent focus-visible:border-border-focus disabled:opacity-50"
             >
               <span className="truncate">{suggestion}</span>
             </button>
@@ -431,7 +433,7 @@ function DoneCard({ step }: { step: Extract<Step, { kind: "done" }> }) {
     <ConsentFrame>
       <StatusCard
         icon={
-          <span aria-hidden className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-success/10 text-success">
+          <span aria-hidden className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-tag-green text-success">
             <HugeiconsIcon icon={PlugSocketIcon} strokeWidth={1.6} className="size-5.5" />
           </span>
         }
@@ -473,7 +475,7 @@ function RefusedCard({ query, me, message, onStep }: { query: string; me: Me; me
   return (
     <ConsentFrame>
       <StatusCard
-        icon={<IconTile icon={UserBlock01Icon} className="bg-destructive/10 text-destructive" />}
+        icon={<IconTile icon={UserBlock01Icon} className="bg-tag-red text-destructive" />}
         title={message}
         subtitle={`You're signed in as ${me.user.email}.`}
         footnote={
@@ -508,7 +510,7 @@ function ExpiredLink() {
   return (
     <ConsentFrame>
       <StatusCard
-        icon={<IconTile icon={StopWatchIcon} className="bg-warning/10 text-warning" />}
+        icon={<IconTile icon={StopWatchIcon} className="bg-muted text-foreground" />}
         title="This sign-in link expired."
         subtitle="Start again from your agent."
         footnote={<Footnote icon={PlugSocketIcon}>In your agent, sign in to Otterflo again.</Footnote>}
@@ -521,8 +523,8 @@ function RetryCard({ error, onRetry }: { error: unknown; onRetry: () => void }) 
   return (
     <ConsentFrame>
       <div className={cn(CARD, "gap-4 p-6")}>
-        <FormAlert message={error instanceof Error ? error.message : "Something went wrong. Try again."} />
-        <Button variant="outline" size="lg" className="w-full" onClick={onRetry}>
+        <FormAlert message={failureText(error, "Something went wrong. Try again.")} />
+        <Button variant="outline" size="page" className={SHEET_BUTTON} onClick={onRetry}>
           Try again
         </Button>
       </div>

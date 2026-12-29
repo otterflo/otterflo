@@ -1,11 +1,9 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 /*
- * The layout's buttons (Paper "Web app · Title bar and layout", W78–W79; there's no title bar since
- * 2026-12-08). The shell and the open page register what they can show or hide here, and the
- * panes' headers draw the buttons (./layout-controls.tsx): the side panel (every activity with
- * one), the chat and the file panel on Files, the session panel on Chats. The layouts are the
- * Layout submenu of the workspace menu.
+ * The layout: the shell and what is on screen register here what they can show or hide, the side
+ * panel (every activity with one) and a chat's steps, and the layouts of the workspace menu's
+ * Layout submenu (features/chats/beside). ./layout-controls.tsx draws the buttons.
  */
 
 /** Which part of the window a panel takes, for its icon: the side panel, the middle, the right. */
@@ -25,8 +23,8 @@ export interface PanelControl {
 export interface LayoutPreset {
   id: string;
   label: string;
-  /** The panes from left to right, such as ["chat", "file"]. */
-  panes: readonly ("side" | "chat" | "file")[];
+  /** The panes from left to right, such as ["chat", "page"]. */
+  panes: readonly ("side" | "chat" | "page")[];
   active: boolean;
   select: () => void;
   shortcut?: string;
@@ -41,6 +39,8 @@ export interface LayoutState {
 const EMPTY: LayoutState = { sidePanel: null, panels: [], presets: [] };
 
 let state: LayoutState = EMPTY;
+/** Who registered what, in the order they came: the chat's column and the steps in it are both there. */
+const registered = new Map<object, Pick<LayoutState, "panels" | "presets">>();
 const listeners = new Set<() => void>();
 
 function set(next: Partial<LayoutState>) {
@@ -58,7 +58,7 @@ export function useLayoutState(): LayoutState {
   return useSyncExternalStore(subscribe, () => state, () => EMPTY);
 }
 
-/** What they show now, for an action that needs it once (shell/use-open-item.ts shows a hidden panel). */
+/** What they show now, for an action that needs it once. */
 export function currentLayout(): LayoutState {
   return state;
 }
@@ -71,21 +71,24 @@ export function useRegisterSidePanel(control: PanelControl | null) {
   }, [control?.open, control?.toggle, control?.label]);
 }
 
-/**
- * The open page's panels and layouts, while it's on screen. `enabled: false` leaves the buttons
- * alone, for a component that registers only in some places (the chat beside the files doesn't).
- */
-export function useRegisterLayout(panels: readonly PanelControl[], presets: readonly LayoutPreset[] = [], enabled = true) {
-  const key = JSON.stringify([panels.map((panel) => [panel.id, panel.open]), presets.map((preset) => [preset.id, preset.active])]);
-  useEffect(() => {
-    if (!enabled) return;
-    set({ panels, presets });
-    return () => set({ panels: [], presets: [] });
-    // Re-register when what the buttons show changes; the callbacks read current state.
-  }, [key, enabled]);
+function register(owner: object, layout: Pick<LayoutState, "panels" | "presets"> | null) {
+  if (layout) registered.set(owner, layout);
+  else registered.delete(owner);
+  const all = [...registered.values()];
+  set({ panels: all.flatMap((each) => each.panels), presets: all.flatMap((each) => each.presets) });
 }
 
-/** For tests. */
-export function resetLayoutState() {
-  state = EMPTY;
+/**
+ * The panels and layouts of something on screen, while it's there, next to what others registered.
+ * `enabled: false` registers nothing, for a component that does so only in some places.
+ */
+export function useRegisterLayout(panels: readonly PanelControl[], presets: readonly LayoutPreset[] = [], enabled = true) {
+  const key = JSON.stringify([panels.map((panel) => [panel.id, panel.open]), presets.map((preset) => [preset.id, preset.active, preset.panes])]);
+  const owner = useRef({}).current;
+  useEffect(() => {
+    if (!enabled) return;
+    register(owner, { panels, presets });
+    return () => register(owner, null);
+    // Re-register when what the buttons show changes; the callbacks read current state.
+  }, [key, enabled]);
 }

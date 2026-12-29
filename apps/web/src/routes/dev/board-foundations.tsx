@@ -1,33 +1,31 @@
 import * as React from "react";
+import { AgentAvatar } from "@otterflo/ui/components/agent-avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { Input } from "@otterflo/ui/components/input";
 import { Switch } from "@otterflo/ui/components/switch";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
-import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { OtterLockup } from "@otterflo/ui/components/otter-lockup";
 import {
+  Add01Icon,
   AlarmClockIcon,
   ArrowTurnBackwardIcon,
-  BubbleChatIcon,
-  ChartIncreaseIcon,
-  CustomerSupportIcon,
-  Database01Icon,
-  Files01Icon,
-  Folder01Icon,
+  FilterHorizontalIcon,
   HistoryIcon,
-  Home01Icon,
   HugeiconsIcon,
-  InboxIcon,
-  AgentSparkleIcon,
-  Megaphone01Icon,
-  Plug01Icon,
   Search01Icon,
-  SourceCodeIcon,
   SquareLock02Icon,
   UserAdd01Icon,
 } from "@otterflo/ui/lib/icons";
-import { teamGradients, TEAM_COLORS } from "@otterflo/ui/lib/team-colors";
+import { FileIcon, TeamFolderSquare } from "@/features/files/file-icon";
+import { teamLook, teamVars, type IconTeam } from "@/features/icons/team-look";
 import { BoardBody, Caption, Group, useCssVar } from "./gallery-kit";
+
+const TEAMS: ReadonlyArray<{ name: string; team: IconTeam }> = [
+  { name: "General", team: { icon: "home", color: "saffron", isGeneral: true } },
+  { name: "Marketing", team: { icon: "megaphone", color: "magenta" } },
+  { name: "Development", team: { icon: "code", color: "indigo" } },
+  { name: "Customer data", team: { icon: "data", color: "red" } },
+  { name: "Studio", team: { icon: "people", color: "violet" } },
+];
 
 function Swatch({
   token,
@@ -79,42 +77,48 @@ function TypeRow({ name, spec, children }: { name: string; spec: string; childre
   );
 }
 
-const TEAM_ICONS = {
-  indigo: Megaphone01Icon,
-  violet: ChartIncreaseIcon,
-  magenta: SourceCodeIcon,
-  red: Database01Icon,
-  orange: CustomerSupportIcon,
-  saffron: Home01Icon,
-} as const;
-
 export function FoundationsBoard() {
   return (
     <BoardBody>
-      <Group title="Color" note="One blue for actions, selection and agents. Agents are the sparkle in the blue; their names stay in the text color.">
-        <Caption>Brand and agent</Caption>
+      <Group title="Color" note="One main color, navy in light and apricot in dark. Blue is a link or information, gray is what is selected, amber waits for you. Agents have a picture of their own; their names stay in the text color.">
+        <Caption>The main color and blue</Caption>
         <div className="flex flex-wrap gap-3">
-          <Swatch token="--primary" text="--primary-foreground" name="Primary" use="Actions, selection" />
-          <Swatch token="--tint" text="--tint-foreground" name="Tint" use="Selected rows" />
-          <Swatch token="--agent" name="Agent" use="The sparkle, dots, spinners (the primary)" />
+          <Swatch token="--primary" text="--primary-foreground" name="Primary" use="The one main button, switches, counts, agents" />
+          <Swatch token="--link" name="Link" use="Links, words that inform" />
+          <Swatch token="--action" name="Action" use="+ New" />
+          <Swatch token="--tint" text="--tint-foreground" name="Tint" use="Information, where a drop lands" />
+          <Swatch token="--design-mark" name="Design mark" use="Comments and agents on a design" />
           <Swatch token="--important" name="Important" use="The Important callout" />
-          <Swatch token="--link" name="Link" use="Links, blue text" />
+        </div>
+        <Caption>Selected</Caption>
+        <div className="flex flex-wrap gap-3">
+          <Swatch token="--selected" text="--foreground" name="Selected" use="A menu item, a tab, a row" />
+          <Swatch token="--selected-hover" text="--foreground" name="With the keyboard" use="The same, one shade more" />
+          <Swatch token="--selected-row" text="--foreground" name="Selected row" use="On the side panel" />
+          <Swatch token="--segment" text="--foreground" name="Segment" use="Picked in a segmented control" bordered />
+          <Swatch token="--accent" text="--foreground" name="Hover" use="Always weaker than selected" bordered />
         </div>
         <Caption>Neutrals</Caption>
         <div className="flex flex-wrap gap-3">
           <Swatch token="--foreground" name="Ink" use="Headings and body" />
           <Swatch token="--muted-foreground" name="Muted text" use="Secondary text" />
-          <Swatch token="--background" name="Background" use="Editor, chat" bordered />
-          <Swatch token="--sidebar" name="Sidebar" use="Explorer, panels" bordered />
-          <Swatch token="--card" name="Card" use="Cards" bordered />
-          <Swatch token="--popover" name="Popover" use="Menus, dialogs" bordered />
-          <Swatch token="--muted" name="Gray surface" use="Always bordered" bordered />
-          <Swatch token="--accent" name="Hover" use="Menu and row hover" bordered />
+          <Swatch token="--background" name="Background" use="Every page" bordered />
+          <Swatch token="--sidebar" name="Sidebar" use="The left menu, the side panel" bordered />
+          <Swatch token="--card" name="Card" use="Raised: cards, the chat box" bordered />
+          <Swatch token="--popover" name="Popover" use="Raised: menus, dialogs" bordered />
+          <Swatch token="--muted" name="Quiet fill" use="Always bordered" bordered />
+          <Swatch token="--subtle" name="Subtle" use="A person's message" bordered />
+          <Swatch token="--chip" text="--chip-foreground" name="Chip" use="A small gray label" bordered />
           <Swatch token="--border" name="Border" use="Hairlines" bordered />
+          <Swatch token="--line-raised" name="Raised line" use="The edge of what is raised" bordered />
           <Swatch token="--input" name="Field line" use="Fields, outline buttons" bordered />
         </div>
         <Caption>Status and focus</Caption>
         <div className="flex flex-wrap gap-3">
+          <Swatch token="--tag-green" text="--tag-green-foreground" name="Green tag" use="Added, done" />
+          <Swatch token="--tag-red" text="--tag-red-foreground" name="Red tag" use="Removed, failed" />
+          <Swatch token="--tag-blue" text="--tag-blue-foreground" name="Blue tag" use="Information" />
+          <Swatch token="--tag-amber" text="--tag-amber-foreground" name="Amber tag" use="It waits for you" />
           <Swatch token="--destructive" name="Destructive" use="Deny, delete, errors" />
           <Swatch token="--success" name="Success" use="Synced, online" />
           <Swatch token="--warning" name="Warning" use="With a triangle, always" />
@@ -123,10 +127,10 @@ export function FoundationsBoard() {
         </div>
       </Group>
 
-      <Group title="Type" note="Inter for all UI text, dense like a code editor: 13 is the body size. The system's own monospace only where characters line up: code blocks, editors, the terminal. The word Otterflo is never typed: it is the outlined lockup.">
+      <Group title="Type" note="Inter for all UI text, dense like a code editor: 13 is the body size. The system's own monospace only where characters line up: code blocks, editors, the terminal. The word Otterflo is never typed beside the logo: it is drawn with it.">
         <div className="flex flex-col">
-          <TypeRow name="Lockup" spec="Outlined, L-IO-10 · cap height 24">
-            <OtterLockup capHeight={24} />
+          <TypeRow name="Lockup" spec="Drawn · 36 high">
+            <OtterLockup height={36} />
           </TypeRow>
           <TypeRow name="Sign-in heading" spec="22/28 · 600">
             <span className="text-[22px]/7 font-semibold tracking-[-0.01em]">Welcome to Acme</span>
@@ -188,41 +192,38 @@ export function FoundationsBoard() {
         </div>
       </Group>
 
-      <Group title="Icons" note="Hugeicons stroke rounded, 1.5 on a 24 grid, 16 in controls. The left bar has our own nine icons at 24. Agents are the sparkle, never a robot.">
+      <Group title="Icons" note="Actions and states: Hugeicons stroke rounded, 1.5 on a 24 grid, 16 in controls. Things have colorful icons (/dev/icons). Otterflo's agent is the otter's face, and any other agent the plain one.">
         <div className="flex flex-wrap items-center gap-5 text-foreground">
-          {[Files01Icon, Folder01Icon, BubbleChatIcon, Search01Icon, InboxIcon, AlarmClockIcon, Plug01Icon, AgentSparkleIcon, ArrowTurnBackwardIcon, HistoryIcon, UserAdd01Icon, SquareLock02Icon].map(
+          {[Add01Icon, Search01Icon, FilterHorizontalIcon, ArrowTurnBackwardIcon, HistoryIcon, UserAdd01Icon, SquareLock02Icon, AlarmClockIcon].map(
             (icon, index) => (
               <HugeiconsIcon key={index} icon={icon} strokeWidth={1.5} className="size-4" />
             ),
           )}
         </div>
         <div className="flex items-center gap-3">
-          <AgentTile size="lg" />
-          <AgentTile />
-          <AgentTile size="sm" />
-          <AgentTile size="xs" />
-          <AgentTile size="sm" variant="muted" />
+          {[28, 24, 20, 16].map((size) => (
+            <AgentAvatar key={size} agent={{ id: "otterflo" }} size={size} />
+          ))}
+          <AgentAvatar agent={{ id: "otterflo" }} muted />
+          <AgentAvatar />
+          <AgentAvatar muted />
         </div>
       </Group>
 
-      <Group title="Team squares" note="A 135° gradient per team folder with a white icon. Saffron takes an ink icon.">
-        <div className="flex flex-wrap gap-5">
-          {TEAM_COLORS.map((color) => (
-            <div key={color} className="flex w-[92px] flex-col gap-2">
-              <TeamSquare color={color} icon={TEAM_ICONS[color]} size={32} />
-              <div className="flex items-center gap-1.5">
-                <TeamSquare color={color} icon={TEAM_ICONS[color]} size={16} />
-                <TeamSquare color={color} icon={TEAM_ICONS[color]} size={12} />
-              </div>
-              <span className="text-xs font-medium">{teamGradients[color].label}</span>
+      <Group title="Team folders" note="By what the team is, then by its color. Its rows sit in a box of that faint color, and a selected row is a step stronger.">
+        <div className="flex flex-wrap gap-3">
+          {TEAMS.map(({ name, team }) => (
+            <div key={name} style={teamVars(teamLook(team))} className="flex w-[180px] flex-col gap-0.5 rounded-lg bg-(--team-box) p-1.5 text-sm">
+              <span className="flex h-7 items-center gap-2 rounded-md px-2 font-medium">
+                <TeamFolderSquare team={team} />
+                {name}
+              </span>
+              <span className="flex h-7 items-center gap-2 rounded-md bg-(--team-selected) px-2">
+                <FileIcon name="notes.md" />
+                notes.md
+              </span>
             </div>
           ))}
-        </div>
-      </Group>
-
-      <Group title="Brand blend" note="Brand moments only: the app icon, posters, sign-in art. Never inside product screens.">
-        <div className="otterflo-blend-grain flex h-24 items-end rounded-xl p-4 text-white">
-          <OtterLockup capHeight={24} className="text-white" />
         </div>
       </Group>
     </BoardBody>

@@ -1,7 +1,8 @@
 // Asking to go over a monthly budget end to end (contracts/spend.md, "Asking to go over"): Allow
 // this run, Raise the budget, Deny, expiry and who may answer. The test plays the runner, as
 // spend.e2e-spec.ts does: it borrows slices and ends runs on otterflo:run-events.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { TaskRunsService } from '../src/runs/services/task-runs.service.js';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
@@ -262,7 +263,10 @@ describe('asking to go over a budget (e2e)', () => {
 
     const refused = await casey.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Now draft the speaker notes.', agent: { id: 'otterflo' } }).expect(403);
     expect(refused.body.error).toMatchObject({ code: 'budget_spent', budget: { id: person.id, scope: 'person' }, requestable: true });
-    const request = (await ask(casey, { chat: { chatId, content: 'Now draft the speaker notes.', agent: { id: 'otterflo' } } }).expect(201)).body as Json;
+    // What the message is about waits with it.
+    const parts = [{ kind: 'line', label: 'Speakers', text: 'Dana opens,\u0000 Sam closes' }];
+    const about = { kind: 'chat', id: chatId, parts };
+    const request = (await ask(casey, { chat: { chatId, content: 'Now draft the speaker notes.', about, agent: { id: 'otterflo' } } }).expect(201)).body as Json;
     // The asker sees the message it will send, so the chat can show it waiting instead of in the composer.
     expect(request.run).toMatchObject({ kind: 'chat', chatId, title: 'Webinar run of show', taskId: null, content: 'Now draft the speaker notes.' });
     const mine = (await inbox(casey, 'open')).find((item) => item.id === request.id);
@@ -271,17 +275,64 @@ describe('asking to go over a budget (e2e)', () => {
     const again = (await ask(casey, { chat: { chatId, content: 'Something else.', agent: { id: 'otterflo' } } }).expect(200)).body as Json;
     expect(again).toMatchObject({ id: request.id, run: { content: 'Now draft the speaker notes.' } });
     // The approver sees that a chat run asks, not the chat, nor what it says.
-    expect((await dana.agent.get(`/v1/workspaces/${ws}/spend/requests/${request.id}`).expect(200)).body.run).toMatchObject({
+    const asked = (await dana.agent.get(`/v1/workspaces/${ws}/spend/requests/${request.id}`).expect(200)).body as Json;
+    expect(asked.run).toMatchObject({
       kind: 'chat',
       chatId: null,
       title: null,
       content: null,
     });
+    expect(JSON.stringify([asked, await inbox(dana, 'open')])).not.toMatch(/Speakers|Dana opens|Webinar/);
 
     const allowed = (await decide(dana, request.id, { decision: 'allow' }).expect(200)).body as Json;
     const messages = (await casey.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[];
-    expect(messages.at(-1)).toMatchObject({ role: 'user', content: 'Now draft the speaker notes.', runId: allowed.startedRunId });
+    expect(messages.at(-1)).toMatchObject({
+      role: 'user',
+      content: 'Now draft the speaker notes.',
+      runId: allowed.startedRunId,
+      about: { kind: 'chat', id: chatId, name: 'Webinar run of show', nodeId: null, parts: [{ ...parts[0]!, text: 'Dana opens, Sam closes' }] },
+    });
     await finish(allowed.startedRunId, 0);
+  });
+
+  it("keeps what Otterflo and a script send once it is allowed apart from what the person typed", async () => {
+    const riley = await join(await t.signUp('Riley Moore'), 'member');
+    await setBudget({ scope: 'person', userId: riley.userId, limitCents: 100 });
+    const chatId = (await riley.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Webinar follow-up' }).expect(201)).body.id as string;
+    await riley.agent.put(`/v1/chats/${chatId}/members`).send({ people: [{ userId: alex.userId, access: 'view' }] }).expect(200);
+    const newest = async () => ((await riley.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[]).findLast((message) => message.role === 'user')!;
+    /** The chat's row, for the other person in it. */
+    const row = async () => ((await alex.agent.get(`/v1/workspaces/${ws}/chat-work`).expect(200)).body.items as Json[]).find((item) => item.chatId === chatId)?.lastMessage;
+    const typed = { authorId: riley.userId, authorName: 'Riley Moore', text: 'Write the follow-up emails', at: expect.any(String) };
+
+    // The budget stops the run, and the allowed one goes on in words Riley never typed.
+    const runId = (await riley.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Write the follow-up emails', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
+    expect((await borrow(runId, { spentCents: 0, minCents: 1, wantCents: 100 })).status).toBe(200);
+    expect((await borrow(runId, { spentCents: 90, minCents: 20, wantCents: 100 })).status).toBe(403);
+    await finish(runId, 100, 'stopped');
+    const carry = (await ask(riley, { runId }).expect(201)).body as Json;
+    const carried = (await decide(dana, carry.id, { decision: 'allow' }).expect(200)).body as Json;
+    expect(await newest()).toMatchObject({ content: 'Carry on where you stopped.', author: { userId: riley.userId, agent: null }, runId: carried.startedRunId });
+    expect(await row()).toEqual(typed);
+    await finish(carried.startedRunId, 0);
+
+    // A script asks with Riley's key: its message stays the script's.
+    const key = (await riley.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Nightly check' }).expect(201)).body.key as string;
+    const askWithKey = (body: Json) => t.browser().post(`/v1/workspaces/${ws}/spend/requests`).set('Authorization', `Bearer ${key}`).send(body).expect(201);
+    const asked = (await askWithKey({ chat: { chatId, content: 'All 40 emails are out', agent: { id: 'otterflo' } } })).body as Json;
+    const allowed = (await decide(dana, asked.id, { decision: 'allow' }).expect(200)).body as Json;
+    expect(await newest()).toMatchObject({ content: 'All 40 emails are out', author: { userId: riley.userId, agent: { id: 'api-key', name: 'Nightly check' } }, runId: allowed.startedRunId });
+    expect(await row()).toEqual(typed);
+    await finish(allowed.startedRunId, 0);
+
+    // A task's run starts as the key would have started it too, so never on a computer only Riley may send a run to.
+    const general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
+    const starts = vi.spyOn(t.app.get(TaskRunsService), 'start');
+    const task = (await askWithKey({ task: { taskId: await newTask('Check the links', general.id), agent: 'otterflo' } })).body as Json;
+    const started = (await decide(dana, task.id, { decision: 'allow' }).expect(200)).body as Json;
+    expect(starts.mock.calls.map(([actor]) => [actor.userId, actor.apiKey])).toEqual([[riley.userId, { id: expect.any(String), name: 'Nightly check', workspaceId: ws }]]);
+    starts.mockRestore();
+    await finish(started.startedRunId, 0);
   });
 
   it('allows one run past every spent budget that charges it, each by at most the cap', async () => {
@@ -407,5 +458,50 @@ describe('asking to go over a budget (e2e)', () => {
     // One without it stays without it.
     const plain = (await ask(alex, { task: { taskId: await newTask('Rename the vendor folders', ops.id), agent: 'otterflo' } }).expect(201)).body as Json;
     expect(plain.run.permissionMode).toBeNull();
+  });
+
+  it('keeps what a task is asked for through a request to go over: said once the run starts, and told again when it goes on', async () => {
+    // contracts/tasks-api.md, "Words for the agent": no comment without a run, no run without the words.
+    const brand = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Brand', color: 'violet' }).expect(201)).body as { id: string };
+    const quinn = await join(await t.signUp('Quinn Foster'), 'member');
+    await addToTeam(brand.id, quinn);
+    await setBudget({ scope: 'team', teamId: brand.id, limitCents: 100 });
+    const comments = async (taskId: string) =>
+      ((await alex.agent.get(`/v1/tasks/${taskId}/activity?workspaceId=${ws}`).expect(200)).body as Json[]).filter((item) => item.type === 'comment').map((item) => [item.by.name, item.comment.content]);
+    const instruction = async (runId: string) => (await t.db.query(`SELECT instruction FROM runs WHERE id = $1`, [runId])).rows[0].instruction as string;
+    const said = (words: string) => `\n\nQuinn Foster asks for this now. Where the task was worked on before, change what is there instead of starting over:\n\n${words}`;
+
+    // Stopped in the middle by the budget: the run that goes on hears the words too, and they stand on the task once.
+    const taskId = await newTask('Draw the banner', brand.id);
+    const stopped = (await start(quinn, taskId, { note: 'A calmer blue.' }).expect(201)).body as Json;
+    expect((await borrow(stopped.id, { spentCents: 0, minCents: 1, wantCents: 100 })).status).toBe(200);
+    expect((await borrow(stopped.id, { spentCents: 90, minCents: 20, wantCents: 100 })).status).toBe(403);
+    await finish(stopped.id, 100, 'stopped');
+    const carry = (await ask(quinn, { runId: stopped.id }).expect(201)).body as Json;
+    const carried = (await decide(dana, carry.id, { decision: 'allow' }).expect(200)).body as Json;
+    expect(await instruction(carried.startedRunId)).toContain(said('A calmer blue.'));
+    expect(await comments(taskId)).toEqual([['Quinn Foster', 'A calmer blue.']]);
+    await finish(carried.startedRunId, 0);
+
+    // Refused at its start: nothing is said while it waits, and only Quinn sees the words that wait.
+    const next = await newTask('Draw the poster', brand.id);
+    expect((await start(quinn, next, { note: 'No people on it.' }).expect(403)).body.error.code).toBe('budget_spent');
+    const asked = (await ask(quinn, { task: { taskId: next, agent: 'otterflo', note: 'No people on it.' } }).expect(201)).body as Json;
+    expect(asked.run).toMatchObject({ kind: 'task', taskId: next, content: 'No people on it.' });
+    expect(await comments(next)).toEqual([]);
+    const forDana = (await dana.agent.get(`/v1/workspaces/${ws}/spend/requests/${asked.id}`).expect(200)).body as Json;
+    expect(forDana.run).toMatchObject({ kind: 'task', taskId: next, content: null });
+    expect(JSON.stringify([forDana, await inbox(dana, 'open')])).not.toContain('No people');
+    // Asking again while it waits answers the same request, with the words it holds.
+    expect((await ask(quinn, { task: { taskId: next, agent: 'otterflo', note: 'Something else.' } }).expect(200)).body).toMatchObject({ id: asked.id, run: { content: 'No people on it.' } });
+    // One that can't start says nothing either.
+    vi.spyOn(t.app.get(TaskRunsService), 'start').mockRejectedValueOnce(new Error('Not now.'));
+    await decide(dana, asked.id, { decision: 'allow' }).expect(500);
+    vi.restoreAllMocks();
+    expect(await comments(next)).toEqual([]);
+    const allowed = (await decide(dana, asked.id, { decision: 'allow' }).expect(200)).body as Json;
+    expect(await instruction(allowed.startedRunId)).toContain(said('No people on it.'));
+    expect(await comments(next)).toEqual([['Quinn Foster', 'No people on it.']]);
+    await finish(allowed.startedRunId, 0);
   });
 });

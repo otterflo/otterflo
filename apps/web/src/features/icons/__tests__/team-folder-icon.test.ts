@@ -13,35 +13,34 @@ describe("team folder icons", () => {
   it("draws the chosen icon at row size in its own color", () => {
     const html = renderToStaticMarkup(createElement(TeamFolderSquare, { team: { ...team, customIcon: "icon:heart:red" } }));
     expect(html).toContain('data-name="heart"');
-    expect(html).toContain('width="16" height="16"');
+    expect(html).toContain("width:16px;height:16px");
     expect(html).toContain(`color:${iconColorCss("red")}`);
-    expect(html).not.toContain("team-square");
+    expect(html).not.toContain("color-icon");
   });
 
-  it("uses the team's symbol by default and leaves plain color indicators alone", () => {
+  it("uses the team's own icon by default, at the size asked for", () => {
     const html = renderToStaticMarkup(createElement(TeamFolderSquare, { team, size: 48 }));
-    expect(html).toContain('data-name="palette"');
-    expect(html).toContain('width="48" height="48"');
+    expect(html).toContain('data-slot="color-icon" data-name="shell"');
+    expect(html).toContain("width:48px;height:48px");
     expect(html).toContain("light-dark(");
-    expect(renderToStaticMarkup(createElement(TeamFolderSquare, { team, size: 12, plain: true }))).toContain('data-color="orange"');
   });
 
   it.each([
-    ["support", "headset"],
-    ["money", "bank"],
-    ["legal", "scales"],
-    ["data", "database"],
-    ["code", "code"],
-  ])("renders the assigned %s symbol without changing the saved icon", (icon, mark) => {
+    ["support", "boat"],
+    ["money", "buildings"],
+    ["legal", "columns"],
+    ["data", "lighthouse"],
+    ["code", "rocket"],
+  ])("renders the assigned %s icon without changing the saved one", (icon, name) => {
     const html = renderToStaticMarkup(createElement(TeamFolderSquare, { team: { ...team, icon } }));
-    expect(html).toContain(`data-name="${mark}"`);
+    expect(html).toContain(`data-name="${name}"`);
     expect(html).toContain('<path d="');
   });
 
   it("preserves native emoji and uploaded artwork", () => {
     const emoji = renderToStaticMarkup(createElement(TeamFolderSquare, { team: { ...team, customIcon: "🦦" } }));
     expect(emoji).toContain("🦦");
-    expect(emoji).not.toContain("team-square");
+    expect(emoji).not.toContain("color-icon");
     const workspace = { id: "w1", role: "member", slug: "studio", name: "Studio" } as const;
     const me = { user: { id: "a", name: "Alex", email: "alex@example.com", image: null }, workspaces: [workspace], activeWorkspaceId: workspace.id };
     const id = "5b0c2e77-1111-4a2b-8c3d-0123456789ab";
@@ -49,7 +48,7 @@ describe("team folder icons", () => {
     const image = renderToStaticMarkup(createElement(ActiveWorkspaceContext.Provider, { value: { workspace, me } }, mark));
     expect(image).toContain("<img");
     expect(image).toContain(`/workspaces/w1/icons/uploads/${id}`);
-    expect(image).not.toContain("team-square");
+    expect(image).not.toContain("color-icon");
   });
 
   it("shows the searchable catalog in folder pickers and the outline set on other items", () => {

@@ -1,13 +1,15 @@
 import { queryOptions } from "@tanstack/react-query";
+import type { ColorIconName } from "@otterflo/ui/lib/color-icons";
 import { api } from "@/lib/api";
-import type { InboxRow } from "@/features/inbox/rows";
+import { at } from "@/lib/links";
+import type { InboxCrumb, InboxLine, InboxLineContext, InboxPlace, InboxRow } from "@/features/inbox/rows";
 import type { CloudServiceName } from "./types";
 
 /*
  * The Inbox's `cloud_limit` items (contracts/cloud-services.md, "The Inbox at a plan limit"): this
  * server reached a plan limit of Otterflo Cloud's. For the workspace's owners and admins and for
  * server admins, while the limit holds; each marks their own done. What stopped, what keeps
- * working, and who can change the plan. Plain functions; ./inbox-rows.tsx draws them.
+ * working, and who can change the plan. Plain functions; ./inbox-view.tsx draws the open one.
  */
 
 const ws = (workspaceId: string) => `/v1/workspaces/${encodeURIComponent(workspaceId)}`;
@@ -103,9 +105,32 @@ export function cloudLimitTitle(notice: Pick<CloudLimitNotice, "service" | "rese
   }
 }
 
-/** The crumb after "Otterflo Cloud": "Plan limit · resets December 1". Storage stays full until the plan changes. */
-export function cloudLimitCrumb(notice: Pick<CloudLimitNotice, "service" | "resetsAt">): string {
-  return notice.service === "storage" ? "Plan limit · until the plan changes or files are deleted" : `Plan limit · resets ${resetDay(notice.resetsAt)}`;
+/** Until when: "Resets December 1". Storage stays full until the plan changes. */
+export function cloudLimitUntil(notice: Pick<CloudLimitNotice, "service" | "resetsAt">): string {
+  return notice.service === "storage" ? "Until the plan changes or files are deleted" : `Resets ${resetDay(notice.resetsAt)}`;
+}
+
+const SERVICE_FACES: Record<CloudLimitNotice["service"], ColorIconName> = { plugins: "plugins", models: "bulb", github: "git", storage: "data" };
+
+/** An item as a line in the Inbox's side panel. */
+export function cloudLimitLine({ notice, hosted }: CloudLimitRow, { handled }: InboxLineContext): InboxLine {
+  return {
+    face: { icon: SERVICE_FACES[notice.service] },
+    title: cloudLimitTitle(notice),
+    from: hosted ? "Billing" : "Otterflo Cloud",
+    note: handled ? "Done" : notice.service === "storage" ? null : cloudLimitUntil(notice),
+    tag: handled ? null : { tone: "red", label: "Plan limit" },
+  };
+}
+
+/** Settings › Otterflo Cloud, with the link and its usage; on hosted Otterflo, Settings › Billing. */
+export const cloudLimitPlace = ({ hosted }: CloudLimitRow): InboxPlace =>
+  hosted ? { label: "Open Billing", target: at.settings("billing") } : { label: "Open Settings", target: at.settings("otterflo-cloud") };
+
+/** "Otterflo Cloud › Plan limit". */
+export function cloudLimitCrumbs(row: CloudLimitRow): InboxCrumb[] {
+  const { label: _label, ...leads } = cloudLimitPlace(row);
+  return [{ label: row.hosted ? "Billing" : "Otterflo Cloud", icon: SERVICE_FACES[row.notice.service], leads }, { label: "Plan limit" }];
 }
 
 /** What stopped and what keeps working, in two lines. */

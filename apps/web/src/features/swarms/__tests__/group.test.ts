@@ -3,7 +3,7 @@ import type { Approval } from "@/features/chats/run-types";
 import { parseActiveRuns } from "@/features/runs/api";
 import { ALEX, ASK_PERSON, ASK_TO_MERGE, ASK_TO_MERGE_BLOCKED, IN_FLIGHT, INBOX_CARDS, SAM } from "../fixtures";
 import { allowAllCards, inFlightSections, inLeadGroup, isDecisionCard, isStartCard, leadGroups, mergeAllCards, runsByPlace } from "../group";
-import { groupSummary } from "../inbox-rows";
+import { groupSummary } from "../inbox-line";
 import { parseInFlightRaw } from "../parse";
 import { placesLine } from "../words";
 

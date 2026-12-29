@@ -1,4 +1,4 @@
-//! `POST /v1/nodes` and `GET | PATCH | DELETE /v1/nodes/{nodeId}`.
+//! `POST /v1/nodes`, `GET | PATCH | DELETE /v1/nodes/{nodeId}` and `POST /v1/nodes/{nodeId}/undelete`.
 
 use axum::Json;
 use axum::extract::State;
@@ -105,4 +105,14 @@ pub async fn delete(
 ) -> ApiResult<StatusCode> {
     ops::delete(&state, &Caller::token(&access), node_id, Roots::Excluded).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Brings back a deleted file or folder, with what was deleted with it.
+pub async fn undelete(
+    State(state): State<AppState>,
+    access: Access,
+    ApiPath(node_id): ApiPath<Uuid>,
+) -> ApiResult<(StatusCode, Json<Node>)> {
+    let written = ops::undelete(&state, &Caller::token(&access), node_id).await?;
+    Ok((StatusCode::CREATED, Json(written.node_json())))
 }

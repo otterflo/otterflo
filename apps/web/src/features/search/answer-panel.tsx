@@ -1,12 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { ItemIcon } from "@/features/icons";
 import { Button } from "@otterflo/ui/components/button";
-import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { Kbd } from "@otterflo/ui/components/kbd";
+import { OtterFace } from "@otterflo/ui/components/otter-face";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
-import { BubbleChatIcon, HugeiconsIcon, InformationCircleIcon, AgentSparkleIcon, MessageCircleIcon, UserIcon } from "@otterflo/ui/lib/icons";
-import { TASK_STATUSES, type TaskStatus } from "@otterflo/ui/lib/tasks";
+import { WorkingDots } from "@otterflo/ui/components/working-dots";
+import { composing } from "@otterflo/ui/lib/composing";
+import { BubbleChatIcon, HugeiconsIcon, InformationCircleIcon, UserIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { displayNameAt, fileRoleAt } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
@@ -16,24 +17,23 @@ import type { AnswerThread, AnswerTurn } from "./use-answer";
 
 /*
  * The answer at the top of the ⌘K palette (W140, idea 1; the Search page's until 2026-12-08):
- * Otterflo's name, the halftone sea while it reads and writes, what it read when done, Open as
+ * Otterflo's name, the moving dots while it reads and writes, what it read when done, Open as
  * chat, the text with a small number wherever it cites a source, the sources it cited as chips
  * under it, and Ask a follow-up, which continues in place. A number or a chip picks its source:
  * the preview shows it with the cited passage (idea 4), or, with no preview, it opens.
  */
 
-const isTaskStatus = (value: string | null): value is TaskStatus => value !== null && (TASK_STATUSES as readonly string[]).includes(value);
-
-/** A source's 14px mark: the file's kind, the task's status, a chat bubble or a person. */
+/** A source's 14px mark, as everywhere else: the icon someone picked for it, else its kind's; a person's is a person. */
 export function SourceIcon({ source, className }: { source: AnswerSource; className?: string }) {
-  if (source.kind === "task" && isTaskStatus(source.status)) return <TaskStatusIcon status={source.status} className={cn("size-3.5", className)} />;
-  if (source.kind === "file") {
-    const fallback = <NodeIcon name={source.title} role={fileRoleAt(source.title, source.path)} className={cn("size-3.5 shrink-0 text-muted-foreground", className)} />;
-    return <ItemIcon nodeId={source.nodeId} size="xs" className={className} fallback={fallback} />;
-  }
-  return (
-    <HugeiconsIcon icon={source.kind === "person" ? UserIcon : MessageCircleIcon} strokeWidth={1.75} aria-hidden className={cn("size-3.5 shrink-0 text-muted-foreground", className)} />
-  );
+  if (source.kind === "person") return <HugeiconsIcon icon={UserIcon} strokeWidth={1.75} aria-hidden className={cn("size-3.5 text-muted-foreground", className)} />;
+  const size = cn("size-3.5", className);
+  const own =
+    source.kind === "file" ? (
+      <NodeIcon nodeId={source.nodeId} name={source.title} role={fileRoleAt(source.title, source.path)} className={size} />
+    ) : (
+      <ColorIcon name={source.kind === "task" ? "tasks" : "chats"} className={size} />
+    );
+  return <ItemIcon nodeId={source.nodeId} size="xs" className={className} fallback={own} />;
 }
 
 /** How a chip names its source: a task by its ID, a file as Files names it. */
@@ -58,7 +58,7 @@ function CiteMark({ source, selected, onSelect }: { source: AnswerSource; select
       onClick={onSelect}
       className={cn(
         "mx-px inline-flex h-4 min-w-4 translate-y-[-1px] items-center justify-center rounded-[4px] px-1 align-middle text-2xs leading-none font-medium tabular-nums outline-none transition-colors",
-        selected ? "bg-tint text-tint-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:bg-accent",
+        selected ? "bg-selected text-foreground" : "bg-muted text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:bg-accent",
       )}
     >
       {source.n}
@@ -77,11 +77,11 @@ function SourceChip({ source, selected, onSelect }: { source: AnswerSource; sele
       onClick={onSelect}
       className={cn(
         "flex h-6 max-w-56 shrink-0 items-center gap-1.5 rounded-md border pr-2 pl-1.5 text-xs outline-none transition-colors",
-        selected ? "border-tint-foreground/25 bg-tint text-tint-foreground" : "border-border bg-background text-foreground hover:bg-muted focus-visible:border-border-focus",
+        selected ? "border-line-raised bg-selected text-foreground" : "border-border bg-background text-foreground hover:bg-accent focus-visible:border-border-focus",
       )}
     >
-      <span className={cn("text-2xs font-medium tabular-nums", selected ? "text-tint-foreground" : "text-muted-foreground")}>{source.n}</span>
-      <SourceIcon source={source} className={selected ? "text-tint-foreground" : undefined} />
+      <span className={cn("text-2xs font-medium tabular-nums", selected ? "text-foreground" : "text-muted-foreground")}>{source.n}</span>
+      <SourceIcon source={source} className={selected ? "text-foreground" : undefined} />
       <span className="truncate">{sourceLabel(source)}</span>
     </button>
   );
@@ -132,15 +132,15 @@ function CitedSources({ turn, selected, onSelect }: { turn: AnswerTurn; selected
   );
 }
 
-/** The line beside Otterflo's name: the sea while it works, what it read once it's done. */
+/** The line beside Otterflo's name: the dots while it works, what it read once it's done. */
 function WorkLine({ turn }: { turn: AnswerTurn }) {
   const working = turn.status === "reading" || turn.status === "answering";
   const kinds = turn.sources.map((source) => source.kind);
   if (!working && !kinds.length) return null;
   const words = working ? (turn.status === "reading" && kinds.length ? readSummary(kinds, false) : turn.status === "reading" ? "Reading" : "Answering") : readSummary(kinds, true);
   return (
-    <span className={cn("flex min-w-0 items-center gap-1.5 text-xs", working ? "text-tint-foreground" : "text-muted-foreground")}>
-      <HalftoneSea state={working ? "working" : "done"} size="row" />
+    <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+      {working ? <WorkingDots label="" /> : null}
       <span className="truncate">{words}</span>
     </span>
   );
@@ -157,7 +157,7 @@ function FollowUp({ onAsk }: { onAsk: (question: string) => void }) {
   return (
     <form
       onSubmit={submit}
-      className="flex h-7 shrink-0 items-center gap-2 rounded-md border border-border bg-field pr-1.5 pl-2.5 transition-colors focus-within:border-border-focus"
+      className="flex h-7 shrink-0 items-center gap-2 rounded-md border border-input bg-field pr-1.5 pl-2.5 transition-colors focus-within:border-border-focus"
     >
       <input
         aria-label="Ask a follow-up"
@@ -165,6 +165,8 @@ function FollowUp({ onAsk }: { onAsk: (question: string) => void }) {
         value={text}
         maxLength={500}
         onChange={(event) => setText(event.target.value)}
+        // The ↵ that ends a Japanese or Chinese word isn't one that asks.
+        onKeyDown={(event) => (event.key === "Enter" && composing(event.nativeEvent) ? event.preventDefault() : undefined)}
         className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
       />
       <Kbd variant="quiet" size="sm" aria-hidden>
@@ -212,7 +214,7 @@ export function AnswerPanel({
     <section aria-label="Answer" aria-busy={running || undefined} className="flex shrink-0 flex-col gap-2 rounded-lg border border-border bg-background px-3 pt-2 pb-3">
       <div className="flex h-6 min-w-0 items-center gap-2.5">
         <span className="flex shrink-0 items-center gap-1.25 text-sm font-semibold text-foreground">
-          <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-agent" />
+          <OtterFace size={16} />
           Otterflo
         </span>
         <WorkLine turn={last} />

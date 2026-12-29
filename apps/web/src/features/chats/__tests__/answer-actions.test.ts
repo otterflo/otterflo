@@ -191,7 +191,7 @@ describe("the row, as it renders", () => {
     ["message.completed", { messageId: "m1", text: "The shop is ready." }],
   ] as const;
 
-  it("shows Copy, the reader's thumb in blue, ··· and the sources once the run is done", () => {
+  it("shows Copy, the reader's thumb pressed, ··· and the sources once the run is done", () => {
     const html = render(createElement(RunAnswerActions, { run: replay([...events, finished]), replies: [reply("m1", "The shop is ready.", { myRating: "down" })], openPath: () => undefined }));
     expect(html).toContain('aria-label="Copy"');
     expect(html).toMatch(/aria-label="Good answer"[^>]*aria-pressed="false"|aria-pressed="false"[^>]*aria-label="Good answer"/);
@@ -199,6 +199,16 @@ describe("the row, as it renders", () => {
     expect(html).toContain('aria-label="More"');
     expect(html).toContain("2 sources");
     expect(html).toContain('data-provider="shopify"');
+  });
+
+  it("is there for the keyboard and a finger while the pointer is elsewhere, in room it keeps", () => {
+    const html = render(createElement(RunAnswerActions, { run: replay([...events, finished]), replies: [], openPath: () => undefined }));
+    const row = /<div role="group" aria-label="Answer actions" class="([^"]*)"/.exec(html)![1]!.split(" ");
+    // Out of sight, never out of the page: nothing moves, and Tab reaches it.
+    expect(row).toEqual(expect.arrayContaining(["min-h-6", "opacity-0", "group-hover/turn:opacity-100", "has-[:focus-visible]:opacity-100", "pointer-coarse:opacity-100"]));
+    // Its menu and its sources stay while one of them is open.
+    expect(row).toContain("has-[[aria-expanded=true]]:opacity-100");
+    expect(row).not.toContain("hidden");
   });
 
   it("shows nothing while the run works, and no sources chip when it used nothing", () => {

@@ -19,7 +19,7 @@ export class RoutineToolError extends Error {}
 
 const trigger = z.object({
   id: z.string().min(1).max(64).optional().describe('update_routine: keep this trigger (its id from list_routines).'),
-  kind: z.enum(TRIGGER_KINDS).describe('plugin: only to keep an existing plugin trigger, with its id (people add them in the editor).'),
+  kind: z.enum(TRIGGER_KINDS).describe('plugin and github: only to keep an existing one, with just its id and kind (people add them in the editor).'),
   cron: z.string().min(1).max(200).optional().describe('schedule: five cron fields, at most every 5 minutes, such as "0 9 * * 1".'),
   timeZone: z.string().min(1).max(64).optional().describe('schedule: an IANA time zone. Default UTC.'),
   on: z.array(z.enum(EVENT_KINDS)).min(1).max(EVENT_KINDS.length).optional().describe('event: the changes to listen to.'),
@@ -117,8 +117,10 @@ export function registerRoutineTools(server: McpServer, open: () => RoutineTools
       title: 'Create a routine',
       description:
         'Makes a routine that acts for the person you work for, with their access: an agent runs the instruction on each trigger ' +
-        '(schedule, event or webhook) and answers in the routine\'s chat, or makes a task and works on it. A webhook\'s secret is never ' +
-        'returned here: the person rotates it in Otterflo to get it.',
+        '(schedule, event or webhook) and answers in the routine\'s chat, or makes a task and works on it. The routine\'s chat is this one ' +
+        'when it was the first thing asked for here and nobody else reads it (the answer says so), else a new one. A webhook\'s secret is never ' +
+        'returned here: the person rotates it in Otterflo to get it. To change one there is, use update_routine: a second one with the ' +
+        'same name and more than the first asks the person first, every time.',
       inputSchema: {
         name: fields.name,
         description: fields.description.optional(),
@@ -144,7 +146,8 @@ export function registerRoutineTools(server: McpServer, open: () => RoutineTools
       title: 'Update a routine',
       description:
         'Changes a routine the person you work for owns (triggers replace the list), or pauses or resumes one ' +
-        '(state). Owners and admins may pause and resume any routine; only its owner changes what it does.',
+        '(state). Owners and admins may pause and resume any routine; only its owner changes what it does. Giving it more (a higher ' +
+        'mode, a bigger budget, more runs a day) or resuming one another person paused asks the person first, every time; less never does.',
       inputSchema: {
         id: z.string().uuid().describe('The routine, from list_routines.'),
         name: fields.name.optional(),

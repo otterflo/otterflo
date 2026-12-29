@@ -1,63 +1,95 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { ShortcutScope } from "@otterflo/ui/components/kbd";
+import { PageBody, ThingHead } from "@otterflo/ui/components/page-body";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
-import { ArrowRight01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { toast } from "@otterflo/ui/components/sonner";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
+import { Tag } from "@otterflo/ui/components/tag";
+import { Alert02Icon, InformationCircleIcon } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
-import { TeamFolderSquare } from "@/features/files/file-icon";
-import { PageHeader } from "@/features/tasks/task-bits";
-import { sourceQuery, type Source } from "./api";
-import { isQueryable } from "./connect";
-import { AccessTab } from "./access-tab";
-import { MaskingActions, MaskingTab } from "./masking-tab";
-import { emptyDraft, type RulesDraft } from "./rules";
-import { DatabaseOverview } from "./overview";
-import { DatabaseTile, ReadOnlyChip, StatusDot } from "./source-bits";
-import { startNewChatWith } from "@/features/chats/new-chat-text";
-import type { MaskingSearch, SourceSearch, SourceTab } from "./search";
-import { TablesTab } from "./tables-tab";
 import { at, idFromSlug, namedParam } from "@/lib/links";
+import { useView } from "@/lib/theme/view";
 import { useCanonicalAddress } from "@/lib/use-canonical-address";
+import { usePageAbout } from "@/features/chats/beside/about";
+import { missingName } from "@/features/empty/missing-name";
+import { MissingPage } from "@/features/empty/missing-page";
+import { Strip } from "@/features/tools/strip";
+import { DidNotLoad, ToolPage } from "@/features/tools/tool-page";
+import { AccessTab } from "./access-tab";
+import { schemaQuery, sourceKeys, sourceQuery, useUpdateSource, type Source } from "./api";
+import { isQueryable, statusLabel } from "./connect";
+import { queryErrorText } from "./errors";
+import { FolderChoice, foldersInOrder, usedBy } from "./folder-choice";
+import { MaskingActions } from "./masking-actions";
+import { MaskingTab } from "./masking-tab";
+import { DatabaseOverview } from "./overview";
+import { RunnerFixCard, useSourceRunner } from "./runner-source-bits";
+import type { MaskingSearch, SourceSearch, SourceTab } from "./search";
+import { COLUMN, DatabaseTile, viewWords } from "./source-bits";
+import { SourceMenu, useCheckNow } from "./source-menu";
+import { TablesTab } from "./tables-tab";
 
-const TAB_LABELS: Record<SourceTab, string> = { overview: "Overview", tables: "Tables", masking: "Masking", access: "Access" };
-/** The tabs members see: owners and admins also set masking and access. */
-const MEMBER_TABS: readonly SourceTab[] = ["overview", "tables"];
+const TABS: readonly { id: SourceTab; label: string }[] = [
+  { id: "overview", label: "Overview" },
+  { id: "tables", label: "Tables" },
+  { id: "masking", label: "Masking" },
+  { id: "access", label: "Access" },
+];
 
-/**
- * A database (W38, W39, W142b): its place in its team folder; Overview (what agents may do with
- * it, by the workspace's tool rules, and Lately); Tables; and for owners and admins Masking and
- * Access. Browse pages fill the width; Access is a settings column.
- */
+/** The two a member has: masking and access belong to owners and admins. */
+const FOR_MEMBERS: readonly SourceTab[] = ["overview", "tables"];
+
+/** A database: what agents may do with it and what they did lately, its tables, and for owners and admins its masking and its connection. */
 export function SourcePage() {
   const params = useParams({ strict: false }) as { source: string };
   const sourceId = idFromSlug(params.source) ?? "";
+  // Another database is another page: nothing of the last one stays open on it.
+  return <Database key={sourceId} sourceId={sourceId} param={params.source} />;
+}
+
+function Database({ sourceId, param }: { sourceId: string; param: string }) {
+  const { workspace } = useActiveWorkspace();
+  const queryClient = useQueryClient();
+  const source = useQuery({
+    ...sourceQuery(sourceId),
+    // What the side panel knows of it is enough to draw the page with.
+    placeholderData: () => queryClient.getQueryData<Source[]>(sourceKeys.all(workspace.id))?.find((each) => each.id === sourceId),
+  });
+  const data = source.data;
+  useCanonicalAddress(data ? at.database(data) : null, data ? param === namedParam(data) : true);
+  usePageAbout(data ? { kind: "database", id: data.id, label: data.name, placeholder: "Ask about this database" } : null, data?.folder.rootId);
+
+  if (source.isError && isApiError(source.error, "not_found")) return <MissingPage name={missingName(param)} />;
+  if (data) return <DatabasePage source={data} />;
+  if (source.isError) {
+    return (
+      <ToolPage places={[{ icon: <DatabaseTile size={16} />, label: missingName(param) ?? "Database" }]}>
+        <DidNotLoad icon={<DatabaseTile size={48} />} title="This database didn’t load" error={source.error} onRetry={() => void source.refetch()} />
+      </ToolPage>
+    );
+  }
+  return <Loading />;
+}
+
+function DatabasePage({ source }: { source: Source }) {
   const search = useSearch({ strict: false }) as SourceSearch;
   const navigate = useNavigate();
   const { workspace } = useActiveWorkspace();
   const manage = workspace.role !== "member";
-  const source = useQuery(sourceQuery(sourceId));
-  const teams = useQuery(teamsQuery(workspace.id));
-  const [draft, setDraft] = useState<RulesDraft>(emptyDraft);
+  const tabs = manage ? TABS : TABS.filter(({ id }) => FOR_MEMBERS.includes(id));
+  const tab = tabs.some(({ id }) => id === search.tab) ? search.tab! : search.table ? "tables" : "overview";
 
-  // Another source starts with no unsaved changes.
-  const [draftFor, setDraftFor] = useState(sourceId);
-  if (draftFor !== sourceId) {
-    setDraftFor(sourceId);
-    setDraft(emptyDraft);
-  }
-
-  const tabs = manage ? (Object.keys(TAB_LABELS) as SourceTab[]) : MEMBER_TABS;
-  const tab: SourceTab = search.tab && tabs.includes(search.tab) ? search.tab : search.table ? "tables" : "overview";
   const setTab = (next: SourceTab) =>
     void navigate({
       to: ".",
       search: (previous: SourceSearch) => ({ ...previous, tab: next === "overview" ? undefined : next, table: next === "overview" ? undefined : previous.table }),
     });
+  const setTable = (of: SourceTab, table: string) => void navigate({ to: ".", search: (previous: SourceSearch) => ({ ...previous, tab: of, table }) });
   // Masking's own part of the address: an Inbox item's columns, or the recommended rules to open.
   const setMaskingSearch = useCallback(
     (next: MaskingSearch) =>
@@ -65,126 +97,156 @@ export function SourcePage() {
     [navigate],
   );
 
-  const team = useMemo(() => teams.data?.find((item) => item.id === source.data?.teamId), [teams.data, source.data?.teamId]);
-  useCanonicalAddress(source.data ? at.database(source.data) : null, source.data ? params.source === namedParam(source.data) : true);
-
-  if (source.isPending) return <SourcePageSkeleton />;
-  if (source.isError) {
-    const gone = isApiError(source.error, "not_found");
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 bg-background pb-16 text-center">
-        <h1 className="text-md font-semibold">{gone ? "This database isn't here" : "Can't open this database"}</h1>
-        <p className="max-w-96 text-xs text-muted-foreground">
-          {gone ? "It was removed, or it's in a folder you can't open." : source.error.message}
-        </p>
-        {!gone ? (
-          <Button variant="outline" size="sm" onClick={() => void source.refetch()}>
-            Try again
-          </Button>
-        ) : null}
-      </div>
-    );
-  }
-
-  const data = source.data;
   return (
-    <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <TopBar
-        source={data}
-        folder={<TeamFolderSquare team={team ?? { color: "indigo" }} size={14} />}
-        tab={TAB_LABELS[tab]}
-        actions={tab === "masking" ? <MaskingActions sourceId={data.id} draft={draft} setDraft={setDraft} /> : null}
-      />
-      <header className="@container flex shrink-0 flex-col gap-4 border-b border-border">
-        <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-wrap items-center gap-4 px-4 pt-5 @lg:px-8 @3xl:px-12">
-          <DatabaseTile size={36} />
-          <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1.5">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h1 title={data.name} className="min-w-0 truncate text-lg font-semibold tracking-[-0.03em] @lg:text-[26px] @lg:leading-8">{data.name}</h1>
-              {isQueryable(data.status) ? <ReadOnlyChip /> : null}
-              <StatusDot status={data.status} withLabel />
-            </div>
-            <p className="text-xs wrap-anywhere text-muted-foreground">{headerMeta(data)}</p>
+    <ToolPage
+      places={[{ icon: <DatabaseTile size={16} />, label: source.name }]}
+      actions={
+        <>
+          {manage ? <MaskingActions source={source} /> : null}
+          <SourceMenu source={source} manage={manage} />
+        </>
+      }
+    >
+      <PageBody width="list" className={cn(tab === "tables" && "pb-6")}>
+        <div className={COLUMN}>
+          <Head source={source} manage={manage} />
+          <Standing source={source} manage={manage} onChecks={tab === "access" ? null : () => setTab("access")} />
+        </div>
+        <Tabs value={tab} onValueChange={(next) => setTab(next as SourceTab)} className="flex-[1_0_auto] gap-0">
+          <div className={cn(COLUMN, "flex pt-6")}>
+            <TabsList aria-label={source.name}>
+              {tabs.map(({ id, label }) => (
+                <TabsTrigger key={id} value={id}>
+                  {label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
           </div>
-          {isQueryable(data.status) ? (
-            <Button
-              shortcut="mod+enter"
-              className="shrink-0"
-              onClick={() => {
-                // Q6: a new chat that names the database, for the person to finish.
-                startNewChatWith(`Use the ${data.name} database to `);
-                void navigate(at.chats());
-              }}
-            >
-              Use in a chat
-            </Button>
+          <TabsContent value="overview" className={cn(COLUMN, "flex-none pt-6")}>
+            <DatabaseOverview source={source} manage={manage} />
+          </TabsContent>
+          <TabsContent value="tables" className="flex flex-[1_0_auto] flex-col pt-4">
+            <TablesTab source={source} tableId={search.table} manage={manage} onManage={setTab} onTable={(table) => setTable("tables", table)} />
+          </TabsContent>
+          {manage ? (
+            <>
+              <TabsContent value="masking" className="flex flex-none flex-col pt-4">
+                <MaskingTab source={source} tableId={search.table} search={{ notice: search.notice, recommend: search.recommend }} onSearch={setMaskingSearch} onTable={(table) => setTable("masking", table)} />
+              </TabsContent>
+              <TabsContent value="access" className={cn(COLUMN, "flex-none pt-6")}>
+                <AccessTab source={source} />
+              </TabsContent>
+            </>
           ) : null}
-        </div>
-        <Tabs value={tab} onValueChange={(value) => setTab(value as SourceTab)} className="mx-auto w-full max-w-6xl overflow-x-auto px-4 @lg:px-8 @3xl:px-12">
-          <TabsList variant="line" className="min-w-max gap-6 border-b-0 group-data-horizontal/tabs:border-b-0">
-            {tabs.map((key) => (
-              <TabsTrigger key={key} value={key} className="px-0">
-                {TAB_LABELS[key]}
-              </TabsTrigger>
-            ))}
-          </TabsList>
         </Tabs>
-      </header>
-      {tab === "overview" ? (
-        <DatabaseOverview source={data} manage={manage} />
-      ) : tab === "tables" ? (
-        <TablesTab source={data} tableId={search.table} manage={manage} onManage={(next) => setTab(next)} />
-      ) : tab === "masking" ? (
-        <MaskingTab
-          source={data}
-          tableId={search.table}
-          draft={draft}
-          setDraft={setDraft}
-          search={{ notice: search.notice, recommend: search.recommend }}
-          onSearch={setMaskingSearch}
-        />
-      ) : (
-        <AccessTab source={data} />
-      )}
-    </ShortcutScope>
+      </PageBody>
+    </ToolPage>
   );
 }
 
-function headerMeta(source: Source): string {
-  const parts: string[] = [];
-  parts.push(source.kind === "postgres" ? "Postgres" : source.kind);
-  if (source.tables > 0) parts.push(`${source.tables} ${source.tables === 1 ? "table" : "tables"}`);
-  if (source.runner) parts.push(`through ${source.runner.name}`);
-  parts.push(`${source.audience.name} view for you`);
-  if (!isQueryable(source.status) && source.statusMessage) parts.push(source.statusMessage);
-  return parts.join(" · ");
-}
+/** Who it is, and whose. Its team folder is who can use it, so that is the one thing to pick here. */
+function Head({ source, manage }: { source: Source; manage: boolean }) {
+  const { workspace } = useActiveWorkspace();
+  const teams = useQuery(teamsQuery(workspace.id));
+  const update = useUpdateSource(workspace.id);
+  const team = teams.data?.find((each) => each.id === source.teamId);
+  const words = usedBy(source.folder, team);
+  const detailed = useView() === "detailed";
+  // A member counts the tables they can read: the others aren't theirs to know of.
+  const readable = useQuery({ ...schemaQuery(source.id), enabled: !manage && isQueryable(source.status) });
+  const tables = manage ? source.tables : (readable.data?.tables.length ?? 0);
 
-/** Where the database is, and the open tab's actions at the right. */
-function TopBar({ source, folder, tab, actions }: { source: Source; folder: ReactNode; tab: string; actions: ReactNode }) {
+  const move = (to: { id: string; name: string }, undo?: { id: string; name: string }) =>
+    update.mutate(
+      { sourceId: source.id, teamId: to.id },
+      {
+        onSuccess: () => toast.success(`${source.name} is in ${to.name} now`, undo ? { action: { label: "Undo", onClick: () => move(undo) } } : undefined),
+        onError: (error) => toast.error(`Couldn’t move ${source.name}`, { description: queryErrorText(error) }),
+      },
+    );
+
   return (
-    <PageHeader actions={actions}>
-      {folder}
-      <span className="truncate text-sm text-muted-foreground">{source.folder.name}</span>
-      <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate text-sm text-muted-foreground">{source.name}</span>
-      <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate text-sm font-medium text-foreground" aria-current="page">{tab}</span>
-    </PageHeader>
+    <ThingHead
+      picture={<DatabaseTile size={56} />}
+      name={source.name}
+      // A warning is for those who can do something about it, and they read it under this.
+      tags={isQueryable(source.status) ? null : <Tag tone={source.status === "untested" ? "gray" : "red"}>{statusLabel(source.status)}</Tag>}
+      action={
+        manage ? (
+          <FolderChoice
+            teams={foldersInOrder(teams.data)}
+            value={source.teamId}
+            label={words}
+            disabled={update.isPending || !teams.data}
+            onPick={(to) => move(to, { id: source.teamId, name: source.folder.name })}
+          />
+        ) : (
+          <span className="truncate text-sm text-muted-foreground">{words}</span>
+        )
+      }
+    >
+      <span>Postgres</span>
+      <span>Read-only</span>
+      {tables > 0 ? (
+        <span>
+          {tables.toLocaleString("en-US")} {tables === 1 ? "table" : "tables"}
+        </span>
+      ) : null}
+      {detailed && source.runner ? <span>Through {source.runner.name}</span> : null}
+      {detailed ? <span>{viewWords(source.audience)}</span> : null}
+    </ThingHead>
   );
 }
 
-function SourcePageSkeleton() {
+/** Why it can't be used, or only with a warning, and what helps. Nothing while all is well. */
+function Standing({ source, manage, onChecks }: { source: Source; manage: boolean; /** Shows the checks. Null where they show already, with their own way to run them again. */ onChecks: (() => void) | null }) {
+  const { state } = useSourceRunner(source);
+  const { check, checking } = useCheckNow(source);
+  if (state === "removed" || state === "offline") return <RunnerFixCard source={source} className="mt-5" />;
+  if (source.status === "ready" || (source.status === "warning" && !manage)) return null;
+  // The checks themselves say it better.
+  if (!onChecks && source.status !== "untested") return null;
+  const broken = source.status === "refused" || source.status === "unreachable";
+  const words = source.status === "untested" ? (manage ? "Nobody can use it until its connection is checked." : "Nobody can use it until an owner or admin has checked its connection.") : source.statusMessage;
   return (
-    <div aria-busy="true" aria-label="Loading the database" className="flex flex-1 flex-col bg-background">
-      <PageHeader><Skeleton className="h-3 w-36" /></PageHeader>
-      <div className="flex flex-col gap-3 border-b border-border px-6 pt-4 pb-3">
-        <div className="flex items-center gap-2.5">
-          <Skeleton className="size-7 rounded-[7px]" />
-          <Skeleton className="h-4 w-40" />
+    <Strip
+      icon={broken ? Alert02Icon : InformationCircleIcon}
+      tone={broken ? "red" : "quiet"}
+      className="mt-5"
+      action={
+        manage && onChecks ? (
+          <>
+            <Button variant="outline" size="sm" loading={checking} onClick={check}>
+              {source.status === "untested" ? "Check it" : "Check again"}
+            </Button>
+            {source.status === "untested" ? null : (
+              <Button variant="ghost" size="sm" onClick={onChecks}>
+                See the checks
+              </Button>
+            )}
+          </>
+        ) : null
+      }
+    >
+      {words ?? "Its last check didn’t pass."}
+    </Strip>
+  );
+}
+
+function Loading(): ReactNode {
+  return (
+    <ToolPage places={[{ icon: <DatabaseTile size={16} />, label: "Database" }]}>
+      <PageBody width="list" aria-busy="true" aria-label="Loading the database">
+        <div className={COLUMN}>
+          <div className="flex items-center gap-4">
+            <Skeleton className="size-14 rounded-2xl" />
+            <span className="flex flex-col gap-3">
+              <Skeleton className="h-4 w-48" />
+              <Skeleton className="h-2.5 w-64" />
+            </span>
+          </div>
         </div>
-        <Skeleton className="h-3 w-56" />
-      </div>
-    </div>
+      </PageBody>
+    </ToolPage>
   );
 }

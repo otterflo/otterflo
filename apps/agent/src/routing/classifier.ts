@@ -3,7 +3,7 @@
 // through Pi's `classify()`. Its calls go through the model proxy with the run's token, like every
 // model call. Any failure (no answer, an error, a timeout, an answer outside the table) returns
 // null, and the router falls back to its heuristic.
-import type { MessageFacts } from './heuristic.js';
+import { type MessageFacts, withoutQuotes } from './heuristic.js';
 import type { ClassifierRequest, RouteClass, RouteClassifier, RoutedModel, RouterRegistry } from './types.js';
 
 /** What each class means, as the decision model reads it. */
@@ -23,10 +23,13 @@ export const CLASSIFIER_TIMEOUT_MS = 5_000;
 /** An answer less sure than this is ignored. */
 export const MIN_CONFIDENCE = 0.3;
 
-/** The question the decision model answers: one `choice` among the table's classes. */
+/**
+ * The question the decision model answers: one `choice` among the table's classes. It reads the
+ * message without the words quoted from what the message is about: they are no part of what it asks.
+ */
 export function classifierRequest(facts: MessageFacts, classes: readonly RouteClass[]): ClassifierRequest {
   return {
-    state: { message: facts.text.slice(0, CLASSIFIER_MAX_CHARS), imagesInMessage: facts.images },
+    state: { message: withoutQuotes(facts.text).slice(0, CLASSIFIER_MAX_CHARS), imagesInMessage: facts.images },
     questions: {
       work: {
         type: 'choice',

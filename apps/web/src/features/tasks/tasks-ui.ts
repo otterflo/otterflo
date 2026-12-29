@@ -7,15 +7,20 @@ import type { TaskStatus } from "./types";
  */
 
 /**
- * What a new task starts with: the team, project or column it was created from, and a title and
- * description when something drafts it (a record in a chat answer, features/chats/plugin-records).
+ * What a new task starts with: the team, project or column it was created from, a date on a page that
+ * shows only tasks with one, and a title and description when something drafts it (a record in a chat
+ * answer, features/chats/plugin-records).
  */
 export interface ComposerDefaults {
   teamId?: string;
   projectId?: string;
   status?: TaskStatus;
+  /** YYYY-MM-DD. */
+  due?: string;
   title?: string;
   description?: string;
+  /** It starts with the person who makes it: on My tasks it would be gone from the page at once. */
+  mine?: true;
 }
 
 /** Where the composer keeps the team a person last made a task in, per workspace. */

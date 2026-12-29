@@ -7,6 +7,7 @@ import {
   IsBoolean,
   IsIn,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -27,6 +28,7 @@ import { EFFORTS, type Effort } from '../../runs/lib/effort.js';
 import { CHAT_MEMBER_ACCESS, type ChatMemberAccess } from '../entities/chat-member.entity.js';
 import { MESSAGE_DELIVERIES, MESSAGE_ROLES, type MessageDelivery, type MessageRole } from '../entities/chat-message.entity.js';
 import { MESSAGE_RATINGS, type MessageRating } from '../lib/message-ratings.js';
+import { MessageAboutDto, MessageAboutInputDto } from './message-about.dto.js';
 
 /** The most messages one page holds, and the page's size when `limit` is left out. */
 export const MESSAGES_PAGE = 200;
@@ -158,6 +160,18 @@ export class CreateMessageDto {
   attachments?: AttachmentDto[];
 
   @ApiPropertyOptional({
+    type: MessageAboutInputDto,
+    description:
+      'What the message is about: the thing in view, or the part of it you pointed at (contracts/product-api.md, "What a message is about"). ' +
+      'The agent that answers is told, and a file, task or project is attached too.',
+  })
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => MessageAboutInputDto)
+  about?: MessageAboutInputDto;
+
+  @ApiPropertyOptional({
     type: MessageAgentDto,
     description: 'Starts a run with this agent. Without it, the chat\'s agent (or the workspace\'s default agent) answers, if there is one.',
   })
@@ -165,6 +179,19 @@ export class CreateMessageDto {
   @ValidateNested()
   @Type(() => MessageAgentDto)
   agent?: MessageAgentDto;
+}
+
+/** `POST /v1/chats/:chatId/messages`. */
+export class PostMessageDto extends CreateMessageDto {
+  @ApiPropertyOptional({
+    enum: [false],
+    description:
+      'Only `false`: a message for the people in the chat, which no agent answers. It is saved and nothing starts, also while an agent works; ' +
+      'the chat\'s next run reads it as it reads what everyone wrote. Not with `agent`. Leave it out and the chat\'s agent answers, if there is one.',
+  })
+  @ValidateIf((body: PostMessageDto) => body.answer !== undefined)
+  @IsIn([false], { message: 'answer can only be false: leave it out for an agent to answer' })
+  answer?: false;
 }
 
 /**
@@ -182,12 +209,11 @@ export class SendRunMessageDto extends CreateMessageDto {
   delivery: MessageDelivery;
 }
 
-/** `GET /v1/chats/:chatId/messages`: a page of the newest messages, oldest first. */
 /** `GET /v1/workspaces/:id/chats`: with `file`, only the chats that used that file. */
 export class ListChatsQueryDto {
   @ApiPropertyOptional({
     format: 'uuid',
-    description: 'A file: only chats with a message that attached it, or a run that changed it (by `path`).',
+    description: 'A file: only chats with a message that attached it or, while the caller can open it, is about it, or a run that changed it (by `path`).',
   })
   @IsOptional()
   @IsUUID()
@@ -208,6 +234,7 @@ export class ListChatsQueryDto {
   archived?: 'true' | 'false';
 }
 
+/** `GET /v1/chats/:chatId/messages`: a page of the newest messages, oldest first. */
 export class ListMessagesQueryDto {
   @ApiPropertyOptional({
     format: 'uuid',
@@ -229,6 +256,14 @@ export class ListMessagesQueryDto {
   @Min(1)
   @Max(200)
   limit?: number;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: "Only this run's messages: the ones it was started with or sent, and its agent's. Pages and hides as without it; a run of another chat has none here.",
+  })
+  @IsOptional()
+  @IsUUID()
+  run?: string;
 }
 
 export class ChatActiveRunDto {
@@ -549,8 +584,21 @@ export class MessageDto {
   })
   plugins?: string[];
 
-  @ApiProperty({ type: MessageAttachmentDto, isArray: true })
+  @ApiProperty({
+    type: MessageAttachmentDto,
+    isArray: true,
+    description: "The files and folders attached, with the file the message is about among them (`about.nodeId`); that one is left out for a reader who can't open it.",
+  })
   attachments: MessageAttachmentDto[];
+
+  @ApiProperty({
+    type: MessageAboutDto,
+    nullable: true,
+    description:
+      'What the message is about: `{ kind, id, name, nodeId, parts }`, or `{ hidden: true }` alone when the caller can\'t open it now ' +
+      '(contracts/product-api.md, "What a message is about"). Null when it doesn\'t say, and on every agent\'s message.',
+  })
+  about: MessageAboutDto | null;
 
   @ApiProperty({ type: MessageAuthorDto })
   author: MessageAuthorDto;
@@ -690,7 +738,7 @@ class ShareCheckFolderDto {
   @ApiProperty({ example: 'Finance' })
   name: string;
 
-  @ApiProperty({ example: 3, description: 'How many of the chat\'s attachments, steps and agent messages used it, and will be hidden.' })
+  @ApiProperty({ example: 3, description: 'How many of the chat\'s attachments, things its messages are about, steps and agent messages used it, and will be hidden.' })
   items: number;
 }
 
@@ -701,7 +749,7 @@ class ShareCheckDataSourceDto {
   @ApiProperty({ example: 'Larkspur', description: 'Its name, or "a deleted data source".' })
   name: string;
 
-  @ApiProperty({ example: 2, description: 'How many of the chat\'s steps and agent messages looked at it as an audience they may not see as, and will be hidden.' })
+  @ApiProperty({ example: 2, description: 'How many of the chat\'s steps, things its messages are about and agent messages looked at it as an audience they may not see as, and will be hidden.' })
   items: number;
 }
 
@@ -712,7 +760,7 @@ class ShareCheckPluginDto {
   @ApiProperty({ example: 'hello@acme.example', description: 'Its handle, or "a removed account".' })
   name: string;
 
-  @ApiProperty({ example: 2, description: 'How many of the chat\'s steps, approval cards and agent messages used it, and will be hidden.' })
+  @ApiProperty({ example: 2, description: 'How many of the chat\'s steps, approval cards, things its messages are about and agent messages used it, and will be hidden.' })
   items: number;
 }
 

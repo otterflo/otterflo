@@ -236,7 +236,8 @@ export const SECRET_TOOLS: readonly ToolInfo[] = [{ tool: 'use_secret', title: '
 /**
  * The plugin tools (src/plugins/lib/plugin-tools.ts, contracts/plugins.md, "Agent tools"). Four only
  * read; run_plugin_api runs by default (ALLOW_BY_DEFAULT): each account's own rules decide, and a
- * write asks there.
+ * write asks there. change_plugin_rules changes those rules when a person asks for it in their chat;
+ * giving agents more asks each time (ASK_ONLY_TOOLS).
  */
 export const PLUGIN_TOOLS: readonly ToolInfo[] = [
   { tool: 'list_plugins', title: 'List plugins', source: 'otterflo', readOnly: true, group: 'plugins' },
@@ -244,6 +245,7 @@ export const PLUGIN_TOOLS: readonly ToolInfo[] = [
   { tool: 'describe_plugin_api', title: 'Describe a plugin API', source: 'otterflo', readOnly: true, group: 'plugins' },
   { tool: 'run_plugin_api', title: 'Run a plugin API', source: 'otterflo', readOnly: false, group: 'plugins' },
   { tool: 'get_plugin_result', title: 'Get a plugin result', source: 'otterflo', readOnly: true, group: 'plugins' },
+  { tool: 'change_plugin_rules', title: 'Change what agents may do', source: 'otterflo', readOnly: false, group: 'plugins' },
 ];
 
 /**
@@ -428,7 +430,7 @@ const OWN_PULL_REQUEST_TOOLS: ReadonlySet<string> = new Set(['comment_on_pull_re
 
 /**
  * Tools that change something but run when no rule is set: post_message writes only to the run's
- * own chat or task, the design group's tools are kept or rewound like any agent edit
+ * own chat or task, what the design group's tools change can be undone from the design's history
  * (contracts/design.md), and the tools that became Auto (AUTO_BY_DEFAULT). A workspace or a
  * person can set them to Ask or Off.
  */
@@ -473,12 +475,14 @@ export const NO_ASK_TOOLS: ReadonlySet<string> = new Set(['webfetch']);
  * Tools whose rule can only be Ask or Off: secrets in chats ask each time (contracts/secrets.md,
  * "Chats"), and so does deleting a chat for everyone (contracts/product-api.md, "Pin, archive and
  * delete"), and merging a pull request, whose card is the ask (contracts/agent-swarms.md, "Asking
- * the person": Otterflo never merges on its own). With no rule they ask; neither a `*` of Allowed
- * nor a run mode or a connection's Full access opens them, Off holds (ruleForTool), and Always
- * allow counts as Allow once. Runs' rules don't list use_secret: the API applies the rule as it
- * builds the context's `secrets`, and the runner asks for those; runs never get delete_chat.
+ * the person": Otterflo never merges on its own), and letting agents do more with an app account
+ * (contracts/plugins.md, "Asked for in a chat"): no agent opens its own rules. With no rule they ask;
+ * neither a `*` of Allowed nor a run mode or a connection's Full access opens them, Off holds
+ * (ruleForTool), and Always allow counts as Allow once. Runs' rules don't list use_secret: the API
+ * applies the rule as it builds the context's `secrets`, and the runner asks for those; runs never
+ * get delete_chat.
  */
-export const ASK_ONLY_TOOLS: ReadonlySet<string> = new Set(['use_secret', 'delete_chat', 'merge_pull_request']);
+export const ASK_ONLY_TOOLS: ReadonlySet<string> = new Set(['use_secret', 'delete_chat', 'merge_pull_request', 'change_plugin_rules']);
 
 /**
  * Buttons a person presses, with a rule of their own: Allowed or Off only. Pressing the button is

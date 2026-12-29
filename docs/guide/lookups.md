@@ -6,15 +6,18 @@ Each lookup is charged at what it costs, usually a fraction of a cent, from the 
 
 ## Categories
 
-Lookups come in categories: **Search & SEO**, **Social media**, **Lead gen**, **News**, **E-commerce**, **Travel**, **Finance**, **Job data** and **Government data**. Each card shows the sites it reads, how many lookups are on, its lowest price and what it cost this month.
+Lookups come in categories: **Search & SEO**, **Social media**, **Lead gen**, **News**, **E-commerce**, **Travel**, **Finance**, **Job data** and **Government data**. The number beside the title says how many lookups agents can use here now, and each card how many are in that category.
 
-| Badge | Meaning |
+| A card says | Meaning |
 |---|---|
-| **Active** | On, with at least one lookup agents can use |
-| **Inactive** | Turned off for the workspace. The card says who turned it off and when |
+| **17 lookups** | All of them are on |
+| **16 of 17 on** | One of them is turned off |
+| **Off · by Alex, Dec 10** | The whole category is turned off for the workspace |
 | **Coming soon** | None of its lookups can be used on this server yet |
 
-Search finds a lookup by its name, what it does, its category or a site. The **Off** tab lists the lookups that are switched off.
+Open a category to see its lookups: what each finds, what it costs, who answers it, and the sites it reads. With **More detail** on, a card also shows its lowest price and what it cost this month.
+
+Search finds a lookup by its name, what it does, its category or a site. **Off** lists the lookups that are turned off.
 
 ## Search & SEO
 
@@ -51,23 +54,25 @@ Three ready-made skills use these: **Build a lead list**, **Find creators to wor
 
 ## Turning lookups on and off
 
-Owners and admins can turn a whole category off from its card, or open the category to turn single lookups off. Members see the same pages without the switches. Turning a category off takes effect at once, with **Undo** in the message that confirms it.
+Owners and admins open a category and turn all of it off with the switch beside its name, or single lookups with theirs. Turning a category off takes effect at once, with **Undo** in the message that confirms it, and a lookup that was off by itself stays off when the category comes back. A category that is off has **Turn on** on its card. Members see the same pages without the switches.
 
-In a category, **Team folders** turns the category on or off for each team folder. An agent working in that folder's chats and tasks only gets the lookups its folder has on. A team folder can't turn on what the workspace turned off.
+**Used by everyone**, beside a category's switch, opens the list of team folders. Turn the category off for one, and agents working in that folder's chats and tasks don't get its lookups; the button then says how many folders use it. A team folder can't turn on what the workspace turned off.
 
-**New team folders start on** decides whether a team folder made from now on starts with lookups on. Turn it off to make each new team folder opt in.
+**New team folders start with lookups on**, at the end of that list, decides how a team folder made from now on starts. Turn it off to make each new team folder opt in.
 
-## A plugin that answers instead
+## Who answers a lookup
 
-When a lookup is off, you can say which connected plugin answers it instead: for example, your CRM for **Look up a company**, or your social media tool for **Search social posts**. Open the lookup's menu and pick a shared account, listed by its name; the suggestions come first. Agents are then told to use that plugin for it. Choose **Nothing** and agents say the lookup is off when they need it. **Connect another plugin** opens the Plugins page.
+**Answered by Otterflo** stands beside each lookup. Open it to have one of your connected apps answer instead: for example, your CRM for **Look up a company**, or your social media tool for **Search social posts**. Pick a shared account, listed by its name; the ones that fit come first. The built-in lookup is off from then on, and agents are told to use that account for it. Choose **Nobody** and agents say the lookup is off when they need it. **Connect another app** opens Plugins.
+
+**Search the web** and **Read a web page** are always answered by Otterflo, or off.
 
 ## The monthly cap
 
-The card at the top shows what lookups cost this month and how many ran. Every workspace starts with a cap of $20 a month. An owner can raise it, lower it or take it off with **Change cap**. At the cap, lookups stop until the 1st, and agents say why. Web searches and pages count toward it too.
+The line under the title says what lookups cost this month, out of how much, and how often agents used them. Every workspace starts with a cap of $20 a month. An owner can raise it, lower it or take it off with **Change cap**. Near the cap the line says how much is left. At the cap, lookups stop until the 1st, and agents say why. Web searches and pages count toward it too.
 
 ## Agent rules
 
-Each lookup is also in **Settings › Agent rules**, under **Use built-in lookups**, grouped by category. They run by default, since they only read. Set one to **Ask** to approve each use, or **Off** to keep agents from it. See [What agents do on their own](agent-rules.md).
+Each lookup is also in **Settings › Agent rules**: open **Use built-in lookups** to see them, grouped by category. They run by default, since they only read. Set one to **Ask first** to approve each use, or to **Blocked** to keep agents from it. See [What agents do on their own](agent-rules.md).
 
 ## Lookups need a lookup service
 

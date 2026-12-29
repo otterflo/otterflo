@@ -60,6 +60,8 @@ describe('chats and messages (e2e)', () => {
       role: 'user',
       content: 'Summarize /General/plan.md',
       attachments: [{ nodeId }],
+      // It doesn't say what it is about (contracts/product-api.md, "What a message is about").
+      about: null,
       author: { userId: owner.userId, agent: null, name: 'Alex Morgan' },
       runId: null,
       // A person's message: no source, model or report (contracts/product-api.md, "Chats").

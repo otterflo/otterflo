@@ -13,3 +13,6 @@ export function useControlSize(size?: ControlSize): ControlSize {
   const inherited = React.useContext(ControlSizeContext)
   return size ?? inherited ?? "default"
 }
+
+/** The size of the buttons in a place that don't say one: 36px (`page`) at the end of a window. */
+export const ButtonSizeContext = React.createContext<"page" | undefined>(undefined)

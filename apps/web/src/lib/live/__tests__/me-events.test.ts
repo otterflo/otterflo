@@ -44,8 +44,32 @@ afterEach(() => {
 });
 
 describe("the person's events in a browser", () => {
-  it("asks for GitHub's events only", () => {
-    expect(meEventsUrl("https://api.acme.example")).toBe("https://api.acme.example/v1/me/events?only=github");
+  it("asks for GitHub's events and the chats'", () => {
+    expect(meEventsUrl("https://api.acme.example")).toBe("https://api.acme.example/v1/me/events?only=github,chats");
+  });
+
+  it("asks a server that refuses both for GitHub's alone, at once", () => {
+    const branches: unknown[] = [];
+    const stop = subscribeMeEvent("github.branch.updated", (data) => branches.push(data));
+    FakeSource.made[0]!.refuse();
+    expect(FakeSource.made.map((source) => new URL(source.url).search)).toEqual(["?only=github,chats", "?only=github"]);
+    FakeSource.made[1]!.open();
+    FakeSource.made[1]!.send("github.branch.updated", { mountId: "m1" });
+    expect(branches).toEqual([{ mountId: "m1" }]);
+    vi.advanceTimersByTime(120_000);
+    expect(FakeSource.made).toHaveLength(2);
+    stop();
+  });
+
+  it("waits a minute when that is refused too, then asks for both again", () => {
+    const stop = subscribeMeEvent("chat.messages.updated", () => undefined);
+    FakeSource.made[0]!.refuse();
+    FakeSource.made[1]!.refuse();
+    vi.advanceTimersByTime(59_000);
+    expect(FakeSource.made).toHaveLength(2);
+    vi.advanceTimersByTime(1_000);
+    expect(new URL(FakeSource.made[2]!.url).search).toBe("?only=github,chats");
+    stop();
   });
 
   it("opens one stream for every listener, and hands each event to its type's listeners", () => {

@@ -18,9 +18,11 @@ import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { conflict, unavailable } from '../../common/lib/errors.js';
+import { ListRoutineVersionsQueryDto, RoutineVersionsDto } from '../dto/routine-versions.dto.js';
 import { RoutineDto, FiringDto, ListFiringsQueryDto, UpdateRoutineDto, WebhookSecretDto } from '../dto/routines.dto.js';
 import { RoutineFiringService } from '../services/routine-firing.service.js';
 import { HookRateLimited, secondsToUtcMidnight } from '../services/routine-hooks.service.js';
+import { RoutineVersionsService } from '../services/routine-versions.service.js';
 import { RoutinesService } from '../services/routines.service.js';
 
 /** One routine (contracts/routines.md, "Endpoints"). */
@@ -32,6 +34,7 @@ export class RoutinesController {
   constructor(
     private readonly routines: RoutinesService,
     private readonly firing: RoutineFiringService,
+    private readonly versions: RoutineVersionsService,
   ) {}
 
   @Get()
@@ -87,7 +90,12 @@ export class RoutinesController {
   @ApiOperation({ summary: 'Run it now', description: 'Its owner only. Counts toward its runs for the day.' })
   @ApiAcceptedResponse({ type: FiringDto })
   @ApiForbiddenResponse({ type: ErrorResponse })
-  @ApiConflictResponse({ type: ErrorResponse, description: 'Its last run is still going: `details.reason` is `still_running`.' })
+  @ApiConflictResponse({
+    type: ErrorResponse,
+    description:
+      '`details.reason` is `still_running`: its last run is still going. Or someone else’s run is going in its chat: then `details.firing.retryUntil` says ' +
+      'until when it waits for the chat, and it starts by itself once that is free.',
+  })
   @ApiTooManyRequestsResponse({ type: ErrorResponse, description: "Today's runs are used up (UTC), with `Retry-After`." })
   async runNow(@CurrentActor() actor: Actor, @Param('routineId') routineId: string, @Res({ passthrough: true }) res: Response): Promise<FiringDto> {
     const view = await this.routines.view(actor, routineId);
@@ -101,7 +109,7 @@ export class RoutinesController {
       byName: displayName(actor),
     });
     if (!firing) throw unavailable('The run could not be recorded. Try again.');
-    const [dto] = await this.routines.firingDtos([firing], view);
+    const [dto] = await this.routines.firingDtos([firing], actor, view);
     if (firing.status === 'skipped' && firing.reason === 'daily_limit') {
       const retryAfter = secondsToUtcMidnight();
       res.setHeader('Retry-After', String(retryAfter));
@@ -111,9 +119,12 @@ export class RoutinesController {
         { details: { reason: 'daily_limit', firing: dto } },
       );
     }
-    // No queue: a run that is still going skips this one, and says so.
+    // No queue: a run that is still going skips this one, and says so. One that waits for the chat says that.
     if (firing.status === 'skipped' && firing.reason === 'still_running') {
-      throw conflict('This routine is still working on its last run. Wait for it to finish, or stop it.', { details: { reason: 'still_running', firing: dto } });
+      const message = dto!.retryUntil
+        ? 'Its chat is busy. This run starts by itself when the chat is free, within the hour.'
+        : 'This routine is still working on its last run. Wait for it to finish, or stop it.';
+      throw conflict(message, { details: { reason: 'still_running', firing: dto } });
     }
     return dto!;
   }
@@ -139,6 +150,20 @@ export class RoutinesController {
   @ApiForbiddenResponse({ type: ErrorResponse })
   rotateSecret(@CurrentActor() actor: Actor, @Param('routineId') routineId: string): Promise<WebhookSecretDto> {
     return this.routines.rotateSecret(actor, routineId);
+  }
+
+  @Get('versions')
+  @ApiOperation({
+    summary: 'Its changes',
+    description:
+      'Who made, changed, paused, resumed or took it over, newest first, with what each field said before and after. For those who can read its folder, only the changes made while it was in a folder they can open. ' +
+      'Its owner undoes one by sending its `before` to `PATCH`. The newest 200 are kept.',
+  })
+  @ApiOkResponse({ type: RoutineVersionsDto })
+  @ApiBadRequestResponse({ type: ErrorResponse })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  versionsOf(@CurrentActor() actor: Actor, @Param('routineId') routineId: string, @Query() query: ListRoutineVersionsQueryDto): Promise<RoutineVersionsDto> {
+    return this.versions.of(actor, routineId, query);
   }
 
   @Get('firings/:firingId')

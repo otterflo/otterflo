@@ -133,6 +133,13 @@ export class WorkspaceAccessService {
     return rows.map((row) => row.workspaceId);
   }
 
+  /** A person's role in a workspace; null when they aren't a member. */
+  async roleOf(workspaceId: string, userId: string): Promise<WorkspaceRole | null> {
+    if (!isUuid(workspaceId) || !isUuid(userId)) return null;
+    const member = await this.members.findOne({ select: { role: true }, where: { workspaceId, userId } });
+    return member ? primaryRole(member.role) : null;
+  }
+
   /** Whether a person is a member of a workspace. */
   async isMember(workspaceId: string, userId: string): Promise<boolean> {
     if (!isUuid(workspaceId) || !isUuid(userId)) return false;

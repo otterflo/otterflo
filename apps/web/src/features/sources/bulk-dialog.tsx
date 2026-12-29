@@ -11,13 +11,13 @@ import { InformationCircleIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { bulkDryRunQuery, MASKS, useApplyBulk, type Mask, type RulesTable, type Source, type SourceRules } from "./api";
 import { queryErrorText } from "./errors";
 import { bulkInput, bulkText, tableLabel, type BulkChoice, type BulkForm } from "./recommended";
-import { MASK_LABELS } from "./rules";
+import { MASK_LABELS, restName } from "./rules";
 import { LEVEL_LABELS } from "./source-bits";
 
 const KEEP = "keep";
 
 /**
- * Set a whole table or schema (contracts/data-sources.md, "Bulk rules"): one level per audience,
+ * Sets a whole table or schema (contracts/data-sources.md, "Bulk rules"): one level per audience,
  * and a mask, for every column of the open table or of its schema. A dry run says how many columns
  * it sets first; columns that look like secrets stay out of a change that would show them, unless
  * the admin says otherwise. Saved at once, like the recommended rules.
@@ -81,7 +81,7 @@ function BulkBody({ source, rules, table, onDone }: { source: Source; rules: Sou
             </span>
           </label>
         </RadioGroup>
-        <div className="flex flex-col gap-2 rounded-xl border border-border p-3">
+        <div className="flex flex-col gap-2 rounded-xl border border-line-raised p-3">
           {rules.audiences.map((audience) => (
             <LevelRow
               key={audience.id}
@@ -91,17 +91,17 @@ function BulkBody({ source, rules, table, onDone }: { source: Source; rules: Sou
               onChange={(choice) => setLevel(audience.id, choice)}
             />
           ))}
-          <LevelRow label="Everyone else" value={form.levels.default ?? KEEP} levels={["visible", "hidden"]} onChange={(choice) => setLevel("default", choice)} />
-          <div className="flex items-center gap-2 border-t border-border pt-2">
+          <LevelRow label={restName(rules.audiences)} value={form.levels.default ?? KEEP} levels={["visible", "hidden"]} onChange={(choice) => setLevel("default", choice)} />
+          <div className="flex items-center gap-2 border-t border-line-subtle pt-2">
             <span id="bulk-mask" className="w-36 shrink-0 truncate text-xs text-muted-foreground">
               Mask
             </span>
             <Select value={form.mask} onValueChange={(value) => setForm((previous) => ({ ...previous, mask: (value as Mask | "keep") ?? "keep" }))}>
               <SelectTrigger aria-labelledby="bulk-mask" className="w-56">
-                <SelectValue>{(value: string) => (value === KEEP ? "Keep each column's" : MASK_LABELS[value as Mask])}</SelectValue>
+                <SelectValue>{(value: string) => (value === KEEP ? "Keep each column’s" : MASK_LABELS[value as Mask])}</SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={KEEP}>Keep each column's</SelectItem>
+                <SelectItem value={KEEP}>Keep each column’s</SelectItem>
                 {MASKS.map((mask) => (
                   <SelectItem key={mask} value={mask}>
                     {MASK_LABELS[mask]}

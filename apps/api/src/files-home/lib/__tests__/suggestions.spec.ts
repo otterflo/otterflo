@@ -67,6 +67,14 @@ describe('changeSuggestions', () => {
     expect(suggest(visible, { [node(1)]: 3 }).map((each) => each.reason)).toEqual(['agent_changed']);
   });
 
+  it('leaves out what setup put there, until somebody changes it', () => {
+    const setup = { ...CLAUDE_FOR_ALEX, agent: { id: 'otterflo', name: 'Otterflo' }, runId: null };
+    const made = event(1, { node: 1, kind: 'create', version: 1, by: setup });
+    expect(suggest([made])).toEqual([]);
+    expect(suggest([event(2, { node: 1, by: { ...setup, runId: RUN } }), made])).toMatchObject([{ nodeId: node(1), reason: 'agent_changed' }]);
+    expect(suggest([event(2, { node: 1, by: ALEX_DIRECT }), made])).toMatchObject([{ nodeId: node(1), reason: 'edited' }]);
+  });
+
   it("doesn't call it an agent's change once someone changed the file after it, nor an agent's for someone else", () => {
     const visible = [event(4, { node: 1, by: SAM_DIRECT }), event(3, { node: 1, by: CLAUDE_FOR_ALEX }), event(2, { node: 2, by: { ...CLAUDE_FOR_ALEX, userId: SAM, name: 'Sam Taylor' } })];
     expect(suggest(visible).filter((each) => each.reason === 'agent_changed')).toEqual([]);

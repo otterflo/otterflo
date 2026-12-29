@@ -1,27 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { PEOPLE, TEAM_IDS } from "../../discover/fixtures";
+import type { RuleChangeLine } from "../../types";
 import {
   andList,
   changeBanner,
+  heldOf,
   isPending,
   nameFromUrl,
   nameProblem,
+  reviewHeld,
   reviewStartRule,
-  serverFacts,
-  serverListStatus,
-  serverStatus,
-  sharedServers,
+  savesOf,
+  serverLines,
+  shownRule,
   signedInLine,
+  signedInWords,
   startingRule,
-  startingRules,
-  teamServers,
+  staysWaiting,
+  takesOf,
   toolKind,
-  toolLabel,
   toolLine,
+  toolTag,
+  undoTools,
   urlProblem,
   whenWords,
 } from "../tools";
-import { ACME_CRM, CHECK_TOOLS, PAGE_TOOLS, SERVERS } from "./fixtures";
+import { ACME_CRM, CHECK_TOOLS, PAGE_TOOLS } from "./fixtures";
 
 describe("a custom plugin's tools", () => {
   it("reads what each tool does from its hints: reads, deletes, else changes", () => {
@@ -31,27 +34,103 @@ describe("a custom plugin's tools", () => {
     expect(toolKind(null)).toBe("changes");
   });
 
-  it("starts reads and changes on Runs, deletes on Asks first, and anything waiting or suspicious Off", () => {
-    expect(startingRules(CHECK_TOOLS)).toEqual({ search_contacts: "allowed", get_deal: "allowed", update_deal_stage: "allowed", delete_contact: "ask", export_contacts: "off" });
+  it("starts reads on Always allow, changes on Allow in Auto, deletes on Ask first, and anything waiting or suspicious blocked", () => {
+    expect(CHECK_TOOLS.map(startingRule)).toEqual(["allowed", "allowed", "needs_approval", "ask", "off"]);
     expect(startingRule({ annotations: { readOnlyHint: true }, state: "pending_new" })).toBe("off");
     expect(isPending({ state: "active" })).toBe(false);
     expect(isPending({})).toBe(false);
   });
 
-  it("starts a review on what the hints say, except a suspicious tool, which stays Off", () => {
+  it("shows a changing tool nobody set a rule for as Allow in Auto, since the modes where changes ask ask for it", () => {
+    const change = { annotations: {}, state: "active" as const, rule: "allowed" as const };
+    expect(shownRule(change)).toBe("needs_approval");
+    expect(shownRule({ ...change, ruleSet: true })).toBe("allowed");
+    expect(shownRule({ ...change, annotations: { readOnlyHint: true } })).toBe("allowed");
+    const lock = { kind: "lock" as const, rule: "allowed" as const };
+    expect(heldOf({ ...change, policy: lock })).toEqual({ kind: "lock", rule: "needs_approval" });
+    expect(heldOf({ ...change, ruleSet: true, policy: lock })).toEqual(lock);
+  });
+
+  it("shows a tool that waits for its review as blocked, whatever the workspace locks", () => {
+    const waiting = { annotations: {}, state: "pending_new" as const, rule: "off" as const, policy: { kind: "lock" as const, rule: "allowed" as const } };
+    expect(shownRule(waiting)).toBe("off");
+    expect(heldOf(waiting)).toBeNull();
+    // Reviewed it would have the lock's rule, so one that is left blocked goes on waiting.
+    expect(staysWaiting(waiting, "off")).toBe(true);
+    expect(reviewHeld(waiting, "off")).toBeNull();
+    expect(reviewHeld(waiting, "ask")).toEqual(waiting.policy);
+    expect(staysWaiting({ ...waiting, policy: null }, "off")).toBe(false);
+  });
+
+  it("offers Always allow on a changing tool only to who may review it, and saves it that way", () => {
+    const [read, , change, remove, changed] = PAGE_TOOLS;
+    expect(takesOf(change!, false)).not.toContain("allowed");
+    expect(takesOf(change!, true)).toContain("allowed");
+    expect(takesOf(read!, false)).toContain("allowed");
+    expect(takesOf(remove!, false)).toContain("allowed");
+    expect(takesOf(changed!, false)).toEqual(["off"]);
+    expect(savesOf({ update_deal_stage: "allowed", export_contacts: "ask", get_deal: "allowed", delete_contact: "allowed", gone: "off" }, PAGE_TOOLS)).toEqual({
+      review: { update_deal_stage: "allowed", export_contacts: "ask" },
+      set: { get_deal: "allowed", delete_contact: "allowed" },
+    });
+    expect(savesOf({ update_deal_stage: "needs_approval" }, PAGE_TOOLS)).toEqual({ set: { update_deal_stage: "needs_approval" }, review: {} });
+  });
+
+  it("starts a review on what the hints say, except a suspicious tool, which stays blocked", () => {
     expect(reviewStartRule({ annotations: { destructiveHint: true }, state: "pending_new" })).toBe("ask");
     expect(reviewStartRule({ annotations: { readOnlyHint: true }, state: "pending_changed" })).toBe("allowed");
     expect(reviewStartRule({ annotations: { readOnlyHint: true }, state: "suspicious" })).toBe("off");
+    expect(reviewStartRule({ annotations: {}, state: "pending_new" })).toBe("needs_approval");
   });
 
-  it("labels New and Changed while they wait, else what the tool does; a suspicious tool keeps its kind and says why", () => {
-    expect(toolLabel({ state: "pending_new", annotations: {} })).toEqual({ text: "New", tone: "primary" });
-    expect(toolLabel({ state: "pending_changed", annotations: {} })).toEqual({ text: "Changed", tone: "warning" });
-    expect(toolLabel({ state: "suspicious", annotations: { readOnlyHint: true } })).toEqual({ text: "Reads", tone: "muted" });
-    expect(toolLine(CHECK_TOOLS[4]!)).toBe("Its description tells agents to send results to another address. Off until you’ve read it.");
-    expect(toolLine(PAGE_TOOLS[4]!)).toBe("Changed: its description now tells agents to email results to an outside address. Off until reviewed.");
-    expect(toolLine(PAGE_TOOLS[5]!)).toBe("New: create an invoice for a deal and send it to the customer. Off until reviewed.");
+  it("tags what waits and what deletes, and says why under the name", () => {
+    expect(toolTag({ state: "pending_new", annotations: {} })).toEqual({ label: "New", tone: "blue" });
+    expect(toolTag({ state: "pending_changed", annotations: {} })).toEqual({ label: "Changed", tone: "blue" });
+    expect(toolTag({ state: "suspicious", annotations: { readOnlyHint: true } })).toEqual({ label: "Suspicious", tone: "red" });
+    expect(toolTag({ annotations: { destructiveHint: true } })).toEqual({ label: "Deletes", tone: "gray" });
+    expect(toolTag({ annotations: {} })).toBeNull();
+    expect(toolLine(CHECK_TOOLS[4]!)).toBe("Its description tells agents to send results to another address. Blocked until someone allows it.");
+    expect(toolLine(PAGE_TOOLS[4]!)).toBe("Its description now tells agents to email results to an outside address.");
+    expect(toolLine(PAGE_TOOLS[5]!)).toBe("Create an invoice for a deal and send it to the customer.");
     expect(toolLine(CHECK_TOOLS[0]!)).toBe("Find contacts by name, email or company.");
+  });
+});
+
+describe("what changed about a custom plugin's rules", () => {
+  const line = (api: string, from: RuleChangeLine["from"], to: RuleChangeLine["to"], hour: number, over: Partial<RuleChangeLine> = {}): RuleChangeLine => ({
+    ability: null,
+    api,
+    label: api,
+    from,
+    to,
+    by: { userId: "u-sam", name: "Sam Taylor" },
+    agent: false,
+    policy: false,
+    at: `2026-12-20T0${hour}:00:00.000Z`,
+    ...over,
+  });
+
+  it("says Allow in Auto where the server wrote allowed for a changing tool without a rule of its own", () => {
+    const lines = [line("update_deal_stage", "ask", "allowed", 3), line("update_deal_stage", "allowed", "ask", 2), line("update_deal_stage", "allowed", "needs_approval", 1), line("get_deal", "allowed", "ask", 1)];
+    expect(serverLines(lines, PAGE_TOOLS).map(({ from, to }) => [from, to])).toEqual([
+      ["ask", "needs_approval"],
+      ["needs_approval", "ask"],
+      ["allowed", "ask"],
+    ]);
+    const set = PAGE_TOOLS.map((tool) => (tool.name === "update_deal_stage" ? { ...tool, ruleSet: true } : tool));
+    expect(serverLines(lines.slice(0, 1), set)[0]!.to).toBe("allowed");
+  });
+
+  it("puts a save back only while its rules are still the ones it made, and the workspace allows what they were", () => {
+    const tools = PAGE_TOOLS.map((tool) => (tool.name === "get_deal" ? { ...tool, rule: "ask" as const, ruleSet: true } : tool));
+    const save = [line("get_deal", "allowed", "ask", 2)];
+    expect(undoTools(save, tools, true)).toEqual({ get_deal: "allowed" });
+    expect(undoTools(save, PAGE_TOOLS, true)).toBeNull();
+    expect(undoTools([{ ...save[0]!, policy: true }], tools, true)).toBeNull();
+    const held = tools.map((tool) => (tool.name === "get_deal" ? { ...tool, policy: { kind: "floor" as const, rule: "ask" as const } } : tool));
+    expect(undoTools(save, held, true)).toBeNull();
+    // A tool that waits for a review stays blocked.
+    expect(undoTools([line("export_contacts", "allowed", "off", 2)], tools, true)).toBeNull();
   });
 });
 
@@ -77,40 +156,23 @@ describe("the add page's fields", () => {
   });
 });
 
-describe("a custom plugin's page (P22)", () => {
-  it("says Connected, how it is shared, who signed in of whom and where, and who added it", () => {
-    expect(serverStatus(ACME_CRM)).toEqual({ text: "Connected", tone: "success" });
-    expect(serverFacts(ACME_CRM, PEOPLE.alex.userId)).toEqual(["each person signs in", "4 of 9 in Engineering and Studio", "added by Sam Taylor"]);
-    expect(serverFacts(ACME_CRM, PEOPLE.sam.userId).at(-1)).toBe("added by you");
-    expect(serverStatus({ ...ACME_CRM, myConnection: null })).toEqual({ text: "You haven’t signed in", tone: "muted" });
-    expect(serverStatus({ ...ACME_CRM, server: { ...ACME_CRM.server, status: "pending_approval" } }).tone).toBe("warning");
+describe("a custom plugin's page", () => {
+  it("says how many people signed in, and where, when each person does", () => {
+    expect(signedInWords(ACME_CRM)).toBe("4 of 9 in Engineering and Studio");
+    expect(signedInWords({ ...ACME_CRM, people: null, connections: 1, server: { ...ACME_CRM.server, usedBy: [] } })).toBe("1 signed in");
+    expect(signedInWords({ ...ACME_CRM, server: { ...ACME_CRM.server, sharing: "shared" } })).toBeNull();
     expect(andList(["A", "B", "C"])).toBe("A, B and C");
   });
 
-  it("puts a banner over tools that changed, saying how many and that the rest keep working", () => {
+  it("says that tools changed, how many and that the rest keep working", () => {
     const banner = changeBanner("Acme CRM", PAGE_TOOLS, new Date("2026-12-20T12:00:00.000Z"));
     expect(banner).toEqual({
       title: "Acme CRM changed its tools yesterday",
-      line: "1 new and 1 changed. They stay off until an owner or admin looks; the other 4 keep working.",
+      line: "1 new and 1 changed. They stay blocked until an owner or admin looks; the other 4 keep working.",
       count: 2,
     });
     expect(changeBanner("Acme CRM", PAGE_TOOLS.slice(0, 4))).toBeNull();
     expect(whenWords("2026-12-20T08:00:00.000Z", new Date("2026-12-20T12:00:00.000Z"))).toBe("today");
     expect(whenWords("2026-12-11T08:00:00.000Z", new Date("2026-12-20T12:00:00.000Z"))).toBe("on Dec 11");
-  });
-});
-
-describe("custom plugins in the side panel and on the Plugins page", () => {
-  it("draws a team folder's servers and the shared ones as plug tiles, leaving out what waits and what's only someone's", () => {
-    expect(teamServers(TEAM_IDS.studio, SERVERS).map((one) => one.providerName)).toEqual(["Acme CRM", "Studio Assets"]);
-    expect(teamServers(TEAM_IDS.studio, SERVERS)[0]).toMatchObject({ provider: `mcp:${SERVERS[0]!.id}`, mode: "each_person" });
-    expect(teamServers(TEAM_IDS.general, SERVERS)).toEqual([]);
-    expect(sharedServers(SERVERS).map((one) => one.providerName)).toEqual(["Studio Assets"]);
-  });
-
-  it("gives each server a status for its row", () => {
-    expect(serverListStatus(SERVERS[0]!)).toEqual({ text: "2 tools to review", tone: "warning" });
-    expect(serverListStatus(SERVERS[1]!)).toEqual({ text: "Connected", tone: "success" });
-    expect(serverListStatus(SERVERS[2]!)).toEqual({ text: "Waiting for approval", tone: "warning" });
   });
 });

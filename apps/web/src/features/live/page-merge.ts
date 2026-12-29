@@ -1,4 +1,9 @@
-import { parsePage, type MarkdownKit, type PageSource } from "@/features/files/editor/page/markdown-model";
+import { parsePage, type MarkdownKit, type PageSource, type SourceBlock } from "@/features/files/editor/page/markdown-model";
+import { wordsOf } from "@/features/changes/word-diff";
+import { matchBlocks } from "./match-blocks";
+import { isWriting, mergeWords } from "./merge-words";
+
+export { matchBlocks };
 
 /*
  * The writer's three-way merge of an outside version into a live page (contracts/live.md,
@@ -6,8 +11,9 @@ import { parsePage, type MarkdownKit, type PageSource } from "@/features/files/e
  *
  * - blocks only they changed take theirs;
  * - blocks only the room changed keep ours;
- * - blocks both changed take theirs (the page shows who changed what, and Rewind on an agent's
- *   change brings the old text back);
+ * - blocks both changed get what each side wrote, word by word (./merge-words.ts); where both changed
+ *   the same words, theirs;
+ * - a block they deleted while somebody was writing in it stays;
  * - blocks either side added stay, ours first where both added at the same place.
  *
  * `base` is the room's version, `theirs` the outside version and `ours` the live page as it would
@@ -38,84 +44,39 @@ const sideOf = (text: string, kit: MarkdownKit): Side => {
   return { source, raws: source.blocks.map((block) => block.raw) };
 };
 
-/** Matching blocks in order: common prefix and suffix, then a longest common subsequence. */
-export function matchBlocks(a: readonly string[], b: readonly string[]): Array<[number, number]> {
-  const pairs: Array<[number, number]> = [];
-  let head = 0;
-  while (head < a.length && head < b.length && a[head] === b[head]) {
-    pairs.push([head, head]);
-    head++;
-  }
-  let aEnd = a.length;
-  let bEnd = b.length;
-  const tail: Array<[number, number]> = [];
-  while (aEnd > head && bEnd > head && a[aEnd - 1] === b[bEnd - 1]) {
-    aEnd--;
-    bEnd--;
-    tail.unshift([aEnd, bEnd]);
-  }
-  const n = aEnd - head;
-  const m = bEnd - head;
-  if (n > 0 && m > 0) {
-    if (n * m <= 1_000_000) {
-      const width = m + 1;
-      const table = new Uint32Array((n + 1) * width);
-      for (let i = n - 1; i >= 0; i--) {
-        for (let j = m - 1; j >= 0; j--) {
-          table[i * width + j] =
-            a[head + i] === b[head + j] ? table[(i + 1) * width + j + 1]! + 1 : Math.max(table[(i + 1) * width + j]!, table[i * width + j + 1]!);
-        }
-      }
-      let i = 0;
-      let j = 0;
-      while (i < n && j < m) {
-        if (a[head + i] === b[head + j]) {
-          pairs.push([head + i, head + j]);
-          i++;
-          j++;
-        } else if (table[(i + 1) * width + j]! >= table[i * width + j + 1]!) i++;
-        else j++;
-      }
-    } else {
-      // Very long pages: blocks that appear once on each side, in order.
-      const count = (list: readonly string[], from: number, to: number) => {
-        const counts = new Map<string, number>();
-        for (let k = from; k < to; k++) counts.set(list[k]!, (counts.get(list[k]!) ?? 0) + 1);
-        return counts;
-      };
-      const inA = count(a, head, aEnd);
-      const inB = count(b, head, bEnd);
-      const where = new Map<string, number>();
-      for (let k = head; k < bEnd; k++) if (inA.get(b[k]!) === 1 && inB.get(b[k]!) === 1) where.set(b[k]!, k);
-      const candidates: Array<[number, number]> = [];
-      for (let k = head; k < aEnd; k++) {
-        const j = where.get(a[k]!);
-        if (j !== undefined && inA.get(a[k]!) === 1) candidates.push([k, j]);
-      }
-      pairs.push(...longestIncreasing(candidates));
-    }
-  }
-  pairs.push(...tail);
-  return pairs;
-}
+/** Longer runs of changed blocks (a page rewritten wholesale) pair up in order only. */
+const MOST_PAIRS = 2_500;
 
-function longestIncreasing(pairs: Array<[number, number]>): Array<[number, number]> {
-  const tails: number[] = [];
-  const previous = new Int32Array(pairs.length).fill(-1);
-  pairs.forEach(([, value], index) => {
-    let low = 0;
-    let high = tails.length;
-    while (low < high) {
-      const mid = (low + high) >> 1;
-      if (pairs[tails[mid]!]![1] < value) low = mid + 1;
-      else high = mid;
+/**
+ * Pairs changed blocks with what became of them, in order: the ones with the most words in common, so
+ * that a paragraph put above a reworded one isn't taken for it, and as many pairs as there can be.
+ */
+function pairRun(before: readonly string[], after: readonly string[]): Array<[number, number]> {
+  const [n, m] = [before.length, after.length];
+  if ((n === 1 && m === 1) || n * m > MOST_PAIRS) return Array.from({ length: Math.min(n, m) }, (_, index) => [index, index]);
+  const [a, b] = [before, after].map((texts) => texts.map((text) => new Set(wordsOf(text).map((word) => word.text))));
+  const weight = (i: number, j: number) => {
+    let shared = 0;
+    for (const word of a![i]!) if (b![j]!.has(word)) shared++;
+    return 1 + (10 * shared) / Math.max(1, a![i]!.size, b![j]!.size);
+  };
+  const width = m + 1;
+  const best = new Float64Array((n + 1) * width);
+  const taken = new Float64Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      taken[i * width + j] = weight(i, j) + best[(i + 1) * width + j + 1]!;
+      best[i * width + j] = Math.max(taken[i * width + j]!, best[(i + 1) * width + j]!, best[i * width + j + 1]!);
     }
-    if (low > 0) previous[index] = tails[low - 1]!;
-    tails[low] = index;
-  });
-  const out: Array<[number, number]> = [];
-  for (let k = tails.length ? tails[tails.length - 1]! : -1; k >= 0; k = previous[k]!) out.unshift(pairs[k]!);
-  return out;
+  }
+  const pairs: Array<[number, number]> = [];
+  for (let i = 0, j = 0; i < n && j < m; ) {
+    const here = best[i * width + j]!;
+    if (here === taken[i * width + j]) pairs.push([i++, j++]);
+    else if (here === best[(i + 1) * width + j]) i++;
+    else j++;
+  }
+  return pairs;
 }
 
 /**
@@ -132,10 +93,18 @@ export function alignBlocks(base: readonly string[], side: readonly string[]): A
     for (let i = previousBase + 1; i < nextBase; i++) baseRun.push(i);
     const sideRun: number[] = [];
     for (let j = previousSide + 1; j < nextSide; j++) sideRun.push(j);
-    const paired = Math.min(baseRun.length, sideRun.length);
-    for (let k = 0; k < paired; k++) rep[baseRun[k]!]!.to = [sideRun[k]!];
-    const added = sideRun.slice(paired);
-    if (added.length > 0) ins[paired > 0 ? baseRun[paired - 1]! + 1 : nextBase]!.push(...added);
+    const pairs = pairRun(
+      baseRun.map((i) => base[i]!),
+      sideRun.map((j) => side[j]!),
+    ).map(([k, l]) => [baseRun[k]!, sideRun[l]!] as const);
+    for (const [i, j] of pairs) rep[i]!.to = [j];
+    for (const j of sideRun) {
+      if (pairs.some(([, paired]) => paired === j)) continue;
+      // Above the next changed block, or under the last one.
+      const next = pairs.find(([, paired]) => paired > j);
+      const last = pairs.at(-1);
+      ins[next ? next[0] : last ? last[0] + 1 : nextBase]!.push(j);
+    }
   };
   for (const [i, j] of matchBlocks(base, side)) {
     settle(i, j);
@@ -174,8 +143,20 @@ export function mergePages(base: string, theirs: string, ours: string, kit: Mark
     const o = toOurs.rep[g]!;
     if (t.kept && o.kept) pieces.push({ text: B.raws[g]!, at: { base: g, theirs: t.to[0], ours: o.to[0] } });
     else if (t.kept) for (const j of o.to) pushOurs(j);
-    // Only they changed it, or both did: theirs.
-    else for (const j of t.to) pushTheirs(j);
+    else if (o.kept || o.to.length === 0) for (const j of t.to) pushTheirs(j);
+    // They took it out while somebody was writing in it.
+    else if (t.to.length === 0) {
+      for (const j of o.to) if (isWriting(O.raws[j]!, B.raws[g]!)) pushOurs(j);
+    } else for (const text of both(B.source.blocks[g]!, T.source.blocks[t.to[0]!]!, O.source.blocks[o.to[0]!]!)) pieces.push({ text, at: { theirs: t.to[0], ours: o.to[0] } });
+  }
+
+  /** A block both changed; both blocks when they don't make one together, and theirs when ours only corrected something. */
+  function both(before: SourceBlock, their: SourceBlock, our: SourceBlock): string[] {
+    const byLine = [before, their, our].some((block) => block.rows !== undefined || block.nodes[0]?.type === "codeBlock");
+    const merged = mergeWords(before.raw, their.raw, our.raw, byLine ? "lines" : "words");
+    const read = parsePage(merged, kit).blocks;
+    if (read.length === 1 && read[0]!.nodes[0]?.type === their.nodes[0]?.type && (their.rows === undefined) === (read[0]!.rows === undefined)) return [merged];
+    return isWriting(our.raw, `${before.raw} ${their.raw}`) ? [their.raw, our.raw] : [their.raw];
   }
 
   const eol = T.source.eol;

@@ -5,6 +5,7 @@
 // which wakes it. For runs only. Framework-free but for the MCP SDK and zod.
 import type { CallToolResult, McpServer, RegisteredTool } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import { MAX_ABOUT_TEXT } from '../../chats/lib/message-about.js';
 import { AppError } from '../../common/lib/errors.js';
 import { ToolError } from '../../mcp/lib/paths.js';
 import {
@@ -70,6 +71,13 @@ export function registerDecisionTools(server: McpServer, toolset: () => Decision
           .array(z.object({ path: z.string().trim().min(1).max(4096).describe('A workspace file they can open.'), alt: z.string().trim().max(200).optional() }))
           .max(MAX_IMAGES)
           .optional(),
+        about: z
+          .object({
+            path: z.string().trim().min(1).max(4096).describe('The workspace file, such as /General/offer.md.'),
+            quote: z.string().trim().min(1).max(MAX_ABOUT_TEXT).optional().describe('The words in it, exactly as they stand there.'),
+          })
+          .optional()
+          .describe('The place your question is about: people see the question there too, beside the words.'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },

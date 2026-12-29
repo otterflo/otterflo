@@ -2,15 +2,14 @@ import { isApiError } from "@/lib/http/errors";
 import type { AgentSession } from "./api";
 
 /*
- * What W118 shows of a session, as plain data: the marker, "Paused since", how often to ask
- * again, the Start fresh copy, and what a refused Start fresh says. No word here names what the
- * agent runs in.
+ * What people see of a session, as plain data: how it is, "Paused since", how often to ask again, the
+ * words of Start fresh, and what a refused one says. No word here names what the agent runs in.
  */
 
 export type MarkerState = "ready" | "paused" | "resuming";
 
 /**
- * The header's marker: nothing without a live session. While a run works there (`working`) it
+ * How it is: nothing without a live session. While a run works there (`working`) it
  * never says Ready: the run's own line says what the agent is doing, so only Resuming shows.
  */
 export function markerOf(session: AgentSession | null | undefined, working = false): MarkerState | null {
@@ -48,7 +47,7 @@ export function clockLabel(iso: string, now: Date = new Date()): string {
   return `${date.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
 }
 
-/** The paused marker's tooltip: when it paused, and that nothing is lost. */
+/** Since when it is paused, and that nothing is lost. */
 export function pausedTooltip(session: AgentSession, now: Date = new Date()): { title: string; note: string } {
   const since = session.stateSince ? clockLabel(session.stateSince, now) : "";
   return { title: since ? `Paused since ${since}` : "Paused", note: "Your next message picks up right here" };

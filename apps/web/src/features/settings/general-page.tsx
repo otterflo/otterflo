@@ -14,6 +14,7 @@ import {
 } from "@otterflo/ui/components/alert-dialog";
 import { Button } from "@otterflo/ui/components/button";
 import { toast } from "@otterflo/ui/components/sonner";
+import { CUT, showCutText } from "@otterflo/ui/lib/cut-text";
 import { Copy01Icon, HugeiconsIcon, InformationCircleIcon, Logout03Icon, Shield01Icon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
@@ -22,7 +23,7 @@ import { WorkspaceUrlField } from "@/features/workspaces/address-field";
 import { openWorkspace } from "@/features/workspaces/open-workspace";
 import { settingsMembersQuery, useRemoveMember, useUpdateWorkspace } from "./api";
 import { canManageWorkspace } from "./permissions";
-import { InlineTextField, SettingsCard, SettingsPage, SettingsRow, SettingsSection } from "./settings-page";
+import { InlineTextField, ManagersNote, PageNote, SettingsCard, SettingsPage, SettingsRow, SettingsSection } from "./settings-page";
 
 /** W26 and W88, General: the workspace's name, its URL and ID, and leaving it. */
 export function GeneralPage() {
@@ -46,19 +47,24 @@ function GeneralForm() {
     <SettingsPage title="General">
       <SettingsSection title="Workspace">
         <SettingsCard>
-          <SettingsRow label="Name" htmlFor="workspace-name">
-            <InlineTextField
-              id="workspace-name"
-              value={workspace.name}
-              disabled={!manage}
-              maxLength={64}
-              autoComplete="organization"
-              validate={(next) => (!next ? "Name your workspace." : null)}
-              onSave={async (name) => {
-                await update.mutateAsync({ name });
-                toast.success("Name saved");
-              }}
-            />
+          <SettingsRow label="Name" htmlFor={manage ? "workspace-name" : undefined}>
+            {manage ? (
+              <InlineTextField
+                id="workspace-name"
+                value={workspace.name}
+                maxLength={64}
+                autoComplete="organization"
+                validate={(next) => (!next ? "Name your workspace." : null)}
+                onSave={async (name) => {
+                  await update.mutateAsync({ name });
+                  toast.success("Name saved");
+                }}
+              />
+            ) : (
+              <span {...CUT} onPointerEnter={showCutText} className="truncate px-2.5 text-sm @max-[620px]/page:px-0">
+                {workspace.name}
+              </span>
+            )}
           </SettingsRow>
           <SettingsRow
             label="Workspace URL"
@@ -67,14 +73,19 @@ function GeneralForm() {
             description={
               <span className="flex flex-col gap-1">
                 <span>Every link to a file, chat, task or invite carries it.</span>
-                <span className="flex items-center gap-1">
-                  <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.75} aria-hidden className="size-3" />
-                  Owners and admins
-                </span>
+                {/* A member reads it under the card, for all of it. */}
+                {manage ? (
+                  <span className="flex items-center gap-1">
+                    <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.75} aria-hidden className="size-3" />
+                    Owners and admins
+                  </span>
+                ) : null}
               </span>
             }
           >
-            <WorkspaceUrlField workspace={workspace} manage={manage} save={(slug) => update.mutateAsync({ slug })} />
+            <div className="w-[420px] max-w-full *:w-full">
+              <WorkspaceUrlField workspace={workspace} manage={manage} save={(slug) => update.mutateAsync({ slug })} />
+            </div>
           </SettingsRow>
           <SettingsRow label="Workspace ID" description="For scripts and API calls" height={52}>
             <div className="flex h-7 items-center justify-between gap-2 rounded-md bg-muted pr-1 pl-2.5">
@@ -96,27 +107,20 @@ function GeneralForm() {
             </div>
           </SettingsRow>
         </SettingsCard>
-        {!manage ? <p className="px-1 pt-1 text-xs text-muted-foreground">Only owners and admins can change these.</p> : null}
+        {!manage ? <ManagersNote /> : null}
       </SettingsSection>
 
       <SettingsSection title="Leave workspace">
         <SettingsCard>
-          <div className="flex items-center gap-3 px-3.5 py-3">
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="font-medium">Leave {workspace.name}</span>
-              <span className="text-xs text-muted-foreground">
-                You lose its files, chats and tasks, and your API keys for it stop working.
-              </span>
-            </div>
-            <Button
-              variant="outline"
-              disabled={onlyOwner}
-              onClick={() => setLeaving(true)}
-              className="text-destructive"
-            >
+          <SettingsRow
+            label={`Leave ${workspace.name}`}
+            description="You lose its files, chats and tasks, and your API keys for it stop working."
+            controlWidth="auto"
+          >
+            <Button variant="outline" disabled={onlyOwner} onClick={() => setLeaving(true)} className="text-destructive">
               Leave workspace
             </Button>
-          </div>
+          </SettingsRow>
         </SettingsCard>
         {onlyOwner ? <LastOwnerNote message={refusal} /> : null}
       </SettingsSection>
@@ -142,25 +146,24 @@ const membersLink = "font-medium text-link hover:underline focus-visible:underli
  */
 export function LastOwnerNote({ message }: { message?: string | null }) {
   return (
-    <p className="flex items-center gap-1.5 px-1 pt-1 text-xs text-muted-foreground">
-      <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={2} aria-hidden className="size-[13px] shrink-0" />
+    <PageNote icon={InformationCircleIcon}>
       {message ? (
-        <span>
+        <>
           {message}{" "}
           <Link {...at.settings("members")} className={membersLink}>
             Open Members
           </Link>
-        </span>
+        </>
       ) : (
-        <span>
+        <>
           You're the only owner. Make someone else an owner on{" "}
           <Link {...at.settings("members")} className={membersLink}>
             Members
           </Link>{" "}
           before you leave.
-        </span>
+        </>
       )}
-    </p>
+    </PageNote>
   );
 }
 

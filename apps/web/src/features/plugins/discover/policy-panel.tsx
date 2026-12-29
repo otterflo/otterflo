@@ -1,29 +1,28 @@
-import { Link } from "@tanstack/react-router";
-import { useState } from "react";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
+import { useId, useState } from "react";
+import { Card } from "@otterflo/ui/components/card";
+import { ChoiceButton } from "@otterflo/ui/components/choice-button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { RulePicker, RuleRow } from "@otterflo/ui/components/rule-picker";
 import { toast } from "@otterflo/ui/components/sonner";
-import { ArrowRight01Icon, HugeiconsIcon, LockIcon, PencilEdit02Icon, Shield01Icon, ViewIcon } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
-import { Segmented } from "@/features/settings/segmented";
+import { Switch } from "@otterflo/ui/components/switch";
+import { SquareLock01Icon } from "@otterflo/ui/lib/icons";
+import { RULES, type Rule } from "@otterflo/ui/lib/rule-words";
+import { failureText } from "@/lib/http/failure-text";
 import { useSetPolicyApp } from "../api";
-import { RULES } from "../abilities";
-import { allowedLine, CHOICE_HINT, choiceOf, type GroupChoice, groupChoice, groupLine, TOOL_CHOICES, type ToolChoice, toolsPatch } from "../policy";
-import { RuleToggle } from "../rules";
-import type { AppApi, AppApiGroup, AppPolicy, Rule, ToolPolicy } from "../types";
-import { discoverAt } from "./routes";
+import { allowedLine, choiceOf, countingPolicy, type GroupChoice, groupChoice, groupLine, TOOL_CHOICES, type ToolChoice, toolsPatch } from "../policy";
+import type { AppApi, AppApiGroup, AppPolicy, ToolPolicy } from "../types";
 
 /*
- * P18's "Workspace policy" panel at the top of an app's page, for owners and admins: whether teams
- * can use the app (Allowed / Not allowed), and its tool rules: each account decides ("Teams
- * decide"), or the workspace sets some, per group (Reads, Changes) or per tool, as a floor ("At
- * least") or a lock ("Locked"). Every change saves at once (`PUT …/plugin-policy/apps/:key`).
+ * What the workspace decides about one app, for owners and admins: whether teams can use it, and
+ * which of its tools' rules the workspace sets, for all reads, all changes or one tool. Every change
+ * saves at once.
  */
 
 type ToolsInput = Record<string, ToolPolicy | null>;
 
 const takesOf = (api: AppApi): readonly Rule[] => api.takes ?? RULES;
-/** A floor at Runs holds nothing back: floors start at Needs approval. */
-const choiceTakes = (takes: readonly Rule[], choice: ToolChoice): Rule[] => (choice === "floor" ? takes.filter((rule) => rule !== "allowed") : [...takes]);
+/** At least "Always allow" would hold nothing back. */
+const choiceTakes = (takes: readonly Rule[], choice: GroupChoice): readonly Rule[] => (choice === "floor" ? takes.filter((rule) => rule !== "allowed") : takes);
 
 export function WorkspacePolicyPanel({
   workspaceId,
@@ -40,148 +39,72 @@ export function WorkspacePolicyPanel({
   policy: AppPolicy;
   apis: { reads: AppApiGroup; changes: AppApiGroup };
 }) {
+  const allowed = useId();
   const save = useSetPolicyApp(workspaceId);
-  const held = policy.locked + policy.floors;
-  const [setSome, setSetSome] = useState(held > 0);
   const send = (input: { allowed?: boolean; tools?: ToolsInput }, done?: string) =>
     save.mutate(
       { key: appKey, input },
       {
         onSuccess: () => (done ? toast.success(done) : undefined),
-        onError: (error) => toast.error("Couldn't change the policy", { description: error instanceof Error ? error.message : undefined }),
+        onError: (error) => toast.error("Couldn’t change it", { description: failureText(error, "Try again in a moment.") }),
       },
     );
-  const all = [...apis.reads.items, ...apis.changes.items];
-  const showRules = setSome || held > 0;
+  const group = (title: string, items: AppApi[]) =>
+    items.length ? <GroupRules title={title} items={items} tools={policy.tools} busy={save.isPending} onSend={(tools) => send({ tools })} /> : null;
 
   return (
-    <section aria-label="Workspace policy" className="flex flex-col overflow-hidden rounded-[10px] border border-border bg-background">
-      <header className="flex min-h-11 items-center gap-2 border-b border-border bg-sidebar px-4">
-        <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.8} aria-hidden className="size-3.5 shrink-0 text-foreground" />
-        <h2 className="text-sm font-semibold text-foreground">Workspace policy</h2>
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">Only owners and admins see this</span>
-        <Link {...discoverAt.policy()} search={{}} className="flex shrink-0 items-center gap-0.5 text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
-          All plugin policies
-          <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
-        </Link>
-      </header>
-      <PanelRow
-        title={`Teams can use ${appName}`}
-        line={allowedLine({ mode: policy.mode, allowed: policy.allowed, accounts: policy.accounts, app: appName, workspace: workspaceName })}
-      >
-        <Segmented
-          label={`Teams can use ${appName}`}
-          value={policy.allowed ? "allowed" : "off"}
-          options={[
-            { value: "allowed", label: "Allowed" },
-            { value: "off", label: "Not allowed" },
-          ]}
-          disabled={save.isPending}
-          onChange={(value) => send({ allowed: value === "allowed" }, value === "allowed" ? `${appName} is allowed` : `${appName} is turned off`)}
-        />
-      </PanelRow>
-      <PanelRow title="Tool rules" line="Lock a rule for every account, set the least it may be, or leave it to whoever manages each account." last={!showRules}>
-        <Segmented
-          label="Tool rules"
-          value={showRules ? "some" : "teams"}
-          options={[
-            { value: "teams", label: "Teams decide" },
-            { value: "some", label: "Set some" },
-          ]}
-          disabled={save.isPending}
-          onChange={(value) => {
-            if (value === "some") return setSetSome(true);
-            setSetSome(false);
-            if (held > 0) send({ tools: toolsPatch(all.map((api) => ({ api: api.api, takes: takesOf(api) })), "teams", null) });
-          }}
-        />
-      </PanelRow>
-      {showRules ? (
-        <div className="flex flex-col gap-3 px-4 pb-4">
-          <GroupRules title="Reads" icon={ViewIcon} group={apis.reads} tools={policy.tools} busy={save.isPending} onSend={(tools) => send({ tools })} />
-          <GroupRules title="Changes" icon={PencilEdit02Icon} group={apis.changes} tools={policy.tools} busy={save.isPending} onSend={(tools) => send({ tools })} />
+    <div className="flex min-w-0 flex-col gap-4">
+      <div className="flex min-w-0 items-center gap-5">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h3 id={allowed} className="text-sm font-medium text-foreground">
+            Teams can use {appName}
+          </h3>
+          <p className="text-xs text-muted-foreground">{allowedLine({ mode: policy.mode, allowed: policy.allowed, accounts: policy.accounts, app: appName, workspace: workspaceName })}</p>
         </div>
-      ) : null}
-    </section>
-  );
-}
-
-function PanelRow({ title, line, last = false, children }: { title: string; line: string; last?: boolean; children: React.ReactNode }) {
-  return (
-    <div className={cn("flex min-w-0 items-center gap-4 px-4 py-3", !last && "border-b border-border")}>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <h3 className="text-sm font-medium text-foreground">{title}</h3>
-        <p className="text-xs text-muted-foreground">{line}</p>
+        <Switch
+          aria-labelledby={allowed}
+          checked={policy.allowed}
+          disabled={save.isPending}
+          onCheckedChange={(next) => send({ allowed: next }, next ? `${appName} is allowed` : `${appName} is turned off`)}
+        />
       </div>
-      {children}
+      {group("Reads", apis.reads.items)}
+      {group("Changes", apis.changes.items)}
     </div>
   );
 }
 
-const GROUP_CHOICES: ReadonlyArray<{ value: GroupChoice; label: string }> = [...TOOL_CHOICES, { value: "per_tool", label: "Per tool" }];
+const GROUP_CHOICES = [...TOOL_CHOICES, { value: "per_tool" as const, label: "Per tool", hint: "Each tool has a choice of its own" }];
 
-/** Reads or Changes: one choice for every tool of it, or each tool its own ("Per tool"). */
-function GroupRules({
-  title,
-  icon,
-  group,
-  tools,
-  busy,
-  onSend,
-}: {
-  title: string;
-  icon: typeof ViewIcon;
-  group: AppApiGroup;
-  tools: Record<string, ToolPolicy>;
-  busy: boolean;
-  onSend: (tools: ToolsInput) => void;
-}) {
-  const items = group.items;
+/** Reads or Changes: one choice for every tool of it, or each tool its own. */
+function GroupRules({ title, items, tools, busy, onSend }: { title: string; items: AppApi[]; tools: Record<string, ToolPolicy>; busy: boolean; onSend: (tools: ToolsInput) => void }) {
+  const counting = Object.fromEntries(items.flatMap((item) => (tools[item.api] ? [[item.api, countingPolicy(tools[item.api], takesOf(item))!]] : [])));
   const current = groupChoice(
     items.map((item) => item.api),
-    tools,
+    counting,
   );
   const [perTool, setPerTool] = useState(current.choice === "per_tool");
-  if (!items.length) return null;
   const choice: GroupChoice = perTool ? "per_tool" : current.choice;
-  const set = items.filter((item) => tools[item.api]).length;
+  const set = Object.keys(counting).length;
   const takes = RULES.filter((rule) => items.some((item) => takesOf(item).includes(rule)));
   const patchAll = (to: ToolChoice, rule: Rule | null) => onSend(toolsPatch(items.map((item) => ({ api: item.api, takes: takesOf(item) })), to, rule));
   return (
-    <div className="flex flex-col overflow-hidden rounded-[10px] border border-border">
-      <div className="flex min-h-12 items-center gap-2 px-3">
-        <HugeiconsIcon icon={icon} strokeWidth={1.8} aria-hidden className="size-3.5 shrink-0 text-foreground" />
-        <h4 className="text-xs font-semibold text-foreground">{title}</h4>
-        <span className="min-w-0 flex-1 truncate text-[12px] leading-4 text-muted-foreground">{groupLine(items.length, set)}</span>
-        <ChoiceSelect
-          label={`${title}: who sets the rule`}
+    <Card className="bg-transparent">
+      <RuleRow label={title} note={groupLine(items.length, set)}>
+        <WhoDecides
+          label={`${title}: who decides`}
           value={choice}
           options={GROUP_CHOICES}
           disabled={busy}
           onChange={(value) => {
-            if (value === "per_tool") return setPerTool(true);
-            setPerTool(false);
-            patchAll(value, current.rule);
+            setPerTool(value === "per_tool");
+            if (value !== "per_tool") patchAll(value, current.rule);
           }}
         />
-        <span className="flex w-[116px] shrink-0 justify-end">
-          {choice === "floor" || choice === "lock" ? (
-            <RuleToggle value={current.rule} takes={choiceTakes(takes, choice)} label={`Every ${title.toLowerCase().replace(/s$/, "")}`} disabled={busy} onPick={(rule) => patchAll(choice, rule)} />
-          ) : (
-            <span aria-hidden className="pr-2 text-muted-foreground">
-              —
-            </span>
-          )}
-        </span>
-      </div>
-      {choice === "per_tool" ? (
-        <ul className="flex flex-col border-t border-border">
-          {items.map((item) => (
-            <ToolRow key={item.api} item={item} policy={tools[item.api] ?? null} busy={busy} onSend={onSend} />
-          ))}
-        </ul>
-      ) : null}
-    </div>
+        {choice === "floor" || choice === "lock" ? <RulePicker label={`All ${title.toLowerCase()}`} value={current.rule} takes={choiceTakes(takes, choice)} disabled={busy} onPick={(rule) => patchAll(choice, rule)} /> : null}
+      </RuleRow>
+      {choice === "per_tool" ? items.map((item) => <ToolRow key={item.api} item={item} policy={counting[item.api] ?? null} busy={busy} onSend={onSend} />) : null}
+    </Card>
   );
 }
 
@@ -189,32 +112,14 @@ function ToolRow({ item, policy, busy, onSend }: { item: AppApi; policy: ToolPol
   const choice = choiceOf(policy);
   const takes = takesOf(item);
   return (
-    <li className="flex min-h-12 items-center gap-3 border-b border-border px-3 last:border-b-0">
-      <span title={item.api} className="min-w-0 flex-1 truncate text-xs text-foreground">
-        {item.title}
-      </span>
-      <span className="hidden shrink-0 text-[12px] leading-4 text-muted-foreground @3xl:inline">{CHOICE_HINT[choice]}</span>
-      <ChoiceSelect
-        label={`${item.title}: who sets the rule`}
-        value={choice}
-        options={TOOL_CHOICES}
-        disabled={busy}
-        onChange={(value) => onSend(toolsPatch([{ api: item.api, takes }], value, policy?.rule ?? null))}
-      />
-      <span className="flex w-[116px] shrink-0 justify-end">
-        <RuleToggle
-          value={policy?.rule ?? null}
-          takes={choiceTakes(takes, choice === "teams" ? "lock" : choice)}
-          label={item.title}
-          disabled={busy || choice === "teams"}
-          onPick={(rule) => (choice === "teams" ? undefined : onSend(toolsPatch([{ api: item.api, takes }], choice, rule)))}
-        />
-      </span>
-    </li>
+    <RuleRow label={item.title} data-rule={item.api}>
+      <WhoDecides label={`${item.title}: who decides`} value={choice} options={TOOL_CHOICES} disabled={busy} onChange={(value) => onSend(toolsPatch([{ api: item.api, takes }], value, policy?.rule ?? null))} />
+      {policy ? <RulePicker label={item.title} value={policy.rule} takes={choiceTakes(takes, choice)} disabled={busy} onPick={(rule) => onSend(toolsPatch([{ api: item.api, takes }], choice, rule))} /> : null}
+    </RuleRow>
   );
 }
 
-function ChoiceSelect<T extends string>({
+function WhoDecides<T extends GroupChoice>({
   label,
   value,
   options,
@@ -223,29 +128,33 @@ function ChoiceSelect<T extends string>({
 }: {
   label: string;
   value: T;
-  options: ReadonlyArray<{ value: T; label: string }>;
+  options: ReadonlyArray<{ value: T; label: string; hint: string }>;
   disabled: boolean;
   onChange: (value: T) => void;
 }) {
+  const now = options.find((option) => option.value === value)?.label ?? "";
   return (
-    <Select value={value} disabled={disabled} onValueChange={(next) => next && onChange(next as T)} items={Object.fromEntries(options.map((option) => [option.value, option.label]))}>
-      <SelectTrigger size="sm" aria-label={label} className="w-[120px] shrink-0">
-        <SelectValue>
-          {(current: string) => (
-            <span className="flex items-center gap-1.5">
-              {current === "lock" ? <HugeiconsIcon icon={LockIcon} strokeWidth={2} aria-hidden className="size-3" /> : null}
-              {options.find((option) => option.value === current)?.label ?? ""}
-            </span>
-          )}
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent>
-        {options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            {option.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        disabled={disabled}
+        render={
+          <ChoiceButton icon={value === "lock" ? SquareLock01Icon : undefined} aria-label={`${label}: ${now}`} className="shrink-0">
+            {now}
+          </ChoiceButton>
+        }
+      />
+      <DropdownMenuContent align="end" className="w-72">
+        <DropdownMenuRadioGroup aria-label={label} value={value} onValueChange={(next: T) => next !== value && onChange(next)}>
+          {options.map((option) => (
+            <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} closeOnClick className="items-start py-1.5">
+              <span className="min-w-0">
+                <span className="block">{option.label}</span>
+                <span className="block text-[12px] leading-4 text-muted-foreground">{option.hint}</span>
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

@@ -25,6 +25,8 @@ export function readPluginApproval(value: unknown): PluginApproval | null {
     editable: data.editable === true,
     waitsUntil: typeof data.waitsUntil === "string" ? data.waitsUntil : null,
     ...(data.waiting === true ? { waiting: true } : {}),
+    ...(typeof data.replaces === "string" && data.replaces ? { replaces: data.replaces } : {}),
+    ...(typeof data.replacedBy === "string" && data.replacedBy ? { replacedBy: data.replacedBy } : {}),
   };
 }
 

@@ -1,9 +1,11 @@
 /*
  * The instructions screens' words and rules, as plain functions (contracts/agents-anywhere.md,
- * "Instructions"): limits, who made a version, a request's diff and title, its outcome, and
+ * "Instructions"): limits, who changed them, a request's diff and title, its outcome, and
  * which Inbox items still need the person.
  */
-import type { InstructionAuthor, InstructionsRequest, InstructionVersion, RequestScope, StoredScope } from "./types";
+import { at } from "@/lib/links";
+import { whoDid, type InboxCrumb, type InboxLine, type InboxLineContext } from "@/features/inbox/rows";
+import type { InstructionAuthor, InstructionsRequest, RequestScope, StoredScope } from "./types";
 
 /** At most this many characters (the API refuses more). A team's file may be longer in Files; agents read 4,000 of it. */
 export const LIMITS: Record<StoredScope | "team", number> = { workspace: 8_000, personal: 4_000, team: 16_000 };
@@ -40,16 +42,6 @@ export function authorLine(author: Pick<InstructionAuthor, "name" | "agent" | "d
   return author.device ? `${who} on ${author.device}` : who;
 }
 
-/** What a version did: "Restored version 2", its reason, "Approved by Alex Morgan". */
-export function versionDetail(version: InstructionVersion): string {
-  if (version.restoredFrom !== null) return `restored version ${version.restoredFrom}`;
-  const parts: string[] = [];
-  if (version.reason) parts.push(version.reason.replace(/\.$/, ""));
-  if (version.approvedBy) parts.push(`approved by ${version.approvedBy.name}`);
-  if (parts.length) return parts.join(" · ");
-  return version.version === 1 ? "wrote them" : "changed them";
-}
-
 export type DiffRow = { kind: "added" | "removed" | "kept"; text: string } | { kind: "skipped" };
 
 /** A request's diff as rows. */
@@ -61,17 +53,6 @@ export function diffRows(diff: string): DiffRow[] {
     if (line.startsWith("- ")) return { kind: "removed", text: line.slice(2) };
     return { kind: "kept", text: line.startsWith("  ") ? line.slice(2) : line };
   });
-}
-
-/** "+3 −1". */
-export function diffCounts(diff: string): { added: number; removed: number } {
-  let added = 0;
-  let removed = 0;
-  for (const row of diffRows(diff)) {
-    if (row.kind === "added") added += 1;
-    else if (row.kind === "removed") removed += 1;
-  }
-  return { added, removed };
 }
 
 /** Which instructions: "the workspace's instructions", "Marketing's instructions". */
@@ -112,9 +93,12 @@ export function expiresText(expiresAt: string, now: Date = new Date()): string {
   return days === 1 ? "Expires tomorrow" : `Expires in ${days} days`;
 }
 
-/** An item that waits for the person: a request they can answer, or an outcome of theirs not marked done. */
+/**
+ * An item that waits for the person: a request they can answer, or how one of theirs ended, until
+ * they mark it done. Their own that nobody answered yet waits for an admin, not for them.
+ */
 export function needsYou(item: InstructionsRequest): boolean {
-  return item.kind === "instructions_request" ? item.status === "pending" : item.doneAt === null;
+  return item.kind === "instructions_request" ? item.status === "pending" : item.status !== "pending" && item.doneAt === null;
 }
 
 /** The Inbox's rows of this kind. */
@@ -133,11 +117,36 @@ export function instructionsRows(open: readonly InstructionsRequest[], handled: 
   });
   const waiting = open.filter(needsYou).map(row);
   const keys = new Set(waiting.map((one) => one.key));
-  return { needsYou: waiting, handled: handled.filter((item) => !needsYou(item)).map(row).filter((one) => !keys.has(one.key)) };
+  const ended = handled.filter((item) => !needsYou(item) && item.status !== "pending").map(row);
+  return { needsYou: waiting, handled: ended.filter((one) => !keys.has(one.key)) };
 }
 
-/** The handled row's word: "Approved", "Declined", "Expired", or for an outcome, "Marked done". */
-export function handledLabel(item: InstructionsRequest): string {
-  if (item.kind === "instructions_outcome") return "Marked done";
-  return item.status === "approved" ? "Approved" : item.status === "denied" ? "Declined" : "Expired";
+/** "Agent instructions › Marketing". */
+export const instructionsCrumbs = ({ item: { scope, team } }: InstructionsRow): InboxCrumb[] => [
+  { label: "Agent instructions", icon: "docs", leads: { target: at.settings("agents") } },
+  { label: scope === "team" ? (team?.name ?? "A team") : "Workspace" },
+];
+
+/** An item as a line in the Inbox's side panel: what would change, or how the person's own request ended. */
+export function instructionsLine({ item }: InstructionsRow, { handled, viewerId }: InboxLineContext): InboxLine {
+  const teamId = item.team?.id ?? null;
+  if (item.kind === "instructions_outcome") {
+    const who = item.decidedBy?.name ?? "An admin";
+    return {
+      face: item.decidedBy ? { person: item.decidedBy } : { icon: "docs" },
+      title: item.status === "approved" ? `${who} approved your change` : item.status === "denied" ? `${who} declined your change` : "Nobody answered your change",
+      from: item.scope === "team" ? `${item.team?.name ?? "A team"}'s instructions` : "The workspace's instructions",
+      note: handled ? "Done" : item.message,
+      teamId,
+    };
+  }
+  const who = whoDid(item.decidedBy, viewerId);
+  const ended = item.status === "approved" ? `${who ?? "Someone"} approved it` : item.status === "denied" ? `${who ?? "Someone"} declined it` : "Nobody answered in time";
+  return {
+    face: item.asker.agent ? { agent: { id: item.asker.agent.id } } : { person: item.asker.person },
+    title: requestTitle(item),
+    from: askerLine(item),
+    note: handled ? ended : null,
+    teamId,
+  };
 }

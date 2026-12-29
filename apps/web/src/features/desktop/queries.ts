@@ -1,8 +1,9 @@
 /**
  * The bridge's answers as queries, read again whenever the app says they changed.
  */
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { saveAtOnce } from "@/features/settings/api";
 import {
   desktopBridge,
   desktopFolders,
@@ -24,6 +25,7 @@ import {
   type OtterfloDesktopShell,
 } from "./bridge";
 import { driveRepos } from "./folder";
+import { keptAfter } from "./format";
 import { macRunsBusy } from "./mac-runs";
 import { desktopPlatform, guessPlatform } from "./platform";
 
@@ -115,6 +117,20 @@ export function useDesktopDrives() {
   const bridge = useBridge();
   useDesktopEvents();
   return useQuery<DesktopDrive[]>({ queryKey: desktopKeys.drives, queryFn: () => bridge.drives(), staleTime: 10_000 });
+}
+
+/** Keep on this Mac, for a whole drive (`path` is the drive's) or one of its folders. It shows at once, and goes back when the app refuses. */
+export function useKeepOnThisMac() {
+  const bridge = useBridge();
+  const queryClient = useQueryClient();
+  return useMutation(
+    saveAtOnce(queryClient, {
+      queryKey: desktopKeys.drives,
+      change: (drives: DesktopDrive[], input: { drive: DesktopDrive; path: string; keep: boolean }) => drives.map((drive) => (drive.id === input.drive.id ? keptAfter(drive, input.path, input.keep) : drive)),
+      save: ({ path, keep }) => bridge.keepOnThisMac(path, keep),
+      onSaved: () => void queryClient.invalidateQueries({ queryKey: desktopKeys.drives }),
+    }),
+  );
 }
 
 export function useClaudeCode() {

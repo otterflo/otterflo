@@ -1,22 +1,30 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { env } from "@/env";
+import { isDesktop } from "@/features/desktop/bridge";
+import { FetchEvents } from "./fetch-events";
 
 /*
- * The person's event stream in a browser (`GET /v1/me/events?only=github`, contracts/git-changes.md,
- * "Events"): one stream per tab while a changes panel, a Code tab or a pull request page is open,
- * so they update live, and their own polling while it is down (`useMeEventsConnected`).
+ * The person's event stream (`GET /v1/me/events?only=github,chats`, contracts/git-changes.md,
+ * "Events"): one stream per tab, for whoever listens. A changes panel, a Code tab or a pull request
+ * page hears GitHub's events while it is open, and polls while the stream is down
+ * (`useMeEventsConnected`); the chats hear that someone wrote in one shared with other people
+ * (features/chats/others-messages.ts).
  *
  * The stream opens with the first subscriber and closes a few seconds after the last one goes, so
- * moving between two screens that both listen keeps it. EventSource reconnects by itself after a
- * dropped connection; a refused one (an API from before browsers could open it) is tried again a
- * minute later. Events that came while it was down aren't replayed: a screen reads again when the
- * stream is back (`connected` turns true).
+ * moving between two screens that both listen keeps it. A dropped connection is opened again by
+ * itself. A refused one asks at once for GitHub's events alone (an API from before the chats had
+ * events refuses both together), and when that is refused too, is tried again a minute later.
+ * Events that came while it was down aren't replayed: a screen reads again when the stream is back
+ * (`connected` turns true).
  */
 
-/** The events a browser gets: GitHub's only. */
-export type GithubMeEventType = "github.branch.updated" | "github.changes.updated" | "github.pull.updated" | "github.account.updated";
+/** The events of a page's stream. */
+export type MeEventType = "github.branch.updated" | "github.changes.updated" | "github.pull.updated" | "github.account.updated" | "chat.messages.updated";
 
-const TYPES: readonly GithubMeEventType[] = ["github.branch.updated", "github.changes.updated", "github.pull.updated", "github.account.updated"];
+const TYPES: readonly MeEventType[] = ["github.branch.updated", "github.changes.updated", "github.pull.updated", "github.account.updated", "chat.messages.updated"];
+
+/** What a stream asks for, in the order it is tried. */
+const ASKS = ["github,chats", "github"] as const;
 
 /** After the last subscriber goes, the stream stays this long for the next screen. */
 const LINGER_MS = 5_000;
@@ -37,7 +45,7 @@ type EventSourceFactory = (url: string) => EventSourceLike;
 
 const CLOSED = 2;
 
-const listeners = new Map<GithubMeEventType, Set<Listener>>();
+const listeners = new Map<MeEventType, Set<Listener>>();
 const statusListeners = new Set<() => void>();
 let source: EventSourceLike | null = null;
 let connected = false;
@@ -47,12 +55,13 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let factory: EventSourceFactory | null = null;
 
 function defaultFactory(): EventSourceFactory | null {
+  if (isDesktop()) return (url) => new FetchEvents(url);
   if (typeof EventSource === "undefined") return null;
   return (url) => new EventSource(url, { withCredentials: true });
 }
 
-export function meEventsUrl(apiUrl: string = env.apiUrl): string {
-  return `${apiUrl}/v1/me/events?only=github`;
+export function meEventsUrl(apiUrl: string = env.apiUrl, only: (typeof ASKS)[number] = ASKS[0]): string {
+  return `${apiUrl}/v1/me/events?only=${only}`;
 }
 
 function setConnected(value: boolean) {
@@ -61,7 +70,7 @@ function setConnected(value: boolean) {
   for (const listener of statusListeners) listener();
 }
 
-function dispatch(type: GithubMeEventType, raw: string) {
+function dispatch(type: MeEventType, raw: string) {
   let data: unknown;
   try {
     data = JSON.parse(raw);
@@ -77,19 +86,24 @@ function dispatch(type: GithubMeEventType, raw: string) {
   }
 }
 
-function open() {
+function open(only: (typeof ASKS)[number] = ASKS[0]) {
   if (source || retryTimer) return;
   const make = factory ?? defaultFactory();
   if (!make) return;
-  const next = make(meEventsUrl());
+  const next = make(meEventsUrl(env.apiUrl, only));
+  let opened = false;
   source = next;
-  next.onopen = () => setConnected(true);
+  next.onopen = () => {
+    opened = true;
+    setConnected(true);
+  };
   next.onerror = () => {
     setConnected(false);
-    // Refused (a non-200 answer): EventSource gives up, so try again later ourselves.
+    // Refused (a non-200 answer): it gives up, so ask for less, or try again later ourselves.
     if (next.readyState === CLOSED && source === next) {
       next.close();
       source = null;
+      if (!opened && only === ASKS[0]) return open(ASKS[1]);
       retryTimer = setTimeout(() => {
         retryTimer = null;
         if (subscribers > 0) open();
@@ -110,7 +124,7 @@ function close() {
 }
 
 /** Listens for one type of event outside React; returns how to stop. `useMeEvent` is this in a hook. */
-export function subscribeMeEvent(type: GithubMeEventType, listener: Listener): () => void {
+export function subscribeMeEvent(type: MeEventType, listener: Listener): () => void {
   let set = listeners.get(type);
   if (!set) listeners.set(type, (set = new Set()));
   set.add(listener);
@@ -132,7 +146,7 @@ export function subscribeMeEvent(type: GithubMeEventType, listener: Listener): (
 }
 
 /** Calls `handler` with each event of `type` for the signed-in person while the component is mounted. */
-export function useMeEvent<T = Record<string, unknown>>(type: GithubMeEventType, handler: (data: T) => void): void {
+export function useMeEvent<T = Record<string, unknown>>(type: MeEventType, handler: (data: T) => void): void {
   const latest = useRef(handler);
   latest.current = handler;
   useEffect(() => subscribeMeEvent(type, (data) => latest.current(data as T)), [type]);
@@ -143,13 +157,20 @@ export function meEventsConnected(): boolean {
   return connected;
 }
 
+/** Calls `listener` each time the stream comes up, outside React; returns how to stop. */
+export function onMeEventsConnected(listener: () => void): () => void {
+  return onStatus(() => connected && listener());
+}
+
+function onStatus(listener: () => void): () => void {
+  statusListeners.add(listener);
+  return () => void statusListeners.delete(listener);
+}
+
 /** Whether the stream is up: a screen polls while it isn't. */
 export function useMeEventsConnected(): boolean {
   return useSyncExternalStore(
-    (listener) => {
-      statusListeners.add(listener);
-      return () => statusListeners.delete(listener);
-    },
+    onStatus,
     () => connected,
     () => false,
   );

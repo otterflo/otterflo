@@ -73,9 +73,9 @@ describe("invite details", () => {
   });
 
   it("says when the invite expires", () => {
-    expect(inviteExpiry(inDays(7), now)).toBe("Invite expires in 7 days");
-    expect(inviteExpiry(inDays(1), now)).toBe("Invite expires tomorrow");
-    expect(inviteExpiry(new Date(now.getTime() + 3_600_000).toISOString(), now)).toBe("Invite expires in 1 hour");
+    expect(inviteExpiry(inDays(7), now)).toBe("Expires in 7 days");
+    expect(inviteExpiry(inDays(1), now)).toBe("Expires tomorrow");
+    expect(inviteExpiry(new Date(now.getTime() + 3_600_000).toISOString(), now)).toBe("Expires in 1 hour");
     expect(inviteExpiry(inDays(-1), now)).toBeNull();
   });
 

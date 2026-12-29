@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, In, type Repository } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
+import { isSignedIn } from '../../auth/lib/looser.js';
 import { invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
@@ -85,10 +86,13 @@ export class FileReviewsService {
     return toDto(await this.reviews.findOneByOrFail({ workspaceId, userId: actor.userId, nodeId }));
   }
 
-  /** The node, read as the caller: null when it is gone or they can't see it. */
+  /**
+   * The node, read as the caller: null when it is gone or they can't see it. A signed-in person sees
+   * their own Private and what others shared with them, as they do in Files; an API key never does.
+   */
   private async file(actor: Actor, workspaceId: string, nodeId: string) {
     try {
-      const { token } = await this.storageAccess.issue(actor, workspaceId);
+      const { token } = await this.storageAccess.issue(actor, workspaceId, undefined, isSignedIn(actor) ? { myFiles: 'read' } : {});
       return await this.storage.withToken(token).node(nodeId);
     } catch (error) {
       if (error instanceof StorageError && error.unavailable) throw storageUnavailable();

@@ -1,5 +1,5 @@
 import { agentDisplayName, isBuiltInAgent, unavailableText, type AgentEntry } from "@/lib/agents";
-import { AUTO_KEY, effortLabels, type Effort } from "@/lib/effort";
+import { AUTO_KEY, AUTO_LABEL, effortLabels, type Effort } from "@/lib/effort";
 import { modelChoices, type ModelChoice, type ProviderLabel } from "./picker";
 
 /*
@@ -202,6 +202,14 @@ export function triggerLabel({
   const name = agentDisplayName(agent);
   const withModel = model && !ownPlan ? `, model ${model.label}` : "";
   return { name, detail: null, text: name, aria: `Agent: ${name}${withModel}` };
+}
+
+/**
+ * What the message box says of it, where it stands without its logo: "Sonnet 5.6", not "Claude
+ * Sonnet 5.6" (Claude Code keeps its name). Auto says of what: the mode beside it can be Auto too.
+ */
+export function boxModelName({ name }: Pick<TriggerLabel, "name">): string {
+  return name === AUTO_LABEL ? "Auto model" : name.replace(/^Claude (?=\S+ \d)/, "");
 }
 
 /** "$4", "$0.10", "$1.50", "$0.042": a price per million tokens, whole dollars without cents. */

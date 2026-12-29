@@ -1,9 +1,12 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { useState, type DragEvent, type KeyboardEvent } from "react";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@otterflo/ui/components/context-menu";
 import { DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut } from "@otterflo/ui/components/dropdown-menu";
+import { RowButton } from "@otterflo/ui/components/panel-row";
 import { Tree, TreeRow } from "@otterflo/ui/components/tree";
-import { HugeiconsIcon, Message01Icon, MoreHorizontalIcon, RepeatIcon, StarOffIcon, ArrowUpRight01Icon, ArrowUp01Icon, ArrowDown01Icon } from "@otterflo/ui/lib/icons";
+import { CUT } from "@otterflo/ui/lib/cut-text";
+import { HugeiconsIcon, StarOffIcon, ArrowUpRight01Icon, ArrowUp01Icon, ArrowDown01Icon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
@@ -18,6 +21,7 @@ import { ItemIcon, iconNodeId } from "@/features/icons";
 import { useTaskFiles } from "@/features/tasks/task-files";
 import { sameRef, useFavoriteActions, useFavorites, type Favorite, type FavoriteRef } from "./favorites";
 import { openRowMenu } from "./row-menu";
+import { moveAmongRows } from "./panel-keys";
 import { DropLine } from "./section-frame";
 
 /** What a dragged favorite carries: `kind:id`. */
@@ -78,18 +82,11 @@ export function FavoritesRows({ only, openItem, isSelected }: FavoritesFilter = 
   const search = useSearch({ strict: false }) as { chat?: string };
   const shown = shownFavorites(items, state);
 
-  const treeRef = useRef<HTMLDivElement>(null);
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const [menuKey, setMenuKey] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [landing, setLanding] = useState<string | null | undefined>(undefined);
   const currentFocus = focusKey && shown.some((item) => refKey(item) === focusKey) ? focusKey : shown[0] ? refKey(shown[0]) : null;
-
-  function focusRow(key: string | undefined) {
-    if (!key) return;
-    setFocusKey(key);
-    requestAnimationFrame(() => treeRef.current?.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(key)}"]`)?.focus());
-  }
 
   function open(item: Favorite) {
     setFocusKey(refKey(item));
@@ -129,22 +126,18 @@ export function FavoritesRows({ only, openItem, isSelected }: FavoritesFilter = 
     else favorites.move(item, shown[index + 2] ?? null);
   }
 
+  const rowKeyAt = (event: { target: EventTarget }) => (event.target as HTMLElement).closest<HTMLElement>("[data-row-key]")?.dataset.rowKey;
+
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const key = (event.target as HTMLElement).closest<HTMLElement>("[data-row-key]")?.dataset.rowKey;
-    const index = shown.findIndex((item) => refKey(item) === key);
-    const item = shown[index];
+    // Over the last one the arrows go on into the section after this.
+    if (moveAmongRows(event)) return;
+    const key = rowKeyAt(event);
+    const item = shown.find((each) => refKey(each) === key);
     if (!item) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if (event.altKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
       // ⌥↑ and ⌥↓ move the favorite itself.
-      if (event.altKey) moveBy(item, event.key === "ArrowUp" ? -1 : 1);
-      else {
-        const next = shown[index + (event.key === "ArrowUp" ? -1 : 1)];
-        if (next) focusRow(refKey(next));
-      }
-    } else if (event.key === "Home" || event.key === "End") {
-      event.preventDefault();
-      focusRow(refKey(shown[event.key === "Home" ? 0 : shown.length - 1]!));
+      moveBy(item, event.key === "ArrowUp" ? -1 : 1);
     } else if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       open(item);
@@ -185,9 +178,13 @@ export function FavoritesRows({ only, openItem, isSelected }: FavoritesFilter = 
       <ContextMenuTrigger
         render={
           <Tree
-            ref={treeRef}
             aria-label="Favorites"
-            className="relative px-2"
+            // No box around it: its icons stand under those in the team folders' boxes.
+            className="relative px-2 [--tree-start:7px]"
+            onFocus={(event) => {
+              const key = rowKeyAt(event);
+              if (key) setFocusKey(key);
+            }}
             onKeyDown={onKeyDown}
             onContextMenu={(event) => setMenuKey((event.target as HTMLElement).closest<HTMLElement>("[data-row-key]")?.dataset.rowKey ?? null)}
             onDragLeave={(event) => {
@@ -225,9 +222,9 @@ export function FavoritesRows({ only, openItem, isSelected }: FavoritesFilter = 
                 }}
                 icon={
                   item.kind === "chat" ? (
-                    <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} aria-hidden />
+                    <ColorIcon name="chats" />
                   ) : item.kind === "routine" ? (
-                    <HugeiconsIcon icon={RepeatIcon} strokeWidth={1.5} aria-hidden />
+                    <ColorIcon name="routines" />
                   ) : node && role ? (
                     <ItemIcon
                       nodeId={iconNodeId(node, role)}
@@ -247,28 +244,25 @@ export function FavoritesRows({ only, openItem, isSelected }: FavoritesFilter = 
                 }
                 onClick={() => open(item)}
                 // Where it lives, at the row's right edge, as a chat's time is in Chats; the ··· lies over it on hover.
-                trailing={place ? <span className="max-w-28 truncate pl-2 text-xs text-muted-foreground">{place}</span> : null}
+                trailing={place ? <span {...CUT} className="max-w-28 truncate text-xs text-muted-foreground">{place}</span> : null}
+                data-menu-open={menuKey === key ? "" : undefined}
                 actions={
-                  <button
-                    type="button"
+                  <RowButton
+                    label="More"
                     tabIndex={-1}
-                    aria-label="More"
-                    className="flex size-5 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground outline-none hover:bg-sidebar-border hover:text-foreground"
                     onClick={(event) => {
                       event.stopPropagation();
                       openRowMenu(event.currentTarget);
                     }}
-                  >
-                    <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} className="size-3.5" aria-hidden />
-                  </button>
+                  />
                 }
               >
-                <span className="truncate">{node ? displayName(node, state) : item.name}</span>
+                {node ? displayName(node, state) : item.name}
               </TreeRow>
             </div>
           );
         })}
-        {landing === null ? <DropLine className="-bottom-px" /> : null}
+        {landing === null ? <DropLine className="inset-x-4 -bottom-px" /> : null}
       </ContextMenuTrigger>
       <ContextMenuContent className="w-52">
         {menuItem ? (

@@ -275,6 +275,7 @@ const count = (text: string, char: string) => text.split(char).length - 1;
 function emphasisAt(src: string, at: number, links: boolean, depth: number): { before: string; part: InlinePart; end: number } | null {
   const char = src[at]!;
   const run = runLength(src, at, char);
+  if (!opens(src, at, run, char)) return null;
   const sizes = char === "~" ? (run === 2 ? [2] : []) : run >= 3 ? [3, 2, 1] : run === 2 ? [2, 1] : [1];
   for (const size of sizes) {
     const start = at + run - size;
@@ -294,7 +295,6 @@ function emphasisAt(src: string, at: number, links: boolean, depth: number): { b
 
 /** Where the emphasis opened by `size` markers at `start` closes, or null. */
 function closerOf(src: string, start: number, size: number, char: string, links: boolean): number | null {
-  if (!opens(src, start, size, char)) return null;
   let i = start + size;
   while (i < src.length) {
     const next = src[i]!;
@@ -317,7 +317,7 @@ function closerOf(src: string, start: number, size: number, char: string, links:
     }
     if (next === char) {
       const closing = runLength(src, i, char);
-      if (closing >= size && i > start + size && closes(src, i, size, char)) return i;
+      if (closing >= size && i > start + size && closes(src, i, closing, char)) return i;
       i += closing;
       continue;
     }
@@ -326,16 +326,17 @@ function closerOf(src: string, start: number, size: number, char: string, links:
   return null;
 }
 
-function opens(src: string, at: number, size: number, char: string): boolean {
-  const after = src[at + size];
+/** Whether the run of markers at `at` can open emphasis, by what stands before and after all of it. */
+function opens(src: string, at: number, run: number, char: string): boolean {
+  const after = src[at + run];
   if (after === undefined || SPACE.test(after)) return false;
   const before = at > 0 ? src[at - 1]! : " ";
   return char !== "_" || !WORD.test(before);
 }
 
-function closes(src: string, at: number, size: number, char: string): boolean {
+function closes(src: string, at: number, run: number, char: string): boolean {
   const before = src[at - 1];
   if (before === undefined || SPACE.test(before)) return false;
-  const after = src[at + size] ?? " ";
+  const after = src[at + run] ?? " ";
   return char !== "_" || !WORD.test(after);
 }

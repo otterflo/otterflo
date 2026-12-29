@@ -19,7 +19,7 @@ export function FolderChoices({ name, color, onSelect }: Props) {
   const ink = teamIconColor(color);
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <label className="flex h-8 items-center gap-2 rounded-md bg-muted px-2.5 text-muted-foreground focus-within:ring-1 focus-within:ring-primary">
+      <label className="flex h-8 items-center gap-2 rounded-md bg-muted px-2.5 text-muted-foreground focus-within:ring-1 focus-within:ring-border-focus">
         <HugeiconsIcon icon={Search01Icon} size={14} aria-hidden />
         <input
           type="search"
@@ -40,7 +40,7 @@ export function FolderChoices({ name, color, onSelect }: Props) {
                   key={id}
                   type="button"
                   className={cn(
-                    "flex h-[34px] min-w-0 items-center rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary aria-pressed:bg-accent",
+                    "flex h-[34px] min-w-0 items-center rounded-md outline-none hover:bg-accent focus-visible:bg-accent aria-pressed:bg-selected aria-pressed:focus-visible:bg-selected-hover",
                     searching ? "gap-3 px-2 text-[13px]" : "justify-center",
                   )}
                   aria-label={label}

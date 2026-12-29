@@ -8,6 +8,7 @@ import { GithubToolsService } from '../../github/services/github-tools.service.j
 import { isGoingStatus } from '../../runs/lib/run-types.js';
 import { ActiveRunsService } from '../../runs/services/active-runs.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
+import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import { type HelperView, isGoingHelper } from '../../swarms/lib/swarm-types.js';
 import { SwarmViewsService } from '../../swarms/services/swarm-views.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
@@ -16,15 +17,12 @@ import type { InFlightDto, InFlightLeadDto, InFlightPullRequestDto } from '../dt
 /** At most this many leads and pull requests on the page. */
 const MAX_LEADS = 30;
 const MAX_PULLS = 50;
-/** A finished agent whose review waits this long or less still shows its lead. */
+/** A finished agent whose pull request is open this long or less still shows its lead. */
 const REVIEW_DAYS = 14;
 
-/** Whether a helper still asks something of the person: going, or finished with files not reviewed or its pull request open. */
+/** Whether a helper still asks something of the person: going, or finished with its pull request open. Files it changed wait for nobody. */
 export function carried(helper: Pick<HelperView, 'state' | 'review'>): boolean {
-  if (isGoingHelper(helper.state)) return true;
-  const review = helper.review;
-  if (helper.state !== 'finished' || !review) return false;
-  return review.files > review.kept + review.rewound || review.pullRequest?.state === 'open';
+  return isGoingHelper(helper.state) || (helper.state === 'finished' && helper.review?.pullRequest?.state === 'open');
 }
 
 /**
@@ -43,6 +41,7 @@ export class InFlightService {
     private readonly runs: RunsService,
     private readonly views: SwarmViewsService,
     private readonly github: GithubToolsService,
+    private readonly shareRoots: ShareRootsService,
   ) {}
 
   async of(actor: Actor, workspaceId: string): Promise<InFlightDto> {
@@ -62,7 +61,7 @@ export class InFlightService {
     };
   }
 
-  /** The person's leads, a run or a local agent, while any of their agents is going or waits for review. */
+  /** The person's leads, a run or a local agent, while any of their agents is going or has a pull request open. */
   private async leads(actor: Actor, workspaceId: string): Promise<InFlightLeadDto[]> {
     const rows: Array<{ id: string; lead_run_id: string | null; lead_agent: { id: string; name: string }; device: string | null; lead_status: string | null }> = await this.dataSource.query(
       `SELECT s."id", s."lead_run_id", s."lead_agent", c."device", l."status" AS "lead_status"
@@ -113,6 +112,7 @@ export class InFlightService {
   private async pullRequests(actor: Actor, workspaceId: string): Promise<InFlightPullRequestDto[]> {
     const rows: Array<{
       id: string;
+      mount_id: string | null;
       task_id: string | null;
       chat_id: string | null;
       pr_number: number;
@@ -127,20 +127,21 @@ export class InFlightService {
       task_title: string | null;
     }> = await this.dataSource.query(
       `SELECT b."id", b."task_id", b."chat_id", b."pr_number", b."pr_url", b."pr_title", b."head_sha", b."pushed_sha", b."watch",
-         m."repo", m."installation_id", c."title" AS "chat_title",
+         CASE WHEN t."root_id" = ANY($3::uuid[]) THEN m."id" END AS "mount_id", m."repo", m."installation_id", c."title" AS "chat_title",
          (SELECT ti."title" FROM "task_index" ti WHERE ti."workspace_id" = b."workspace_id" AND ti."task_id" = b."task_id" LIMIT 1) AS "task_title"
-       FROM "github_task_branches" b JOIN "repo_mounts" m ON m."id" = b."mount_id"
+       FROM "github_task_branches" b JOIN "repo_mounts" m ON m."id" = b."mount_id" JOIN "teams" t ON t."id" = m."team_id"
        LEFT JOIN "chats" c ON c."id" = b."chat_id"
        WHERE b."workspace_id" = $1 AND b."pr_number" IS NOT NULL AND b."pr_state" = 'open'
          AND ((b."chat_id" IS NOT NULL AND c."created_by" = $2 AND c."deleted_at" IS NULL) OR (b."task_id" IS NOT NULL AND b."started_by" = $2))
        ORDER BY b."updated_at" DESC LIMIT ${MAX_PULLS}`,
-      [workspaceId, actor.userId],
+      [workspaceId, actor.userId, await this.shareRoots.rootsOf(workspaceId, actor.userId)],
     );
     const checks = await this.github.headChecks(
       workspaceId,
       rows.map((row) => ({ key: row.id, repo: row.repo, installationId: row.installation_id, headSha: row.head_sha ?? row.pushed_sha })),
     );
     return rows.map((row) => ({
+      mountId: row.mount_id,
       repo: row.repo,
       number: row.pr_number,
       title: row.pr_title ?? `#${row.pr_number}`,

@@ -54,9 +54,11 @@ interface Call {
   noStart?: boolean;
 }
 
-function messageOf(error: unknown): string | null {
+/** What a tool call that failed tells the agent: a problem it can fix in its own words, anything else logged. */
+export function problemText(error: unknown): string {
   if (error instanceof DesignError || error instanceof DesignOpError || error instanceof ToolError || error instanceof AppError) return error.message;
-  return null;
+  logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error));
+  return 'Something went wrong. Try again.';
 }
 
 /** Runs a design tool with its activity events. Problems the agent can fix come back as tool errors. */
@@ -95,9 +97,7 @@ async function run(open: () => Promise<DesignToolContext>, call: Call, work: (to
     }
     return { content: outcome.content };
   } catch (error) {
-    const message = messageOf(error);
-    if (!message) logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error));
-    const text = message ?? 'Something went wrong. Try again.';
+    const text = problemText(error);
     await tell('failed', given, call.oids ?? [], text).catch(() => undefined);
     return { isError: true, content: [{ type: 'text', text }] };
   }
@@ -436,7 +436,9 @@ export function registerDesignTools(server: McpServer, open: () => Promise<Desig
     'design_delete_nodes',
     {
       title: 'Delete layers',
-      description: 'Deletes elements and what is inside them. The artboard’s own id deletes the artboard (it can be brought back from its file’s history).',
+      description:
+        'Deletes elements and what is inside them; an earlier version of the artboard’s file brings them back. The artboard’s own id deletes the whole ' +
+        'artboard instead: a person is asked first, every time, and no tool here brings it back.',
       inputSchema: { path, artboard, oids },
       annotations: writes,
     },

@@ -1,24 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { firingsQuery, routineQuery } from "@/features/routines/api";
-import { RoutineIcon } from "@/features/routines/bits";
 import type { Routine } from "@/features/routines/types";
 import { formatDay } from "@/features/tasks/format";
 import { ONCE, useItems, useOpening } from "../../item-resolve";
 import { routineFacts } from "../../item-views";
 import { lastRuns, routineTrailing, runsLine } from "../record-facts";
 import { RecordPanel, RecordRuns } from "../record-panel";
-import { RecordDot, RecordRow, RecordRowLocked, RecordRowSkeleton } from "../record-row";
+import { RecordRow, RecordRowLocked, RecordRowSkeleton } from "../record-row";
 import { isForbidden, type RecordKindProps } from "./common";
 
 /*
- * A routine's row (Paper "Chat · Record cards library", 01 and 03): its name and schedule, a dot
- * (on, or paused), when it runs next. Open: the agent's note, its last runs as small squares
- * (green, or the destructive color for one that failed) and the next one, Open routine.
+ * A routine's row: its name and schedule, and when it runs next, or that it is paused. Open: the
+ * agent's note, its last runs as small squares (green, or red for one that failed) and the next one,
+ * Open routine.
  */
 
-const ICON = <HugeiconsIcon icon={RoutineIcon} strokeWidth={1.5} aria-hidden />;
+const ICON = <ColorIcon name="routines" />;
 
 export function RoutineRecord({ routineId, rowId, note, fallback }: RecordKindProps & { routineId: string }) {
   const items = useItems();
@@ -38,7 +37,6 @@ export function RoutineRecord({ routineId, rowId, note, fallback }: RecordKindPr
       icon={ICON}
       title={facts.title}
       suffix={schedule}
-      lane={<RecordDot tone={routine.data.state === "paused" ? "muted" : "success"} />}
       trailing={routineTrailing(routine.data, items.now)}
       tooltip={[facts.title, ...facts.meta].join(" · ")}
     >

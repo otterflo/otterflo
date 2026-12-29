@@ -22,6 +22,8 @@ import { linkedTasks } from '../lib/linked-tasks.js';
 export const MAX_LINKS = 50;
 /** Designs update_task links or unlinks in one call at most. */
 export const MAX_TOOL_LINKS = 20;
+/** Linked designs the task list gives for each task at most: what a card can show. */
+export const LISTED_LINKS = 4;
 
 interface LinkRow {
   design_node_id: string;
@@ -44,7 +46,7 @@ export class DesignLinksService implements OnModuleInit {
     private readonly designEvents: DesignEventsService,
     private readonly storageAccess: StorageAccessService,
     private readonly removals: TaskRemovals,
-    private readonly toolLinks: TaskDesignLinks,
+    private readonly taskLinks: TaskDesignLinks,
   ) {}
 
   onModuleInit(): void {
@@ -52,7 +54,8 @@ export class DesignLinksService implements OnModuleInit {
     this.removals.set(async ({ workspaceId, taskIds }) => {
       await this.dataSource.query(`DELETE FROM task_design_links WHERE workspace_id = $1 AND task_id = ANY($2::text[])`, [workspaceId, taskIds]);
     });
-    this.toolLinks.set({
+    this.taskLinks.set({
+      designIdsOf: (workspaceId, taskIds, rootIds) => this.designIdsOf(workspaceId, taskIds, rootIds),
       designPathsOf: (acting, workspaceId, taskId, storage) => this.designPathsForAgent(acting, workspaceId, taskId, storage),
       change: (acting, workspaceId, taskId, link, unlink, storage) => this.change(acting, workspaceId, taskId, link, unlink, storage),
     });
@@ -62,6 +65,22 @@ export class DesignLinksService implements OnModuleInit {
   async designs(actor: Actor, taskId: string, workspaceId?: string, agent?: Acting['agent']): Promise<{ designs: LinkedDesignDto[] }> {
     const { workspace, task, files } = await this.open(actor, taskId, workspaceId, agent);
     return { designs: await this.list(workspace, task, files) };
+  }
+
+  /**
+   * The task list's `designs` (`include=designs`), read from where each link says its design is
+   * (ItemRefsConsumer keeps that current): asking the storage service would be a request per link.
+   * The front matter's `design:` isn't among them; the task itself says it.
+   */
+  private async designIdsOf(workspaceId: string, taskIds: string[], rootIds: string[]): Promise<ReadonlyMap<string, string[]>> {
+    const rows: Array<{ task_id: string; designs: string[] }> = await this.dataSource.query(
+      `SELECT task_id, (array_agg(design_node_id ORDER BY created_at, design_node_id))[1:${LISTED_LINKS}] AS designs
+       FROM task_design_links
+       WHERE workspace_id = $1 AND task_id = ANY($2::text[]) AND design_root_id = ANY($3::uuid[])
+       GROUP BY task_id`,
+      [workspaceId, taskIds, rootIds],
+    );
+    return new Map(rows.map((row) => [row.task_id, row.designs]));
   }
 
   /**

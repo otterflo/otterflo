@@ -5,6 +5,7 @@ import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { bridgeErrorMessage, desktopBridge, isDesktop, onDesktopChange, type DesktopPage } from "./bridge";
+import { openChanges } from "./changes-panel";
 import { OPEN_SHORTCUT } from "./claude-code-actions";
 import { ConflictDialog } from "./conflict-dialog";
 import { driveFor } from "./format";
@@ -50,8 +51,7 @@ function Overlay() {
         void navigate(at.claudeCode());
         break;
       case "changes":
-        panels.openChanges();
-        void navigate(at.home());
+        openChanges();
         break;
       case "conflict":
         panels.openConflict();

@@ -16,17 +16,37 @@ import { WorkspaceAccessService } from '../../workspaces/services/workspace-acce
 import type { OnboardingStateDto, ResumeDto, RunRefDto } from '../dto/onboarding-views.dto.js';
 import { WorkspaceOnboarding } from '../entities/workspace-onboarding.entity.js';
 import { COMPANY_FOLDER, firstResultInstruction, knowledgeInstruction } from '../lib/company-files.js';
-import { STEPS, type Step, type StepStatus, type Steps } from '../lib/onboarding-types.js';
+import { type OnboardingChoices, STEPS, type Step, type StepStatus, type Steps } from '../lib/onboarding-types.js';
 import { CompanyLookupService } from './company-lookup.service.js';
 import { DomainJoinService } from './domain-join.service.js';
 import { OnboardingFilesService } from './onboarding-files.service.js';
 import { OnboardingViewerService } from './onboarding-viewer.service.js';
+import { PendingChangesService } from './pending-changes.service.js';
 
 const ACTIVE = new Set(['queued', 'running', 'waiting_approval']);
+const FINISHED = 'Onboarding has finished for this workspace.';
+
+/** What a step or a run writes on the record. The company has its own way there: confirming it, and changing it. */
+export type RecordChanges = Partial<
+  Pick<WorkspaceOnboarding, 'step' | 'steps' | 'choices' | 'knowledgeRunId' | 'knowledgeChatId' | 'firstRunId' | 'firstChatId' | 'firstResultSkipped'>
+> & {
+  /** SQL for the time: the database's clock. */
+  finishedAt?: () => string;
+};
 
 /** The step to show: the first not settled, else the first result. */
 export function nextStep(steps: Steps): Step | 'first_result' {
   return STEPS.find((step) => steps[step] === 'pending' || steps[step] === 'confirmed') ?? 'first_result';
+}
+
+/** The steps at the end: those still open are skipped, and the company was confirmed already. */
+function endedSteps(steps: Steps): Steps {
+  const ended = { ...steps };
+  for (const step of STEPS) {
+    if (ended[step] === 'pending') ended[step] = 'skipped';
+    if (ended[step] === 'confirmed') ended[step] = 'done';
+  }
+  return ended;
 }
 
 /**
@@ -49,6 +69,7 @@ export class OnboardingService implements OnModuleInit {
     private readonly viewers: OnboardingViewerService,
     private readonly domainJoin: DomainJoinService,
     private readonly files: OnboardingFilesService,
+    private readonly pending: PendingChangesService,
   ) {}
 
   onModuleInit(): void {
@@ -63,16 +84,32 @@ export class OnboardingService implements OnModuleInit {
     await this.access.requireAdmin(actor, workspaceId, 'see the onboarding');
     const record = await this.records.findOneBy({ workspaceId });
     if (!record) throw notFound('This workspace has no onboarding.');
-    if (options.open && record.finishedAt) throw conflict('Onboarding has finished for this workspace.');
+    if (options.open && record.finishedAt) throw conflict(FINISHED);
     return record;
   }
 
-  async save(record: WorkspaceOnboarding): Promise<WorkspaceOnboarding> {
-    return this.records.save(record);
+  /**
+   * Writes the columns `changes` gives for the record as it is now, and brings `record` up to date.
+   * A record read a moment ago mustn't put back what changed since, such as another step or the
+   * company, or open a finished setup again. `open`: 409 when the setup has finished meanwhile.
+   */
+  async write(record: WorkspaceOnboarding, changes: (now: WorkspaceOnboarding) => RecordChanges, options: { open?: boolean } = {}): Promise<WorkspaceOnboarding> {
+    const { workspaceId } = record;
+    const written = await this.dataSource.transaction(async (tx) => {
+      const records = tx.getRepository(WorkspaceOnboarding);
+      const now = await records.findOne({ where: { workspaceId }, lock: { mode: 'pessimistic_write' } });
+      if (!now) throw notFound('This workspace has no onboarding.');
+      if (options.open && now.finishedAt) throw conflict(FINISHED);
+      await records.update({ workspaceId }, changes(now));
+      return records.findOneByOrFail({ workspaceId });
+    });
+    return Object.assign(record, written);
   }
 
   async get(actor: Actor, workspaceId: string): Promise<OnboardingStateDto> {
-    return this.view(await this.record(actor, workspaceId));
+    const record = await this.record(actor, workspaceId);
+    this.pending.mend(actor, record);
+    return this.view(record);
   }
 
   /** What to resume after a reload: who they are, the newest lookup, the newest unfinished onboarding, joinable workspaces. */
@@ -89,6 +126,7 @@ export class OnboardingService implements OnModuleInit {
       // Only a workspace they still run.
       const membership = await this.access.membership(actor, record.workspaceId).catch(() => null);
       if (membership && membership.role !== 'member') {
+        this.pending.mend(actor, record);
         onboarding = await this.view(record);
         break;
       }
@@ -101,8 +139,7 @@ export class OnboardingService implements OnModuleInit {
     const record = await this.record(actor, workspaceId, { open: true });
     const reached = STEPS.indexOf(nextStep(record.steps) as Step);
     if (reached !== -1 && STEPS.indexOf(step) > reached) throw invalid(`Finish ${nextStep(record.steps)} first.`);
-    record.step = step;
-    return this.view(await this.records.save(record));
+    return this.view(await this.write(record, () => ({ step }), { open: true }));
   }
 
   /** Marks a step done or skipped and moves on. */
@@ -112,11 +149,21 @@ export class OnboardingService implements OnModuleInit {
     return this.view(await this.settle(record, step, status));
   }
 
-  /** Settles a step and points `step` at the next one. */
-  async settle(record: WorkspaceOnboarding, step: Step, status: StepStatus): Promise<WorkspaceOnboarding> {
-    record.steps = { ...record.steps, [step]: status };
-    record.step = nextStep(record.steps);
-    return this.records.save(record);
+  /** Settles a step, with what was chosen in it, and points `step` at the next one. */
+  async settle(
+    record: WorkspaceOnboarding,
+    step: Step,
+    status: StepStatus,
+    chosen: (choices: OnboardingChoices) => Partial<OnboardingChoices> = () => ({}),
+  ): Promise<WorkspaceOnboarding> {
+    return this.write(
+      record,
+      (now) => {
+        const steps = { ...now.steps, [step]: status };
+        return { steps, step: nextStep(steps), choices: { ...now.choices, ...chosen(now.choices) } };
+      },
+      { open: true },
+    );
   }
 
   /** Whether the workspace's default model has a key: a provider of its own, or the deployment's included models. */
@@ -151,9 +198,7 @@ export class OnboardingService implements OnModuleInit {
       mode,
       writeScope: await this.companyScope(record.workspaceId),
     });
-    record.knowledgeChatId = chatId;
-    record.knowledgeRunId = runId;
-    await this.records.save(record);
+    await this.write(record, () => ({ knowledgeChatId: chatId, knowledgeRunId: runId }));
   }
 
   /**
@@ -174,16 +219,19 @@ export class OnboardingService implements OnModuleInit {
       pages: record.pages,
     });
     const { chatId, runId } = await this.startChatRun(actor, record.workspaceId, `What I learned about ${record.company.shortName}`, instruction);
-    record.firstChatId = chatId;
-    record.firstRunId = runId;
-    await this.records.save(record);
+    await this.write(record, () => ({ firstChatId: chatId, firstRunId: runId }));
   }
 
   /** General/Company: the one folder the company knowledge run may change. */
   private async companyScope(workspaceId: string): Promise<RunWriteScope> {
+    return { rootId: await this.generalRoot(workspaceId), path: `/General/${COMPANY_FOLDER}` };
+  }
+
+  /** The root of the workspace's General folder. */
+  async generalRoot(workspaceId: string): Promise<string> {
     const rows = (await this.dataSource.query(`SELECT "root_id" FROM "teams" WHERE "workspace_id" = $1 AND "is_general" LIMIT 1`, [workspaceId])) as Array<{ root_id: string }>;
     if (!rows[0]?.root_id) throw conflict('This workspace has no General folder.');
-    return { rootId: rows[0].root_id, path: `/General/${COMPANY_FOLDER}` };
+    return rows[0].root_id;
   }
 
   /**
@@ -191,24 +239,20 @@ export class OnboardingService implements OnModuleInit {
    * else it starts now when there is one; else it is skipped.
    */
   async finish(actor: Actor, workspaceId: string): Promise<OnboardingStateDto> {
-    const record = await this.record(actor, workspaceId, { open: true });
-    // Steps still open are skipped; the company was confirmed already.
-    const steps = { ...record.steps };
-    for (const step of STEPS) {
-      if (steps[step] === 'pending') steps[step] = 'skipped';
-      if (steps[step] === 'confirmed') steps[step] = 'done';
+    let record = await this.record(actor, workspaceId, { open: true });
+    if (record.company.pending) {
+      // A change of the company that came first lands first, whole.
+      await this.pending.settle(actor, workspaceId);
+      record = await this.record(actor, workspaceId, { open: true });
     }
-    const claimed = await this.records.update({ workspaceId, finishedAt: IsNull() }, { finishedAt: () => 'now()', step: 'finished', steps });
-    if (!claimed.affected) throw conflict('Onboarding has finished for this workspace.');
-    const finished = (await this.records.findOneBy({ workspaceId }))!;
+    const finished = await this.write(record, (now) => ({ finishedAt: () => 'now()', step: 'finished', steps: endedSteps(now.steps) }), { open: true });
     if (finished.firstRunId) return this.view(finished);
     if (await this.modelUsable(workspaceId)) {
       // Onboarding is finished either way: the person can ask in any chat.
       await this.firstResultRun(actor, finished).catch((error) => this.logger.warn(`The first result of workspace ${workspaceId} didn't start: ${String(error)}`));
       return this.view(finished);
     }
-    finished.firstResultSkipped = true;
-    return this.view(await this.records.save(finished));
+    return this.view(await this.write(finished, () => ({ firstResultSkipped: true })));
   }
 
   /** A new chat for the caller and a run of the built-in agent in it, with `instruction` as the run's own. */
@@ -261,13 +305,14 @@ export class OnboardingService implements OnModuleInit {
 
   async view(record: WorkspaceOnboarding): Promise<OnboardingStateDto> {
     if (record.firstRunId && !record.firstAnswerAt) record.firstAnswerAt = await this.noteFirstAnswer(record.firstRunId);
-    const [usable, knowledge, first, domainJoin] = await Promise.all([
+    const [usable, knowledge, first, [workspace]] = await Promise.all([
       this.modelUsable(record.workspaceId),
       this.runRef(record.knowledgeRunId, record.knowledgeChatId),
       this.runRef(record.firstRunId, record.firstChatId),
-      this.dataSource.query(`SELECT "domain", "enabled" FROM "workspace_domain_join" WHERE "workspace_id" = $1`, [record.workspaceId]) as Promise<
-        Array<{ domain: string; enabled: boolean }>
-      >,
+      this.dataSource.query(
+        `SELECT w."slug", j."domain", j."enabled" FROM "workspaces" w LEFT JOIN "workspace_domain_join" j ON j."workspace_id" = w."id" WHERE w."id" = $1`,
+        [record.workspaceId],
+      ) as Promise<Array<{ slug: string; domain: string | null; enabled: boolean | null }>>,
     ]);
     // No model, and no knowledge run yet: it waits for one, with a website or without.
     if (knowledge.status === 'not_started' && !usable) knowledge.status = 'needs_model';
@@ -285,22 +330,26 @@ export class OnboardingService implements OnModuleInit {
       company: {
         name: company.name,
         shortName: company.shortName,
+        slug: workspace?.slug ?? '',
         domain: company.domain,
         website: company.website,
         description: company.description,
         businessType: company.businessType,
         colors: company.colors,
-        logo: company.logoPath ? { url: `/v1/workspaces/${record.workspaceId}/avatar`, path: company.logoPath } : null,
+        logo: company.logoPath
+          ? { url: `/v1/workspaces/${record.workspaceId}/avatar${company.logoVersion ? `?v=${company.logoVersion}` : ''}`, path: company.logoPath }
+          : null,
         tools: company.tools,
         enrichment: company.enrichment,
         blank: company.blank,
         lookupId: company.lookupId,
         folder: `/General/${COMPANY_FOLDER}`,
         files: company.files,
+        links: company.links ?? [],
       },
       knowledge,
       teams: { created: record.choices.teams ?? [] },
-      people: { domain: domainJoin[0]?.domain ?? null, domainJoin: domainJoin[0]?.enabled ?? false },
+      people: { domain: workspace?.domain ?? null, domainJoin: workspace?.enabled ?? false },
       tools: { detected: company.tools.map((tool) => tool.id), sourceId: record.choices.sourceId ?? null, uploads: record.choices.uploads ?? null },
       firstResult,
       model: { usable },

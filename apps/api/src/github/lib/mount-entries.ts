@@ -15,6 +15,8 @@ export interface MountEntry {
   repo: string;
   defaultBranch: string;
   installationId: string;
+  /** Its folder in storage. Null for a mount from before storage knew. */
+  nodeId?: string | null;
   /** What the mount keeps from GitHub (contracts/github.md, "Repo info"). */
   summary?: string | null;
   description?: string | null;
@@ -39,6 +41,7 @@ export async function readMountEntries(db: DataSource | EntityManager, workspace
     repo: string;
     default_branch: string;
     installation_id: string;
+    node_id: string | null;
     summary: string | null;
     description: string | null;
     languages: string[] | null;
@@ -47,7 +50,7 @@ export async function readMountEntries(db: DataSource | EntityManager, workspace
     removed_from_app_at: Date | null;
   }> =
     await db.query(
-      `SELECT m."id", m."team_id", t."root_id", t."name" AS "team_name", m."subpath", m."repo", m."default_branch", m."installation_id",
+      `SELECT m."id", m."team_id", t."root_id", t."name" AS "team_name", m."subpath", m."repo", m."default_branch", m."installation_id", m."node_id",
          m."summary", m."description", m."languages", m."readme", m."info_at", m."removed_from_app_at"
        FROM "repo_mounts" m JOIN "teams" t ON t."id" = m."team_id"
        WHERE m."workspace_id" = $1`,
@@ -63,6 +66,7 @@ export async function readMountEntries(db: DataSource | EntityManager, workspace
       repo: row.repo,
       defaultBranch: row.default_branch,
       installationId: row.installation_id,
+      nodeId: row.node_id,
       summary: row.summary,
       description: row.description,
       languages: row.languages ?? [],

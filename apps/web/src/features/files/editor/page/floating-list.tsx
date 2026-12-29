@@ -44,7 +44,7 @@ export function FloatingList({
       onMouseDown={(event) => event.preventDefault()}
       style={{ top: position?.top ?? rect.bottom + GAP, left: position?.left ?? rect.left, visibility: position ? "visible" : "hidden" }}
       className={cn(
-        "fixed z-50 flex max-h-[min(480px,calc(100vh-32px))] w-75 flex-col overflow-y-auto rounded-lg border border-foreground/10 bg-popover p-1 text-popover-foreground shadow-popover",
+        "fixed z-50 flex max-h-[min(480px,calc(100vh-32px))] w-75 flex-col overflow-y-auto rounded-lg border border-line-raised bg-popover p-1 text-popover-foreground shadow-popover",
         className,
       )}
     >
@@ -62,7 +62,7 @@ export function Matched({ text, ranges }: { text: string; ranges: ReadonlyArray<
   ranges.forEach(([start, end], index) => {
     if (start > at) parts.push(text.slice(at, start));
     parts.push(
-      <span key={index} className="text-primary dark:text-link">
+      <span key={index} className="text-link">
         {text.slice(start, end)}
       </span>,
     );

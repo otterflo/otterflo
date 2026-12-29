@@ -4,42 +4,42 @@ import { Button } from "@otterflo/ui/components/button";
 import { FieldError } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
-import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { toast } from "@otterflo/ui/components/sonner";
 import { HugeiconsIcon, PlugSocketIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { GuestFrame, SHEET, SHEET_BUTTON, SHEET_FIELD, SHEET_PADDING } from "@/features/auth/guest-frame";
 import { FormAlert, PasswordSignInForm, returnedSignInError, SocialButtons } from "@/features/auth/sign-in";
 import { capabilitiesQuery, sendCode, signInWithCode } from "@/features/onboarding/api";
 import { addressKind } from "@/features/onboarding/email";
 import { CodeField } from "@/features/onboarding/sign-up-page";
 import { useTurnstile } from "@/features/auth/turnstile";
+import { AnyIcon, type AnyIconValue } from "@/features/icons/any-icon";
 
 /*
- * The consent page's pieces, in the family of the desktop sign-in's page (D10c): the app icon over
- * one centered card, a status card for the ends, and the usual sign-in for a signed-out person.
+ * The pieces of the pages where something outside asks to come in: the permission page, a computer's
+ * sign-in, a server's code. One sheet in the middle, a status card for the ends, and the usual sign-in
+ * for a signed-out person.
  */
 
-/** The card's surface: 12px radius, a 1px line, the card fill. */
-export const CARD = "flex w-full flex-col rounded-xl border border-border bg-card text-card-foreground";
+/** The sheet: `SHEET` of ../auth/guest-frame.tsx, by the name these pages know. */
+export const CARD = SHEET;
 
-/** The page: the app icon above the card, centered, with an optional note below it. */
+/** The page: one sheet in the middle, with an optional note under it. */
 export function ConsentFrame({ children, note, busy = false }: { children?: ReactNode; note?: ReactNode; busy?: boolean }) {
   return (
     <ShortcutScope page>
-      <main aria-busy={busy || undefined} className="flex min-h-svh flex-col items-center justify-center gap-6 bg-background px-4 pt-10 pb-[60px]">
-        <OtterMark variant="tile" size={40} title="Otterflo" />
-        {busy ? null : <div className="flex w-full max-w-110 flex-col items-center">{children}</div>}
-        {busy ? null : note}
-      </main>
+      <GuestFrame width={480} busy={busy} footer={busy ? null : note}>
+        {busy ? null : children}
+      </GuestFrame>
     </ShortcutScope>
   );
 }
 
 /** A 44px square tile with a line icon. */
-export function IconTile({ icon, className }: { icon: IconSvgElement; className?: string }) {
+export function IconTile({ icon, className }: { icon: AnyIconValue; className?: string }) {
   return (
     <span aria-hidden className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl", className)}>
-      <HugeiconsIcon icon={icon} strokeWidth={1.6} className="size-5.5" />
+      <AnyIcon icon={icon} strokeWidth={1.6} className="size-5.5" />
     </span>
   );
 }
@@ -79,8 +79,8 @@ export function Footnote({ icon, children }: { icon: IconSvgElement; children: R
 
 /**
  * Signed out: the usual sign-in, then back to this page with the same query (Better Auth sends a
- * signed-out person here, as its login page). Email codes when the API sends them, else W01's
- * email and password; Google comes back here too.
+ * signed-out person here, as its login page). Email codes when the API sends them, else email and
+ * password; Google comes back here too.
  */
 export function SignInCard({ back, onSignedIn }: { back: string; onSignedIn: () => void }) {
   const capabilities = useQuery(capabilitiesQuery());
@@ -105,7 +105,7 @@ export function SignInCard({ back, onSignedIn }: { back: string; onSignedIn: () 
   );
 }
 
-/** Google, or a work email and the code sent to it (W54's way of signing in). */
+/** Google, or a work email and the code sent to it. */
 function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; redirect: string; onSignedIn: () => void }) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -151,7 +151,7 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
 
   return (
     <ShortcutScope className="w-full">
-      <form noValidate onSubmit={(event) => void submit(event)} className={cn(CARD, "gap-4 p-6")}>
+      <form noValidate onSubmit={(event) => void submit(event)} className={cn(CARD, SHEET_PADDING, "gap-4")}>
         {header}
         <SocialButtons redirect={redirect} />
         <FormAlert message={errors.form} />
@@ -168,7 +168,7 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
               setEmail(event.target.value);
               if (errors.email) setErrors((previous) => ({ ...previous, email: undefined }));
             }}
-            className="h-8.5"
+            className={SHEET_FIELD}
           />
           <FieldError>{errors.email}</FieldError>
         </div>
@@ -188,7 +188,7 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
           />
         ) : null}
         {turnstile.widget}
-        <Button type="submit" size="lg" shortcut="enter" className="h-8.5 w-full rounded-md" loading={busy}>
+        <Button type="submit" size="page" shortcut="enter" className={SHEET_BUTTON} loading={busy}>
           {sent ? "Verify and continue" : "Email me a code"}
         </Button>
       </form>

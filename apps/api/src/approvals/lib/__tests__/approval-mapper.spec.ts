@@ -37,3 +37,12 @@ describe("an approval's run (contracts/agent-runs.md, \"Ask\")", () => {
     expect(toApprovalDto(approval, null, 'Alex Morgan').run).toBeNull();
   });
 });
+
+describe("a routine's card (contracts/routines.md, \"A routine's own rules\")", () => {
+  it('says which routine it would give more, and what of; no other card does', () => {
+    const card = { kind: 'routine' as const, routineId: '3f8e1c2a-0000-4000-8000-0000000000f1', raises: ['mode' as const, 'resume' as const] };
+    expect(toApprovalDto({ ...approval, card }, run, 'Alex Morgan').routine).toEqual({ id: card.routineId, raises: ['mode', 'resume'] });
+    expect(toApprovalDto({ ...approval, card: { ...card, routineId: null } }, run, 'Alex Morgan').routine).toEqual({ id: null, raises: ['mode', 'resume'] });
+    expect(toApprovalDto(approval, run, 'Alex Morgan').routine).toBeNull();
+  });
+});

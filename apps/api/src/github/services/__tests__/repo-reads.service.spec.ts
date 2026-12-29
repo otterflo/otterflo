@@ -33,6 +33,7 @@ const mount: RepoMountDto = {
 };
 const TASK_BRANCH = 'otterflo/DEV-1-add-csv-export';
 const CHAT_BRANCH = 'otterflo/chat-c0ffee00-tidy-the-styles';
+const CHAT_ID = 'c0ffee00-0000-4000-8000-000000000001';
 
 /** A GitHub with acme/web: main, a task's branch with a new and an edited file, and a person's branch with a pull request. */
 function github(): FakeGithubProvider {
@@ -62,6 +63,10 @@ interface Options {
   fresh?: boolean;
   /** Who owns the chat whose branch the mount has; the actor by default. */
   chatOwner?: string;
+  /** The chat is shared with the actor. */
+  shared?: boolean;
+  /** The chat's branch reached GitHub. */
+  chatPushed?: boolean;
 }
 
 function service(fake: FakeGithubProvider, options: Options = {}) {
@@ -90,12 +95,13 @@ function service(fake: FakeGithubProvider, options: Options = {}) {
           // A task's branch whose first push waits for a person: not on GitHub yet.
           { branch: 'otterflo/DEV-2-guest-checkout', task_id: 'DEV-2', created_at: new Date('2026-11-27T09:00:00Z'), starter_name: 'Alex Morgan', starter_email: '', agent: { id: 'claude-code', name: 'Claude Code' }, pr_number: null, pr_url: null, pr_title: null, pr_state: null, pr_draft: false, head_sha: null, merged_at: null },
           // A chat's branch, not pushed yet: its owner's chat (contracts/github.md, "The repo page").
-          { branch: CHAT_BRANCH, task_id: null, chat_id: 'c0ffee00-0000-4000-8000-000000000001', chat_title: 'Tidy the styles', chat_owner: options.chatOwner ?? actor.userId, created_at: new Date('2026-11-27T07:00:00Z'), starter_name: 'Alex Morgan', starter_email: '', agent: { id: 'claude-code', name: 'Claude Code' }, pr_number: null, pr_url: null, pr_title: null, pr_state: null, pr_draft: false, head_sha: null, merged_at: null },
+          { branch: CHAT_BRANCH, task_id: null, chat_id: CHAT_ID, chat_title: 'Tidy the styles', chat_owner: options.chatOwner ?? actor.userId, created_at: new Date('2026-11-27T07:00:00Z'), pushed_at: options.chatPushed ? new Date('2026-11-27T07:30:00Z') : null, starter_name: 'Alex Morgan', starter_email: '', agent: { id: 'claude-code', name: 'Claude Code' }, pr_number: null, pr_url: null, pr_title: null, pr_state: null, pr_draft: false, head_sha: null, merged_at: null },
         ];
       }
+      if (sql.includes('FROM "chats" c')) return (options.chatOwner ?? actor.userId) === actor.userId || options.shared ? [{ id: CHAT_ID }] : [];
       if (sql.includes('FROM "task_index"')) return [{ task_id: 'DEV-1', title: 'Add CSV export to orders' }, { task_id: 'DEV-2', title: 'Guest checkout' }];
       // Pushes waiting for a person: DEV-2's first, and one more commit on DEV-1's branch, which is on GitHub 3 commits ahead of main.
-      if (sql.includes('FROM "approvals"')) return [{ branch: 'otterflo/DEV-2-guest-checkout', commits: '2' }, { branch: TASK_BRANCH, commits: '1' }];
+      if (sql.includes('FROM "approvals"')) return [{ branch: 'otterflo/DEV-2-guest-checkout', commits: '2' }, { branch: TASK_BRANCH, commits: '1' }, { branch: CHAT_BRANCH, commits: '4' }];
       if (sql.includes('FROM "repo_mounts"')) return [{ id: mount.id, workspace_id: 'ws-1', repo: 'acme/web', default_branch: 'main', installation_id: '9001' }];
       return [];
     },
@@ -155,9 +161,22 @@ describe('the reads of a mounted repo (contracts/github.md, "Reads")', () => {
     it("lists chats' branches beside tasks', the chat's title for its owner alone", async () => {
       const fake = github();
       const mine = (await service(fake).reads.branches(actor, mount.id)).find((branch) => branch.name === CHAT_BRANCH);
-      expect(mine).toMatchObject({ sha: null, task: null, chat: { id: 'c0ffee00-0000-4000-8000-000000000001', title: 'Tidy the styles' }, by: { name: 'Alex Morgan', agent: { id: 'claude-code', name: 'Claude Code' } } });
-      const theirs = (await service(fake, { chatOwner: 'someone-else' }).reads.branches(actor, mount.id)).find((branch) => branch.name === CHAT_BRANCH);
-      expect(theirs?.chat).toEqual({ id: 'c0ffee00-0000-4000-8000-000000000001', title: null });
+      expect(mine).toMatchObject({ sha: null, task: null, chat: { id: CHAT_ID, title: 'Tidy the styles' }, by: { name: 'Alex Morgan', agent: { id: 'claude-code', name: 'Claude Code' } } });
+      const shared = (await service(fake, { chatOwner: 'someone-else', shared: true }).reads.branches(actor, mount.id)).find((branch) => branch.name === CHAT_BRANCH);
+      expect(shared?.chat).toEqual({ id: CHAT_ID, title: null });
+    });
+
+    it("lists the branch of a chat the caller can't open once GitHub has it, with nothing of the chat", async () => {
+      const list = async (fake: FakeGithubProvider, options: Options = {}) => (await service(fake, { chatOwner: 'someone-else', ...options }).reads.branches(actor, mount.id)).find((branch) => branch.name === CHAT_BRANCH);
+      // Only in its sandbox, with commits waiting for its person's OK: none of the caller's.
+      expect(await list(github())).toBeUndefined();
+      // On GitHub, with more waiting.
+      const fake = github();
+      fake.pushBranch('acme/web', CHAT_BRANCH, { ahead: 1 });
+      expect(await list(fake, { chatPushed: true })).toMatchObject({ sha: expect.any(String), ahead: 1, chat: null, task: null, waitingPush: false, waitingCommits: null, by: { name: 'Alex Morgan' } });
+      expect((await service(fake, { chatPushed: true }).reads.branches(actor, mount.id)).find((branch) => branch.name === CHAT_BRANCH)).toMatchObject({ chat: { id: CHAT_ID }, waitingPush: true, waitingCommits: 4 });
+      // Gone from GitHub since, as after a merge: still listed.
+      expect(await list(github(), { chatPushed: true })).toMatchObject({ sha: null, ahead: null, chat: null, waitingPush: false, waitingCommits: null });
     });
 
     it('lists open pull requests, newest first, with their tasks, who made them and their checks', async () => {
@@ -175,6 +194,21 @@ describe('the reads of a mounted repo (contracts/github.md, "Reads")', () => {
       expect(pulls[0]!.checks[0]).toEqual({ name: 'tests', status: 'completed', conclusion: 'failure', url: 'https://github.example/r/1', completedAt: '2026-11-27T10:00:00Z', summary: '1 failed' });
       expect(pulls[1]).toMatchObject({ number: 1, by: { name: 'sam-taylor', agent: null }, task: null, checks: [], checkSummary: { total: 0 } });
       expect(await service(github()).reads.pulls(actor, mount.id, 'closed')).toEqual([]);
+    });
+
+    it("takes a fork's pull request for nobody's here, whatever its branch is called", async () => {
+      const fake = github();
+      for (const head of ['main', TASK_BRANCH]) fake.addPull('acme/web', { title: `From ${head}`, head, author: 'drew-ellis', headRepo: 'drew-ellis/web' });
+      const { reads } = service(fake);
+      const pullOf = new Map((await reads.branches(actor, mount.id)).map((branch) => [branch.name, branch.pullRequest?.number ?? null]));
+      expect([pullOf.get('main'), pullOf.get(TASK_BRANCH)]).toEqual([null, 2]);
+      const pulls = await reads.pulls(actor, mount.id);
+      expect(pulls.map((pull) => [pull.number, pull.by?.name, pull.task?.id ?? null])).toEqual([
+        [4, 'drew-ellis', null],
+        [3, 'drew-ellis', null],
+        [2, 'Alex Morgan', 'DEV-1'],
+        [1, 'sam-taylor', null],
+      ]);
     });
 
     it('lists a folder at a branch, folders first, a page at a time, with what the branch changed', async () => {

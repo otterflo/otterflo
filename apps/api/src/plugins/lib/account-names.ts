@@ -16,10 +16,10 @@ const PROVIDER_NAMES: Record<string, string> = {
 export const providerName = (provider: string): string =>
   PROVIDER_NAMES[provider] ?? marketplaceName(provider) ?? provider.split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
 
-/** The provider's word in a default name: a mailbox is "Email", not "Email (IMAP)". */
+/** The provider's word in a name: a mailbox is "Email", not "Email (IMAP)". */
 const NAME_WORDS: Record<string, string> = { imap: 'Email' };
 
-const providerWord = (provider: string): string => NAME_WORDS[provider] ?? providerName(provider);
+export const providerWord = (provider: string): string => NAME_WORDS[provider] ?? providerName(provider);
 
 /** What makes two names the same: case and the spaces around them don't count. */
 export const nameKey = (name: string): string => name.trim().toLowerCase();

@@ -53,7 +53,7 @@ export function LayersSection({
           return (
             <li
               key={layer.key}
-              className={cn("group/layer flex h-8 items-center gap-2.5 rounded-md pr-0.5 pl-2", active ? "bg-tint text-selected-foreground" : "hover:bg-accent")}
+              className={cn("group/layer flex h-8 items-center gap-2.5 rounded-md pr-0.5 pl-2", active ? "bg-selected text-foreground has-[>button:first-child:focus-visible]:bg-selected-hover" : "hover:bg-accent has-[>button:first-child:focus-visible]:bg-accent")}
             >
               <button
                 type="button"
@@ -119,7 +119,7 @@ export function ComponentsSection({ board, netlist, selection, onSelect }: { boa
                 type="button"
                 aria-pressed={selected}
                 onClick={() => onSelect(selected ? null : { kind: "part", ref: p.ref })}
-                className={cn("flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm outline-none", selected ? "bg-tint text-selected-foreground" : "hover:bg-accent focus-visible:bg-accent")}
+                className={cn("flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm outline-none", selected ? "bg-selected text-foreground" : "hover:bg-accent focus-visible:bg-accent")}
               >
                 <span className={cn("w-12 shrink-0 truncate text-xs tabular-nums", selected ? "" : "text-muted-foreground")}>{p.ref}</span>
                 <span className="min-w-0 flex-1 truncate">{p.label}</span>

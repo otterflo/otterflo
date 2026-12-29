@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Chat, Message, PostMessageInput } from "@/lib/api/types";
 import { ApiError } from "@/lib/http/errors";
+import { setStoragePerson } from "@/lib/person-storage";
 import { emptyRunState, type RunState } from "../run-state";
 import type { Run } from "../run-types";
 import { flushQueued, messageQueue, retryDelay, type SendApi, type SendContext, type SendInput } from "../send";
@@ -63,6 +64,19 @@ function setup(options: { activeRun?: string | null; post?: SendApi["postMessage
   };
   return { workspaceId, context, api, store, runs, chat, queue: messageQueue(workspaceId) };
 }
+
+describe("the messages that wait", () => {
+  afterEach(() => setStoragePerson(null));
+
+  it("are the person's who wrote them: someone else who signs in on the same page has none", () => {
+    setStoragePerson("u_alex");
+    messageQueue("ws-shared").add({ chatId: "chat-1", input: input("Then summarize it.") });
+    setStoragePerson("u_sam");
+    expect(messageQueue("ws-shared").get("chat-1")).toBeUndefined();
+    setStoragePerson("u_alex");
+    expect(messageQueue("ws-shared").get("chat-1")?.input.content).toBe("Then summarize it.");
+  });
+});
 
 describe("sending a queued message", () => {
   beforeEach(() => vi.useFakeTimers());

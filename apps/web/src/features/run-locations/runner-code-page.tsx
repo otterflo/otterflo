@@ -3,14 +3,14 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { FieldError } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
+import { Label } from "@otterflo/ui/components/label";
+import { RadioCard, RadioGroup } from "@otterflo/ui/components/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import {
-  Alert02Icon,
   CancelCircleIcon,
   CheckmarkCircle02Icon,
   Clock01Icon,
   HugeiconsIcon,
-  ServerStack01Icon,
   Shield01Icon,
   UserGroupIcon,
   UserIcon,
@@ -18,10 +18,13 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { CARD, ConsentFrame, Footnote, IconTile, StatusCard } from "@/features/agent-connections/consent-frame";
+import { SHEET_BUTTON, SHEET_FIELD, SHEET_PADDING } from "@/features/auth/guest-frame";
+import { FormAlert } from "@/features/auth/sign-in";
 import { meQuery } from "@/lib/api/queries";
 import type { WorkspaceSummary } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
 import { canManageWorkspace } from "@/features/settings/permissions";
+import { ChosenMark } from "@/features/settings/settings-page";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
 import { deviceCodeApi, deviceCodeQuery } from "./api";
 import type { DeviceCodeKind, DeviceCodeRequest } from "./types";
@@ -68,13 +71,13 @@ export function RunnerCodePage({ code: initial }: { code?: string }) {
 
 const invalidLine = "That isn't a code. Codes are 8 letters, like WDJB-MJHT.";
 
-/** The page's header in each card: the server tile, a title and a line. */
-function Header({ title, subtitle, icon = ServerStack01Icon }: { title: ReactNode; subtitle: ReactNode; icon?: IconSvgElement }) {
+/** The page's header in each card: the computer's tile, a title and a line. */
+function Header({ title, subtitle }: { title: ReactNode; subtitle: ReactNode }) {
   return (
     <div className="flex flex-col items-center gap-3.5 text-center">
-      <IconTile icon={icon} className="bg-tint text-primary" />
-      <div className="flex flex-col items-center gap-1">
-        <h1 className="text-lg font-semibold">{title}</h1>
+      <IconTile icon="computer" className="bg-muted" />
+      <div className="flex max-w-full flex-col items-center gap-1">
+        <h1 className="text-xl leading-[26px] font-semibold tracking-[-0.01em] [overflow-wrap:anywhere]">{title}</h1>
         <p className="text-sm text-muted-foreground">{subtitle}</p>
       </div>
     </div>
@@ -89,7 +92,7 @@ function EnterCode({ step, onChange }: { step: Extract<Step, { kind: "enter" }>;
   };
   return (
     <ConsentFrame note={<Footnote icon={Shield01Icon}>Only enter a code shown on a server you set up yourself just now.</Footnote>}>
-      <form onSubmit={submit} className={cn(CARD, "gap-6 px-6 py-7")}>
+      <form onSubmit={submit} className={cn(CARD, SHEET_PADDING, "gap-6")}>
         <Header title="Connect a server" subtitle="Type the code the server shows, as in WDJB-MJHT." />
         <div className="flex flex-col gap-1.5">
           <Input
@@ -101,11 +104,11 @@ function EnterCode({ step, onChange }: { step: Extract<Step, { kind: "enter" }>;
             value={step.typed}
             onChange={(event) => onChange({ kind: "enter", typed: typedCode(event.target.value), problem: null })}
             aria-invalid={step.problem ? true : undefined}
-            className="h-11 text-center text-lg tracking-[0.2em] uppercase"
+            className={cn(SHEET_FIELD, "h-11 text-center text-lg tracking-[0.2em] uppercase")}
           />
           {step.problem ? <FieldError>{step.problem}</FieldError> : null}
         </div>
-        <Button type="submit" size="lg" disabled={step.typed.replace("-", "").length < 8}>
+        <Button type="submit" size="page" shortcut="enter" className={SHEET_BUTTON} disabled={step.typed.replace("-", "").length < 8}>
           Continue
         </Button>
       </form>
@@ -159,13 +162,15 @@ function Approve({
   onDenied: (name: string) => void;
 }) {
   const [workspaceId, setWorkspaceId] = useState(() => (workspaces.find((one) => one.id === activeId) ?? workspaces[0])?.id ?? "");
-  const [kind, setKind] = useState<DeviceCodeKind>("server");
+  const [picked, setPicked] = useState<DeviceCodeKind>("server");
   const [name, setName] = useState(request.name);
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [used, setUsed] = useState(false);
   const workspace = workspaces.find((one) => one.id === workspaceId) ?? null;
   const admin = workspace ? canManageWorkspace(workspace.role) : false;
+  // Another workspace, where they don't manage: back to their own server, as the choices show.
+  const kind: DeviceCodeKind = admin ? picked : "server";
   const team = kind === "workspace";
 
   if (used) return <UsedCard name={request.name} denied={false} />;
@@ -195,9 +200,9 @@ function Approve({
 
   return (
     <ConsentFrame note={<Footnote icon={Shield01Icon}>Only approve a code shown on a server you set up yourself just now.</Footnote>}>
-      <section className={cn(CARD, "gap-5 px-6 py-6")}>
+      <section className={cn(CARD, SHEET_PADDING, "gap-5")}>
         <Header title={`Connect ${request.name}?`} subtitle={<span className="tracking-[0.12em]">{formatCode(code)}</span>} />
-        <dl aria-label="What asked" className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg border border-border bg-background px-3.5 py-3 text-sm">
+        <dl aria-label="What asked" className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-[10px] border border-line-raised px-3.5 py-3 text-sm">
           <dt className="text-muted-foreground">System</dt>
           <dd className="truncate">{systemLine(request)}</dd>
           <dt className="text-muted-foreground">From</dt>
@@ -207,9 +212,9 @@ function Approve({
         </dl>
         {workspaces.length > 1 ? (
           <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-muted-foreground">Workspace</span>
+            <span className="text-sm font-medium">Workspace</span>
             <Select value={workspaceId} items={Object.fromEntries(workspaces.map((one) => [one.id, one.name]))} onValueChange={(next) => next && setWorkspaceId(String(next))}>
-              <SelectTrigger aria-label="Workspace" className="w-full">
+              <SelectTrigger aria-label="Workspace" className={cn(SHEET_FIELD, "w-full data-[size=default]:h-10 data-[size=default]:rounded-[10px] max-sm:data-[size=default]:h-11")}>
                 <SelectValue>
                   {() =>
                     workspace ? (
@@ -234,40 +239,26 @@ function Approve({
             </Select>
           </div>
         ) : null}
-        <div role="radiogroup" aria-label="Who it runs for" className="flex flex-col gap-2">
+        <RadioGroup aria-label="Who it runs for" value={kind} onValueChange={(next) => setPicked(next as DeviceCodeKind)} className="gap-2">
+          <KindOption value="server" icon={UserIcon} title="Just me" detail="Runs I start, on my own Claude or ChatGPT plan." />
           <KindOption
-            icon={UserIcon}
-            selected={!team}
-            onSelect={() => setKind("server")}
-            title="Just me"
-            detail="Runs I start, on my own Claude or ChatGPT plan."
-          />
-          <KindOption
+            value="workspace"
             icon={UserGroupIcon}
-            selected={team}
             disabled={!admin}
-            onSelect={() => setKind("workspace")}
             title={workspace?.name ?? "The workspace"}
             detail={admin ? "A team server: routines and teammates' runs, on this server's own API keys." : "Only owners and admins can add a team server."}
           />
-        </div>
+        </RadioGroup>
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="runner-name" className="text-xs font-medium text-muted-foreground">
-            Name
-          </label>
-          <Input id="runner-name" value={name} maxLength={60} onChange={(event) => setName(event.target.value)} aria-invalid={!name.trim() || undefined} />
+          <Label htmlFor="runner-name">Name</Label>
+          <Input id="runner-name" value={name} maxLength={60} onChange={(event) => setName(event.target.value)} aria-invalid={!name.trim() || undefined} className={SHEET_FIELD} />
         </div>
-        {problem ? (
-          <p role="alert" className="flex items-start gap-2 text-sm text-destructive">
-            <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="mt-0.5 size-4 shrink-0" />
-            <span>{problem}</span>
-          </p>
-        ) : null}
+        <FormAlert message={problem ?? undefined} />
         <div className="grid grid-cols-2 gap-2">
-          <Button variant="outline" size="lg" loading={busy === "deny"} disabled={busy !== null} onClick={() => void answer(false)}>
+          <Button variant="outline" size="page" className={SHEET_BUTTON} loading={busy === "deny"} disabled={busy === "approve"} onClick={() => void answer(false)}>
             Deny
           </Button>
-          <Button size="lg" loading={busy === "approve"} disabled={busy !== null || !name.trim() || !workspaceId} onClick={() => void answer(true)}>
+          <Button size="page" shortcut="mod+enter" className={SHEET_BUTTON} loading={busy === "approve"} disabled={busy === "deny" || !name.trim() || !workspaceId} onClick={() => void answer(true)}>
             Approve
           </Button>
         </div>
@@ -276,41 +267,18 @@ function Approve({
   );
 }
 
-function KindOption({
-  icon,
-  title,
-  detail,
-  selected,
-  disabled = false,
-  onSelect,
-}: {
-  icon: IconSvgElement;
-  title: string;
-  detail: string;
-  selected: boolean;
-  disabled?: boolean;
-  onSelect: () => void;
-}) {
+function KindOption({ value, icon, title, detail, disabled }: { value: DeviceCodeKind; icon: IconSvgElement; title: string; detail: string; disabled?: boolean }) {
   return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={selected}
-      aria-disabled={disabled || undefined}
-      onClick={() => !disabled && onSelect()}
-      className={cn(
-        "flex items-start gap-3 rounded-lg border px-3.5 py-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/40",
-        disabled ? "cursor-not-allowed border-border opacity-60" : selected ? "border-primary bg-tint/60" : "border-border hover:bg-accent/50",
-      )}
-    >
-      <span aria-hidden className={cn("mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md", selected && !disabled ? "bg-primary text-primary-foreground" : "bg-muted text-foreground")}>
+    <RadioCard value={value} disabled={disabled} className="flex-row items-start gap-3 rounded-[10px] px-3.5 py-3">
+      <span aria-hidden className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-chip text-chip-foreground">
         <HugeiconsIcon icon={icon} strokeWidth={1.75} className="size-4" />
       </span>
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-sm font-medium text-foreground">{title}</span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">{title}</span>
         <span className="text-xs text-muted-foreground">{detail}</span>
       </span>
-    </button>
+      <ChosenMark />
+    </RadioCard>
   );
 }
 
@@ -326,7 +294,7 @@ function ApprovedCard({ name, workspace, team }: { name: string; workspace: stri
   return (
     <ConsentFrame>
       <StatusCard
-        icon={<IconTile icon={CheckmarkCircle02Icon} className="bg-success/10 text-success" />}
+        icon={<IconTile icon={CheckmarkCircle02Icon} className="bg-tag-green text-success" />}
         title={`${name} is connected`}
         subtitle={team ? `It's a team server in ${workspace}. It signs in within a few seconds.` : `It's your own server in ${workspace}. It signs in within a few seconds.`}
         footnote={<Footnote icon={Shield01Icon}>You can close this tab. The server keeps its token; this page never saw it.</Footnote>}

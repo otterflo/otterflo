@@ -70,7 +70,7 @@ function TextControls({ selected, api, controller }: { selected: Selected; api: 
               aria-pressed={pressed}
               disabled={!styles}
               onClick={() => styles && setStyles(api, selected, styles)}
-              className="aria-pressed:bg-tint aria-pressed:text-tint-foreground"
+              className="aria-pressed:bg-selected aria-pressed:text-foreground"
             />
           }
         >

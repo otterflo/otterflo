@@ -102,7 +102,7 @@ export class McpToolsService {
   }
 
   /** Whoever changes a plugin's tools holds its row first: two changes at once then take turns, and neither waits for a tool the other has. */
-  private async hold(manager: EntityManager, serverId: string): Promise<void> {
+  async hold(manager: EntityManager, serverId: string): Promise<void> {
     await manager.query(`SELECT 1 FROM "mcp_servers" WHERE "id" = $1 FOR NO KEY UPDATE`, [serverId]);
   }
 
@@ -229,18 +229,16 @@ export class McpToolsService {
   }
 
   /** A review (P22's Review): each named tool takes its rule and is active again. */
-  async review(serverId: string, rules: ReadonlyMap<string, PluginRule | null>, reviewer: string): Promise<void> {
-    const known = new Set((await this.rows(serverId)).map((row) => row.name));
+  async review(manager: EntityManager, serverId: string, rules: ReadonlyMap<string, PluginRule | null>, reviewer: string): Promise<void> {
+    await this.hold(manager, serverId);
+    const known = new Set((await this.rows(serverId, manager)).map((row) => row.name));
     for (const name of rules.keys()) if (!known.has(name)) throw invalid(`This plugin has no tool ${name}.`, { field: 'tools' });
-    await this.db.transaction(async (manager) => {
-      await this.hold(manager, serverId);
-      for (const [name, rule] of rules) {
-        await manager.query(
-          `UPDATE "mcp_server_tools" SET "state" = 'active', "rule" = $3, "reviewed_by" = $4, "reviewed_at" = now() WHERE "server_id" = $1 AND "name" = $2`,
-          [serverId, name, rule, reviewer],
-        );
-      }
-    });
+    for (const [name, rule] of rules) {
+      await manager.query(
+        `UPDATE "mcp_server_tools" SET "state" = 'active', "rule" = $3, "reviewed_by" = $4, "reviewed_at" = now() WHERE "server_id" = $1 AND "name" = $2`,
+        [serverId, name, rule, reviewer],
+      );
+    }
   }
 
   /** Rules set on tools (PATCH's `toolRules`); null puts a tool back on its starting rule. A tool waiting for a review keeps waiting. */

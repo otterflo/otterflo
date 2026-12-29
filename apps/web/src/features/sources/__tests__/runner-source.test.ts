@@ -107,7 +107,7 @@ describe("the runner's checks", () => {
   it("reads as W104 once everything passed: three rows, from the runner", () => {
     const rows = runnerCheckRows(ready, context);
     expect(rows.map((row) => [row.label, row.state, row.detail])).toEqual([
-      ["Runner has the settings", "ok", `Alex’s Mac found ${id} in its sources file`],
+      ["Runner has the settings", "ok", "Alex’s Mac has them in its sources file"],
       ["Reachable", "ok", "Postgres 16.4 · from Alex’s Mac"],
       ["Read-only role", "ok", "otterflo_reader can only read"],
     ]);

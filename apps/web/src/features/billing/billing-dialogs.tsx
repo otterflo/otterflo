@@ -1,14 +1,15 @@
 import { useState } from "react";
+import { Badge } from "@otterflo/ui/components/badge";
 import { Button } from "@otterflo/ui/components/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { RadioGroup, RadioGroupItem } from "@otterflo/ui/components/radio-group";
+import { Segmented } from "@otterflo/ui/components/segmented";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Add01Icon, Alert02Icon, CreditCardIcon, HugeiconsIcon, MinusSignIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { isApiError } from "@/lib/http/errors";
-import { Segmented } from "@/features/settings/segmented";
 import { useCheckout, useSetPlan, useTopUp } from "./api";
 import {
   allowancesLine,
@@ -31,10 +32,10 @@ import {
 } from "./format";
 import type { BuyablePlanId, Interval, Plans, WorkspaceBilling } from "./types";
 
-const INTERVALS = [
+const INTERVALS: readonly { value: Interval; label: string }[] = [
   { value: "month", label: "Monthly" },
   { value: "year", label: "Yearly · 2 months free" },
-] as const;
+];
 
 /** A fresh key for one purchase: a repeat of the same click answers the first answer. */
 function newIdempotencyKey(): string {
@@ -137,6 +138,7 @@ function PlanDialogBody({
   };
 
   return (
+    // It scrolls in a window that is lower than it, such as the Mac app's smallest.
     <DialogContent className="sm:max-w-[600px]">
       <DialogHeader>
         <DialogTitle>Change plan</DialogTitle>
@@ -146,10 +148,9 @@ function PlanDialogBody({
         <Segmented
           label="Billing interval"
           value={choice.interval}
-          options={INTERVALS}
-          disabled={choice.plan === "free"}
+          items={INTERVALS.map((item) => ({ ...item, disabled: choice.plan === "free" }))}
           onChange={(interval) => {
-            setChoice((previous) => ({ ...previous, interval: interval as Interval }));
+            setChoice((previous) => ({ ...previous, interval }));
             setError(null);
           }}
         />
@@ -163,7 +164,7 @@ function PlanDialogBody({
               setChoice((previous) => ({ ...previous, plan: value as BuyablePlanId }));
               setError(null);
             }}
-            className="grid grid-cols-2 gap-2"
+            className="grid gap-2 sm:grid-cols-2"
           >
             {offers.map((offer) => {
               const isCurrent = offer.id === current.id;
@@ -173,14 +174,14 @@ function PlanDialogBody({
                   key={offer.id}
                   className={cn(
                     "flex cursor-default items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors",
-                    picked ? "border-primary bg-tint/40" : "border-border hover:bg-muted/60",
+                    picked ? "border-primary" : "border-line-raised hover:bg-accent",
                   )}
                 >
                   <RadioGroupItem value={offer.id} className="mt-0.5" />
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span className="flex items-center gap-2">
                       <span className="text-sm font-medium text-foreground">{offer.name}</span>
-                      {isCurrent ? <span className="text-2xs font-medium text-muted-foreground">Current</span> : null}
+                      {isCurrent ? <Badge variant="secondary">Current</Badge> : null}
                     </span>
                     <span className="text-xs text-foreground">{priceLine(offer, choice.plan === "free" ? "month" : choice.interval)}</span>
                     <span className="text-xs text-muted-foreground">{allowancesLine(offer)}</span>
@@ -192,7 +193,7 @@ function PlanDialogBody({
           </RadioGroup>
         )}
 
-        <section aria-label="What happens" className="flex flex-col gap-1.5 rounded-lg border border-border bg-sidebar px-3.5 py-3">
+        <section aria-label="What happens" className="flex flex-col gap-1.5 rounded-lg bg-muted px-3.5 py-3">
           <h3 className="text-sm font-medium text-foreground">{words.title}</h3>
           {words.lines.map((line) => (
             <p key={line} className="text-xs text-muted-foreground">
@@ -200,31 +201,33 @@ function PlanDialogBody({
             </p>
           ))}
           {words.turnsOff.length ? (
-            <div className="mt-1 flex items-start gap-2 rounded-md border border-warning/25 bg-warning/6 px-2.5 py-2">
-              <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0 text-warning" />
-              <p className="text-xs text-foreground">
+            <p className="mt-1 flex items-start gap-2 text-xs text-foreground">
+              <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0">
                 At the period’s end these turn off: {words.turnsOff.join(", ")}. Their data stays and comes back with Business.
                 {words.samlLine ? ` ${words.samlLine}` : null}
-              </p>
-            </div>
+              </span>
+            </p>
           ) : null}
         </section>
 
         {yearlyCheckout ? (
           <Field data-invalid={seats === null ? true : undefined}>
             <FieldLabel htmlFor="committed-seats">Committed seats</FieldLabel>
-            <Input
-              id="committed-seats"
-              inputMode="numeric"
-              autoComplete="off"
-              value={seatsText}
-              className="w-32"
-              aria-invalid={seats === null ? true : undefined}
-              onChange={(event) => {
-                setSeatsText(event.target.value);
-                setError(null);
-              }}
-            />
+            <div>
+              <Input
+                id="committed-seats"
+                inputMode="numeric"
+                autoComplete="off"
+                value={seatsText}
+                className="w-32"
+                aria-invalid={seats === null ? true : undefined}
+                onChange={(event) => {
+                  setSeatsText(event.target.value);
+                  setError(null);
+                }}
+              />
+            </div>
             <FieldDescription>{total ?? "At least the editors active in the last 30 days."}</FieldDescription>
           </Field>
         ) : null}
@@ -325,7 +328,8 @@ function CreditDialogBody({ workspaceId, billing, plans, onDone }: { workspaceId
         <Field>
           <FieldLabel id="credit-blocks-label">Amount</FieldLabel>
           <div className="flex items-center gap-2" role="group" aria-labelledby="credit-blocks-label">
-            <Button variant="outline" size="icon" aria-label="Fewer blocks" disabled={blocks <= 1 || busy} onClick={() => pick(String(clampBlocks(blocks - 1, maxBlocks)))}>
+            {/* They keep the cursor while a payment is on its way, or ⌘↵ would find nothing after a refusal. */}
+            <Button variant="outline" size="icon" aria-label="Fewer blocks" title="Fewer blocks" disabled={blocks <= 1 || busy} focusableWhenDisabled onClick={() => pick(String(clampBlocks(blocks - 1, maxBlocks)))}>
               <HugeiconsIcon icon={MinusSignIcon} strokeWidth={1.75} />
             </Button>
             <Input
@@ -337,7 +341,7 @@ function CreditDialogBody({ workspaceId, billing, plans, onDone }: { workspaceId
               aria-invalid={valid ? undefined : true}
               onChange={(event) => pick(event.target.value)}
             />
-            <Button variant="outline" size="icon" aria-label="More blocks" disabled={blocks >= maxBlocks || busy} onClick={() => pick(String(clampBlocks(blocks + 1, maxBlocks)))}>
+            <Button variant="outline" size="icon" aria-label="More blocks" title="More blocks" disabled={blocks >= maxBlocks || busy} focusableWhenDisabled onClick={() => pick(String(clampBlocks(blocks + 1, maxBlocks)))}>
               <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} />
             </Button>
             <span className="ml-1 text-sm text-foreground tabular-nums">{valid ? blocksLine(blocks, blockCents) : ""}</span>
@@ -347,18 +351,21 @@ function CreditDialogBody({ workspaceId, billing, plans, onDone }: { workspaceId
         {card ? (
           <Field>
             <FieldLabel id="credit-how-label">Pay with</FieldLabel>
-            <Segmented
-              label="Pay with"
-              value={how}
-              options={[
-                { value: "card", label: "The saved card" },
-                { value: "checkout", label: "Stripe’s page" },
-              ]}
-              onChange={(value) => {
-                setHow(value);
-                setError(null);
-              }}
-            />
+            {/* A field makes what is right in it as wide as itself. */}
+            <div className="flex">
+              <Segmented
+                label="Pay with"
+                value={how}
+                items={[
+                  { value: "card", label: "The saved card" },
+                  { value: "checkout", label: "Stripe’s page" },
+                ]}
+                onChange={(value) => {
+                  setHow(value);
+                  setError(null);
+                }}
+              />
+            </div>
             <FieldDescription className="flex items-center gap-1.5">
               {how === "card" ? (
                 <>

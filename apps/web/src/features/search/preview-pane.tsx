@@ -1,12 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useEffect, useMemo, useRef } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { IconSlot } from "@otterflo/ui/components/icon-slot";
 import { Kbd } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { taskStatusLabels, type TaskStatus } from "@otterflo/ui/lib/tasks";
-import { cn } from "@otterflo/ui/lib/utils";
-import type { Team } from "@/lib/api/types";
+import { CUT, showCutText } from "@otterflo/ui/lib/cut-text";
+import { ChangeTags } from "@/features/changes/change-tags";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { Markdown } from "@/lib/markdown";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
@@ -21,7 +20,8 @@ import { SourceIcon } from "./answer-panel";
 import type { AnswerSource } from "./answers-api";
 import { ResultIcon } from "./kind-icon";
 import { passageRange, showPassage } from "./passage";
-import { folderLabel, resultTitle } from "./search-state";
+import type { RowFacts } from "./row-facts";
+import { resultTitle } from "./search-state";
 import type { SearchResult } from "./api";
 
 /*
@@ -44,8 +44,6 @@ interface PreviewItem {
   path: string | null;
   nodeId: string | null;
   taskId: string | null;
-  teamId: string | null;
-  status: string | null;
   /** What to highlight: the cited passage, or the result's snippet. */
   passage: string;
 }
@@ -53,7 +51,7 @@ interface PreviewItem {
 function itemOf(target: PreviewTarget): PreviewItem {
   if (target.kind === "source") {
     const { source } = target;
-    return { kind: source.kind, title: source.title, path: source.path, nodeId: source.nodeId, taskId: source.taskId, teamId: source.teamId, status: source.status, passage: source.passage };
+    return { kind: source.kind, title: source.title, path: source.path, nodeId: source.nodeId, taskId: source.taskId, passage: source.passage };
   }
   const { result } = target;
   return {
@@ -62,8 +60,6 @@ function itemOf(target: PreviewTarget): PreviewItem {
     path: result.path,
     nodeId: result.nodeId,
     taskId: result.taskId,
-    teamId: result.teamId,
-    status: result.status,
     passage: result.snippet.map((part) => part.text).join("").replace(/…/g, " "),
   };
 }
@@ -73,7 +69,7 @@ function PassageBlock({ passage, note }: { passage: string; note?: string }) {
   return (
     <div className="flex flex-col gap-2">
       {passage.trim() ? (
-        <blockquote className="rounded-l-[4px] rounded-r-md border-l-2 border-primary bg-tint px-3 py-2 text-sm leading-5 break-words whitespace-pre-wrap text-foreground">
+        <blockquote className="rounded-l-[4px] rounded-r-md border-l-2 border-link bg-tint px-3 py-2 text-sm leading-5 break-words whitespace-pre-wrap text-foreground">
           {passage.trim()}
         </blockquote>
       ) : null}
@@ -144,12 +140,13 @@ function Body({ item }: { item: PreviewItem }) {
 
 export function PreviewPane({
   target,
-  teamsById,
+  facts,
   onOpen,
   canOpen,
 }: {
   target: PreviewTarget | null;
-  teamsById: ReadonlyMap<string, Team>;
+  /** How it stands and where it is, as its row says it. */
+  facts?: Pick<RowFacts, "place" | "tags">;
   onOpen: () => void;
   canOpen: boolean;
 }) {
@@ -194,19 +191,25 @@ export function PreviewPane({
       </div>
     );
   }
-  const team = item.teamId ? (teamsById.get(item.teamId) ?? null) : null;
-  const status = item.kind === "task" && item.status && item.status in taskStatusLabels ? taskStatusLabels[item.status as TaskStatus] : null;
-  const place = item.kind === "person" ? item.passage : item.kind === "chat" ? "Chat" : [folderLabel(item.path), status].filter(Boolean).join(" · ");
+  const place = facts?.place;
+  const where = item.kind === "person" ? item.passage : (place?.path ?? place?.name);
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
+      <div onPointerEnter={showCutText} className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
         {target.kind === "source" ? <SourceIcon source={target.source} className="size-4" /> : <ResultIcon result={target.result} />}
-        <span className="min-w-0 truncate text-sm font-semibold text-foreground">
+        <span {...CUT} className="min-w-0 truncate text-sm font-semibold text-foreground">
           {item.kind === "task" && item.taskId ? <span className="mr-1.5 font-normal text-muted-foreground">{item.taskId}</span> : null}
           {item.kind === "file" && target.kind === "result" ? resultTitle(target.result) : item.title}
         </span>
-        {team ? <TeamFolderSquare team={team} size={12} plain /> : null}
-        {place ? <span className="min-w-0 shrink-[2] truncate text-xs text-muted-foreground">{place}</span> : null}
+        {facts?.tags?.length ? <ChangeTags size="row" tags={facts.tags} /> : null}
+        {where ? (
+          <span className="flex min-w-0 shrink-[2] items-center gap-1.5 text-xs text-muted-foreground">
+            {place && item.kind !== "person" ? <IconSlot icon={place.icon} size={14} /> : null}
+            <span {...CUT} className="min-w-0 truncate">
+              {where}
+            </span>
+          </span>
+        ) : null}
         <span className="flex-1" />
         {canOpen ? (
           <Button size="sm" onClick={onOpen} className={target.kind === "result" ? "pr-[5px]" : undefined}>
@@ -220,7 +223,7 @@ export function PreviewPane({
           </Button>
         ) : null}
       </div>
-      <div ref={bodyRef} className={cn("min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-10")}>
+      <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-10">
         {item.kind === "person" ? <p className="text-sm text-foreground">{item.title}</p> : <Body key={itemKey} item={item} />}
       </div>
     </div>

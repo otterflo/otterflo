@@ -1,46 +1,13 @@
 import { taskStatusLabels, type TaskStatus } from "@otterflo/ui/lib/tasks";
 import { readStored, writeStored } from "@/lib/local-storage";
-import type {
-  BodyBy,
-  DiffAnchor,
-  DiffFile,
-  FileViewed,
-  MergeBox,
-  MergeLine,
-  MergeMethod,
-  PullAbility,
-  PullCheck,
-  PullChecksSummary,
-  PullPage,
-  PullPerson,
-  PullViewer,
-  ReviewerState,
-  TimelineItem,
-} from "./types";
+import type { DiffAnchor, DiffFile, MergeBox, MergeMethod, PullAbility, PullCheck, PullPerson, PullViewer, TimelineItem } from "./types";
 
 /*
- * The pull request page's words, as G3 and G4 draw them (contracts/pull-request-review.md,
- * "The page (boards)"): plain functions, so the tests need no DOM.
+ * A pull request's words (contracts/pull-request-review.md): plain functions, so the tests need no DOM.
+ * What its page says about merging it and about its people is in features/code/change-view.ts.
  */
 
 // Time ----------------------------------------------------------------------------------------------
-
-/** "just now", "20 min ago", "1 hr ago", "yesterday", "Dec 3". */
-export function ago(iso: string | null | undefined, now: Date = new Date()): string {
-  if (!iso) return "";
-  const then = new Date(iso);
-  const seconds = Math.round((now.getTime() - then.getTime()) / 1000);
-  if (!Number.isFinite(seconds)) return "";
-  if (seconds < 45) return "just now";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} hr ago`;
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (then.toDateString() === yesterday.toDateString()) return "yesterday";
-  return then.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(then.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
-}
 
 /** "48s", "1m 12s", "1h 3m". */
 export function duration(seconds: number | null | undefined): string | null {
@@ -96,77 +63,12 @@ export function personName(person: PullPerson | null | undefined): string {
   return person.otterflo?.name ?? person.name ?? person.login;
 }
 
-/** A stable index from 0 to 7 for a face's color, from the login. */
-export function colorIndex(key: string): number {
-  let hash = 0;
-  for (let index = 0; index < key.length; index += 1) hash = (hash * 31 + key.charCodeAt(index)) | 0;
-  return Math.abs(hash) % 8;
-}
-
-// Header --------------------------------------------------------------------------------------------
-
-export type PullStateChip = { label: "Open" | "Draft" | "Merged" | "Closed"; tone: "open" | "draft" | "merged" | "closed" };
-
-export function stateChip(page: Pick<PullPage, "state" | "draft">): PullStateChip {
-  if (page.state === "merged") return { label: "Merged", tone: "merged" };
-  if (page.state === "closed") return { label: "Closed", tone: "closed" };
-  return page.draft ? { label: "Draft", tone: "draft" } : { label: "Open", tone: "open" };
-}
-
-/**
- * Who opened it (MadeBy, contracts/github.md, "Reads"): "Otterflo" "for Alex Morgan · opened 20
- * min ago" for a conversation's pull request; for anyone else's, their name.
- */
-export function madeByLine(page: Pick<PullPage, "madeBy" | "author" | "createdAt">, now?: Date): { strong: string; rest: string; agent: { id: string; name: string } | null } {
-  const opened = `opened ${ago(page.createdAt, now)}`;
-  const by = page.madeBy;
-  if (by?.agent) return { strong: by.agent.name, rest: `${by.person ? `for ${by.person.name} ` : ""}· ${opened}`, agent: by.agent };
-  if (by?.person) return { strong: by.person.name, rest: `· ${opened}`, agent: null };
-  const { name, suffix } = personLabel(page.author);
-  return { strong: name, rest: `${suffix ? `${suffix} ` : ""}· ${opened}`, agent: page.author?.kind === "agent" ? page.author.agent : null };
-}
-
-/** Under Review changes: who a review goes out as ("as alexmorgan", "as Alex Morgan via Otterflo"), or null. */
-export function reviewAsText(viewer: Pick<PullViewer, "name" | "github" | "can">, fallbackLogin?: string | null): string | null {
-  const ability = viewer.can.review_comment;
-  if (ability?.actsAs === "app") return `as ${viewer.name} via Otterflo`;
-  const login = viewer.github.login ?? fallbackLogin ?? null;
-  return login ? `as ${login}` : null;
-}
-
 /** The line under a comment box: "Shows as you on GitHub" or "Shows as Alex Morgan via Otterflo". */
 export function showsAsText(viewer: Pick<PullViewer, "name">, ability: PullAbility | undefined): string | null {
   if (!ability) return null;
   if (ability.actsAs === "person") return "Shows as you on GitHub";
   if (ability.actsAs === "app") return `Shows as ${viewer.name} via Otterflo`;
   return null;
-}
-
-// Description ---------------------------------------------------------------------------------------
-
-/**
- * The description card's line (G4): how the description was written. `strong` is drawn darker
- * before the rest; `mark` is the face beside it.
- */
-export function bodyByLine(bodyBy: BodyBy | null, now?: Date): { strong: string | null; rest: string; mark: "otterflo" | "agent" | "person" | "github" } | null {
-  if (!bodyBy) return null;
-  const when = bodyBy.at ? ` · ${ago(bodyBy.at, now)}` : "";
-  const agent = bodyBy.agent?.name ?? null;
-  const name = bodyBy.name ?? "Someone";
-  switch (bodyBy.source) {
-    case "opened":
-      return { strong: "Otterflo", rest: `wrote this from the run and the diff${when}`, mark: "otterflo" };
-    case "summary":
-      return { strong: null, rest: `From ${agent ?? bodyBy.name ?? "the agent"}'s summary of the run${when}`, mark: "agent" };
-    case "agent":
-      return { strong: agent ?? name, rest: `wrote this${when}`, mark: "agent" };
-    case "ai":
-      return { strong: null, rest: `Rewritten with AI by ${name}${when}`, mark: "person" };
-    case "person":
-      return { strong: null, rest: `Edited by ${name}${when}`, mark: "person" };
-    case "github":
-      return { strong: name, rest: `wrote this on GitHub${when}`, mark: "github" };
-  }
 }
 
 // Checks --------------------------------------------------------------------------------------------
@@ -208,22 +110,7 @@ export function checkText(check: PullCheck): string {
   }
 }
 
-/** The rail's count: "2 of 3 passed", "All passed", or "No checks". */
-export function checksCountText(checks: Pick<PullChecksSummary, "total" | "passed">): string {
-  if (checks.total === 0) return "No checks";
-  if (checks.passed === checks.total) return "All passed";
-  return `${checks.passed} of ${checks.total} passed`;
-}
-
-// Reviewers -----------------------------------------------------------------------------------------
-
-export const REVIEWER_STATE: Record<ReviewerState, string> = {
-  waiting: "Waiting",
-  commented: "Commented",
-  approved: "Approved",
-  changes_requested: "Changes requested",
-  dismissed: "Dismissed",
-};
+// Tasks ---------------------------------------------------------------------------------------------
 
 /** A linked task's status as Tasks names it ("In review"), or the API's word. */
 export function taskStatusText(status: string | null | undefined): string | null {
@@ -237,15 +124,6 @@ export function taskStatusText(status: string | null | undefined): string | null
 export function blobShaFor(file: Pick<DiffFile, "status" | "newSha" | "oldSha">): string | null {
   return file.status === "deleted" ? file.oldSha : (file.newSha ?? file.oldSha);
 }
-
-/** "1 of 3 viewed" and the share for the bar; a stale mark (the file changed since) isn't viewed. */
-export function viewedProgress(files: readonly Pick<DiffFile, "path">[], viewed: Readonly<Record<string, FileViewed>> | undefined): { viewed: number; total: number; text: string; share: number } {
-  const count = files.filter((file) => isViewed(viewed?.[file.path])).length;
-  const total = files.length;
-  return { viewed: count, total, text: `${count} of ${total} viewed`, share: total ? count / total : 0 };
-}
-
-export const isViewed = (mark: FileViewed | undefined): boolean => Boolean(mark?.viewed && !mark.stale);
 
 /** "Add a comment on line 42", "Add a comment on lines 40 to 42". */
 export function draftLineText(anchor: Pick<DiffAnchor, "line" | "startLine">): string {
@@ -262,14 +140,14 @@ export function splitPath(path: string): { dir: string; name: string } {
   return slash < 0 ? { dir: "", name: path } : { dir: path.slice(0, slash), name: path.slice(slash + 1) };
 }
 
-// Review changes ------------------------------------------------------------------------------------
+// A review ------------------------------------------------------------------------------------------
 
 export type ReviewChoice = "comment" | "approve" | "request_changes";
 
-export const REVIEW_CHOICES: ReadonlyArray<{ choice: ReviewChoice; label: string; hint: string; event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES"; action: "review_comment" | "approve" | "request_changes" }> = [
-  { choice: "comment", label: "Comment", hint: "Feedback without a decision", event: "COMMENT", action: "review_comment" },
-  { choice: "approve", label: "Approve", hint: "Ready to merge", event: "APPROVE", action: "approve" },
-  { choice: "request_changes", label: "Request changes", hint: "Needs work before merging", event: "REQUEST_CHANGES", action: "request_changes" },
+export const REVIEW_CHOICES: ReadonlyArray<{ choice: ReviewChoice; event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES"; action: "review_comment" | "approve" | "request_changes" }> = [
+  { choice: "comment", event: "COMMENT", action: "review_comment" },
+  { choice: "approve", event: "APPROVE", action: "approve" },
+  { choice: "request_changes", event: "REQUEST_CHANGES", action: "request_changes" },
 ];
 
 /** Why a choice can't be picked: the viewer's ability's reason ("Connect GitHub to approve as yourself"), or null. */
@@ -282,28 +160,18 @@ export function choiceBlocked(viewer: Pick<PullViewer, "can" | "isAuthor">, choi
   return ability.reason ?? "You can't do this here.";
 }
 
-/** Whether Submit review can go: an allowed choice, and Comment and Request changes need words or a draft. */
+/** Whether a review can go: an allowed choice, with words or a draft for anything but an approval. */
 export function canSubmitReview(viewer: Pick<PullViewer, "can" | "isAuthor">, choice: ReviewChoice, body: string, drafts: number): boolean {
   if (choiceBlocked(viewer, choice)) return false;
   if (choice === "approve") return true;
   return body.trim().length > 0 || drafts > 0;
 }
 
-/** "Adds 1 draft comment", "Adds 3 draft comments", or null without one. */
-export function draftCountText(count: number): string | null {
-  return count > 0 ? `Adds ${plural(count, "draft comment")}` : null;
-}
-
 // Merging -------------------------------------------------------------------------------------------
 
-/** Each method's words in the split button's menu. */
+/** A way to merge, as GitHub names it. */
 export function methodLabel(method: MergeMethod): string {
   return method === "squash" ? "Squash and merge" : method === "merge" ? "Create a merge commit" : "Rebase and merge";
-}
-
-/** The main button's words: "Merge" for a merge commit, as GitHub's button says. */
-export function methodButton(method: MergeMethod): string {
-  return method === "merge" ? "Merge" : methodLabel(method);
 }
 
 /** "2 commits become one", "Keeps every commit", "Replays commits onto main". */
@@ -313,64 +181,25 @@ export function methodHint(method: MergeMethod, commits: number, baseBranch: str
   return `Replays commits onto ${baseBranch}`;
 }
 
-/** The split button's menu: only the repo's methods, in its order, the chosen one checked. */
-export function methodChoices(methods: readonly MergeMethod[], chosen: MergeMethod, commits: number, baseBranch: string): Array<{ method: MergeMethod; label: string; hint: string; selected: boolean }> {
-  return methods.map((method) => ({ method, label: methodLabel(method), hint: methodHint(method, commits, baseBranch), selected: method === chosen }));
-}
-
 const METHOD_KEY = (mountId: string) => `otterflo.merge-method.${mountId}`;
 const isMethod = (value: unknown): value is MergeMethod => value === "squash" || value === "merge" || value === "rebase";
 
-/** The split button's main action: the method last used in this repo on this device, when the repo still allows it, else the first. */
+/** How a change merges: the way last used in this repo on this device, when the repo still allows it, else its first. */
 export function mainMethod(mountId: string, methods: readonly MergeMethod[]): MergeMethod | null {
+  return pickedMethod(mountId, methods) ?? methods[0] ?? null;
+}
+
+/** The one somebody picked for this repository on this device, or null: nobody did, or it isn't allowed anymore. */
+export function pickedMethod(mountId: string, methods: readonly MergeMethod[]): MergeMethod | null {
   const remembered = readStored<MergeMethod | null>(METHOD_KEY(mountId), null, (value): value is MergeMethod | null => value === null || isMethod(value));
-  if (remembered && methods.includes(remembered)) return remembered;
-  return methods[0] ?? null;
+  return remembered && methods.includes(remembered) ? remembered : null;
 }
 
 export function rememberMethod(mountId: string, method: MergeMethod): void {
   writeStored(METHOD_KEY(mountId), method);
 }
 
-export type MergeTone = "success" | "warning" | "destructive" | "muted" | "merged";
-
-/** The box's look and words in each state, the API's own title and message first. */
-export function mergeBoxView(page: Pick<PullPage, "merge" | "baseBranch" | "repo" | "mergedBy" | "reviewers">): { tone: MergeTone; title: string; message: string | null } {
-  const merge = page.merge;
-  const base = page.baseBranch;
-  const title = (fallback: string) => merge.title || fallback;
-  switch (merge.state) {
-    case "ready":
-      return { tone: "success", title: title("Ready to merge"), message: merge.message };
-    case "checks_pending":
-      return { tone: "muted", title: title("Checks running"), message: merge.message ?? "Waiting for checks" };
-    case "checks_failed":
-      return { tone: "destructive", title: title(merge.failedCheck ? `A required check failed: ${merge.failedCheck}` : "A required check failed"), message: merge.message };
-    case "review_required": {
-      const requester = page.reviewers.find((reviewer) => reviewer.state === "changes_requested");
-      return { tone: "warning", title: title(requester ? `Changes requested by ${personName(requester.person)}` : "Waiting for an approval"), message: merge.message };
-    }
-    case "blocked":
-      return { tone: "muted", title: title("Can't merge yet"), message: merge.message ?? `GitHub blocks merging: one of ${page.repo}'s rules isn't met yet.` };
-    case "behind":
-      return { tone: "warning", title: title(`This branch is ${plural(merge.behindBy ?? 0, "commit")} behind ${base}`), message: merge.message };
-    case "conflicts":
-      return { tone: "destructive", title: title(`Conflicts with ${base}`), message: merge.message };
-    case "draft":
-      return { tone: "muted", title: title("This pull request is a draft."), message: merge.message };
-    case "unknown":
-      return { tone: "muted", title: title("Checking whether it can merge…"), message: merge.message };
-    case "merged": {
-      const by = merge.mergedBy ?? page.mergedBy;
-      const how = merge.mergedWith ? ` · ${methodLabel(merge.mergedWith)}` : "";
-      return { tone: "merged", title: title(by ? `Merged by ${personName(by)}${how}` : `Merged${how}`), message: merge.message };
-    }
-    case "closed":
-      return { tone: "destructive", title: title("Closed"), message: merge.message };
-  }
-}
-
-/** "in src/middleware/rate-limit.ts", "in a.ts, b.ts and 2 more". */
+/** "src/middleware/rate-limit.ts", "a.ts, b.ts and 2 more". */
 export function conflictFilesText(conflicts: MergeBox["conflicts"]): string | null {
   if (!conflicts || conflicts.files.length === 0) return null;
   const files = conflicts.files;
@@ -378,24 +207,6 @@ export function conflictFilesText(conflicts: MergeBox["conflicts"]): string | nu
   if (files.length === 1) return files[0]!;
   return `${files.slice(0, -1).join(", ")} and ${files[files.length - 1]}`;
 }
-
-/** "Merges when checks pass · Squash and merge · set by Alex Morgan". */
-export function autoMergeText(autoMerge: MergeBox["autoMerge"]): string | null {
-  const on = autoMerge.enabled;
-  if (!on) return null;
-  return `Merges when checks pass · ${methodLabel(on.method)}${on.by ? ` · set by ${personName(on.by)}` : ""}`;
-}
-
-/** A status line's icon: passed, failed or still waiting. */
-export const lineTone = (line: Pick<MergeLine, "ok">): "ok" | "fail" | "pending" => (line.ok === true ? "ok" : line.ok === false ? "fail" : "pending");
-
-/** Whether the merge button can go now. */
-export function canMergeNow(page: Pick<PullPage, "merge" | "viewer" | "state">): boolean {
-  return page.state === "open" && page.merge.state === "ready" && Boolean(page.viewer.can.merge?.allowed) && page.merge.methods.length > 0;
-}
-
-/** Which states draw the merge button at all (disabled while it waits). */
-export const SHOWS_MERGE_BUTTON = new Set<MergeBox["state"]>(["ready", "checks_pending", "checks_failed", "review_required"]);
 
 // Timeline ------------------------------------------------------------------------------------------
 

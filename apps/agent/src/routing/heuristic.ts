@@ -14,6 +14,16 @@ const IMAGE_FILE = /\.(png|jpe?g|gif|webp|heic)\b/i;
 const DATA_FILE = /\.(csv|tsv|xlsx?|json|jsonl|parquet|sql|sqlite|db|ipynb|py|ts|tsx|js|jsx|rs|go|java|rb|php|c|cc|cpp|h|cs|kt|swift|sh)\b/i;
 /** The lines Otterflo adds to an instruction for attached files ("Attached: /Marketing/q4.csv"). */
 const ATTACHED = /^attached\b[^\n]*$/gim;
+/**
+ * And for what the message is about (contracts/agent-runs.md, "What a message is about"): the thing,
+ * then what was pointed at in it; and for what people wrote to each other before it ("Messages for
+ * people only"). Names, labels and quotes in them are between double quotes.
+ */
+const ABOUT = /^Attached (?:as what|with that card|from this chat)\b[^\n]*$/gm;
+/** How the lines start for what others wrote: a file named there isn't one this message is about. */
+const SAID = 'Attached from this chat';
+/** Stands for what was between double quotes in such a line. */
+const QUOTE = '"…"';
 const CODE_FENCE = /```/;
 
 /** Words that point to each kind of work. Each match adds one to its class. */
@@ -74,6 +84,39 @@ export function latestUserMessage(messages: readonly RouteMessage[]): MessageFac
   return null;
 }
 
+/** An about line with each quote in it as `"…"`, and what the quotes say, in order. */
+function readAbout(line: string): { plain: string; quotes: string[] } {
+  const quotes: string[] = [];
+  let plain = '';
+  for (let at = 0; at < line.length; at += 1) {
+    if (line[at] !== '"') {
+      plain += line[at];
+      continue;
+    }
+    let end = at + 1;
+    // A backslash goes with the character after it.
+    while (end < line.length && line[end] !== '"') end += line[end] === '\\' ? 2 : 1;
+    quotes.push(line.slice(at + 1, end));
+    plain += QUOTE;
+    at = end;
+  }
+  return { plain, quotes };
+}
+
+/** The message without the words its about lines quote: they are what it points at, or what others said, never what it asks for. */
+export function withoutQuotes(text: string): string {
+  return text.replace(ABOUT, (line) => readAbout(line).plain);
+}
+
+/** An about line up to what was pointed at: the thing, whose path ends it, in quotes when its names need them. */
+function thingOf(line: string): string {
+  if (line.startsWith(SAID)) return '';
+  const { plain, quotes } = readAbout(line);
+  const thing = plain.split(', pointing at ')[0]!;
+  const last = quotes[thing.split(QUOTE).length - 2] ?? '';
+  return /[:,] "…"$/.test(thing) && last.startsWith('/') ? `${thing} ${last}` : thing;
+}
+
 /**
  * The class of the latest message:
  * 1. an image in the message, or an attached image file: vision;
@@ -83,13 +126,14 @@ export function latestUserMessage(messages: readonly RouteMessage[]): MessageFac
  *    and scores only one: a short question that mentions a word is still quick;
  * 4. else a short message is quick, a long one reasoning, and anything else writing.
  * Only classes in `allowed` (the routing table's) are answered: a rule whose class isn't there
- * gives way to the next.
+ * gives way to the next. A file the message is about counts as attached; nothing else that Otterflo
+ * says of what it is about, nor a word quoted there, says anything about the work.
  */
 export function heuristicClass(facts: MessageFacts | null, allowed: readonly RouteClass[]): RouteClass | null {
   if (!facts || !allowed.length) return null;
   const has = (name: RouteClass) => allowed.includes(name);
-  const text = facts.text.trim();
-  const attached = (text.match(ATTACHED) ?? []).join('\n');
+  const text = withoutQuotes(facts.text).trim();
+  const attached = (facts.text.replace(ABOUT, thingOf).match(ATTACHED) ?? []).join('\n');
   // The person's own words: without Otterflo's attachment lines.
   const words = text.replace(ATTACHED, '').trim();
   if (has('vision') && (facts.images > 0 || IMAGE_FILE.test(attached))) return 'vision';

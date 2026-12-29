@@ -9,13 +9,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components
 import { Copy01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { composing } from "@/lib/composing";
 import { isApiError } from "@/lib/http/errors";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { nodeAtPath } from "@/lib/tree/tree-state";
 import { canManageWorkspace } from "@/features/settings/permissions";
 import { memoryPartsQuery, useMemoryMutation, workspaceMemoryFileQuery } from "./api";
 import { memoryFileText, partsFor, type GuidePlace } from "./model";
-import type { MemoryPart } from "./types";
+import type { MemoryPart, WorkspaceMemoryFile } from "./types";
 
 /*
  * For Agents (contracts/memory.md, "For Agents"; Paper 3WVW-0): under each part's raw notes, its
@@ -42,7 +43,7 @@ function Column({ path, text, loading, action }: { path: string; text: string | 
     <div className="flex min-w-0 flex-col">
       <div className="flex min-h-8 items-center gap-2 pt-1.5 pr-2 pl-3.5">
         <span className="text-xs text-muted-foreground">What Otterflo remembers</span>
-        <code className="min-w-0 flex-1 truncate text-xs text-muted-foreground/80">{path}</code>
+        <code className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{path}</code>
         {action}
         {text ? (
           <Tooltip>
@@ -61,7 +62,7 @@ function Column({ path, text, loading, action }: { path: string; text: string | 
       ) : text?.trim() ? (
         <pre className="max-h-[420px] overflow-auto px-3.5 pt-1 pb-3 font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-foreground">{text}</pre>
       ) : (
-        <p className="px-3.5 pt-1 pb-3 text-sm text-muted-foreground/60">Nothing remembered yet.</p>
+        <p className="px-3.5 pt-1 pb-3 text-sm text-muted-foreground">Nothing remembered yet.</p>
       )}
     </div>
   );
@@ -108,7 +109,8 @@ function FileColumn({ part }: { part: MemoryPart }) {
 function RawWorkspaceMemory({ workspaceId }: { workspaceId: string }) {
   const { workspace } = useActiveWorkspace();
   const file = useQuery({ ...workspaceMemoryFileQuery(workspaceId), retry: false });
-  const [editing, setEditing] = useState(false);
+  // The file as it was when someone began: a newer one doesn't take away what they typed.
+  const [edited, setEdited] = useState<WorkspaceMemoryFile | null>(null);
   const canEdit = canManageWorkspace(workspace.role);
   return (
     <>
@@ -118,14 +120,14 @@ function RawWorkspaceMemory({ workspaceId }: { workspaceId: string }) {
         loading={file.isPending}
         action={
           canEdit && file.data ? (
-            <Button variant="ghost" size="sm" className="text-link" onClick={() => setEditing(true)}>
+            <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setEdited(file.data)}>
               Edit
             </Button>
           ) : null
         }
       />
-      <Dialog open={editing && Boolean(file.data)} onOpenChange={(open) => !open && setEditing(false)}>
-        {editing && file.data ? <WorkspaceFileForm key={file.data.version} workspaceId={workspaceId} content={file.data.content} version={file.data.version} onClose={() => setEditing(false)} /> : null}
+      <Dialog open={edited !== null} onOpenChange={(open) => !open && setEdited(null)}>
+        {edited ? <WorkspaceFileForm workspaceId={workspaceId} content={edited.content} version={edited.version} onClose={() => setEdited(null)} /> : null}
       </Dialog>
     </>
   );
@@ -172,7 +174,7 @@ function WorkspaceFileForm({ workspaceId, content, version, onClose }: { workspa
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+            if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !composing(event.nativeEvent)) {
               event.preventDefault();
               commit();
             }

@@ -642,7 +642,10 @@ export interface paths {
         put?: never;
         /**
          * Rewind a file to an earlier version
-         * @description Adds a new version with the old content and `restoredFrom` set.
+         * @description Adds a new version with the old content and `restoredFrom` set. With `baseVersion`, only
+         *     while that is still the file's newest version: if someone saved after it, the reply is
+         *     `409` with the current version, as for a save, and nothing changed. Without it, the old
+         *     content goes on top of whatever is there.
          */
         post: {
             parameters: {
@@ -657,6 +660,8 @@ export interface paths {
                 content: {
                     "application/json": {
                         version: number;
+                        /** @description The version the client last saw (added 2026-12-26) */
+                        baseVersion?: number;
                     };
                 };
             };
@@ -670,6 +675,89 @@ export interface paths {
                         "application/json": components["schemas"]["CommitResult"];
                     };
                 };
+                /** @description Someone else saved first */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Conflict"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/nodes/{nodeId}/undelete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nodeId: components["parameters"]["NodeId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bring back a deleted file or folder
+         * @description Added 2026-12-26. Puts a deleted node back into the folder it was in, wherever that folder
+         *     is now, with everything that was deleted in the same change and nothing that had been
+         *     deleted before. Ids, versions and their numbers are what they were. No body.
+         *
+         *     The name may be taken by now: then it gets a number before its ending, for files and
+         *     folders alike (`plan.md` comes back as `plan 2.md`, or `plan 3.md`). A file's `updatedAt`
+         *     and `updatedBy` are those of its last version: bringing it back isn't writing it. A
+         *     folder's say when and by whom it was brought back; for a file only the event does.
+         *
+         *     Who may: anyone who may make a file in that folder now, and can `read` the share root the
+         *     node was deleted in or deleted it themselves. What its person deleted doesn't count for an
+         *     agent, only what it deleted itself, in the same run or with the same API key. A folder takes
+         *     what was deleted in it along into another root, and can be shared after something in it was
+         *     deleted, so being in the folder now isn't enough. Everyone else gets the `404 not_found` an
+         *     unknown id gets, as for a node that isn't deleted and for a share root. So when two calls
+         *     come at the same moment, one brings the node back and the other gets `404`; a client whose
+         *     answer got lost asks `GET /v1/nodes/{nodeId}`.
+         *
+         *     `409`, with nothing changed:
+         *     - `parent_gone`: the folder it was in is deleted, or a folder above that. Bring that one
+         *       back first. A thing that went with its folder comes back with it, never on its own.
+         *     - `too_large`: more than 2,000 files went with it.
+         *     - `repo_folder`: the folder it was in is a GitHub repo now, or inside one (above).
+         *
+         *     `400 invalid` when something in it would end up more than 100 levels below its share root.
+         *
+         *     It is one change: one `restore` event, for the node itself, also for a folder
+         *     (`contracts/change-events.md`, "Restores"). Everything that came back carries its `seq`,
+         *     so `GET /v1/tree?since=` lists it all.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    nodeId: components["parameters"]["NodeId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The node, where it is now */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Node"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
             };
         };
         delete?: never;

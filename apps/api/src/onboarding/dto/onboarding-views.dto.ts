@@ -4,6 +4,7 @@ import type {
   BusinessType,
   CheckId,
   CheckStatus,
+  CompanyLink,
   CurrentStep,
   DetectedTool,
   EnrichmentFinding,
@@ -110,6 +111,8 @@ export class RunRefDto {
 export class OnboardingCompanyDto {
   name: string;
   shortName: string;
+  /** The workspace's address now: WEB_URL/w/{slug}. */
+  slug: string;
   domain: string | null;
   website: string | null;
   description: string | null;
@@ -122,6 +125,8 @@ export class OnboardingCompanyDto {
   lookupId: string | null;
   folder: string;
   files: string[];
+  /** Pages of its own site that its homepage links, at most one of each kind. */
+  links: CompanyLink[];
 }
 
 /** A workspace's onboarding (contracts/onboarding.md, "Onboarding state"). */

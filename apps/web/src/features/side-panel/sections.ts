@@ -7,7 +7,7 @@
 /** A section's id, as UI settings keep it: `^[a-z][a-z0-9-]*$`, at most 40 characters. */
 export type SectionId = string;
 
-/** The sections the web app has, in their default order. Another stream adds its own by id (./registry.tsx). */
+/** The sections the web app has, in their default order. Another stream adds its own by id (./registry.ts). */
 export const DEFAULT_SECTION_ORDER: readonly SectionId[] = ["chats", "favorites", "teamspaces", "shared", "private"];
 
 /** At most this many ids in `order` and in `collapsed` (the API refuses more). */
@@ -23,11 +23,12 @@ export const HOME_PANEL = "files";
  */
 export const ACTIVITY_SECTION_ORDER: Readonly<Record<string, readonly SectionId[]>> = {
   design: ["favorites", "teamspaces", "shared", "private"],
-  tasks: ["yours", "favorites", "teamspaces"],
-  routines: ["views", "favorites", "teamspaces"],
-  inbox: ["views", "from", "teamspaces", "personal"],
-  plugins: ["teamspaces", "workspace", "yours", "browse"],
-  chats: ["pinned", "recent", "shared", "archived"],
+  tasks: ["favorites", "teamspaces"],
+  routines: ["on", "paused", "favorites", "teamspaces"],
+  inbox: ["waiting", "done", "teamspaces"],
+  plugins: ["teamspaces", "workspace", "yours"],
+  chats: ["pinned", "recent", "shared", "archived", "teamspaces"],
+  code: ["teamspaces"],
 };
 
 /**

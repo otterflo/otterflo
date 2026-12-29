@@ -9,10 +9,12 @@ import {
   reportedState,
 } from "../dictation-machine";
 import { NOTHING_HEARD, permissionDenied } from "../errors";
+import { DICTATION_SHORTCUT, MIC_TIPS } from "../keys";
 
 /*
  * The dictation control's states (contracts/product-api.md, "Dictation"): idle → requesting →
- * recording → transcribing → idle, errors, cancels, the 10-minute stop, and what the composer hears.
+ * recording → transcribing → idle, errors, cancels, the 10-minute stop, what the composer hears and
+ * what the mic's tip says.
  */
 
 const run = (events: DictationEvent[], from: DictationState = INITIAL_DICTATION) => events.reduce(dictationReducer, from);
@@ -100,5 +102,16 @@ describe("dictation's states", () => {
     expect(formatElapsed(102_000)).toBe("1:42");
     expect(formatElapsed(600_000)).toBe("10:00");
     expect(formatElapsed(-5)).toBe("0:00");
+  });
+});
+
+describe("the mic's tip", () => {
+  it("names the key that does what a click there does: Esc would drop what was said, so it isn't Stop's", () => {
+    const now = recording();
+    expect(dictationReducer(now, { type: "stop", at: 9_000 }).phase).toBe("transcribing");
+    expect(dictationReducer(now, { type: "cancel" }).phase).toBe("idle");
+    expect(MIC_TIPS[now.phase]).toEqual({ label: "Stop dictating", key: DICTATION_SHORTCUT });
+    expect(MIC_TIPS.requesting).toEqual({ label: "Cancel dictation", key: "escape" });
+    expect([MIC_TIPS.idle, MIC_TIPS.error].map(({ key }) => key)).toEqual([DICTATION_SHORTCUT, DICTATION_SHORTCUT]);
   });
 });

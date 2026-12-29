@@ -7,6 +7,9 @@ import type { CommentAnchor } from '../entities/file-comment.entity.js';
 export const THREAD_COMMENTS = 10;
 const THREAD_COMMENT_CHARS = 1000;
 
+/** What follows the person's name at the start of every such prompt: it tells one from words the person typed in a chat. */
+export const COMMENT_ASKS = ' asked you in a comment on ';
+
 export interface CommentPromptInput {
   /** The person who wrote the comment: the run acts for them. */
   personName: string;
@@ -53,7 +56,7 @@ export function commentPrompt(input: CommentPromptInput): string {
     `Answer in the thread with reply_comment, with comment "${input.threadId}": say in a sentence or two what you changed, or what you need to know to do it.`,
   );
   return [
-    `${input.personName} asked you in a comment on ${where}:`,
+    `${input.personName}${COMMENT_ASKS}${where}:`,
     '',
     quote(input.body),
     ...(thread.length ? ['', 'Earlier in the thread, for context:', '', ...thread.map((comment) => quote(`${comment.author}: ${cut(comment.body)}`))] : []),

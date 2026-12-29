@@ -29,7 +29,7 @@ import {
   type WebhookDelivery,
 } from '../lib/github-provider.js';
 import { readGithubWebhook } from './direct-github.provider.js';
-import { handle as handleFakeRoute } from '../lib/fake-github-api.js';
+import { fakePulls, handle as handleFakeRoute, headOf, mergeStateOf } from '../lib/fake-github-api.js';
 import type { GithubActor, PersonActor } from '../lib/github-actor.js';
 import {
   type GithubRequest,
@@ -126,7 +126,7 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
   readonly reads: string[] = [];
   /** Pull requests merged as the App, for tests that read them. */
   readonly merges: Array<{ repo: string; number: number; sha: string; message: string; method: FakeMergeMethod; actingFor: string }> = [];
-  /** A pull request's `mergeable_state` (`<repo>#<number>`), as tests set it; else `clean`. */
+  /** A pull request's `mergeable_state` (`<repo>#<number>`), as tests set it; else from its draft, checks, reviews and base. */
   readonly mergeableStates = new Map<string, string>();
   /** The merge methods a repo takes (`<repo>`), as tests set them; else all three. */
   readonly mergeMethods = new Map<string, FakeMergeMethod[]>();
@@ -355,7 +355,8 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
   async openPullFrom(link: GithubLink, repo: string, branch: string): Promise<PullInfo | null> {
     this.failing();
     this.visible(link, repo);
-    return this.pulls.find((pull) => pull.repo.toLowerCase() === repo.toLowerCase() && pull.headRef === branch && pull.state === 'open') ?? null;
+    // As GitHub's `head=owner:branch`: a fork's branch of the same name is another one.
+    return this.pulls.find((pull) => pull.repo.toLowerCase() === repo.toLowerCase() && !pull.headRepo && pull.headRef === branch && pull.state === 'open') ?? null;
   }
 
   async openPull(
@@ -428,17 +429,18 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
     if (!pull) throw notFound();
     const key = `${found.repo}#${number}`;
     const size = this.sizes.get(key);
-    const { repo: _repo, body: _body, actingFor: _actingFor, author, createdAt: _createdAt, updatedAt: _updatedAt, headRepo, ...info } = pull;
+    const { repo: _repo, body: _body, actingFor: _actingFor, author, createdAt: _createdAt, updatedAt, headRepo, ...info } = pull;
     return {
       ...info,
       author,
       headRepo: headRepo ?? found.repo,
       baseRepo: found.repo,
       headSha: pull.state === 'open' ? (found.branches.get(pull.headRef)?.sha ?? pull.headSha) : pull.headSha,
-      mergeableState: pull.merged ? null : (this.mergeableStates.get(key) ?? 'clean'),
+      mergeableState: pull.merged ? null : mergeStateOf(this, fakePulls(this), pull).toLowerCase(),
       additions: size?.additions ?? null,
       deletions: size?.deletions ?? null,
       changedFiles: size?.changedFiles ?? null,
+      updatedAt,
     };
   }
 
@@ -496,7 +498,11 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
       .filter((pull) => pull.repo === found.repo && (state === 'all' || pull.state === state))
       .sort((a, b) => b.number - a.number)
       .slice(0, max)
-      .map(({ repo: _repo, body: _body, actingFor: _actingFor, ...pull }) => pull);
+      .map((pull) => {
+        const { repo: _repo, body: _body, actingFor: _actingFor, ...listed } = pull;
+        // Its head is where its branch is now: GitHub's follows the branch's pushes.
+        return { ...listed, headSha: headOf(this, pull), headRepo: pull.headRepo ?? found.repo, baseRepo: found.repo };
+      });
   }
 
   async folder(link: GithubLink, repo: string, commit: string, path: string): Promise<FolderEntryInfo[]> {

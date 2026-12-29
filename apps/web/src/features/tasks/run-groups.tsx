@@ -1,11 +1,12 @@
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { Fragment, useMemo, useState, useSyncExternalStore } from "react";
+import { AgentAvatar } from "@otterflo/ui/components/agent-avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
 import { Popover, PopoverContent, PopoverFooter, PopoverTitle, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { toast } from "@otterflo/ui/components/sonner";
-import { AgentTile } from "@otterflo/ui/components/agent-tile";
+import { WorkingDots } from "@otterflo/ui/components/working-dots";
 import { ArrowDown01Icon, ArrowRight01Icon, Cancel01Icon, GitPullRequestIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { at } from "@/lib/links";
@@ -25,6 +26,7 @@ import {
   runGroups,
   runKeys,
   runState,
+  togetherFacts,
   useMoveRuns,
   type RunGroup,
   type RunGroupEntry,
@@ -33,10 +35,11 @@ import {
 import type { Run } from "./types";
 
 /*
- * The board's run strip for runs started together (contracts/github.md, "Running several at
- * once"): "8 runs started · 3 on Alex's MacBook Pro, 5 in Otterflo cloud", and opened, each run
- * with its task, its place, its state and its pull request. Runs that are working or waiting can
- * be picked and moved together ("Move to…"); one run's own move stays where it was.
+ * Agents started together, on a page of tasks (contracts/github.md, "Running several at once"): one quiet
+ * line, "4 agents at work · 1 waits for you", that opens to what was started and when: "8 runs started ·
+ * 3 on Alex's MacBook Pro, 5 in Otterflo cloud", with each run's task, place, state and pull request.
+ * Runs that are working or waiting can be picked and moved together ("Move to…"); one run's own move
+ * stays where it was.
  */
 
 const runQuery = (workspaceId: string, runId: string) => ({
@@ -47,24 +50,72 @@ const runQuery = (workspaceId: string, runId: string) => ({
   refetchInterval: (query: { state: { data?: Run } }) => (query.state.data && !isMovable(query.state.data) ? false : 10_000),
 });
 
-/** Every group this device started in the workspace, newest first. Nothing without one. */
+/** What a page of tasks says about the agents this device started together: one line, and the groups behind it. Nothing without one. */
 export function RunGroupStrip({ workspaceId, workspaceName, className }: { workspaceId: string; workspaceName: string; className?: string }) {
   const store = runGroups(workspaceId);
   const groups = useSyncExternalStore(store.subscribe, store.get, store.get);
-  if (groups.length === 0) return null;
+  return groups.length === 0 ? null : <TogetherLine groups={groups} workspaceId={workspaceId} workspaceName={workspaceName} className={className} />;
+}
+
+export function TogetherLine({
+  groups,
+  workspaceId,
+  workspaceName,
+  className,
+  defaultOpen = false,
+}: {
+  groups: readonly RunGroup[];
+  workspaceId: string;
+  workspaceName: string;
+  className?: string;
+  defaultOpen?: boolean;
+}) {
+  const store = runGroups(workspaceId);
+  const [open, setOpen] = useState(defaultOpen);
+  const entries = groups.flatMap((group) => group.entries);
+  const results = useQueries({ queries: entries.map((entry) => runQuery(workspaceId, entry.runId)) });
+  const runs = results.flatMap(({ data }) => (data ? [data] : []));
+  // The dots go on while an agent works and while one waits for the person (docs/design.md, "The halftone sea").
+  const going = runs.some((run) => run.status === "running" || run.status === "waiting_approval");
   return (
-    <div className={cn("flex flex-col gap-1.5", className)}>
-      {groups.map((group) => (
-        <RunGroupCard
-          key={group.id}
-          group={group}
-          workspaceId={workspaceId}
-          workspaceName={workspaceName}
-          onDismiss={() => store.dismiss(group.id)}
-          onMoved={(moved) => store.moved(group.id, moved)}
-        />
-      ))}
-    </div>
+    <section aria-label="Agents started together" className={cn("flex flex-col gap-1.5", className)}>
+      <div className="flex h-9 items-center rounded-lg bg-muted pr-1">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg pr-2 pl-3 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent"
+        >
+          <span className="flex w-3.5 shrink-0 justify-center">{going ? <WorkingDots label="" /> : <AgentAvatar size={14} />}</span>
+          <span className="min-w-0 truncate text-muted-foreground">
+            {togetherFacts(runs, entries.length).map(({ text, waits }, index) => (
+              <Fragment key={text}>
+                {index > 0 ? " · " : null}
+                <span className={cn(waits && "text-warning")}>{text}</span>
+              </Fragment>
+            ))}
+          </span>
+          <HugeiconsIcon icon={open ? ArrowDown01Icon : ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+        <Button variant="ghost" size="icon" aria-label="Hide these runs" title="Hide these runs" onClick={() => groups.forEach((group) => store.dismiss(group.id))}>
+          <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.5} />
+        </Button>
+      </div>
+      {open
+        ? groups.map((group) => (
+            <RunGroupCard
+              key={group.id}
+              group={group}
+              workspaceId={workspaceId}
+              workspaceName={workspaceName}
+              onDismiss={() => store.dismiss(group.id)}
+              onMoved={(moved) => store.moved(group.id, moved)}
+              // One of them is what the line was opened for.
+              defaultOpen={groups.length === 1}
+            />
+          ))
+        : null}
+    </section>
   );
 }
 
@@ -114,7 +165,7 @@ export function RunGroupCard({
     );
 
   return (
-    <section aria-label="Runs started together" className="flex flex-col overflow-hidden rounded-xl border border-border bg-background">
+    <section aria-label="Runs started together" className="flex flex-col overflow-hidden rounded-xl border border-line-raised bg-card">
       <div className="flex h-10 items-center gap-2 pr-1.5 pl-3">
         <button
           type="button"
@@ -123,7 +174,7 @@ export function RunGroupCard({
           className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left outline-none focus-visible:bg-accent"
         >
           <HugeiconsIcon icon={open ? ArrowDown01Icon : ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <AgentTile size="sm" />
+          <AgentAvatar />
           <span className="min-w-0 truncate text-sm font-medium text-foreground">{groupLine(loaded, group.entries.length)}</span>
           <span className="shrink-0 text-xs text-muted-foreground">{progressText(loaded)}</span>
         </button>
@@ -181,12 +232,13 @@ export function RunGroupCard({
   );
 }
 
+/** Amber is for what waits for the person (docs/design.md): a run that waits for its turn is gray. */
 const TONE_DOT: Record<RunStateTone, string> = {
   working: "bg-agent",
-  waiting: "bg-warning",
+  waiting: "bg-line-number",
   done: "bg-success",
   failed: "bg-destructive",
-  stopped: "bg-muted-foreground/60",
+  stopped: "bg-line-number",
 };
 
 /** One run of the group: pick, task, place, state, pull request. */
@@ -204,7 +256,8 @@ export function RunGroupItem({
   onPick: (on: boolean) => void;
 }) {
   const branches = useQuery({ ...taskBranchesQuery(workspaceId, entry.taskId), enabled: Boolean(run) });
-  const pull = branches.data?.find((branch) => branch.pullRequest)?.pullRequest ?? null;
+  const change = branches.data?.find((branch) => branch.pullRequest) ?? null;
+  const pull = change?.pullRequest ?? null;
   const place = run ? placeOf(run) : null;
   const state = run ? runState(run) : null;
   const canPick = run ? isMovable(run) : false;
@@ -224,7 +277,7 @@ export function RunGroupItem({
       <span className="flex w-[124px] shrink-0 items-center gap-1.5 text-xs text-foreground">
         {state ? (
           <>
-            <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", TONE_DOT[state.tone], state.tone === "working" && "animate-pulse")} />
+            <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", run?.status === "waiting_approval" ? "bg-warning" : TONE_DOT[state.tone], state.tone === "working" && "animate-pulse")} />
             <span className="truncate">
               <SpokenAs spoken={state.spoken}>{state.label}</SpokenAs>
             </span>
@@ -234,17 +287,15 @@ export function RunGroupItem({
         )}
       </span>
       <span className="flex w-14 shrink-0 justify-end">
-        {pull ? (
-          <a
-            href={pull.url}
-            target="_blank"
-            rel="noreferrer"
+        {change && pull ? (
+          <Link
+            {...at.pull({ id: change.mountId, repo: change.repo }, pull.number)}
             className="flex h-5 items-center gap-1 rounded-sm px-1 text-xs text-foreground outline-none hover:bg-accent focus-visible:bg-accent"
             aria-label={`Pull request #${pull.number}`}
           >
-            <HugeiconsIcon icon={GitPullRequestIcon} strokeWidth={1.5} aria-hidden className={cn("size-3.5", pull.state === "merged" ? "text-[#8250df]" : pull.state === "closed" ? "text-destructive" : "text-success")} />
+            <HugeiconsIcon icon={GitPullRequestIcon} strokeWidth={1.5} aria-hidden className={cn("size-3.5", pull.state === "merged" ? "text-success" : pull.state === "closed" ? "text-destructive" : "text-muted-foreground")} />
             #{pull.number}
-          </a>
+          </Link>
         ) : null}
       </span>
     </li>

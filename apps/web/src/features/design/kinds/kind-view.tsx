@@ -1,25 +1,23 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@otterflo/ui/components/alert";
 import { Button } from "@otterflo/ui/components/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
-import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
-import { KeyTooltip, Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { Segmented } from "@otterflo/ui/components/segmented";
+import { Spinner } from "@otterflo/ui/components/spinner";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { useShortcut } from "@otterflo/ui/hooks/use-shortcut";
-import { ArrowDown01Icon, ArrowUpRight01Icon, Download04Icon, HugeiconsIcon, InformationCircleIcon, SourceCodeIcon } from "@otterflo/ui/lib/icons";
-import { toast } from "@otterflo/ui/components/sonner";
+import { HugeiconsIcon, InformationCircleIcon, SourceCodeIcon } from "@otterflo/ui/lib/icons";
 import { authorLabel } from "@/lib/storage/authors";
-import { FileBarControls, NARROW_BAR, SaveStatus, useNarrowBar } from "@/features/files/editor/file-bar";
-import type { FileMenuEntry } from "@/features/files/editor/file-menu";
+import { FileBarControls, NARROW_BAR, SaveStatus } from "@/features/files/editor/file-bar";
 import { KindCodeView } from "./code-view";
 import type { KindFilesState, KindSaveState } from "./kind-files";
-import { CODE_VIEW, viewsOf, type DesignKind, type KindDesign, type KindRunner, type KindViewOption } from "./registry";
+import { CODE_VIEW, viewsOf, type DesignKind, type KindDesign, type KindPicked, type KindRunner, type KindViewOption } from "./registry";
+import { KindShareButton } from "./share-button";
 import { useBuildErrors } from "./use-build-errors";
 
 /*
- * A CAD model or circuit board, open (contracts/design.md, "Kinds"; First Light, "File header
- * (unified)"): the bar every file has, with the kind's views and Code in its switch, Export as
- * its one action, Ask about this file and ···; under it the kind's View, or the Code view. A kind
- * this build doesn't know shows a line saying so, and its Code view.
+ * A CAD model or circuit board, open (contracts/design.md, "Kinds"): the row every file has, with the
+ * kind's views and Code in its switch, Share, the time that opens its history, and ···; under it the
+ * kind's View, or the Code view. One change of its history lies over them, so they stay as they were. A kind this build doesn't know shows a line saying so, and its Code view.
  */
 
 /** The flip between the first view and Code, as pages and designs flip with it. */
@@ -47,16 +45,21 @@ export interface KindViewFrameProps {
   write: (file: string, text: string) => Promise<void>;
   /** ⌘S in the Code view. */
   onSaveNow?: () => void;
-  /** Export, with the format picked (null without formats). */
-  onExport?: (format: string | null) => Promise<void>;
+  /** Makes a file of it, in the format picked. */
+  onExport?: (format: string) => Promise<void>;
+  /** The address and who can open it, in Share. */
+  shareLink?: (close: () => void) => ReactNode;
+  /** When it changed last, which opens its history. */
+  time?: ReactNode;
+  /** One change of its history, in the place of the view, and what Escape does then. */
+  history?: { page: ReactNode; close: () => void };
+  /** What is picked in the view. */
+  onPicked?: (picked: KindPicked | null) => void;
   /** The bar: the design's place, with `trailing` (the controls) at its end. */
   renderBar: (trailing: ReactNode) => ReactNode;
   presence?: ReactNode;
-  ask: ReactNode;
-  /** ··· with the kind's own items first. */
-  more: (extra: FileMenuEntry[][]) => ReactNode;
-  /** In Files: Open in Design, in ···. */
-  onOpenInDesign?: () => void;
+  /** ···. */
+  more: ReactNode;
   /** The view to open on (the gallery's); else where it was left, else the kind's first. */
   initialView?: string;
 }
@@ -108,18 +111,24 @@ export function KindViewFrame(props: KindViewFrameProps) {
   const texts = useMemo(() => Object.fromEntries(Object.entries(design.files).map(([name, file]) => [name, file.text])), [design.files]);
   const build = useBuildErrors(runner, design.files, kind?.sourceFiles ?? [], coding && Boolean(kind));
 
-  const extra: FileMenuEntry[][] = props.onOpenInDesign ? [[{ id: "open-in-design", label: "Open in Design", icon: ArrowUpRight01Icon, onSelect: props.onOpenInDesign }]] : [];
-
   return (
-    <div ref={root} className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div
+      ref={root}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.defaultPrevented || !props.history?.page) return;
+        event.preventDefault();
+        props.history.close();
+      }}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
       {props.renderBar(
         <FileBarControls
           presence={props.presence}
           saved={canEdit ? <SaveStatus status={props.saveState} onRetry={props.saveState === "unsaved" && !props.conflict ? props.onRetry : undefined} /> : null}
-          viewSwitch={views.length > 1 ? <KindViewSwitch views={views} value={shown} onChange={setView} /> : null}
-          action={kind ? <KindExportButton label={kind.exportLabel} formats={kind.exportFormats} onExport={props.onExport} /> : null}
-          ask={props.ask}
-          more={props.more(extra)}
+          viewSwitch={views.length > 1 && !props.history?.page ? <KindViewSwitch views={views} value={shown} onChange={setView} /> : null}
+          action={kind ? <KindShareButton formats={kind.exportFormats} link={props.shareLink} onExport={props.onExport} /> : null}
+          time={props.time}
+          more={props.more}
         />,
       )}
       {props.conflict ? (
@@ -149,30 +158,45 @@ export function KindViewFrame(props: KindViewFrameProps) {
           </Alert>
         </div>
       )}
-      <div className="@container/kind relative flex min-h-0 min-w-0 flex-1 flex-col border-t border-border">
-        {coding ? (
-          <KindCodeView
-            files={codeFiles}
-            texts={texts}
-            active={activeFile}
-            onActive={setCodeFile}
-            onChange={props.onSet}
-            onSave={props.onSaveNow}
-            readOnly={!canEdit}
-            errors={build.errors}
-            revealAt={revealAt}
-          />
-        ) : (
-          <kind.View design={design} view={shown} runner={runner} write={props.write} canEdit={canEdit} narrow={narrow} openView={openView} />
-        )}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {props.history?.page ? <div className="absolute inset-0 z-30 flex flex-col bg-background">{props.history.page}</div> : null}
+        <div inert={Boolean(props.history?.page)} className="@container/kind relative flex min-h-0 min-w-0 flex-1 flex-col border-t border-border">
+          {coding ? (
+            <KindCodeView
+              files={codeFiles}
+              texts={texts}
+              active={activeFile}
+              onActive={setCodeFile}
+              onChange={props.onSet}
+              onSave={props.onSaveNow}
+              readOnly={!canEdit}
+              errors={build.errors}
+              revealAt={revealAt}
+            />
+          ) : (
+            <Suspense fallback={<Opening />}>
+              <kind.View design={design} view={shown} runner={runner} write={props.write} canEdit={canEdit} narrow={narrow} openView={openView} onPicked={props.onPicked} />
+            </Suspense>
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
-/** The view switch: the kind's views, then Code, as the kit's 24px segmented tabs. ⇧⌘M flips to Code and back. */
+/** While the kind's View is fetched, the first time one opens. */
+function Opening() {
+  return (
+    <div role="status" className="flex flex-1 items-center justify-center bg-canvas text-muted-foreground">
+      <Spinner variant="current" className="size-4" aria-hidden />
+      <span className="sr-only">Opening</span>
+    </div>
+  );
+}
+
+/** The view switch: the kind's views, then Code; icons alone where the row has no room. ⇧⌘M flips to Code and back. */
 export function KindViewSwitch({ views, value, onChange }: { views: readonly KindViewOption[]; value: string; onChange: (view: string) => void }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLSpanElement>(null);
   const first = views[0]!.id;
   const [last, setLast] = useState(first);
   const pick = (next: string) => {
@@ -183,70 +207,9 @@ export function KindViewSwitch({ views, value, onChange }: { views: readonly Kin
   const back = views.find((each) => each.id === last)?.label ?? views[0]!.label;
   return (
     <KeyTooltip keys={KIND_SWITCH_SHORTCUT} label={value === CODE_VIEW ? `Back to the ${back.toLowerCase()}` : "Show the code"}>
-      <span className="flex">
-        <Tabs ref={ref} value={value} onValueChange={(next) => pick(String(next))} className="gap-0">
-          <TabsList size="sm" aria-label="View">
-            {views.map((each) => (
-              <TabsTrigger key={each.id} value={each.id}>
-                {each.id === CODE_VIEW ? <HugeiconsIcon icon={SourceCodeIcon} strokeWidth={1.75} aria-hidden /> : each.icon ? <HugeiconsIcon icon={each.icon} strokeWidth={1.75} aria-hidden /> : null}
-                {/* Narrow, a view with an icon shows the icon alone (the tooltip and screen readers keep its name). */}
-                <span className={each.id === CODE_VIEW || each.icon ? "@max-[640px]:sr-only" : undefined}>{each.label}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+      <span ref={ref} className="flex">
+        <Segmented label="View" value={value} onChange={pick} items={views.map(({ id, label, icon }) => ({ value: id, label, icon: id === CODE_VIEW ? SourceCodeIcon : icon }))} />
       </span>
     </KeyTooltip>
-  );
-}
-
-/**
- * Export, the kind's one action: a quiet 24px button (a menu of formats when the kind has them);
- * in a narrow bar, its icon alone, named in a tooltip.
- */
-export function KindExportButton({ label, formats, onExport }: { label: string; formats?: { id: string; label: string }[]; onExport?: (format: string | null) => Promise<void> }) {
-  const narrow = useNarrowBar();
-  const [busy, setBusy] = useState(false);
-  const go = async (format: string | null) => {
-    if (!onExport || busy) return;
-    setBusy(true);
-    try {
-      await onExport(format);
-    } catch (error) {
-      toast.error(`Couldn't ${label.toLowerCase()}`, { description: error instanceof Error ? error.message : "Try again." });
-    } finally {
-      setBusy(false);
-    }
-  };
-  const face = (
-    <>
-      <HugeiconsIcon icon={Download04Icon} strokeWidth={1.75} data-icon="inline-start" />
-      <span className="@max-[640px]:sr-only">{label}</span>
-      {formats?.length ? <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} data-icon="inline-end" className="@max-[640px]:hidden" /> : null}
-    </>
-  );
-  const buttonClass = "@max-[640px]:size-6 @max-[640px]:px-0!";
-  if (formats?.length) {
-    return (
-      <DropdownMenu>
-        <Tooltip disabled={!narrow}>
-          <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="secondary" size="sm" loading={busy} disabled={!onExport} className={buttonClass} />} />}>{face}</TooltipTrigger>
-          <TooltipContent>{label}</TooltipContent>
-        </Tooltip>
-        <DropdownMenuContent align="end" className="w-44">
-          {formats.map((format) => (
-            <DropdownMenuItem key={format.id} onClick={() => void go(format.id)}>
-              {format.label}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    );
-  }
-  return (
-    <Tooltip disabled={!narrow}>
-      <TooltipTrigger render={<Button variant="secondary" size="sm" loading={busy} disabled={!onExport} onClick={() => void go(null)} className={buttonClass} />}>{face}</TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
   );
 }

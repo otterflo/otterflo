@@ -41,12 +41,13 @@ export function CommentsHintBar({ api }: { api: DesignApi }) {
     };
   }, [workspace.id, nodeId, queryClient]);
 
-  // The tool opens the Comments panel; leaving it gives the inspector back.
+  // The tool opens the Comments panel, unless that would cover the canvas somebody wants to click on: then
+  // it opens with the click. Leaving the tool gives the inspector back.
   const opened = useRef(false);
-  const { rightPanel, setRightPanel } = api;
+  const { rightPanel, setRightPanel, panelFits } = api;
   useEffect(() => {
     if (commentTool && rightPanel !== "comments") {
-      setRightPanel("comments");
+      if (panelFits) setRightPanel("comments");
       opened.current = true;
     } else if (!commentTool && opened.current) {
       opened.current = false;
@@ -81,7 +82,7 @@ export function CommentsHintBar({ api }: { api: DesignApi }) {
 
   if (!commentTool) return null;
   return (
-    <div className="flex h-[30px] items-center gap-2 rounded-lg bg-background px-2.5 text-xs shadow-floating ring-1 ring-foreground/8">
+    <div className="flex h-[30px] items-center gap-2 rounded-lg bg-popover px-2.5 text-xs text-popover-foreground shadow-floating">
       <HugeiconsIcon icon={Comment01Icon} strokeWidth={1.75} className="size-3.5 text-tint-foreground" />
       <span className="font-medium whitespace-nowrap text-foreground">Click to pin a comment</span>
       <span className="whitespace-nowrap text-muted-foreground">@ an agent to fix it</span>

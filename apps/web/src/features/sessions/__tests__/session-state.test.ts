@@ -4,9 +4,9 @@ import { sessionKeys, sessionsApi } from "../api";
 import { clockLabel, markerOf, pausedTooltip, pollInterval, startFreshCopy, startFreshFailure } from "../session-state";
 import { session } from "./session-fixture";
 
-/* W118 as data: the marker, "Paused since", how often to ask, the copy, and a refused Start fresh. */
+/* As data: how a session is, "Paused since", how often to ask, the words of Start fresh, and a refused one. */
 
-describe("the session marker (W118)", () => {
+describe("how a session is", () => {
   it("shows Ready, Paused or Resuming, and nothing without a live session", () => {
     expect(markerOf(session({ state: "ready" }))).toBe("ready");
     expect(markerOf(session({ state: "paused" }))).toBe("paused");
@@ -41,7 +41,7 @@ describe("the session marker (W118)", () => {
   });
 });
 
-describe("Start fresh (W118)", () => {
+describe("Start fresh", () => {
   it("keeps the chat, saved files and branch, and clears tools, scratch work and programs", () => {
     const chat = startFreshCopy("chat");
     expect(chat.item).toBe("Start fresh");

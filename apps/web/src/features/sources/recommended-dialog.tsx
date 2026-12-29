@@ -6,45 +6,22 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Spinner } from "@otterflo/ui/components/spinner";
-import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
-import { recommendedDryRunQuery, useApplyRecommended, type RecommendedColumn, type RecommendedResult, type Source, type SourceRules } from "./api";
+import { LEVELS, recommendedDryRunQuery, useApplyRecommended, type RecommendedColumn, type RecommendedResult, type Source, type SourceRules } from "./api";
 import { queryErrorText } from "./errors";
-import {
-  countedLevel,
-  countsText,
-  groupByTable,
-  listedColumns,
-  overrideLevel,
-  overrideMask,
-  overridesInput,
-  resetOverride,
-  tableLabel,
-  type Overrides,
-} from "./recommended";
+import { countsText, groupByTable, listedColumns, overrideLevel, overrideMask, overridesInput, resetOverride, tableLabel, type Overrides } from "./recommended";
 import { columnKey } from "./rules";
-import { AudienceSquares, CELL, DEFAULT_CELL, LevelControl, MaskMenu } from "./rule-controls";
+import { RulesTable } from "./rules-table";
 import { LEVEL_LABELS, LevelIcon, RelationIcon } from "./source-bits";
 
+const many = (count: number) => `${count.toLocaleString("en-US")} ${count === 1 ? "column" : "columns"}`;
+
 /**
- * Use recommended rules (contracts/data-sources.md, "Recommended rules"): the API's name rules for
- * every column with no rule (or every column, replacing what is set), shown as a dry run first:
- * the counts, each audience's, and the columns that end up masked or hidden, by table. Any of
- * them can change before Apply; each change runs the dry run again, so the counts stay true.
+ * The recommended rules, by the names of columns: what they would set is shown before they set anything. The
+ * columns that end up masked or hidden are listed by table, and each can be changed first. Every change asks
+ * again what would be set, so the counts are always true.
  */
-export function RecommendedDialog({
-  open,
-  onOpenChange,
-  source,
-  rules,
-  teams,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  source: Source;
-  rules: SourceRules;
-  teams: readonly Team[];
-}) {
+export function RecommendedDialog({ open, onOpenChange, source, rules, teams }: { open: boolean; onOpenChange: (open: boolean) => void; source: Source; rules: SourceRules; teams: readonly Team[] }) {
   // Each opening starts again from the recommendation: the dialog stays mounted while it closes.
   const [opened, setOpened] = useState(0);
   const [wasOpen, setWasOpen] = useState(false);
@@ -54,14 +31,12 @@ export function RecommendedDialog({
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[920px]">
-        {open || opened > 0 ? <RecommendedBody key={opened} source={source} rules={rules} teams={teams} onDone={() => onOpenChange(false)} /> : null}
-      </DialogContent>
+      <DialogContent className="sm:max-w-[820px]">{open || opened > 0 ? <Recommended key={opened} source={source} rules={rules} teams={teams} onDone={() => onOpenChange(false)} /> : null}</DialogContent>
     </Dialog>
   );
 }
 
-function RecommendedBody({ source, rules, teams, onDone }: { source: Source; rules: SourceRules; teams: readonly Team[]; onDone: () => void }) {
+function Recommended({ source, rules, teams, onDone }: { source: Source; rules: SourceRules; teams: readonly Team[]; onDone: () => void }) {
   const unset = rules.unset ?? 0;
   const [replace, setReplace] = useState(unset === 0);
   const [overrides, setOverrides] = useState<Overrides>({});
@@ -73,60 +48,52 @@ function RecommendedBody({ source, rules, teams, onDone }: { source: Source; rul
   const result = dryRun.data;
   if (result) for (const column of result.columns) if (!seen.current.has(columnKey(column))) seen.current.set(columnKey(column), column);
   const rows = result ? listedColumns(result.columns, seen.current, overrides) : [];
-  const audienceIds = rules.audiences.map((audience) => audience.id);
+  const sets = result?.counts.columns ?? 0;
 
   return (
     <>
       <DialogHeader>
         <DialogTitle>Use recommended rules</DialogTitle>
         <DialogDescription>
-          By column name: secrets are hidden from everyone, personal data is masked for your audiences and hidden from everyone else, and the rest is visible. Change any
-          column before you apply. Values are never read.
+          Secrets are hidden from everyone. Personal data is masked for your audiences and hidden from everyone else. The rest is visible. Only the names of columns are read, never a value.
         </DialogDescription>
       </DialogHeader>
       <div className="flex min-w-0 flex-col gap-3">
-        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+        <label className="flex items-start gap-2.5 text-sm">
           <Checkbox
+            className="mt-0.5"
             checked={replace}
             onCheckedChange={(checked) => {
               setReplace(checked === true);
-              // A change to a column the new scope doesn't set would be refused.
+              // A change to a column that isn't set this time would be refused.
               setOverrides({});
             }}
           />
-          <span className="text-foreground">Replace rules already set</span>
           <span>
-            {replace ? "Every column gets the recommendation." : `Only the ${unset.toLocaleString("en-US")} ${unset === 1 ? "column" : "columns"} with no rule; the rest stay as they are.`}
+            Replace rules that are set already
+            <span className="block text-xs text-muted-foreground">{replace ? "Every column gets the recommendation." : `Only the ${many(unset)} without a rule. The others stay as they are.`}</span>
           </span>
         </label>
-        {dryRun.isError && !result ? (
-          <div className="flex items-center gap-2 rounded-md border border-border px-3 py-2.5 text-xs">
-            <span className="min-w-0 flex-1 text-destructive">{queryErrorText(dryRun.error)}</span>
-            <Button variant="outline" size="sm" onClick={() => void dryRun.refetch()}>
-              Try again
-            </Button>
-          </div>
-        ) : !result ? (
-          <Skeleton className="h-[220px] w-full rounded-xl" />
+        {!result ? (
+          dryRun.isError ? (
+            <div role="alert" className="flex items-center gap-3 text-sm text-muted-foreground">
+              <span className="min-w-0 flex-1">{queryErrorText(dryRun.error)}</span>
+              <Button variant="outline" size="sm" onClick={() => void dryRun.refetch()}>
+                Try again
+              </Button>
+            </div>
+          ) : (
+            <Skeleton className="h-56 w-full rounded-xl" />
+          )
+        ) : sets === 0 ? (
+          <p className="text-sm text-muted-foreground">Every column has a rule already. To give each the recommended one, replace the rules that are set.</p>
         ) : (
           <>
-            <Summary result={result} rules={rules} teams={teams} updating={dryRun.isFetching} />
-            {result.counts.columns === 0 ? (
-              <p className="rounded-md bg-muted px-3 py-2.5 text-xs text-muted-foreground">
-                Every column has a rule already. Tick Replace rules already set to give every column the recommendation.
-              </p>
-            ) : rows.length === 0 ? (
-              <p className="rounded-md bg-muted px-3 py-2.5 text-xs text-muted-foreground">No column looks like a secret or personal data: every one of them becomes visible.</p>
+            <Counts result={result} asking={dryRun.isFetching} />
+            {rows.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No column looks like a secret or like personal data: all of them become visible.</p>
             ) : (
-              <ColumnList
-                rows={rows}
-                rules={rules}
-                teams={teams}
-                audienceIds={audienceIds}
-                overrides={overrides}
-                setOverrides={setOverrides}
-                truncated={result.truncated}
-              />
+              <Columns rows={rows} result={result} rules={rules} teams={teams} overrides={overrides} setOverrides={setOverrides} />
             )}
           </>
         )}
@@ -135,7 +102,7 @@ function RecommendedBody({ source, rules, teams, onDone }: { source: Source; rul
         <DialogClose render={<Button variant="outline" shortcut="escape" />}>Cancel</DialogClose>
         <Button
           shortcut="mod+enter"
-          disabled={!result || result.counts.columns === 0 || dryRun.isFetching}
+          disabled={sets === 0 || dryRun.isFetching}
           loading={apply.isPending}
           onClick={() =>
             apply.mutate(input, {
@@ -143,158 +110,83 @@ function RecommendedBody({ source, rules, teams, onDone }: { source: Source; rul
                 toast.success("Recommended rules applied", { description: countsText(applied.counts) });
                 onDone();
               },
-              onError: (error) => toast.error(queryErrorText(error)),
+              onError: (error) => toast.error("The rules aren’t applied", { description: queryErrorText(error) }),
             })
           }
         >
-          {result && result.counts.columns > 0 ? `Apply to ${result.counts.columns.toLocaleString("en-US")} ${result.counts.columns === 1 ? "column" : "columns"}` : "Apply"}
+          {sets > 0 ? `Apply to ${many(sets)}` : "Apply"}
         </Button>
       </DialogFooter>
     </>
   );
 }
 
-/** "412 visible · 38 masked · 9 hidden", then each audience's, Everyone else last. */
-function Summary({ result, rules, teams, updating }: { result: RecommendedResult; rules: SourceRules; teams: readonly Team[]; updating: boolean }) {
+/** "412 visible, 38 masked, 9 hidden": what it sets, each column counted once. */
+function Counts({ result, asking }: { result: RecommendedResult; asking: boolean }) {
   return (
-    <section aria-label="What it sets" className="flex flex-col gap-2.5 rounded-xl border border-border p-3.5">
-      <div className="flex items-center gap-3">
-        {(["visible", "masked", "hidden"] as const).map((level) => (
-          <span key={level} className="flex items-center gap-1.5">
-            <span className={cn("flex size-6 items-center justify-center rounded-md", level === "masked" ? "bg-tint text-tint-foreground" : "bg-muted text-foreground")}>
-              <LevelIcon level={level} className="size-3.5" />
-            </span>
-            <span className="text-md font-semibold tabular-nums">{result.counts[level].toLocaleString("en-US")}</span>
-            <span className="text-xs text-muted-foreground">{LEVEL_LABELS[level].toLowerCase()}</span>
+    <p role="status" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+      {LEVELS.map((level) => (
+        <span key={level} className="flex items-center gap-1.5">
+          <LevelIcon level={level} className="text-muted-foreground" />
+          <span>
+            {result.counts[level].toLocaleString("en-US")} <span className="text-muted-foreground">{LEVEL_LABELS[level].toLowerCase()}</span>
           </span>
-        ))}
-        <span className="flex-1" />
-        {updating ? <Spinner className="size-3.5 text-muted-foreground" /> : null}
-        <span className="text-xs text-muted-foreground">
-          of {result.counts.columns.toLocaleString("en-US")} {result.counts.columns === 1 ? "column" : "columns"}
         </span>
-      </div>
-      <ul className="flex flex-col gap-1 border-t border-border pt-2.5">
-        {result.audiences.map((row) => {
-          const audience = row.id ? (rules.audiences.find((item) => item.id === row.id) ?? null) : null;
-          return (
-            <li key={row.id ?? "default"} className="flex h-5 items-center gap-2 text-xs">
-              <AudienceSquares audience={audience} teams={teams} size={12} />
-              <span className="w-36 shrink-0 truncate">{row.id ? row.name : "Everyone else"}</span>
-              <span className="text-muted-foreground tabular-nums">{countsText(row)}</span>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+      ))}
+      {asking ? <Spinner className="size-3.5 text-muted-foreground" /> : null}
+    </p>
   );
 }
 
-/** The masked and hidden columns, by table, each with its levels and mask. */
-function ColumnList({
+/** The columns that end up masked or hidden for someone, by table. */
+function Columns({
   rows,
+  result,
   rules,
   teams,
-  audienceIds,
   overrides,
   setOverrides,
-  truncated,
 }: {
   rows: Array<RecommendedColumn & { key: string }>;
+  result: RecommendedResult;
   rules: SourceRules;
   teams: readonly Team[];
-  audienceIds: readonly string[];
   overrides: Overrides;
   setOverrides: (update: (previous: Overrides) => Overrides) => void;
-  truncated: boolean;
 }) {
-  const groups = groupByTable(rows, rules.tables);
+  const groups = groupByTable(rows, rules.tables).map((group) => ({
+    key: `${group.schema}.${group.table}`,
+    heading: (
+      <span className="flex min-w-0 items-center gap-1.5">
+        <RelationIcon kind={group.kind} size={14} />
+        <span className="min-w-0 truncate">{tableLabel(group.schema, group.table)}</span>
+        <span className="font-normal text-muted-foreground">{group.columns.length.toLocaleString("en-US")}</span>
+      </span>
+    ),
+    lines: group.columns.map((row) => {
+      const changes = overrides[row.key];
+      return { ...row, changes, note: changes ? "Changed by you" : (row.reason ?? row.type), onReset: changes ? () => setOverrides((previous) => resetOverride(previous, row)) : undefined };
+    }),
+  }));
+  /** What each gets of all the columns it sets, under its name. */
+  const countOf = (audience: { id: string } | null) => {
+    const theirs = result.audiences.find((each) => each.id === (audience?.id ?? null));
+    if (!theirs) return "";
+    return [theirs.masked ? `${theirs.masked.toLocaleString("en-US")} masked` : null, theirs.hidden ? `${theirs.hidden.toLocaleString("en-US")} hidden` : null].filter(Boolean).join(", ") || "All visible";
+  };
   return (
-    <section aria-label="Masked and hidden columns" className="flex min-w-0 flex-col gap-1.5">
-      <div className="flex items-center gap-2 pl-1">
-        <h3 className="text-sm font-semibold">Masked and hidden columns</h3>
-        <span className="text-xs text-muted-foreground">
-          {rows.length.toLocaleString("en-US")} in {groups.length} {groups.length === 1 ? "table" : "tables"}
-          {truncated ? " · the first 5,000" : ""}
-        </span>
-      </div>
-      <div className="max-h-[340px] overflow-auto rounded-xl border border-border">
-        <div role="table" aria-label="Masked and hidden columns" className="flex min-w-max flex-col">
-          <div role="row" className="sticky top-0 z-10 flex h-9 shrink-0 items-center border-b border-border bg-sidebar pl-3">
-            <div role="columnheader" className="w-[260px] shrink-0 pr-3 text-xs font-medium text-muted-foreground">
-              Column
-            </div>
-            {rules.audiences.map((audience) => (
-              <div role="columnheader" key={audience.id} className={cn(CELL, "flex min-w-0 items-center gap-1.5 pr-2")}>
-                <AudienceSquares audience={audience} teams={teams} size={12} />
-                <span className="truncate text-xs font-semibold">{audience.name}</span>
-              </div>
-            ))}
-            <div role="columnheader" className={cn(DEFAULT_CELL, "flex items-center gap-1.5 pr-2")}>
-              <AudienceSquares audience={null} teams={teams} size={12} />
-              <span className="truncate text-xs font-semibold">Everyone else</span>
-            </div>
-          </div>
-          {groups.map((group) => (
-            <div key={`${group.schema}.${group.table}`} role="rowgroup" className="flex flex-col">
-              <div role="row" className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border bg-muted/40 pl-3">
-                <RelationIcon kind={group.kind} size={14} />
-                <span role="rowheader" className="text-xs font-medium">
-                  {tableLabel(group.schema, group.table)}
-                </span>
-                <span className="text-xs text-muted-foreground">{group.columns.length}</span>
-              </div>
-              {group.columns.map((row) => {
-                const changed = overrides[row.key];
-                const level = countedLevel(row, audienceIds);
-                return (
-                  <div role="row" key={row.key} className="flex h-10 shrink-0 items-center border-b border-border pl-3 last:border-b-0">
-                    <div role="rowheader" className="flex w-[260px] shrink-0 items-center gap-2 pr-3">
-                      <div className="flex min-w-0 flex-col">
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate text-sm font-medium" title={row.column}>
-                            {row.column}
-                          </span>
-                          <span className="shrink-0 truncate text-xs text-muted-foreground">{row.type}</span>
-                        </span>
-                        <span className="truncate text-2xs text-muted-foreground">{changed ? `Changed by you · ${LEVEL_LABELS[level].toLowerCase()}` : (row.reason ?? "Changed by you")}</span>
-                      </div>
-                      <span className="flex-1" />
-                      {level === "masked" ? (
-                        <MaskMenu column={{ name: row.column, mask: row.mask }} changed={changed?.mask !== undefined} onPick={(mask) => setOverrides((previous) => overrideMask(previous, row, mask))} />
-                      ) : null}
-                      {changed ? (
-                        <Button variant="link" size="sm" className="h-5 px-0 text-2xs" onClick={() => setOverrides((previous) => resetOverride(previous, row))}>
-                          Reset
-                        </Button>
-                      ) : null}
-                    </div>
-                    {rules.audiences.map((audience) => (
-                      <div role="cell" key={audience.id} className={cn(CELL, "flex items-center")}>
-                        <LevelControl
-                          label={`${row.column} for ${audience.name}`}
-                          value={row.audiences[audience.id] ?? "hidden"}
-                          changed={changed?.audiences?.[audience.id] !== undefined}
-                          onChange={(next) => setOverrides((previous) => overrideLevel(previous, row, audience.id, next))}
-                        />
-                      </div>
-                    ))}
-                    <div role="cell" className={cn(DEFAULT_CELL, "flex items-center")}>
-                      <LevelControl
-                        label={`${row.column} for everyone else`}
-                        value={row.default}
-                        levels={["visible", "hidden"]}
-                        changed={changed?.default !== undefined}
-                        onChange={(next) => setOverrides((previous) => overrideLevel(previous, row, null, next))}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      </div>
+    <section aria-label="Masked and hidden columns" className="min-w-0 overflow-hidden rounded-xl border border-line-raised">
+      <RulesTable
+        label="Masked and hidden columns"
+        height={340}
+        groups={groups}
+        audiences={rules.audiences}
+        teams={teams}
+        countOf={countOf}
+        onLevel={(line, audienceId, level) => setOverrides((previous) => overrideLevel(previous, line, audienceId, level))}
+        onMask={(line, mask) => setOverrides((previous) => overrideMask(previous, line, mask))}
+      />
+      {result.truncated ? <p className="border-t border-line-subtle px-4 py-2 text-xs text-muted-foreground">These are the first 5,000. The others are set too.</p> : null}
     </section>
   );
 }

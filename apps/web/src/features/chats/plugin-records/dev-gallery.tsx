@@ -4,7 +4,8 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { writeStored } from "@/lib/local-storage";
 import { Markdown } from "@/lib/markdown";
 import { Group, ThemePanel, type GalleryTheme } from "@/routes/dev/gallery-kit";
-import { DEAL_RECORD, emailRecord, INVALID_BLOCKS, manyRows, recordFence, RFI_RECORDS } from "./fixtures";
+import { CAMPAIGN_RECORDS, DEAL_RECORD, emailRecord, INVALID_BLOCKS, manyRows, recordFence, RFI_RECORDS, TICKET_RECORDS } from "./fixtures";
+import { RecordComing } from "./record-bits";
 import { RecordActionsContext, type RecordActions } from "./record-actions";
 import { RecordBlock } from "./record-block";
 import { parseRecord } from "./record-parse";
@@ -13,10 +14,10 @@ import { RECORD_STATE_PREFIX, recordStateKey } from "./record-state";
 
 /*
  * Development only (`/dev/plugin-records`, registered only in dev builds): records an agent read
- * from a plugin, as chat answers show them (Paper "Chat · Record cards library", board 06): an
- * email open, a deal with its fields, many records in a table with one row open, a saved record,
- * and blocks that aren't records. Light and dark side by side. Save and Make tasks here are the
- * gallery's own: nothing reaches the API, and Reset forgets what was saved.
+ * from a plugin, as chat answers show them: an email open, a deal with its fields, tables with few and
+ * with many columns, a saved record, one that is still being written, and blocks that aren't records.
+ * Light and dark side by side, or one of them with `?theme=`, as narrow as `?width=` says. Save and Make
+ * tasks here are the gallery's own: nothing reaches the API, and Reset forgets what was saved.
  */
 
 const WORKSPACE = "gallery";
@@ -29,6 +30,8 @@ const ANSWER_DEAL = recordFence(DEAL_RECORD);
 const RFI_TEXT = JSON.stringify(RFI_RECORDS, null, 1);
 const RFI_SET = parseRecord(RFI_TEXT)!;
 const ANSWER_MANY = recordFence(manyRows(62));
+const ANSWER_WIDE = recordFence(CAMPAIGN_RECORDS);
+const ANSWER_LONG = recordFence(TICKET_RECORDS);
 const ANSWER_INVALID = `A block cut off mid-way, and one without a plugin, stay code:\n\n${INVALID_BLOCKS.notJson}\n\n${INVALID_BLOCKS.noPlugin}`;
 
 /** Each specimen keeps its own saved state, per theme: its chat id in the key. */
@@ -62,6 +65,7 @@ function Actions({ chatId, onSay, children }: { chatId: string; onSay: (line: st
         team: "Operations",
         run: (drafts) => new Promise((resolve) => setTimeout(() => resolve(drafts.map((_, index) => `OPS-${41 + index}`)), 500)),
       },
+      taskLink: (key) => ({ href: `#${key}`, onOpen: () => onSay(`Opens ${key}`) }),
     }),
     [chatId, onSay],
   );
@@ -69,25 +73,28 @@ function Actions({ chatId, onSay, children }: { chatId: string; onSay: (line: st
 }
 
 function Answer({ text }: { text: string }) {
-  return <Markdown text={text} components={recordParts} reading />;
+  return <Markdown text={text} components={recordParts} size="chat" />;
 }
+
+/** `?width=360`: every card as narrow as a chat of that width leaves it. */
+const width = Number(new URLSearchParams(globalThis.location?.search ?? "").get("width")) || null;
 
 function Board({ theme, onSay }: { theme: GalleryTheme; onSay: (line: string) => void }) {
   return (
-    <div className="flex max-w-[720px] flex-col gap-8" data-shot={`plugin-records-${theme}`}>
-      <Group title="An email" note="Open by default: the source strip, the header row, the To and Cc line, the body, the attachment and the actions.">
+    <div className="flex max-w-[720px] flex-col gap-8" style={width ? { width } : undefined} data-shot={`plugin-records-${theme}`}>
+      <Group title="An email" note="Open by default: its row, the To and Cc line, the body, the attachment and the actions.">
         <Actions chatId={chatOf(theme, "email")} onSay={onSay}>
           <Answer text={ANSWER_EMAIL} />
         </Actions>
       </Group>
-      <Group title="A deal from the CRM" note="Every field laid out, a value in the warning tone, the amount on the header row and the agent's note.">
+      <Group title="A deal from the CRM" note="Every field with its name, one that stands out, the amount in the row and the agent's note.">
         <Actions chatId={chatOf(theme, "deal")} onSay={onSay}>
           <Answer text={ANSWER_DEAL} />
         </Actions>
       </Group>
-      <Group title="Many records" note="A table of the fields asked about, every row shown; the first row open with its full text.">
+      <Group title="Many records" note="A table of the fields asked about, a list where the chat is narrow; the first row open with its full text.">
         <Actions chatId={chatOf(theme, "many")} onSay={onSay}>
-          <RecordBlock record={RFI_SET} text={RFI_TEXT} openRows={[0]} renderBody={(body) => <Markdown text={body} reading />} />
+          <RecordBlock record={RFI_SET} text={RFI_TEXT} openRows={[0]} renderBody={(body) => <Markdown text={body} size="chat" />} />
         </Actions>
       </Group>
       <Group title="More than 50 rows" note="The first 50, then Show 12 more.">
@@ -95,7 +102,20 @@ function Board({ theme, onSay }: { theme: GalleryTheme; onSay: (line: string) =>
           <Answer text={ANSWER_MANY} />
         </Actions>
       </Group>
-      <Group title="After Save" note="The strip says where it went and opens it; the card closes like a workspace record.">
+      <Group title="Eight columns" note="A table as soon as there is room for every column.">
+        <Actions chatId={chatOf(theme, "wide")} onSay={onSay}>
+          <Answer text={ANSWER_WIDE} />
+        </Actions>
+      </Group>
+      <Group title="Long cells" note="Cut after three lines until the row is open. An empty cell leaves no trace in the list.">
+        <Actions chatId={chatOf(theme, "long")} onSay={onSay}>
+          <Answer text={ANSWER_LONG} />
+        </Actions>
+      </Group>
+      <Group title="Still being written" note="The card's place, until all of its record is there.">
+        <RecordComing />
+      </Group>
+      <Group title="After Save" note="The card closes like a workspace record, and a line says where it went and opens it.">
         <Actions chatId={chatOf(theme, "saved")} onSay={onSay}>
           <Answer text={EMAIL_BLOCK} />
         </Actions>

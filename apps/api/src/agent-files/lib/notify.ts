@@ -120,7 +120,7 @@ export function parseLastEventId(value: unknown): number | null {
   return Number(text.trim());
 }
 
-/** One server-sent event. */
-export function sseFrame(id: number, event: string, data: unknown): string {
-  return `id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+/** One server-sent event. Without an id, the client keeps the last one it has. */
+export function sseFrame(id: number | null, event: string, data: unknown): string {
+  return `${id === null ? '' : `id: ${id}\n`}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }

@@ -2,7 +2,7 @@ import { MutationObserver, QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/http/errors";
 import { createLookupsApi, lookupKeys, lookupSettingsOptions, setCategoryOptions, setLookupOptions, setTeamCategoryOptions, type Requester } from "../api";
-import { tabCounts } from "../model";
+import { offLookups } from "../model";
 import { fakeLookupsRequester } from "../dev-fixtures";
 import { validateLookupCategorySearch, validateLookupsSearch } from "../routes";
 import type { LookupCategoryPage, LookupsOverview } from "../types";
@@ -117,7 +117,7 @@ describe("Optimistic switches", () => {
     const row = client.getQueryData<LookupCategoryPage>(lookupKeys.category("w", "social"))?.lookups.find((one) => one.id === "social_search");
     expect(row?.on).toBe(false);
     expect(row?.answeredBy?.provider).toBe("hootsuite");
-    expect(tabCounts(client.getQueryData<LookupsOverview>(lookupKeys.overview("w"))!).off).toBe(6);
+    expect(offLookups(client.getQueryData<LookupsOverview>(lookupKeys.overview("w"))!).map((one) => one.id)).toContain("social_search");
   });
 
   it("set a team folder and the new-folders setting at once", async () => {

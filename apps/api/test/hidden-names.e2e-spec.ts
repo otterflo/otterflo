@@ -900,10 +900,10 @@ describe("names a shared chat's other readers must not see (e2e)", () => {
     const branch = ((await internal('GET', `/internal/runs/${runId}/context`)).body.repos as Json[])[0]!.branch as string;
     for (const { id } of [ledger, site]) expect((await internal('POST', `/internal/runs/${runId}/github/branches`, { mountId: id, branch })).status).toBe(200);
     /** Alex asks on a pull request's page to fix a check: words of Otterflo's in his name, and what it knows of the check for the agent. */
-    const asks = async (repo: Json, number: number, check: string) => {
+    const asks = async (repo: Json, number: number, check: string, apiKey: { id: string; name: string; workspaceId: string } | null = null) => {
       const { rows } = await t.db.query(`UPDATE "github_task_branches" SET "pr_number" = $3, "pr_state" = 'open' WHERE "chat_id" = $1 AND "mount_id" = $2 RETURNING "id"`, [chatId, repo.id, number]);
       const [text, data] = [`Fix the failing check "${check}" on #${number} and push.`, { repo: repo.repo, pullRequest: number, branch, log: { tail: `${check} failed` } }];
-      const { runId: asked, delivered } = await t.app.get(ConversationAskService).ask({ branchId: rows[0].id, person: { userId: alex.userId, name: 'Alex Morgan' }, kind: 'check_failed', text, data });
+      const { runId: asked, delivered } = await t.app.get(ConversationAskService).ask({ branchId: rows[0].id, person: { userId: alex.userId, name: 'Alex Morgan', apiKey }, kind: 'check_failed', text, data });
       return { runId: asked as string, delivered };
     };
     const says = (of: string, text: string) => emit(of, 'message.completed', { text });
@@ -962,6 +962,13 @@ describe("names a shared chat's other readers must not see (e2e)", () => {
     await says(alone.runId, 'The ledger lint is fixed.');
     await changed(alone.runId, 1, site, branch);
     await finish(alone.runId, { summary: 'The ledger lint is fixed.' });
+    // One asked with an API key is the key's, and no less hidden.
+    const { id, name } = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Release script' }).expect(201)).body as Json;
+    const byKey = await asks(ledger, 12, 'ledger lint', { id, name, workspaceId: ws });
+    expect((await newest(alex)).author).toEqual({ userId: alex.userId, agent: { id: 'api-key', name: 'Release script' }, name: 'Alex Morgan' });
+    expect(await newest(sam)).toEqual({ ...(await newest(alex)), ...hidden });
+    await emit(byKey.runId, 'run.started', {});
+    await finish(byKey.runId);
 
     // One that waits for its agents wakes with it.
     const waiting = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Tidy the notes', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
@@ -1126,7 +1133,8 @@ describe("names a shared chat's other readers must not see (e2e)", () => {
     ]);
     expect(await firings(casey, close)).toEqual(whole);
     const [skipped, ...started] = whole;
-    const withoutCause = [{ ...skipped, error: null }, ...started.map((firing) => ({ ...firing, summary: 'Changes', changes: null, total: null }))] as Json[];
+    // Nor the first words of what its run wrote, which used Finance.
+    const withoutCause = [{ ...skipped, error: null }, ...started.map((firing) => ({ ...firing, summary: 'Changes', changes: null, total: null, wrote: { ...firing.wrote, line: null } }))] as Json[];
     expect(await firings(sam, close)).toEqual(withoutCause);
     for (const firing of withoutCause) expect((await sam.agent.get(`/v1/routines/${close.id}/firings/${firing.id}`).expect(200)).body).toEqual(firing);
     expect(await firings(sam, news)).toEqual(await firings(alex, news));
@@ -1283,7 +1291,7 @@ describe("names a shared chat's other readers must not see (e2e)", () => {
     // Alex asked it on the Mac, while it worked, to fix a check: the cloud's run is told what it was sent there.
     const asked = await works('Tidy the pages');
     const fix = { kind: 'check_failed' as const, text: 'Fix the failing check "accrual totals" on #12 and push.', data: { repo: 'acme/ledger', pullRequest: 12 } };
-    await t.app.get(ConversationAskService).ask({ branchId: asked.branchId, person: { userId: alex.userId, name: 'Alex Morgan' }, ...fix });
+    await t.app.get(ConversationAskService).ask({ branchId: asked.branchId, person: { userId: alex.userId, name: 'Alex Morgan', apiKey: null }, ...fix });
     const { data: queued } = (await storedOne(asked.runId, 'message.queued'))!;
     await emit(asked.runId, 'message.delivered', { messageId: queued.messageId, delivery: 'follow_up', via: 'prompt' });
     await storedOne(asked.runId, 'message.delivered');
@@ -1337,7 +1345,7 @@ describe("names a shared chat's other readers must not see (e2e)", () => {
 
     const fixing = await worked('Tidy the pages');
     const fix = { kind: 'check_failed' as const, text: 'Fix the failing check "kestrel totals" on #12 and push.', data: { repo: 'acme/ledger', pullRequest: 12 } };
-    await t.app.get(ConversationAskService).ask({ branchId: fixing.branchId, person: { userId: alex.userId, name: 'Alex Morgan' }, ...fix });
+    await t.app.get(ConversationAskService).ask({ branchId: fixing.branchId, person: { userId: alex.userId, name: 'Alex Morgan', apiKey: null }, ...fix });
 
     const asked = { name: 'Quarter helper', folder: { teamId: finance.id }, instruction: 'Sum up what changed.', triggers: [{ kind: 'event', on: ['file.updated'] }] };
     const routine = (await alex.agent.post(`/v1/workspaces/${ws}/routines`).send(asked).expect(201)).body as Json;
@@ -1544,4 +1552,36 @@ describe("names a shared chat's other readers must not see (e2e)", () => {
     for (const person of [alex, sam]) expect(await eventOf(person, runId, 'plan.changed')).toEqual({ seq: expect.any(Number), hidden: true });
     await alex.agent.post(`/v1/workspaces/${ws}/teams/${finance.id}/members`).send({ userId: casey.userId }).expect(204);
   }, 120_000);
+
+  it("hides a card's answer, wherever it is read, from who can't read a chat the card drew on", async () => {
+    const dana = await withKey(await join(await signUp('Dana Brooks'), 'admin'));
+    const raises = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Raises' }).expect(201)).body.id as string;
+    const chatId = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id as string;
+    await alex.agent.put(`/v1/chats/${chatId}/members`).send({ people: [{ userId: dana.userId, access: 'reply' }] }).expect(200);
+    const runId = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'What did we say?', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
+    await internal('GET', `/internal/runs/${runId}/context`);
+    await emit(runId, 'run.started', {});
+    await waitForStatus(runId, 'running');
+    await emit(runId, 'recall.used', { roots: [], chats: [raises] });
+    const card = await asks(runId, 'percent', 'Tell everyone about the five percent?', 'Tell them');
+    await finish(runId, { summary: 'It waits for your yes.' });
+    await alex.agent.post(`/v1/approvals/${card}`).send({ decision: 'allow_once', message: 'Only the quokka raise.' }).expect(200);
+    const answer = await eventually(async () => (await t.db.query(`SELECT "id", "run_id" FROM "chat_messages" WHERE "chat_id" = $1 AND "content" LIKE 'Only the quokka raise.%' AND "run_id" IS NOT NULL`, [chatId])).rows[0]);
+    const said = async (person: Person) => ((await person.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[]).find((message) => message.id === answer.id)!;
+    const named = async (person: Person) => ((await person.agent.get(`/v1/workspaces/${ws}/runs/active`).expect(200)).body as Json[]).find((each) => each.id === answer.run_id)?.title;
+    const finds = async (person: Person) => ((await person.agent.get(`/v1/workspaces/${ws}/search?q=quokka`).expect(200)).body.results as Json[]).length;
+    expect((await said(alex)).content).toContain('Only the quokka raise.');
+    expect(await named(alex)).toContain('Only the quokka raise.');
+    await eventually(async () => ((await finds(alex)) > 0 ? true : undefined), 15_000);
+    expect(await said(dana)).toMatchObject({ content: 'A message about something hidden from you', hidden: true, sources: ['another chat'], dataSources: [] });
+    expect(await named(dana)).toBe('Chat');
+    expect(await finds(dana)).toBe(0);
+    // Dana's own run there is told nothing of it.
+    await emit(answer.run_id, 'run.started', {});
+    await finish(answer.run_id);
+    const next = (await dana.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'What is new?', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
+    expect(JSON.stringify((await internal('GET', `/internal/runs/${next}/context`)).body)).not.toContain('quokka');
+    await emit(next, 'run.started', {});
+    await finish(next);
+  }, 60_000);
 });

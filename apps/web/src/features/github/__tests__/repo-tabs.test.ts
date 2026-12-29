@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { validateFilesSearch } from "@/features/files/workbench";
 import { repoTabOf, repoTabParam, repoTabs, tabSearch } from "../repo-tabs";
 
-describe("the repo page's tabs (G9)", () => {
+describe("the parts of a repository's page", () => {
   it("are Code, Pull requests and Branches; Issues takes its place between them once it ships", () => {
     expect(repoTabs()).toEqual(["code", "pulls", "branches"]);
     expect(repoTabs(true)).toEqual(["code", "pulls", "issues", "branches"]);
@@ -28,7 +28,8 @@ describe("the repo page's tabs (G9)", () => {
 
   it("is kept by the files routes' search, and only a known tab", () => {
     expect(validateFilesSearch({ tab: "pulls" }).tab).toBe("pulls");
-    expect(validateFilesSearch({ tab: "branches", chat: "c1" })).toMatchObject({ tab: "branches", chat: "c1" });
+    // The chat beside it is the shell's part of the address (chats/beside/__tests__/route.test.ts).
+    expect(validateFilesSearch({ tab: "branches" }).tab).toBe("branches");
     expect(validateFilesSearch({ tab: "<script>" }).tab).toBeUndefined();
     expect(validateFilesSearch({}).tab).toBeUndefined();
   });

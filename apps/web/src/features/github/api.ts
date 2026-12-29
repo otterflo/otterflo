@@ -55,7 +55,7 @@ export function createGithubApi(request: Requester) {
       request<Watch>("PUT", `${task(taskId)}/branches/${encodeURIComponent(mountId)}/watch`, { on }),
     /** A chat's branches, one per repo it worked in, by path ("REST for repo work"). */
     chatBranches: (chatId: string) => request<ChatBranch[]>("GET", `${chat(chatId)}/branches`),
-    /** Open pull request: titled after the chat, with its latest run's summary, unless given. */
+    /** Open pull request: titled and described by AI unless given, never with what the chat is called. */
     openChatPullRequest: (chatId: string, input: { mountId: string; title?: string; body?: string; draft?: boolean }) =>
       request<OpenedPullRequest>("POST", `${chat(chatId)}/pull-requests`, input),
     watchChatBranch: (chatId: string, mountId: string, on: boolean) =>

@@ -13,11 +13,6 @@ export function isInside(path: string, folder: string): boolean {
   return outer === "" || inner === outer || inner.startsWith(`${outer}/`);
 }
 
-/** "2 linked" beside the Designs heading; nothing when none are linked. */
-export function designsNote(count: number): string | null {
-  return count === 0 ? null : `${count} linked`;
-}
-
 /** A design's new name from its task: the title, without characters file names can't hold. */
 export function newDesignName(title: string): string {
   const clean = title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80).trim();

@@ -53,9 +53,9 @@ describe("a run's summary", () => {
 
   it("in a chat, shows a workspace item as the words it wrote, with the item's name and facts on hover", () => {
     const html = render(`Wrote [the plan](${URLS.file}) for [the task](${URLS.task}).`, { chat: true });
-    // The link is where it opens (shell/open-item.ts): the file beside the chat it was named in.
+    // The link is where it opens (shell/open-item.ts): its page, with the chat it was named in beside it.
     expect(html).toContain(`Wrote <a href="${FILE_PATH}?chat=chat-here" data-item-text="file" title="Launch plan.md · /Marketing/campaigns/Launch plan.md"`);
-    expect(html).toContain('<a href="/w/acme/tasks/MKT-1/find-10-social-media-videos-for-marketing-inspiration" data-item-text="task"');
+    expect(html).toContain('<a href="/w/acme/tasks/MKT-1/find-10-social-media-videos-for-marketing-inspiration?chat=chat-here" data-item-text="task"');
     expect(html).toMatch(/>the plan<\/a> for <a [^>]+>the task<\/a>\.$/);
     // A workspace path it named opens its file once the tree has it; outside a chat it stays words.
     const path = render("Kept [the plan](/Marketing/campaigns/Launch%20plan.md).", { chat: true });
@@ -139,10 +139,11 @@ describe("a run's summary", () => {
       chatId: null,
       taskId: null,
       path: "/Marketing/campaigns/Launch plan.md",
+      where: null,
       runTitle: "Launch plan.md",
     };
     const html = renderToStaticMarkup(
-      createElement(RunEndToastView, { notice, waiting: [], onOpen: () => {}, onKeepAll: () => {}, onRewindAll: () => {}, onGo: () => {} }),
+      createElement(RunEndToastView, { notice, onOpen: () => {}, onGo: () => {} }),
     );
     expect(html).toContain(`I left <a href="${FILE_PATH}"`);
     expect(html).toContain('<strong class="font-semibold">the note</strong>');

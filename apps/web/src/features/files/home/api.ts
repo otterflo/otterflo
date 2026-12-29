@@ -1,4 +1,3 @@
-import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { AgentRef, ChangeKind } from "@/lib/storage/types";
 
@@ -64,6 +63,8 @@ export interface HomeRun {
   chatId: string | null;
   taskId: string | null;
   finishedAt: string | null;
+  /** The routine that started it, for whoever can see the routine. Only where Home asks for it. */
+  routine?: { id: string; name: string } | null;
 }
 
 export interface HomeComment {
@@ -97,15 +98,6 @@ const path = (workspaceId: string) => `/v1/workspaces/${encodeURIComponent(works
 export const filesHomeKeys = {
   home: (workspaceId: string) => ["workspaces", workspaceId, "files-home"] as const,
 };
-
-/** Home while it is on screen: read again every minute, so what the person saw is what the visit covers. */
-export const filesHomeQuery = (workspaceId: string) =>
-  queryOptions({
-    queryKey: filesHomeKeys.home(workspaceId),
-    queryFn: () => api.request<FilesHome>("GET", path(workspaceId)),
-    staleTime: 30_000,
-    refetchInterval: 60_000,
-  });
 
 /** The person saw Home: their visit goes on, or a new one starts (`since` stays put within one). */
 export function markHomeSeen(workspaceId: string): Promise<{ since: string | null; lastSeenAt: string }> {

@@ -70,11 +70,12 @@ export const designTasksQuery = (workspaceId: string, designNodeId: string) =>
     queryFn: async () => (await designLinksApi.designTasks(workspaceId, designNodeId)).tasks,
   });
 
-/** After a link changes: both directions, and the task (unlinking a request clears its `design:` line). */
+/** After a link changes: both directions, the task (unlinking a request clears its `design:` line) and the lists, whose cards show a task's design. */
 function refreshLinks(queryClient: QueryClient, workspaceId: string, taskId: string): void {
   void queryClient.invalidateQueries({ queryKey: designLinkKeys.taskDesignsAll(workspaceId) });
   void queryClient.invalidateQueries({ queryKey: designLinkKeys.designTasksAll(workspaceId) });
   void queryClient.invalidateQueries({ queryKey: taskKeys.detail(workspaceId, taskId) });
+  void queryClient.invalidateQueries({ queryKey: taskKeys.lists(workspaceId) });
 }
 
 /** Links and unlinks: `{ taskId, design }` links (a path or node id), `{ taskId, designNodeId, unlink: true }` unlinks. */

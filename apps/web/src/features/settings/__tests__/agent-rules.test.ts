@@ -13,8 +13,10 @@ import {
   providerLine,
   groupRuleChanges,
   ruleOptionsFor,
+  rulesAfter,
   taskAgentRows,
   toolGroups,
+  toolsByCategory,
   workspaceRule,
 } from "../agent-rules";
 // The registry the API builds the agents list from, so fixtures are real agents.
@@ -309,6 +311,30 @@ describe("tool groups (W23)", () => {
       { tool: "list_files", rule: "allowed" },
       { tool: "read", rule: "allowed" },
     ]);
+  });
+
+  it("shows a change before it is saved, and leaves people's own rules alone", () => {
+    const own = { ...rule("write_file", "allowed"), personal: true };
+    const before = [rule("write_file", "ask"), rule("grep", "off"), own];
+    const after = rulesAfter(before, [
+      { tool: "write_file", rule: "off" },
+      { tool: "grep", rule: null },
+    ]);
+    expect(after.map((each) => [each.tool, each.rule, each.personal])).toEqual([
+      ["write_file", "allowed", true],
+      ["write_file", "off", false],
+    ]);
+    expect(toolGroups(tools, after).find((group) => group.id === "write")!.rule).toBe("off");
+  });
+
+  it("puts a section's tools under their categories, in order, and in one part when they have none", () => {
+    const lookup = (tool: string, category: string): ToolInfo => ({ tool, title: tool, source: "otterflo", readOnly: true, group: { id: "lookups", title: "Use built-in lookups" }, category });
+    const [lookups] = toolGroups([lookup("news", "Search"), lookup("company", "Companies"), lookup("images", "Search")], []);
+    expect(toolsByCategory(lookups!.tools).map((part) => [part.category, part.tools.map((item) => item.tool.tool)])).toEqual([
+      ["Search", ["news", "images"]],
+      ["Companies", ["company"]],
+    ]);
+    expect(toolsByCategory(toolGroups(tools, [])[0]!.tools).map((part) => [part.category, part.tools.length])).toEqual([[null, 3]]);
   });
 
   it("names everyone who always allows a tool in a section once", () => {

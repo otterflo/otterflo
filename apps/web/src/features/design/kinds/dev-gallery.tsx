@@ -8,15 +8,13 @@ import type { Team } from "@/lib/api/types";
 import type { StorageClient } from "@/lib/storage/client";
 import { emptyTree, loadTree, type TreeNode } from "@/lib/tree/tree-state";
 import { HomeGalleryProviders } from "@/features/files/home/dev-gallery";
-import { AskButton } from "@/features/files/editor/ask-about-file";
-import { BreadcrumbView } from "@/features/files/editor/file-bar";
+import { FileTop } from "@/features/files/editor/file-bar";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { FileMenuView, fileMenuGroups } from "@/features/files/editor/file-menu";
 import { ProjectIcon } from "@/features/tasks/work-icons";
-import { DesignCard, KindTabs, NewDesignSplit } from "../designs/designs-page";
-import type { DesignsFilter } from "../designs/kind-filter";
+import { KitSamples, TileSample, WallGallery } from "../designs/dev-wall";
 import type { DesignEntry } from "../designs/list";
-import { KindChoice, KindStarter } from "../new-design/new-design-dialog";
-import type { DesignKindRef } from "./design-kind";
+import { KindChoice, KindStarter } from "../new-design/kind-choice";
 import { drawPlate, PreviewSurfaces } from "./dev-previews";
 import type { KindFilesState, KindSaveState } from "./kind-files";
 import { KindMark } from "./kind-icon";
@@ -29,9 +27,10 @@ import { usePreviewRefresher } from "./use-preview-refresh";
 /*
  * Development only (`/dev/design-kinds`, router.tsx's devRoutes): KindView with a made-up kind,
  * light and dark, wide and beside a chat (500), its Code view with a build error, a kind this
- * build doesn't know, a conflict; then the Designs list's kind tabs and cards and New design's
- * kind choice; then preview.png on the cards and its refresh (`?part=previews`). No backend: the
- * runner is in the page and runs made-up ops, never a design's code.
+ * build doesn't know, a conflict; then brand kits' pictures and New design's kind choice; then
+ * preview.png on the wall's tiles and its refresh (`?part=previews`). `?part=wall` is the wall itself
+ * (../designs/dev-wall.tsx). No backend: the runner is in the page and runs made-up ops, never a
+ * design's code.
  */
 
 const at = "2026-12-13T09:00:00Z";
@@ -41,7 +40,7 @@ const HARDWARE: Pick<Team, "color" | "icon"> = { color: "orange", icon: "briefca
 const hardware = folder("r-hw", "Hardware", null, "r-hw");
 const projects = folder("f-projects", "Projects", "r-hw", "r-hw");
 const sensor = folder("f-sensor", "Field sensor v2", "f-projects", "r-hw");
-const TRAIL = [hardware, projects, sensor];
+const WHERE = [{ icon: <TeamFolderSquare team={HARDWARE} />, label: hardware.name }, { label: projects.name }, { icon: <ProjectIcon />, label: sensor.name }];
 
 const MODEL = `// Bracket: a plate with a hole, in millimeters.
 export default function model({ cad, params }) {
@@ -69,7 +68,6 @@ const GALLERY_KIND: DesignKind = {
   sourceFiles: ["model.js", "params.json"],
   starter: (name) => ({ "model.js": `// ${name}\n`, "params.json": "{}\n" }),
   View: GalleryModelView,
-  exportLabel: "Export",
   exportFormats: [
     { id: "stl", label: "STL" },
     { id: "3mf", label: "3MF" },
@@ -108,7 +106,7 @@ function GalleryModelView({ design, write, canEdit, narrow }: KindViewProps) {
   const iso = (x: number, y: number, z: number) => `${(x - y) * cos},${(x + y) * 0.5 - z}`;
   return (
     <div className={cn("flex min-h-0 flex-1", narrow ? "flex-col" : "flex-row")}>
-      <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center bg-muted dark:bg-sidebar">
+      <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center bg-canvas">
         <svg viewBox="-260 -140 520 300" className="h-full max-h-[420px] w-full" aria-label="The model">
           <polygon points={[iso(0, 0, t), iso(w, 0, t), iso(w, d, t), iso(0, d, t)].join(" ")} className="fill-background stroke-foreground/40" strokeWidth={1} />
           <polygon points={[iso(0, d, 0), iso(w, d, 0), iso(w, d, t), iso(0, d, t)].join(" ")} className="fill-border stroke-foreground/40" strokeWidth={1} />
@@ -168,7 +166,7 @@ function Sample({
   );
   const design = useMemo<KindDesign>(() => ({ nodeId: `g-${name}-${width}-${view}`, path: "/Hardware/Projects/Field sensor v2/" + name, name, manifest: parseManifest(files["design.json"]?.text), files }), [files, name, width, view]);
   const change = (file: string, text: string) => setFiles((current) => ({ ...current, [file]: { ...(current[file] ?? { nodeId: null, version: 0 }), text } }));
-  const common = fileMenuGroups({ write: true, file: false, move: true }, { "change-icon": noop, "copy-link": noop, download: noop, history: noop, rename: noop, move: noop, delete: noop });
+  const common = fileMenuGroups({ write: true, file: false, move: true, starred: false }, { ask: noop, "change-icon": noop, favorite: noop, "copy-link": noop, download: noop, history: noop, rename: noop, move: noop, delete: noop });
   return (
     // Its own scope, as the editor panel and Design's page give it: ⇧⌘M flips to Code and back.
     <ShortcutScope className="flex h-[560px] flex-col overflow-hidden rounded-[10px] border border-border bg-background" style={{ width }}>
@@ -187,18 +185,9 @@ function Sample({
         onExport={kind ? async () => undefined : undefined}
         initialView={view}
         renderBar={(trailing) => (
-          <BreadcrumbView
-            chain={TRAIL}
-            team={HARDWARE}
-            name={name}
-            folderIcon={(each) => (each.id === sensor.id ? <ProjectIcon size="xs" /> : null)}
-            fileIcon={<KindMark kind={kind ? { id: "cad" } : { id: "unknown", name: kindName }} strokeWidth={1.75} className="size-3.5 shrink-0" />}
-            className="pr-2 pl-4"
-            trailing={trailing}
-          />
+          <FileTop id={null} places={[...WHERE, { icon: <KindMark kind={kind ? { id: "cad" } : { id: "unknown", name: kindName }} />, label: name }]} actions={trailing} />
         )}
-        ask={<AskButton />}
-        more={(extra) => <FileMenuView groups={[...extra, ...common]} />}
+        more={<FileMenuView groups={common} />}
       />
     </ShortcutScope>
   );
@@ -215,39 +204,6 @@ function Board({ theme, title, note, children }: { theme: "light" | "dark"; titl
       </div>
       {children}
     </section>
-  );
-}
-
-const entry = (id: string, stem: string, folderPath: string, minutes: number): DesignEntry => ({
-  node: { id, parentId: null, rootId: "r-hw", kind: "folder", name: stem, path: `${folderPath}/${stem}`, updatedAt: new Date(Date.now() - minutes * 60_000).toISOString(), updatedBy: by } as TreeNode,
-  stem,
-  folderPath,
-  updatedAt: new Date(Date.now() - minutes * 60_000).toISOString(),
-});
-const CARDS: Array<[DesignEntry, DesignKindRef]> = [
-  [entry("d-board", "Controller board", "/Hardware/Projects/Field sensor v2", 12), { id: "pcb" }],
-  [entry("d-case", "Enclosure", "/Hardware/Projects/Field sensor v2", 60), { id: "cad" }],
-  [entry("d-app", "Companion app", "/Hardware/Projects/Field sensor v2", 60 * 26), { id: "ui" }],
-];
-
-function ListStrip() {
-  const [filter, setFilter] = useState<DesignsFilter>("all");
-  const shown = CARDS.filter(([, kind]) => filter === "all" || kind.id === filter);
-  return (
-    <div className="flex max-w-[1100px] flex-col gap-6 rounded-[10px] border border-border bg-background p-6">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold">Designs</h3>
-        <NewDesignSplit onNew={noop} />
-      </div>
-      <KindTabs filter={filter} counts={{ all: 12, ui: 5, pcb: 4, cad: 3 }} onPick={setFilter} />
-      <ul className="grid grid-cols-3 gap-x-5 gap-y-6">
-        {shown.map(([design, kind]) => (
-          <li key={design.node.id}>
-            <DesignCard design={design} kind={kind} />
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }
 
@@ -339,8 +295,8 @@ function RefreshSample() {
       ],
     });
   }, [store.version, store.at]);
-  const card: DesignEntry = { node: tree.nodes.get(REFRESH_NODES.design)!, stem: "Bracket", folderPath: "/Hardware/Projects/Field sensor v2", updatedAt: new Date(store.changedAt).toISOString() };
-  const common = fileMenuGroups({ write: true, file: false, move: true }, { "change-icon": noop, "copy-link": noop, download: noop, history: noop, rename: noop, move: noop, delete: noop });
+  const card: DesignEntry = { node: tree.nodes.get(REFRESH_NODES.design)!, stem: "Bracket", folderPath: "/Hardware/Projects/Field sensor v2", updatedAt: new Date(store.changedAt).toISOString(), updatedBy: by };
+  const common = fileMenuGroups({ write: true, file: false, move: true, starred: false }, { ask: noop, "change-icon": noop, favorite: noop, "copy-link": noop, download: noop, history: noop, rename: noop, move: noop, delete: noop });
 
   return (
     <div className="flex items-start gap-8">
@@ -360,22 +316,13 @@ function RefreshSample() {
           onExport={async () => undefined}
           initialView="model"
           renderBar={(trailing) => (
-            <BreadcrumbView
-              chain={TRAIL}
-              team={HARDWARE}
-              name="Bracket"
-              folderIcon={(each) => (each.id === sensor.id ? <ProjectIcon size="xs" /> : null)}
-              fileIcon={<KindMark kind={{ id: "cad" }} strokeWidth={1.75} className="size-3.5 shrink-0" />}
-              className="pr-2 pl-4"
-              trailing={trailing}
-            />
+            <FileTop id={null} places={[...WHERE, { icon: <KindMark kind={{ id: "cad" }} />, label: "Bracket" }]} actions={trailing} />
           )}
-          ask={<AskButton />}
-          more={(extra) => <FileMenuView groups={[...extra, ...common]} />}
+          more={<FileMenuView groups={common} />}
         />
       </ShortcutScope>
       <div className="flex w-[280px] flex-col gap-3" data-preview-version={store.version}>
-        <DesignCard design={card} kind={{ id: "cad" }} source={{ storage, workspaceId: "ws-gallery", state: tree }} />
+        <TileSample design={card} kind={{ id: "cad" }} source={{ storage, workspaceId: "ws-gallery", state: tree }} />
         <p className="text-xs text-muted-foreground">
           {store.version ? `preview.png, version ${store.version}` : "No preview.png yet: it is drawn about 3 seconds after the design opens."}
         </p>
@@ -398,12 +345,19 @@ function NewDesignStrip() {
   );
 }
 
-/** `?theme=light` or `dark` for one side; `?part=list` for the Designs list alone, `?part=previews` for the pictures. */
+/** `?theme=light` or `dark` for one side; `?part=kits` for brand kits' pictures, `?part=previews` for the kinds', `?part=wall` for the wall. */
 export function DesignKindsGallery() {
   const params = new URLSearchParams(globalThis.location?.search);
   const theme = params.get("theme");
   const themes: ("light" | "dark")[] = theme === "light" || theme === "dark" ? [theme] : ["light", "dark"];
   const part = params.get("part");
+  if (part === "wall") {
+    return (
+      <HomeGalleryProviders>
+        <WallGallery />
+      </HomeGalleryProviders>
+    );
+  }
   return (
     <HomeGalleryProviders>
       <div className="min-h-svh bg-background">
@@ -411,7 +365,7 @@ export function DesignKindsGallery() {
           <div key={each} data-shot={`design-kinds-${each}`}>
             {part === null || part === "view" ? (
               <>
-                <Board theme={each} title="A CAD model, wide" note="The bar every file has: Saved, Model | Code, Export (its formats), Ask, ···. Under it the kind's own View.">
+                <Board theme={each} title="A CAD model, wide" note="The bar every file has: Saved, Model | Code, Export (its formats), ···. Under it the kind's own View.">
                   <Sample width={1100} view="model" />
                 </Board>
                 <Board theme={each} title="Code, with a build error" note="Tabs for the kind's sources, the text editor, the errors under it with their line. Choosing one puts the cursor there.">
@@ -433,15 +387,15 @@ export function DesignKindsGallery() {
                 </div>
               </Board>
             ) : null}
-            {part === null || part === "list" ? (
-              <Board theme={each} title="Designs: kind tabs, kind labels, New design's menu" note="All, UI & graphics, PCB, CAD with counts; a CAD or PCB card without preview.png shows its mark.">
-                <ListStrip />
+            {part === null || part === "kits" ? (
+              <Board theme={each} title="Brand kits on the wall, and New design's kinds" note="A kit's picture is drawn from its colors and fonts: a full one, one whose main color is pale, one with nothing in it.">
+                <KitSamples />
                 <NewDesignStrip />
               </Board>
             ) : null}
             {part === null || part === "previews" ? (
               <>
-                <Board theme={each} title="Previews: preview.png on the cards" note="Designs, Files Home and Search show a CAD model's or circuit board's picture contained on their gray plate; the kind's mark while it loads and until it has one.">
+                <Board theme={each} title="Previews: preview.png on the wall" note="Designs, Files Home and Search show a CAD model's or circuit board's picture contained on their gray plate; the kind's mark while it loads and until it has one.">
                   <PreviewSurfaces />
                 </Board>
                 <Board theme={each} title="Refreshing preview.png" note="Someone who can edit has it open: about 3 seconds after a change is saved, the kind's preview op draws it in the sandbox (here, in the page) and it is saved; the card follows. Move a slider.">

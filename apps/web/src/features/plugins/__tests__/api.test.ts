@@ -22,7 +22,7 @@ describe("the Plugins API (contracts/plugins.md)", () => {
     ]);
   });
 
-  it("starts a connect, reads and cancels its flow, and reconnects (W121a, W121b, W122)", async () => {
+  it("starts a connect, reads and cancels its flow, and reconnects", async () => {
     const { calls, api } = recorder();
     await api.connect("ws-1", { provider: "notion", owner: "workspace", usedBy: [{ teamId: "t-marketing", folder: null }] });
     await api.flow("flow 1");
@@ -36,7 +36,7 @@ describe("the Plugins API (contracts/plugins.md)", () => {
     ]);
   });
 
-  it("tests and connects an IMAP mailbox with the same form (W123)", async () => {
+  it("tests and connects an IMAP mailbox with the same form", async () => {
     const { calls, api } = recorder();
     const form = { owner: "me" as const, email: "sales@acme.example", password: "app-password", imap: { host: "imap.acme.example", port: 993, security: "tls" as const }, dryRun: true };
     await api.imap("ws-1", form);
@@ -47,7 +47,7 @@ describe("the Plugins API (contracts/plugins.md)", () => {
     ]);
   });
 
-  it("reads an account, changes its rules and who uses it, lists its actions and disconnects it (W121c, W122)", async () => {
+  it("reads an account, changes its rules and who uses it, lists its actions and disconnects it", async () => {
     const { calls, api } = recorder();
     await api.account("acc-1");
     await api.update("acc-1", { rules: { send: "allowed", draft: null } });

@@ -7,13 +7,13 @@ import type { TaskBranch } from "@/features/github/types";
 import { RunButton, SelectionBarView } from "./batch-bar";
 import { runKeys, startedText, type RunGroup } from "./batch-runs";
 import { ColumnMenu } from "./board-view";
-import { RunGroupCard, SkippedReasons } from "./run-groups";
+import { RunGroupCard, SkippedReasons, TogetherLine } from "./run-groups";
 import type { Run } from "./types";
 
 /*
  * Development only (part of `/dev/github`): running several tasks at once, with made-up data, for
- * review and screenshots: selected cards, a column's Run all, the bar, the toast's skipped list,
- * and a group of runs collapsed and open, with some picked to move.
+ * review and screenshots: selected cards, a column's Run all, the bar, the toast's skipped list, the
+ * one line a page has for them, and a group of runs collapsed and open, with some picked to move.
  */
 
 const WS = "dev-workspace";
@@ -123,13 +123,11 @@ export function RunGroupGallery() {
   return (
     <>
       <Section id="board-selected" title="Running several: two cards selected, and a column's Run all">
-        <div className="flex gap-3">
-          <BoardColumn status="todo" count={3} onAdd={() => undefined} actions={<ColumnMenu status="todo" runnable={3} onRunAll={() => undefined} />} className="w-[260px]">
-            <TaskCard title={TASKS[0]![1]} taskId="ENG-12" status="todo" className="border-primary/60 ring-2 ring-primary/25" data-selected="" />
-            <TaskCard title={TASKS[1]![1]} taskId="ENG-14" status="todo" className="border-primary/60 ring-2 ring-primary/25" data-selected="" />
-            <TaskCard title={TASKS[2]![1]} taskId="ENG-15" status="todo" />
-          </BoardColumn>
-        </div>
+        <BoardColumn status="todo" count={3} onAdd={() => undefined} actions={<ColumnMenu status="todo" runnable={3} onRunAll={() => undefined} />} className="w-[208px]">
+          <TaskCard title={TASKS[0]![1]} who={null} selected />
+          <TaskCard title={TASKS[1]![1]} who={null} selected />
+          <TaskCard title={TASKS[2]![1]} who={null} />
+        </BoardColumn>
       </Section>
       <Section id="selection-bar" title="Running several: the bar">
         <div className="flex flex-col items-center gap-3">
@@ -142,12 +140,16 @@ export function RunGroupGallery() {
         </div>
       </Section>
       <Section id="started-toast" title="Running several: the toast, with why two were skipped">
-        <div className="flex w-[356px] flex-col gap-1 rounded-lg border border-border bg-popover p-3.5 shadow-lg">
+        <div className="flex w-[356px] flex-col gap-1 rounded-lg border border-line-raised bg-popover p-3.5 shadow-lg">
           <span className="text-sm font-medium">{startedText({ started: RUNS.map((each) => ({ taskId: each.taskId!, run: each })), skipped: SKIPPED.map(({ key, reason }) => ({ taskId: key, reason })) })}</span>
           <SkippedReasons items={SKIPPED} initiallyOpen />
         </div>
       </Section>
-      <Section id="group-collapsed" title="Running several: the group on the board">
+      <Section id="group-line" title="Running several: the one line on a page of tasks, folded and open">
+        <TogetherLine groups={[GROUP]} workspaceId={WS} workspaceName="Acme" />
+        <TogetherLine groups={[GROUP]} workspaceId={WS} workspaceName="Acme" defaultOpen />
+      </Section>
+      <Section id="group-collapsed" title="Running several: one group">
         <RunGroupCard group={GROUP} workspaceId={WS} workspaceName="Acme" onDismiss={() => undefined} onMoved={() => undefined} />
       </Section>
       <Section id="group-open" title="Running several: the group opened (pick working or waiting runs to move them)">

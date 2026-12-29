@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { closeTab, keepTab, moveTab, openTab, parseTabs, type TabsState } from "../tabs";
-import { panesOf, DEFAULT_LAYOUT } from "../workbench";
 import { workbenchView } from "../home/home-tab";
 
 const sticky: TabsState = { tabs: ["a", "b"], active: "b" };
@@ -46,9 +45,8 @@ describe("preview tabs", () => {
 });
 
 describe("closing everything", () => {
-  it("shows the file alone when no chat tab is open, and Home's New screen when no file is either", () => {
-    expect(panesOf(DEFAULT_LAYOUT, "center", true, false)).toEqual(["file"]);
-    expect(panesOf(DEFAULT_LAYOUT, "center", true, true)).toEqual(["chat", "file"]);
+  it("shows the file while one is open, and Home's own page when no file and no chat is", () => {
+    expect(workbenchView({ activeTab: "a", chatId: undefined })).toBe("tab");
     expect(workbenchView({ activeTab: null, chatId: undefined })).toBe("home");
   });
 });

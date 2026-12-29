@@ -214,6 +214,38 @@ describe('Local sessions on the MCP server (e2e)', () => {
     expect(messages(tampered).at(-1)?.error?.code).toBe(-32602);
   });
 
+  // contracts/design.md, "Agents: the design tools".
+  it('asks before a whole artboard goes, on a computer in Full access too, and takes Always allow in the terminal as Allow once', async () => {
+    const alex = await t.signUp('Alex Morgan');
+    const acme = await t.createWorkspace(alex.agent, 'Acme');
+    await alex.agent.patch(`/v1/workspaces/${acme.id}/agent-settings`).send({ maxRunMode: 'full_access' }).expect(200);
+    const { token, connectionId } = await signIn(alex.agent, await registerAgent('Cursor'), `${API}/mcp/w/${acme.id}`);
+    await alex.agent.patch(`/v1/workspaces/${acme.id}/agent-connections/${connectionId}`).send({ mode: 'full_access' }).expect(200);
+    const call = async (name: string, args: Json, more: Json = {}) => resultOf(await post(`/mcp/w/${acme.id}`, token, modern('tools/call', { name, arguments: args, ...more })).expect(200));
+
+    const path = '/General/Social posts';
+    const made = JSON.parse(textOf(await call('design_create', { path, template: 'social-posts' })));
+    const story = made.artboards.at(-1).id as string;
+    const args = { path, artboard: story, oids: [story] };
+    const asked = await call('design_delete_nodes', args);
+    expect(asked.resultType).toBe('input_required');
+    expect(asked.inputRequests.approval.params.message).toBe('Otterflo: Delete the artboard “Story” from “Social posts”? (design_delete_nodes)');
+    const card = await t.db.query(`SELECT "details", "status" FROM "approvals" WHERE "requested_for" = $1`, [alex.userId]);
+    expect(card.rows).toEqual([
+      { details: `Cursor on ${DEVICE} wants to delete the whole artboard “Story”, with everything on it, from the design “Social posts” in /General.`, status: 'pending' },
+    ]);
+    const answer = { inputResponses: { approval: { action: 'accept', content: { decision: 'always_allow' } } }, requestState: asked.requestState };
+    // The answer for one artboard lets no other go.
+    const other = made.artboards[0].id as string;
+    expect((await call('design_delete_nodes', { path, artboard: other, oids: [other] }, answer)).isError).toBe(true);
+    expect(JSON.parse(textOf(await call('design_delete_nodes', args, answer)))).toEqual({ deleted: [story], missing: [] });
+    const decided = await t.db.query(`SELECT "decision" FROM "approvals" WHERE "requested_for" = $1`, [alex.userId]);
+    expect(decided.rows).toEqual([{ decision: 'allow_once' }]);
+    expect((await t.db.query(`SELECT 1 FROM "tool_rules" WHERE "workspace_id" = $1`, [acme.id])).rowCount).toBe(0);
+    // The next one asks again.
+    expect((await call('design_delete_nodes', { path, artboard: other, oids: [other] })).resultType).toBe('input_required');
+  });
+
   it('holds a 2025-11-25 call on the card, answers waiting, and check_approval runs it once the person allows', async () => {
     const alex = await t.signUp('Alex Morgan');
     const acme = await t.createWorkspace(alex.agent, 'Acme');

@@ -1,6 +1,6 @@
 # Sign in with Microsoft
 
-**Continue with Microsoft** shows on the sign-in and sign-up pages, the desktop app's sign-in and the agents' consent page once the API has `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`. People sign in with a work, school or personal Microsoft account, and connect or disconnect Microsoft in Settings › Account. Otterflo asks Microsoft only who the person is: `openid`, `profile`, `email` and `User.Read`. No mail, files or offline access.
+A **Microsoft** button (**Continue with Microsoft** where Google is off) shows on the sign-in and sign-up pages, the desktop app's sign-in and the agents' consent page once the API has `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`. People sign in with a work, school or personal Microsoft account, and connect or disconnect Microsoft in Settings › Account. Otterflo asks Microsoft only who the person is: `openid`, `profile`, `email` and `User.Read`. No mail, files or offline access.
 
 ## Register the app in Microsoft Entra
 

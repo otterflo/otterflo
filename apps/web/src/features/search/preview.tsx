@@ -1,4 +1,5 @@
-import { lazy, Suspense, type ComponentProps } from "react";
+import { Suspense, type ComponentProps } from "react";
+import { lazyPart } from "@/lib/lazy-part";
 import { getNode, pathOf, type TreeState } from "@/lib/tree/tree-state";
 import { fileRole, isSkillNode } from "@/features/files/display-name";
 import { itemTitleOf, skillTitleOf } from "@/features/files/item-titles";
@@ -12,7 +13,7 @@ import type { SearchResult } from "./api";
  * task, a chat) preview as the result they would be, without a passage.
  */
 
-const PreviewPane = lazy(() => import("./preview-pane").then((module) => ({ default: module.PreviewPane })));
+const PreviewPane = lazyPart(() => import("./preview-pane").then((module) => ({ default: module.PreviewPane })));
 
 export function PalettePreview(props: ComponentProps<typeof PreviewPane>) {
   return (

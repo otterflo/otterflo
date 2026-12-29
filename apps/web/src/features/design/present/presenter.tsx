@@ -1,10 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Button } from "@otterflo/ui/components/button";
-import { Kbd } from "@otterflo/ui/components/kbd";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
-import { HugeiconsIcon, PlayIcon } from "@otterflo/ui/lib/icons";
 import { designExtensions, type DesignApi } from "../extensions";
 import { useDocumentStyle, useKitCss, useKitFolder } from "../brand-kit/kit-data";
 import { ArtboardFrame } from "./artboard-frame";
@@ -19,47 +15,31 @@ import { PRESENT_SHORTCUT, startPresenting, stopPresenting, usePresenting } from
  * included (the canvas's render transforms run here too). Nothing leaves the browser.
  */
 
-/** The toolbar's Present button; it also draws Present while it is on. */
-export function PresentAction({ api }: { api: DesignApi }) {
+/**
+ * Present on the page of an open design: its key, and the full screen while it is on. It always stays
+ * there, whatever the page shows, because the menu and Share only start it.
+ */
+export function PresentHost({ api }: { api: DesignApi }) {
   const presenting = usePresenting();
-  const on = presenting.designNodeId === api.design.nodeId;
-
+  const { nodeId, artboards } = api.design;
+  const isEmpty = artboards.length === 0;
+  const picked = api.selection.artboard;
   useEffect(() => {
+    if (isEmpty) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || !matchesShortcut(event, PRESENT_SHORTCUT)) return;
-      const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, [contenteditable='true']")) return;
+      if (!asksToPresent(event)) return;
       event.preventDefault();
-      startPresenting(api.design.nodeId, api.selection.artboard);
+      startPresenting(nodeId, picked);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [api.design.nodeId, api.selection.artboard]);
+  }, [nodeId, picked, isEmpty]);
+  return presenting.designNodeId === nodeId ? createPortal(<Presenter api={api} from={presenting.from} />, document.body) : null;
+}
 
-  return (
-    <>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Present"
-              disabled={api.design.artboards.length === 0}
-              onClick={() => startPresenting(api.design.nodeId, api.selection.artboard)}
-            />
-          }
-        >
-          <HugeiconsIcon icon={PlayIcon} strokeWidth={1.5} aria-hidden />
-        </TooltipTrigger>
-        <TooltipContent>
-          Present the artboards full screen
-          <Kbd keys={PRESENT_SHORTCUT} />
-        </TooltipContent>
-      </Tooltip>
-      {on ? createPortal(<Presenter api={api} from={presenting.from} />, document.body) : null}
-    </>
-  );
+/** ⌥P, wherever the page has the keyboard. In a field it types what it types there (π on a Mac). */
+export function asksToPresent(event: KeyboardEvent): boolean {
+  return !event.defaultPrevented && matchesShortcut(event, PRESENT_SHORTCUT) && !(event.target as Element | null)?.closest?.("input, textarea, [contenteditable='true']");
 }
 
 function Presenter({ api, from }: { api: DesignApi; from: string | null }) {

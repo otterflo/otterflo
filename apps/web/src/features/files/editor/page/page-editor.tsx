@@ -1,17 +1,12 @@
 import { Extension, type Editor } from "@tiptap/core";
-import { isChangeOrigin } from "@tiptap/extension-collaboration";
-import type { Transaction } from "@tiptap/pm/state";
 import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { HugeiconsIcon, PropertyViewIcon } from "@otterflo/ui/lib/icons";
-import { prefersReducedMotion } from "@otterflo/ui/lib/halftone-sea";
 import { cn } from "@otterflo/ui/lib/utils";
-import { childrenOf, listFiles, nodeAtPath, pathOf, type TreeNode } from "@/lib/tree/tree-state";
+import { childrenOf, listFiles, pathOf, type TreeNode } from "@/lib/tree/tree-state";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
-import { useOpenItem } from "@/shell/use-open-item";
-import { itemFromHref } from "@/features/chats/item-cards/item-links";
 import { LivePageLayer, liveExtensions } from "@/features/live/page-presence";
 import { useMemoryPageActions } from "@/features/memory/page-actions";
 import { memoryFileExtension } from "@/features/memory/page-plugins";
@@ -19,51 +14,48 @@ import { displayName, fileRole } from "../../display-name";
 import { fileKind } from "../../file-kinds";
 import { useFileActions } from "../../use-file-actions";
 import type { FileBodyProps } from "../file-body";
-import { AgentReview, clampPassage, reviewDecorations, reviewKey, reviewMarks, reviewPassages, stepPassage } from "./agent-review";
+import { useCursorWhenMade } from "../use-made-cursor";
+import { useShownChange } from "../use-shown-change";
 import { BlockHandle } from "./block-handle";
-import { createPageKit, pageExtensions } from "./extensions";
-import { createPageMarked, PageSync } from "./markdown-model";
+import { ChangedBars } from "./changed-bars";
+import { carryBlocks, changedBlocks, ChangedBlocks, changedDecorations, changedKey, markedBlocks } from "./changed-blocks";
+import { pageExtensions, pageKit } from "./extensions";
+import { useKeptSpot, type Spot } from "./kept-spot";
+import { createPageMarked, pageContent, PageSync } from "./markdown-model";
 import { MentionMenu, MentionMenuList, mentionExtension } from "./mention-menu";
 import { CodeBlockView, ImageView, RawBlockView, RawInlineView } from "./node-views";
 import { PageContext, type PageContextValue } from "./page-context";
-import { resolvePath } from "./paths";
-import { ChangeRow, ReviewLayer } from "./review-layer";
 import { LinkRequest, prepareLink, SelectionToolbar } from "./selection-toolbar";
 import { SlashMenu, SlashMenuList, slashExtension } from "./slash-menu";
 import { smartLinkExtension, SmartLinkStore } from "./smart-link-plugin";
 import { SmartLinks } from "./smart-links";
 import { ActiveCell, TableControls } from "./table-controls";
+import { useOpenLink } from "./use-open-link";
 import "./page.css";
 
 /*
- * A Markdown file's page (Paper "Web app · Editing in place", W64–W66, W70a): the file edited in
- * place with Tiptap. ./markdown-model.ts keeps every untouched byte; this file wires the editor
- * to the panel (FileBodyProps), the menus, the handles and an agent's review.
+ * A Markdown file's page: the file edited in place with Tiptap. ./markdown-model.ts keeps every
+ * untouched byte; this file wires the editor to the panel (FileBodyProps), the menus, the handles and
+ * the bar beside what changed last.
  *
  * A live page (contracts/live.md, `live`) binds the editor to its room's Yjs document instead:
  * people's carets and selections show, undo is only your own, and the room saves the page.
  */
 
-/** One parser and serializer for every page: they hold no state of their own. */
-let sharedKit: ReturnType<typeof createPageKit> | null = null;
-
 /**
- * The page's column: 720 of text with room for the block handle and the agent mark in the left
- * margin. A pane narrower than 720 (the 500 file panel beside a chat) keeps 32 at the left and 24
- * at the right, so the text has the room; the handle shows only its ⋮⋮ there (block-handle.tsx).
- * The scroll area is the container (`@container/page`).
+ * The page's column: 720 of text with room for the block handle and the bar beside the last change in
+ * the left margin. Beside a chat it keeps 48 at both sides, and in a narrow pane 32 and 24, so the text
+ * has the room; the handle shows only its ⋮⋮ there (block-handle.tsx). The scroll area is the container
+ * (`@container/page`).
  */
-export const PAGE_SURFACE = "relative mx-auto flex w-full max-w-[856px] flex-col pt-9 pr-6 pl-8 @min-[720px]/page:pr-16 @min-[720px]/page:pl-18";
-
-const pageKit = () => (sharedKit ??= createPageKit());
+export const PAGE_SURFACE =
+  "relative mx-auto flex w-full max-w-[856px] flex-col pt-[26px] pr-6 pl-8 @min-[600px]/page:px-12 @min-[760px]/page:pr-16 @min-[760px]/page:pl-18";
 
 export interface PageEditorProps extends FileBodyProps {
   /** Shows the raw Markdown (Markdown in the bar's Page | Markdown switch). */
   onOpenSource: () => void;
-  /** Something follows the page in its column (a task's activity): less room after its last block. */
+  /** It stands in the middle of another page, a task's, which keeps the room over and under it. */
   followed?: boolean;
-  /** Above the page's first block, in its column and its scroll: a skill's properties. */
-  header?: ReactNode;
   /** The empty first block's hint, when not a page's "Untitled". */
   placeholderText?: { heading?: string; paragraph?: string };
 }
@@ -75,41 +67,37 @@ function placeholder({ node, pos }: { node: { type: { name: string }; attrs: Rec
 }
 
 export default function PageEditor(props: PageEditorProps) {
-  // A live page's editor belongs to one room document; a new document is a new editor.
+  // A live page's editor belongs to one room document; a new document is a new editor, where the person's place is kept.
   const live = props.live ?? null;
-  return <PageEditorView key={live ? `live:${live.room.node}:${live.snapshot.docKey}` : "versions"} {...props} />;
+  const spot = useRef<Spot | null>(null);
+  return <PageEditorView key={live ? `live:${live.room.node}:${live.snapshot.docKey}` : "versions"} spot={spot} {...props} />;
 }
 
 function PageEditorView({
+  spot,
   node,
   value,
   onChange,
   onSaveNow,
   editable,
-  review,
-  reviewing,
-  reviewControls,
   onOpenSource,
   live = null,
   followed = false,
-  header,
   placeholderText,
-}: PageEditorProps) {
+}: PageEditorProps & { spot: RefObject<Spot | null> }) {
   const tree = useTreeState();
   const actions = useFileActions();
-  const opener = useOpenItem();
   const { workspace } = useActiveWorkspace();
   const memoryPage = useMemoryPageActions(workspace.id);
   // A memory file (contracts/memory.md, "In the editor"): facts as bullets, their comments as
   // chips, a fact taken out forgotten through the API, Past folded. Decided when the page opens.
   const [memoryFile] = useState(() => fileRole(node, tree) === "memory");
   const filePath = pathOf(tree, node.id) ?? node.path;
+  const openLink = useOpenLink(filePath);
   const scroller = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
-  // The review's Keep, for ⌘↵ with the caret in the text.
-  const keepNow = review?.mine && reviewing && reviewControls && !reviewControls.keeping && !reviewControls.rewinding ? reviewControls.keep : null;
-  const latest = useRef({ onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug, memoryPage, placeholderText, keepNow });
-  latest.current = { onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug, memoryPage, placeholderText, keepNow };
+  const latest = useRef({ onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, memoryPage, placeholderText });
+  latest.current = { onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, memoryPage, placeholderText };
 
   const [sync] = useState(() => new PageSync(pageKit(), value));
   // The room this editor was made for (it never changes for one editor: see PageEditor).
@@ -181,23 +169,7 @@ function PageEditorView({
         slashExtension(menus.slash),
         mentionExtension(menus.mention),
         smartLinkExtension(menus.items),
-        AgentReview,
-        // While an agent's changes wait, ⌘↵ keeps them, the caret in the text or not (⇧↵ still
-        // breaks the line). ⌘⌫ stays the text's: Rewind's key works outside it.
-        Extension.create({
-          name: "pageReviewKeys",
-          priority: 1000,
-          addKeyboardShortcuts() {
-            return {
-              "Mod-Enter": () => {
-                const keep = latest.current.keepNow;
-                if (!keep) return false;
-                keep();
-                return true;
-              },
-            };
-          },
-        }),
+        ChangedBlocks,
         ActiveCell,
         Extension.create({
           name: "pageKeys",
@@ -226,6 +198,7 @@ function PageEditorView({
           if (!link || !view.dom.contains(link)) return false;
           if (view.editable && !(event.metaKey || event.ctrlKey)) return false;
           event.preventDefault();
+          // A click opens it where the page isn't written in, ⌘-click where it is.
           openLink(link.getAttribute("href") ?? "");
           return true;
         },
@@ -247,30 +220,11 @@ function PageEditorView({
     [],
   );
 
-  /**
-   * ⌘-click on a link: a site opens in a new tab. A file, a task or another item of the workspace
-   * is a smart link (./smart-link-plugin.ts), which a plain click opens; one still showing as it
-   * was written opens from here, where it opens from the page (shell/open-item.ts: in Files a tab,
-   * a folder in the tree, a task's page, a chat beside).
-   */
-  function openLink(href: string) {
-    const { filePath: from, tree: state, actions: files, opener: open, slug } = latest.current;
-    const path = resolvePath(from, href);
-    if (path !== null) {
-      const target = nodeAtPath(state, path);
-      if (target) files.open(target.id);
-      return;
-    }
-    const item = itemFromHref(href, { origin: globalThis.location?.origin ?? "", slug });
-    if (item) open.openRef(item);
-    else if (/^(?:https?:|mailto:)/i.test(href)) window.open(href, "_blank", "noopener,noreferrer");
-  }
-
-  // Text that changed outside (an agent's save, "Show theirs", a rewind) reloads the page in
+  // Text that changed outside (an agent's save, "Show theirs", an undo) reloads the page in
   // place, keeping the scroll position. The page's own echo never does.
   useEffect(() => {
     if (!editor || editor.isDestroyed || sync.isEcho(value)) return;
-    // A live page changes through its room; the text only keeps an agent's review in step.
+    // A live page changes through its room; the text only says where what changed last is.
     if (room) {
       sync.reload(value);
       return;
@@ -297,67 +251,23 @@ function PageEditorView({
     if (editor.isEditable !== next) editor.setEditable(next, false);
   }, [editor, editable, locked]);
 
-  // An agent's changes waiting for Keep / Rewind (W66a; First Light, "File + chat"): each passage
-  // on the tint, the reviewer's row under the current one (the first until they step), and
-  // anyone else's "Suggested by" line under each (review-layer.tsx).
-  const [current, setCurrent] = useState(0);
-  const currentRef = useRef(0);
-  // How many passages the page marks; null until it has looked.
-  const [passageCount, setPassageCount] = useState<number | null>(null);
-  const scrollToCurrent = useRef(false);
-  const latestReview = review?.changes.latestVersion ?? null;
+  // What changed last, marked for the bars beside it (./changed-bars.tsx), and the bars' words while
+  // anything is marked. While a newer change is read, what is marked stays.
+  const change = useShownChange(node, value);
+  const [changed, setChanged] = useState<string | null>(null);
   useEffect(() => {
-    currentRef.current = 0;
-    setCurrent(0);
-  }, [latestReview]);
-  const step = useCallback(
-    (direction: 1 | -1) => {
-      const next = stepPassage(currentRef.current, direction, passageCount ?? 0);
-      currentRef.current = next;
-      scrollToCurrent.current = true;
-      setCurrent(next);
-    },
-    [passageCount],
-  );
+    if (!editor || editor.isDestroyed || change === undefined) return;
+    const { state } = editor;
+    // A live page can be ahead of its saved text: the lines are found in the text, and what is on them in the page.
+    const saved = room && change ? pageKit().schema.nodeFromJSON(pageContent(sync.source)) : state.doc;
+    const blocks = carryBlocks(changedBlocks(saved, sync.source, change?.hunks ?? []), saved, state.doc);
+    if (blocks.length || markedBlocks(changedKey.getState(state)).length)
+      editor.view.dispatch(state.tr.setMeta(changedKey, changedDecorations(state.doc, blocks)).setMeta("addToHistory", false));
+    setChanged(blocks.length && change ? change.label : null);
+  }, [editor, sync, change, value, room]);
 
-  useEffect(() => {
-    if (!editor || editor.isDestroyed) return;
-    const mark = () => {
-      if (editor.isDestroyed) return;
-      const shown = reviewing && review ? review : null;
-      const marks = shown ? reviewMarks(editor.state.doc, sync.source, shown.hunks) : [];
-      const passages = reviewPassages(marks);
-      const at = clampPassage(currentRef.current, passages.length);
-      const rows = shown
-        ? shown.mine
-          ? { passages: passages.slice(at, at + 1), kind: "row" as const }
-          : { passages, kind: "note" as const }
-        : null;
-      editor.view.dispatch(
-        editor.state.tr.setMeta(reviewKey, reviewDecorations(editor.state.doc, marks, rows)).setMeta("addToHistory", false),
-      );
-      setPassageCount(shown ? passages.length : null);
-      if (scrollToCurrent.current) {
-        scrollToCurrent.current = false;
-        const first = editor.view.dom.querySelector(`[data-hunk-index="${passages[at]?.hunk ?? -1}"]`);
-        first?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
-      }
-    };
-    mark();
-    if (!room) return;
-    // Someone else's edit redraws a live page from its document: draw the marks again.
-    let frame = 0;
-    const again = ({ transaction }: { transaction: Transaction }) => {
-      if (!isChangeOrigin(transaction)) return;
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(mark);
-    };
-    editor.on("transaction", again);
-    return () => {
-      editor.off("transaction", again);
-      cancelAnimationFrame(frame);
-    };
-  }, [editor, sync, review, reviewing, value, room, current]);
+  useCursorWhenMade(node.id, editor && editable && !locked ? () => editor.commands.focus("start") : null);
+  useKeptSpot(editor, scroller, spot);
 
   const context = useMemo<PageContextValue>(
     () => ({ node, filePath, editable: editable && !locked, openSource: () => latest.current.onOpenSource(), saveNow: () => latest.current.onSaveNow() }),
@@ -370,7 +280,7 @@ function PageEditorView({
       <div ref={scroller} className="otterflo-page @container/page min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
         <div
           ref={surface}
-          className={cn(PAGE_SURFACE, followed ? "pb-10" : "pb-32", !canEdit && "is-readonly")}
+          className={cn(PAGE_SURFACE, followed ? "pt-0 pb-0" : "pb-32", !canEdit && "is-readonly")}
           onMouseDown={(event) => {
             // A click below the last block puts the caret at the end, as in a page. Below a table
             // (or a divider, an image), whose end isn't a place to type on, it's on a new line.
@@ -384,8 +294,7 @@ function PageEditorView({
             }
           }}
         >
-          {header}
-          {frontMatter !== null && !header ? (
+          {frontMatter !== null ? (
             <div className="pb-2">
               <Button
                 variant="ghost"
@@ -400,10 +309,6 @@ function PageEditorView({
               </Button>
             </div>
           ) : null}
-          {/* Changes the page can't show in place (only the front matter changed): the row on top. */}
-          {review?.mine && reviewing && reviewControls && passageCount === 0 ? (
-            <ChangeRow className="-mt-1 mb-3 -ml-1" review={review} controls={reviewControls} />
-          ) : null}
           <EditorContent editor={editor} />
           {editor ? <SmartLinks editor={editor} store={menus.items} filePath={filePath} /> : null}
           {editor && canEdit ? (
@@ -412,18 +317,7 @@ function PageEditorView({
               <TableControls editor={editor} page={surface} />
             </>
           ) : null}
-          {editor && review && reviewing && passageCount ? (
-            <ReviewLayer
-              surface={surface}
-              editor={editor}
-              review={review}
-              controls={reviewControls}
-              current={clampPassage(current, passageCount)}
-              count={passageCount}
-              onStep={step}
-              editable={canEdit}
-            />
-          ) : null}
+          {changed ? <ChangedBars surface={surface} editor={editor} label={changed} /> : null}
           {editor && room ? <LivePageLayer editor={editor} room={room} nodeId={node.id} scroller={scroller} surface={surface} /> : null}
         </div>
       </div>

@@ -355,12 +355,16 @@ The suite plays the browser: app.otterflo.com's link and approval pages through 
 | `VITE_HMR_CLIENT_PORT` | `4300` | unset |
 | `VITE_DOWNLOADS_URL` | unset | unset |
 | `VITE_LIVE` | `on` | unset (`on`) |
-| `VITE_MAC_APP_URL` | unset | unset. Where "Get the Mac app" goes (the Help menu, Settings › Account, Files Home's welcome). Unset: the latest release's DMG, `https://releases.otterflo.com/desktop/Otterflo.dmg` |
+| `VITE_MAC_APP_URL` | unset | unset. Where "Get the Mac app" goes (the Help menu, Settings › Account, "Finish setting up" on Home). Unset: the latest release's DMG, `https://releases.otterflo.com/desktop/Otterflo.dmg` |
 | `VITE_HELP_DOCS_URL` | unset | unset. Where Help › Docs goes. Unset: the user guide, `docs/guide`, on GitHub |
 
 `VITE_LIVE` turns the live view on (the default: presence and editing together through storage's `/v1/live`, `contracts/live.md`, whenever it answers), `off`, or `fake`: a live server inside the tab that speaks the same messages, saves versions through storage and hears outside writes from the change feed, for trying live editing without the storage service's own. Pages keep working on versions whenever live is off or unreachable.
 
 `VITE_DOWNLOADS_URL` is where the front end's host serves storage's `/v1/downloads/`, for files dragged out of the browser. Unset, it is `/_downloads` on the page's origin, which nginx routes. On the host values (Vite at `localhost:4301`, no nginx) dragging a file out doesn't work.
+
+The logo at the top of every email is a picture the web app serves, `WEB_URL/brand/otterflo-email.png` (`apps/web/public`). `node apps/web/scripts/email-logo.mjs <logo.svg>` draws it again from the logo's SVG, with Google Chrome.
+
+The app's icon for browsers and for the desktop app is drawn the same way, in every size: `node apps/desktop/scripts/icons.mjs`, after a change to one of its two SVGs ([docs/design.md](design.md), "The otter").
 
 The values above are for local development only. Production secrets never go in the repository.
 
@@ -490,6 +494,8 @@ One Postgres database, two owners:
 | `storage` | Storage service | `apps/storage/migrations` (sqlx) |
 
 The runner keeps its records in Redis, not Postgres. Migration `1795370000203` drops the `agents` schema the TypeScript worker used to keep.
+
+**The frozen version.** v0.33.3 (`FROZEN_TAG` in `.github/workflows/frozen-database.yml`) has to keep running on a database a newer version migrated, so that going back to it is a deploy and nothing else. So migrations only add: new tables, columns that may be null or have a default, indexes. `apps/api/src/database/lib/__tests__/additions-only.spec.ts` reads them and says what it refuses and why, and `scripts/frozen-database.sh` runs that version's own end-to-end suite on the new database.
 
 **Health and readiness.** `GET /health` says the process answers and touches nothing else. `GET /ready` says it can serve: `200` `{ status: "ready", checks: { database, migrations, auth, redis, storage }, pendingMigrations }`, each check `ok`, or `503` with the same body and the failing ones `failing`. `migrations` fails while any migration of this build isn't applied (one a newer release ran doesn't count), `auth` while Better Auth's schema check fails (below), `storage` while the storage service's `/health` doesn't answer. Each check gives up after 2 seconds; answers are reused for a second; why a check failed is logged, never sent. Blue/green deploys start traffic on a new color once its `/ready` answers `200`.
 

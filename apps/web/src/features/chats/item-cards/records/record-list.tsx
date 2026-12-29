@@ -3,9 +3,8 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { type OpenRows, useOpenRows } from "./open-state";
 
 /*
- * A list of records in a chat answer (Paper "Chat · Record cards library", 01–05): one card, a
- * 38px row per record (./record-row.tsx), each opening in place. The card keeps which rows are open
- * (./open-state.ts). Shared: plugin records and any other list of records draw with it.
+ * A list of records in a chat answer: one card, a row for each (./record-row.tsx), each opening in
+ * place. The card keeps which rows are open (./open-state.ts), and its rows know how wide it is.
  */
 
 const RecordListContext = createContext<OpenRows | null>(null);
@@ -21,7 +20,7 @@ export interface RecordListProps {
   "aria-label"?: string;
 }
 
-/** The card: a bordered list, a hairline between rows, on the theme's card color. */
+/** The card: a hairline between its rows. */
 export function RecordList({ stateKey, openByDefault = false, children, className, "aria-label": label }: RecordListProps) {
   const rows = useOpenRows(stateKey, openByDefault);
   return (
@@ -30,7 +29,7 @@ export function RecordList({ stateKey, openByDefault = false, children, classNam
         data-record-list=""
         aria-label={label}
         className={cn(
-          "m-0 flex w-full list-none flex-col overflow-hidden rounded-[10px] border border-border bg-card p-0 text-foreground [&>li+li]:border-t [&>li+li]:border-border",
+          "group/records @container/records m-0 flex w-full min-w-0 list-none flex-col overflow-hidden rounded-lg border border-line-raised p-0 text-foreground [&>li+li]:border-t [&>li+li]:border-line-subtle",
           className,
         )}
       >

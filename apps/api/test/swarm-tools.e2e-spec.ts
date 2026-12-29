@@ -426,6 +426,12 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
         [other.number, expect.any(String), 'Merged by Otterflo for Alex Morgan.'],
       ]),
     );
+    // Their branches say so at once, without waiting for GitHub's webhook.
+    const states = await t.db.query(`SELECT "pr_state", "head_sha", "merged_at" FROM "github_task_branches" WHERE "workspace_id" = $1 AND "pr_number" = ANY($2::int[]) ORDER BY "pr_number"`, [ws, [pull.number, other.number]]);
+    expect(states.rows).toEqual([
+      { pr_state: 'merged', head_sha: secondHead, merged_at: expect.any(Date) },
+      { pr_state: 'merged', head_sha: expect.any(String), merged_at: expect.any(Date) },
+    ]);
     // Always allow counts as Allow once: nothing allows merges from now on.
     const rules = (await alex.agent.get(`/v1/workspaces/${ws}/tool-rules`).expect(200)).body as Json;
     expect(JSON.stringify(rules)).not.toContain('"merge_pull_request","rule":"allowed"');
@@ -469,7 +475,7 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
       helpers: [{ helper: answer.started[0].helper, state: 'queued' }],
     });
     expect(inFlight.pullRequests).toEqual(
-      expect.arrayContaining([{ repo: 'acme/web', number: opened.number, title: 'Pricing launch', url: opened.url, checks: 'passing', watch: { on: true }, from: { kind: 'task', id: task, title: 'Pricing launch' } }]),
+      expect.arrayContaining([{ mountId: mount, repo: 'acme/web', number: opened.number, title: 'Pricing launch', url: opened.url, checks: 'passing', watch: { on: true }, from: { kind: 'task', id: task, title: 'Pricing launch' } }]),
     );
     expect(inFlight.runs.map((row: Json) => row.id)).toContain(inFlightLead);
     expect(inFlight.runs.every((row: Json) => row.startedBy.userId === alex.userId)).toBe(true);
@@ -478,6 +484,29 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
     expect(theirs).toEqual({ cards: [], leads: [], pullRequests: [], runs: [] });
     const outsider = await t.signUp('Dana Brooks');
     expect([403, 404]).toContain((await outsider.agent.get(`/v1/workspaces/${ws}/in-flight`)).status);
+  });
+
+  it("names a pull request's repo by its mount only while its person can open the folder", async () => {
+    const mount = (await t.db.query(`SELECT "id" FROM "repo_mounts" WHERE "workspace_id" = $1`, [ws])).rows[0].id as string;
+    const chat = (await sam.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body as Json;
+    const branch = `otterflo/chat-${chat.id.slice(0, 8)}-currency-switch`;
+    fake.pushBranch('acme/web', branch, { files: { 'currency.md': 'v1' } });
+    const opened = fake.addPull('acme/web', { title: 'Switch currencies', head: branch });
+    await t.db.query(
+      `INSERT INTO "github_task_branches" ("workspace_id", "mount_id", "chat_id", "branch", "base_branch", "started_by", "pr_number", "pr_url", "pr_title", "pr_state")
+       VALUES ($1, $2, $3, $4, 'main', $5, $6, $7, 'Switch currencies', 'open')`,
+      [ws, mount, chat.id, branch, sam.userId, opened.number, opened.url],
+    );
+    const pulls = async (person: Person) => ((await person.agent.get(`/v1/workspaces/${ws}/in-flight`).expect(200)).body as Json).pullRequests as Json[];
+    // Sam isn't in Engineering: the pull request is his, its page isn't his to open.
+    expect(await pulls(sam)).toEqual([expect.objectContaining({ mountId: null, repo: 'acme/web', number: opened.number, url: opened.url })]);
+    await alex.agent.post(`/v1/workspaces/${ws}/teams/${engineering.id}/members`).send({ userId: sam.userId }).expect(204);
+    expect(await pulls(sam)).toEqual([expect.objectContaining({ mountId: mount, number: opened.number })]);
+    await sam.agent.get(`/v1/plugins/repos/${mount}/pull-requests/${opened.number}`).expect(200);
+    // His chat's pull request is nobody else's, an owner's neither.
+    expect((await pulls(alex)).some((row) => row.number === opened.number)).toBe(false);
+    await alex.agent.delete(`/v1/workspaces/${ws}/teams/${engineering.id}/members/${sam.userId}`).expect(204);
+    expect((await pulls(sam))[0]).toMatchObject({ mountId: null });
   });
 
   it('pins a lead that stays in the chat list, and lets it keep its plan file without asking', async () => {

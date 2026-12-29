@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { KEY_PLACEHOLDER, keyPreview } from "../connect-commands";
 import { dayLabel, expiresLabel, lastSeenLabel, peopleLabel } from "../format";
 import { canManageWorkspace, memberControls, roleChangeAsksFirst } from "../permissions";
-import { normalizeTeamKey, suggestTeamKey, teamKeyProblem, teamNameProblem } from "../team-form";
+import { nextTeamColor, normalizeTeamKey, suggestTeamKey, teamKeyProblem, teamNameProblem } from "../team-form";
 
 // Thursday, November 20, 2026, 15:00 local time.
 const now = new Date(2026, 10, 20, 15, 0, 0);
@@ -114,6 +114,15 @@ describe("the team form", () => {
     expect(suggestTeamKey("Research", ["RES"])).toBe("RESE");
     expect(suggestTeamKey("Marketing", ["mkt"])).toBe("MAR");
     expect(suggestTeamKey("123")).toBe("");
+  });
+
+  it("gives a new team folder a color no other has, and goes around when all six are taken", () => {
+    const colors = ["indigo", "violet", "magenta", "red", "orange", "saffron"] as const;
+    const teams = (...taken: (typeof colors)[number][]) => taken.map((color) => ({ color }));
+    expect(nextTeamColor([])).toBe("indigo");
+    expect(nextTeamColor(teams("indigo", "magenta"))).toBe("violet");
+    expect(nextTeamColor(teams(...colors))).toBe("indigo");
+    expect(nextTeamColor(teams(...colors, "red"))).toBe("violet");
   });
 });
 

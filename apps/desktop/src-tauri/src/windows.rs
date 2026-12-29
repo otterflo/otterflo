@@ -94,12 +94,12 @@ pub fn create_main_shown<R: Runtime>(app: &AppHandle<R>, config: &Config, path: 
     let builder = builder
         .title_bar_style(TitleBarStyle::Overlay)
         .hidden_title(true)
-        // Centered on the 40 px top row (the side panel's header, the chat header, the tab bar), 14 px
+        // Centered on the 48 px top row (the side panel's header, the chat header, the tab bar), 14 px
         // from the left edge (D11; apps/web/src/shell/window-chrome.tsx, TRAFFIC_LIGHTS). The inset's
         // y is where AppKit's title bar container ends below the buttons, not their center: 16.5
-        // centered them on the old 38 px title bar (measured 2026-12-04, center = y + 2.5), so 17.5
-        // centers them at 20.
-        .traffic_light_position(LogicalPosition::new(14.0, 17.5));
+        // centered them on the old 38 px title bar (measured 2026-12-04, center = y + 2.5), so 21.5
+        // centers them at 24.
+        .traffic_light_position(LogicalPosition::new(14.0, 21.5));
     let window = guarded(builder, config).build()?;
     zoom_as_set(app, &window);
     Ok(window)

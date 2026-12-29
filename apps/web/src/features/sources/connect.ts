@@ -93,7 +93,7 @@ export function connectionInput(parsed: ParsedConnection): ConnectionInput {
 /** A problem with a source's name, or null. */
 export function sourceNameProblem(name: string): string | null {
   const trimmed = name.trim();
-  if (!trimmed) return "Name it, as it shows in the tree.";
+  if (!trimmed) return "Give it a name.";
   if (trimmed.length > 80) return "Use at most 80 characters.";
   return null;
 }
@@ -244,7 +244,7 @@ export function statusLabel(status: SourceStatus): string {
     case "warning":
       return "Ready, with a warning";
     case "untested":
-      return "Not tested";
+      return "Not checked yet";
     case "refused":
       return "Refused";
     case "unreachable":

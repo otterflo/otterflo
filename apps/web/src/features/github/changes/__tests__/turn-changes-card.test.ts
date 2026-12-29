@@ -1,15 +1,18 @@
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
-import { summarize, type DiffFileSummary } from "@otterflo/diff";
+import { describe, expect, it, vi } from "vitest";
+import { summarize } from "@otterflo/diff";
 import { applyRunEvent, emptyRunState } from "@/features/chats/run-state";
 import { parseRunEvent } from "@/features/chats/run-types";
-import { TurnBranchStrip } from "../../chat-branches";
-import { CHAT_BRANCH, TURN_FILES, TURN_REPO, UNDO_CONFLICT, UNDO_DONE } from "../fixtures";
+import type { CardLink } from "@/features/code/change-item";
+import { TURN_FILES, TURN_REPO, UNDO_CONFLICT, UNDO_DONE } from "../fixtures";
 import { readGitChanges } from "../read";
-import { CARD_ROWS, mergeTurnRepos, TurnChangesCard, type TurnChangesCardProps } from "../turn-changes-card";
+import { mergeTurnRepos, TurnChangesCard, type TurnChangesCardProps } from "../turn-changes-card";
 import type { GitChangesEvent } from "../types";
+import { UndoTurnDialog } from "../undo";
+
+vi.mock("../undo", async (importActual) => ({ ...(await importActual<typeof import("../undo")>()), UndoTurnDialog: vi.fn(() => createElement("i")) }));
 
 const html = (element: ReactElement) =>
   renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, element)).replaceAll("<!-- -->", "");
@@ -26,7 +29,11 @@ const EVENT: GitChangesEvent = {
   moreFiles: { count: 0, additions: 0, deletions: 0 },
 };
 
-const card = (props: Partial<TurnChangesCardProps>) => html(createElement(TurnChangesCard, { repo: EVENT, runId: "run-1", turn: 1, onOpenFile: () => undefined, ...props }));
+const link = (href: string): CardLink => ({ href, onOpen: () => undefined, address: href });
+const links = { change: link("/the-change"), lines: link("/its-lines") };
+const card = (props: Partial<TurnChangesCardProps>) => html(createElement(TurnChangesCard, { repo: EVENT, runId: "run-1", turn: 1, links, ...props }));
+const opens = (markup: string) => /<a href="([^"]*)"[^>]*data-slot="thing-card"/.exec(markup)?.[1] ?? null;
+const MAY_UNDO = { allowed: true, mode: "revert" as const, reason: null };
 
 describe("the git.changes event", () => {
   it("reads the event, and leaves out one that isn't what the contract says", () => {
@@ -62,37 +69,52 @@ describe("merging the events with the API's rows", () => {
   });
 });
 
-describe("the card (G1)", () => {
-  it("says the repo, the branch and the totals, and a row per file", () => {
+describe("the card", () => {
+  it("says how many files and lines changed, and opens the change they are part of", () => {
     const markup = card({});
-    expect(markup).toContain("acme/api");
-    expect(markup).toContain("otterflo/chat-rate-limit");
-    expect(markup).toContain("3 files");
-    expect(markup).toContain(">+48<");
-    expect(markup).toContain(">−6<");
-    expect(markup).toContain('<span class="text-muted-foreground">src/middleware/</span>rate-limit.ts');
-    // A side that is 0 stays, gray, so the columns line up.
-    expect(markup).toContain(">−0<");
+    expect(markup).toContain(">3 files changed<");
+    expect(markup).toContain("+48");
+    expect(markup).toContain("\u22126");
+    expect(markup).toMatch(/<a href="\/the-change" title="acme\/api, otterflo\/chat-rate-limit"[^>]*data-slot="thing-card"/);
+    expect(card({ repo: { ...EVENT, stats: { files: 1, additions: 1, deletions: 0 } } })).toContain(">1 file changed<");
+    // Pictures and other files without lines.
+    expect(card({ repo: { ...EVENT, stats: { files: 1, additions: 0, deletions: 0 } } })).toContain("Changed");
   });
 
-  it("tints the row of the file its panel shows", () => {
-    const markup = card({ selectedPath: "CHANGELOG.md" });
-    expect(markup).toMatch(/aria-current="true"[^>]*class="[^"]*bg-tint/);
-    expect(markup.split('aria-current="true"').length - 1).toBe(1);
+  it("names the repo when an answer changed more than one", () => {
+    expect(card({})).not.toContain(">api<");
+    expect(card({ named: true })).toContain(">api<");
   });
 
-  it("lists at most 8 files, then and N more", () => {
-    const many: DiffFileSummary[] = Array.from({ length: 12 }, (_, i) => ({ path: `src/f${i}.ts`, oldPath: null, status: "modified", additions: 1, deletions: 0, binary: false, generated: false }));
-    const markup = card({ repo: { ...EVENT, files: many, moreFiles: { count: 3, additions: 3, deletions: 0 }, stats: { files: 15, additions: 15, deletions: 0 } } });
-    expect(markup.split("<li>").length - 1).toBe(CARD_ROWS + 1);
-    expect(markup).toContain("and 7 more");
+  it("leads on to its own lines when the change is on the page already", () => {
+    expect(opens(card({}))).toBe("/the-change");
+    expect(opens(card({ onPage: true }))).toBe("/its-lines");
   });
 
-  it("says an undone turn is undone, with its commit", () => {
+  it("only says what happened until it is known whose work it is", () => {
+    const markup = card({ links: null });
+    expect(opens(markup)).toBeNull();
+    expect(markup).toContain(">3 files changed<");
+    expect(markup).not.toContain("More for");
+  });
+
+  it("asks before it undoes a turn, for the run's person and while it can be undone", () => {
+    const asks = (props: Partial<TurnChangesCardProps>) => {
+      const dialog = vi.mocked(UndoTurnDialog).mockClear();
+      card(props);
+      return dialog.mock.calls.length;
+    };
+    expect(asks({ repo: { ...EVENT, canUndo: MAY_UNDO }, canAct: true })).toBe(1);
+    expect(asks({ repo: { ...EVENT, canUndo: MAY_UNDO }, canAct: false })).toBe(0);
+    expect(asks({ repo: { ...EVENT, canUndo: { ...MAY_UNDO, allowed: false } }, canAct: true })).toBe(0);
+    expect(asks({ repo: { ...EVENT, canUndo: MAY_UNDO, undo: UNDO_DONE }, canAct: true })).toBe(0);
+  });
+
+  it("says an undone turn is undone, with its commit, and no lines", () => {
     const markup = card({ repo: { ...EVENT, undo: UNDO_DONE } });
     expect(markup).toContain("Undone · reverted in");
     expect(markup).toContain('href="https://github.com/acme/api/commit/9c1d2e4');
-    expect(markup).toContain("opacity-50 grayscale");
+    expect(markup).not.toContain('data-slot="tag"');
   });
 
   it("offers Ask Otterflo to fix on a conflict, to the run's person only", () => {
@@ -100,34 +122,5 @@ describe("the card (G1)", () => {
     const other = card({ repo: { ...EVENT, undo: UNDO_CONFLICT }, canAct: false });
     expect(other).toContain("Couldn&#x27;t undo: later changes touched the same lines in src/middleware/rate-limit.ts.");
     expect(other).not.toContain("Ask Otterflo to fix");
-  });
-});
-
-describe("the branch strip under it (G1)", () => {
-  const strip = (branch = CHAT_BRANCH, canAct = true) => html(createElement(TurnBranchStrip, { branch, canAct, onOpen: () => undefined, onOpenPull: () => undefined }));
-
-  it("says it is pushed, how far ahead, and that checks run", () => {
-    const markup = strip();
-    expect(markup).toContain("Pushed<span class=\"text-muted-foreground\"> · 2 commits ahead of main</span>");
-    expect(markup).toContain("Checks running");
-    expect(markup).toContain("Open pull request");
-  });
-
-  it("says a push waits for the person's OK", () => {
-    const markup = strip({ ...CHAT_BRANCH, pushedAt: null, pushedSha: null, waitingPush: true, headChecks: null });
-    expect(markup).toContain("Not pushed<span class=\"text-muted-foreground\"> · waiting for your OK</span>");
-    expect(markup).not.toContain("Open pull request");
-  });
-
-  it("shows the pull request's number and state once there is one", () => {
-    const markup = strip({ ...CHAT_BRANCH, pullRequest: { number: 318, url: "https://github.com/acme/api/pull/318", title: "Retry-After", state: "open", draft: false, checks: "failing" } });
-    expect(markup).toContain("#318");
-    expect(markup).toContain(">Open<");
-    expect(markup).toContain("Checks failed");
-    expect(markup).not.toContain("Open pull request");
-  });
-
-  it("keeps Open pull request from people who only read the chat", () => {
-    expect(strip(CHAT_BRANCH, false)).not.toContain("Open pull request");
   });
 });

@@ -5,12 +5,14 @@ import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog
 import { cn } from "cn"
 
 import { Button } from "@otterflo/ui/components/button"
+import { ButtonSizeContext } from "@otterflo/ui/lib/control-size"
 import { usePortalContainer } from "@otterflo/ui/lib/portal-container"
+import { WINDOW, WINDOW_FOOT, WINDOW_LINE, WINDOW_TITLE, WINDOW_VEIL } from "@otterflo/ui/lib/window-look"
 
 /*
- * Alert dialog (Paper board 04): asks one question. 384 wide, radius 12, an optional 32px icon
- * tile on the left, Cancel (Esc) and one action at the bottom right. `AlertDialogAction` does
- * not close the dialog; close it from state.
+ * A window that asks one question: a dialog with less in it, 400 wide, with an optional 32px icon tile
+ * at the left, Cancel (Esc) and one action at the end. `AlertDialogAction` does not close it; close it
+ * from state.
  */
 
 function AlertDialog({ ...props }: AlertDialogPrimitive.Root.Props) {
@@ -37,10 +39,7 @@ function AlertDialogOverlay({
   return (
     <AlertDialogPrimitive.Backdrop
       data-slot="alert-dialog-overlay"
-      className={cn(
-        "fixed inset-0 isolate z-50 bg-scrim duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
-        className
-      )}
+      className={cn(WINDOW_VEIL, className)}
       {...props}
     />
   )
@@ -51,7 +50,7 @@ function AlertDialogContent({
   size = "default",
   ...props
 }: AlertDialogPrimitive.Popup.Props & {
-  /** `default` is 384 wide; `sm` is 320 with stacked full-width buttons. */
+  /** `default` is 400 wide; `sm` is 336, its two buttons sharing the width. */
   size?: "default" | "sm"
 }) {
   return (
@@ -61,10 +60,7 @@ function AlertDialogContent({
         data-slot="alert-dialog-content"
         data-shortcut-scope="modal"
         data-size={size}
-        className={cn(
-          "group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-hidden rounded-xl bg-popover p-4 text-sm text-popover-foreground shadow-dialog duration-100 outline-none data-[size=default]:sm:max-w-96 data-[size=sm]:sm:max-w-80 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
-          className
-        )}
+        className={cn(WINDOW, "group/alert-dialog-content data-[size=default]:sm:max-w-100 data-[size=sm]:sm:max-w-84", className)}
         {...props}
       />
     </AlertDialogPortal>
@@ -89,17 +85,20 @@ function AlertDialogHeader({
 
 function AlertDialogFooter({
   className,
+  children,
   ...props
 }: React.ComponentProps<"div">) {
   return (
-    <div
-      data-slot="alert-dialog-footer"
-      className={cn(
-        "-mx-4 -mb-4 flex flex-col-reverse gap-2 border-t border-border bg-muted/50 px-4 py-3 group-data-[size=sm]/alert-dialog-content:grid group-data-[size=sm]/alert-dialog-content:grid-cols-2 sm:flex-row sm:items-center sm:justify-end",
-        className
-      )}
-      {...props}
-    />
+    <ButtonSizeContext.Provider value="page">
+      <div
+        data-slot="alert-dialog-footer"
+        className={cn(WINDOW_FOOT, "group-data-[size=sm]/alert-dialog-content:grid group-data-[size=sm]/alert-dialog-content:grid-cols-2", className)}
+        {...props}
+      >
+        <span aria-hidden data-slot="alert-dialog-line" className={WINDOW_LINE} />
+        {children}
+      </div>
+    </ButtonSizeContext.Provider>
   )
 }
 
@@ -127,10 +126,7 @@ function AlertDialogTitle({
   return (
     <AlertDialogPrimitive.Title
       data-slot="alert-dialog-title"
-      className={cn(
-        "font-heading text-md font-semibold tracking-[-0.01em] text-foreground group-has-data-[slot=alert-dialog-media]/alert-dialog-content:col-start-2",
-        className
-      )}
+      className={cn(WINDOW_TITLE, "group-has-data-[slot=alert-dialog-media]/alert-dialog-content:col-start-2", className)}
       {...props}
     />
   )
@@ -169,7 +165,7 @@ function AlertDialogAction({
 function AlertDialogCancel({
   className,
   variant = "outline",
-  size = "default",
+  size,
   shortcut = "escape",
   ...props
 }: AlertDialogPrimitive.Close.Props &

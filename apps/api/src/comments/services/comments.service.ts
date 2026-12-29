@@ -2,8 +2,7 @@ import { guardRefusal, type WriteGuard } from '../../mcp/lib/workspace-files.js'
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, In, IsNull, Not, type Repository } from 'typeorm';
-import { type Actor, actorAgent, displayName } from '../../auth/lib/actor.js';
-import { isSignedIn } from '../../auth/lib/looser.js';
+import { type Actor, actorAgent, displayName, isSignedIn } from '../../auth/lib/actor.js';
 import { isPrivateRootId } from '../../chats/lib/chat-files.js';
 import { AppError, forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';

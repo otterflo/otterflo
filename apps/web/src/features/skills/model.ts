@@ -142,9 +142,9 @@ export function descriptionHint(description: string | null | undefined): string 
   return null;
 }
 
-/** The "use this when…" line as a row shows it: without a leading "Use this when". */
+/** The "use this when…" line as a row shows it. Most start with the same words: "When a customer writes" for "Use this when a customer writes". */
 export function whenLine(description: string | null | undefined): string {
-  return (description ?? "").trim();
+  return (description ?? "").trim().replace(/^use (?:it|this(?: skill)?) (when|for|to|if|after|before)\b/i, (_, word: string) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase());
 }
 
 /** A YAML scalar, quoted when it has to be. */
@@ -217,11 +217,9 @@ export function skillsFor(parts: readonly SkillPart[] | undefined, where: { scop
   return { own, projects };
 }
 
-/** The keys Otterflo leaves out of what agents get, as the page says it. */
-export function droppedKeysLine(keys: readonly string[]): string | null {
-  if (keys.length === 0) return null;
-  const list = keys.length === 1 ? keys[0] : `${keys.slice(0, -1).join(", ")} and ${keys[keys.length - 1]}`;
-  return `Otterflo leaves out ${list}: the run's rules decide.`;
+/** "hooks", "hooks and model", "hooks, model and shell". */
+export function listed(words: readonly string[]): string {
+  return words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
 /** The title New skill starts with (the API names it from the first real title). */

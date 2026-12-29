@@ -8,10 +8,10 @@ import type { SkillNote } from "./types";
 
 /*
  * A skill line in a chat or a task's activity (contracts/skills.md, "In chats and tasks"; Paper
- * "Skills · Chat · Used skill + Saved as a skill", 3YC4-0): one line, the wand, the skill's title
+ * "Skills · Chat · Used skill + Saved as a skill", 3YC4-0): one line, the skill's icon, its title
  * in the text color and the actions in the link color.
  *
- * - "Saved a skill: Launch email · Open · Undo" (Undo moves the new skill to Files' trash).
+ * - "Saved a skill: Launch email · Open · Undo" (Undo deletes the new skill: one in a folder goes to Files' trash, the workspace's own is gone).
  * - "Improved the Launch email skill: added "check image alt text" · Open · Undo" (Undo restores
  *   the version before).
  * - "Saved a skill for you: Launch email · Open · Undo" (the audience rule kept it in Private).
@@ -59,7 +59,7 @@ export function SkillNoteLine({ workspaceId, note }: { workspaceId: string; note
             disabled={undo.isPending}
             onClick={() =>
               undo.mutate(note, {
-                onSuccess: () => toast.success(note.action === "improved" ? `Put ${note.skill.title} back as it was` : `Moved ${note.skill.title} to Files' trash`),
+                onSuccess: () => toast.success(note.action === "improved" ? `Put ${note.skill.title} back as it was` : `Undid saving ${note.skill.title}`),
                 onError: (error) => toast.error("Couldn't undo it", { description: error.message }),
               })
             }

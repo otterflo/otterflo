@@ -65,7 +65,7 @@ export function BomView({ netlist, selection, onSelect, narrow }: { netlist: Net
               {rows.map((r) => {
                 const selected = !!selectedRef && r.refs.includes(selectedRef);
                 return (
-                  <TableRow key={r.key} data-state={selected ? "selected" : undefined} className={cn("cursor-default", selected && "bg-tint text-selected-foreground hover:bg-tint")} onClick={() => onSelect({ kind: "part", ref: r.refs[0]! })}>
+                  <TableRow key={r.key} data-state={selected ? "selected" : undefined} className={cn("cursor-default", selected && "bg-selected text-foreground hover:bg-selected")} onClick={() => onSelect({ kind: "part", ref: r.refs[0]! })}>
                     <TableCell className="tabular-nums">{r.refsLabel}</TableCell>
                     <TableCell className="text-right tabular-nums">{r.quantity}</TableCell>
                     <TableCell>{r.value || <span className="text-muted-foreground">–</span>}</TableCell>

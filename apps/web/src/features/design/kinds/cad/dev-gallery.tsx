@@ -2,9 +2,9 @@ import { SAMPLES } from "@otterflo/cad/samples";
 import { starterFiles } from "@otterflo/cad/starter";
 import type { DesignManifest } from "@otterflo/design";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
-import { CubeIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BoardPair, Caption, Specimen } from "@/routes/dev/gallery-kit";
+import { KindMark } from "../kind-icon";
 import { KindViewFrame } from "../kind-view";
 import { designKind, type KindDesign, type KindRunner } from "../registry";
 import { inProcessRunner, pendingRunner } from "./dev-runner";
@@ -117,13 +117,12 @@ function FrameSpecimen({ name, files, width }: { name: string; files: Record<str
           }}
           renderBar={(trailing) => (
             <div className="flex h-10 shrink-0 items-center gap-2 pr-2 pl-4">
-              <HugeiconsIcon icon={CubeIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-file-design" />
+              <KindMark kind={{ id: "cad" }} className="size-3.5" />
               <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
               {trailing}
             </div>
           )}
-          ask={null}
-          more={() => null}
+          more={null}
         />
       </ShortcutScope>
       {exports.length ? (

@@ -1,8 +1,14 @@
+import { rowTime } from "@/lib/time";
 import type { RunUsage } from "./run-types";
 
 /** "Alex Morgan" → "Alex". */
 export function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] || name;
+}
+
+/** Why something failed, for a toast or a line. */
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : "Try again.";
 }
 
 export function plural(count: number, one: string, many: string): string {
@@ -27,27 +33,9 @@ export function timeAgo(iso: string | null | undefined, now: Date = new Date()):
   return then.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-/** "now", "4m", "2h", "3d", "Nov 3": short enough for a list's right edge. */
-export function shortTimeAgo(iso: string | null | undefined, now: Date = new Date()): string {
-  if (!iso) return "";
-  const then = new Date(iso);
-  const minutes = Math.floor((now.getTime() - then.getTime()) / 60_000);
-  if (!Number.isFinite(minutes)) return "";
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d`;
-  return then.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
-
-/** "10:42", for things that happened today. */
+/** "10:42 AM", for things that happened today. */
 export function clockTime(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: false });
+  return iso ? rowTime(iso, new Date(iso)) : "";
 }
 
 export function isToday(iso: string | null | undefined, now: Date = new Date()): boolean {

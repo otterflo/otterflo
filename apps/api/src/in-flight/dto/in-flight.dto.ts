@@ -56,6 +56,9 @@ class InFlightFromDto {
 
 /** An open pull request of the caller's conversations (contracts/agent-swarms.md, "In flight": Pull requests). */
 export class InFlightPullRequestDto {
+  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: "The repo's mount, which opens the pull request's page. Null when the caller can't open its folder any more: `url` is still theirs on GitHub." })
+  mountId: string | null;
+
   @ApiProperty({ example: 'acme/web' })
   repo: string;
 
@@ -83,7 +86,7 @@ export class InFlightDto {
   @ApiProperty({ type: ApprovalDto, isArray: true, description: "The caller's open cards (approvals, decision cards, merge cards), oldest first, as the approvals list sends them." })
   cards: ApprovalDto[];
 
-  @ApiProperty({ type: InFlightLeadDto, isArray: true, description: "The caller's leads while any of their agents is going or waits for review." })
+  @ApiProperty({ type: InFlightLeadDto, isArray: true, description: "The caller's leads while any of their agents is going or has a pull request open." })
   leads: InFlightLeadDto[];
 
   @ApiProperty({ type: InFlightPullRequestDto, isArray: true })

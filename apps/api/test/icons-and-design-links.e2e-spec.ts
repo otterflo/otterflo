@@ -177,6 +177,19 @@ describe('icons and design links (e2e)', () => {
       await eventually(async () => ((await pathOf(plan.id)) === undefined && (await pathOf(inner.id)) === undefined ? true : undefined));
     });
 
+    it("lists no icon of what went into someone's Private with its folder, but to them", async () => {
+      const token = (await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body as Json;
+      const box = await storage('POST', '/v1/nodes', { parentId: nodeAt('/Marketing')!.id, name: 'Ideas', kind: 'folder' });
+      const stays = await file('/Marketing', 'ideas.md', '# Ideas');
+      const goes = await file('/Marketing/Ideas', 'names.md', '# Names');
+      for (const node of [stays, goes]) await alex.agent.put(`/v1/workspaces/${ws}/icons/${node.id}`).send({ icon: '💡' }).expect(200);
+      expect((await icons(dana)).get(goes.id)).toBe('💡');
+      const { ticket } = (await alex.agent.post(`/v1/workspaces/${ws}/move-tickets`).send({ nodeId: box.id, parentId: token.myFilesRootId }).expect(201)).body;
+      await storage('PATCH', `/v1/nodes/${box.id}`, { parentId: token.myFilesRootId, moveTicket: ticket });
+      await eventually(async () => ((await icons(dana)).has(goes.id) ? undefined : true));
+      expect((await icons(dana)).get(stays.id)).toBe('💡');
+    });
+
     it("keeps the icon line when an agent's write_file changes or adds one, and says so", async () => {
       const task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Holiday copy' }).expect(201)).body;
       await alex.agent.put(`/v1/workspaces/${ws}/icons/${task.nodeId}`).send({ icon: '🎄' }).expect(200);

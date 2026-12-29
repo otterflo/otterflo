@@ -524,6 +524,41 @@ pub async fn ancestry(
     .await
 }
 
+/// The nearest live node at `id` or above it: `id`'s own row when it is live, else the first
+/// folder up its parent chain that is. `None` when even the share root is deleted.
+pub async fn live_above(conn: &mut PgConnection, id: Uuid) -> sqlx::Result<Option<NodeRow>> {
+    let columns = node_columns("n");
+    sqlx::query_as(AssertSqlSafe(format!(
+        "WITH RECURSIVE up (id, parent_id, live, depth) AS ( \
+             SELECT id, parent_id, deleted_at IS NULL, 1 FROM storage.nodes WHERE id = $1 \
+             UNION ALL \
+             SELECT n.id, n.parent_id, n.deleted_at IS NULL, up.depth + 1 \
+             FROM storage.nodes n JOIN up ON n.id = up.parent_id WHERE NOT up.live AND up.depth <= $2 \
+         ) \
+         SELECT {columns} FROM up JOIN storage.nodes n ON n.id = up.id WHERE up.live"
+    )))
+    .bind(id)
+    .bind(MAX_DEPTH)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Which of `keys` live nodes in a folder have ([`crate::names::name_key`]).
+pub async fn taken_keys(
+    conn: &mut PgConnection,
+    parent_id: Uuid,
+    keys: &[String],
+) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT name_key FROM storage.nodes \
+         WHERE parent_id = $1 AND name_key = ANY($2) AND deleted_at IS NULL",
+    )
+    .bind(parent_id)
+    .bind(keys)
+    .fetch_all(conn)
+    .await
+}
+
 /// Whether some live node is more than `levels` levels below `id`.
 pub async fn subtree_deeper_than(
     conn: &mut PgConnection,
@@ -777,6 +812,114 @@ pub async fn delete_subtree(
     .execute(conn)
     .await?;
     Ok(done.rows_affected())
+}
+
+/// The share root a deleted node was in when it was deleted. Not always the one it is in now: a
+/// folder that moves to another root takes what was deleted in it along ([`set_subtree_root`]).
+pub async fn deleted_in(conn: &mut PgConnection, node: &NodeRow) -> sqlx::Result<Option<Uuid>> {
+    // The change the node carries is its delete, unless such a move came after.
+    let last: Option<(String, Uuid)> = sqlx::query_as(
+        "SELECT kind, root_id FROM storage.changes WHERE workspace_id = $1 AND seq = $2",
+    )
+    .bind(node.workspace_id)
+    .bind(node.change_seq)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match last {
+        Some((kind, root)) if kind == ChangeKind::Delete.as_str() => Ok(Some(root)),
+        // Then its delete is the one of the same moment, further back. A page at a time: asked for
+        // one line of a long journal, the planner reads the whole table.
+        _ => {
+            sqlx::query_scalar(
+                "SELECT found.root_id FROM generate_series($2 - 1, 1, -1000) AS page (last) \
+                 CROSS JOIN LATERAL ( \
+                     SELECT root_id FROM storage.changes \
+                     WHERE workspace_id = $1 AND seq > page.last - 1000 AND seq <= page.last \
+                         AND kind = 'delete' AND at = $3 LIMIT 1 \
+                 ) AS found LIMIT 1",
+            )
+            .bind(node.workspace_id)
+            .bind(node.change_seq)
+            .bind(node.deleted_at)
+            .fetch_optional(conn)
+            .await
+        }
+    }
+}
+
+/// A deleted node ($1) and what was deleted with it: everything in it that carries the same
+/// change ($3) and moment ($2). Both, since a move into another root renumbers all that was
+/// deleted in the folder ([`set_subtree_root`]), whenever that was. UNION, not UNION ALL: a node
+/// seen twice (a damaged tree) ends the walk.
+///
+/// `OFFSET 0` has it read one folder at a time (`nodes_by_parent`). Left to itself, the planner
+/// takes a change for one row and compares all that carry it with every folder: seconds for a big
+/// delete, while the workspace's other changes wait.
+const DELETED_TOGETHER: &str = "WITH RECURSIVE gone (id, kind, version) AS ( \
+         SELECT id, kind, version FROM storage.nodes WHERE id = $1 \
+         UNION \
+         SELECT n.id, n.kind, n.version FROM gone CROSS JOIN LATERAL ( \
+             SELECT id, kind, version, deleted_at, change_seq FROM storage.nodes \
+             WHERE parent_id = gone.id OFFSET 0 \
+         ) n \
+         WHERE gone.kind = 'folder' AND n.deleted_at = $2 AND n.change_seq = $3 \
+     )";
+
+/// How many files went with a deleted node, itself included. Counts no further than `limit`.
+pub async fn files_deleted_with(
+    conn: &mut PgConnection,
+    node: &NodeRow,
+    limit: i64,
+) -> sqlx::Result<i64> {
+    sqlx::query_scalar(AssertSqlSafe(format!(
+        "{DELETED_TOGETHER} \
+         SELECT count(*) FROM (SELECT 1 FROM gone WHERE kind = 'file' LIMIT $4) AS files"
+    )))
+    .bind(node.id)
+    .bind(node.deleted_at)
+    .bind(node.change_seq)
+    .bind(limit)
+    .fetch_one(conn)
+    .await
+}
+
+/// Brings back a deleted node, as `name`, and what was deleted with it.
+///
+/// Deleting wrote its own author and time over a file's. A file gets back those of its last
+/// version: bringing it back isn't writing it, and readers go by them (the skill index asks
+/// whether an agent wrote a file, the memory index who vouches for its lines). Only a folder says
+/// who brought it back.
+pub async fn undelete_subtree(
+    conn: &mut PgConnection,
+    node: &NodeRow,
+    name: &str,
+    name_key: &str,
+    stamp: Stamp<'_>,
+) -> ApiResult<NodeRow> {
+    let columns = node_columns("back");
+    let row = sqlx::query_as(AssertSqlSafe(format!(
+        "{DELETED_TOGETHER}, back AS ( \
+             UPDATE storage.nodes n SET deleted_at = NULL, change_seq = $4, \
+                 updated_at = COALESCE(v.created_at, $5), updated_by = COALESCE(v.created_by, $6), \
+                 name = CASE n.id WHEN $1 THEN $7 ELSE n.name END, \
+                 name_key = CASE n.id WHEN $1 THEN $8 ELSE n.name_key END \
+             FROM gone LEFT JOIN storage.versions v ON v.node_id = gone.id AND v.version = gone.version \
+             WHERE n.id = gone.id \
+             RETURNING n.* \
+         ) \
+         SELECT {columns} FROM back WHERE back.id = $1"
+    )))
+    .bind(node.id)
+    .bind(node.deleted_at)
+    .bind(node.change_seq)
+    .bind(stamp.seq)
+    .bind(stamp.at)
+    .bind(Json(stamp.by))
+    .bind(name)
+    .bind(name_key)
+    .fetch_one(conn)
+    .await?;
+    Ok(row)
 }
 
 /// What a workspace keeps, for its storage limit (`quota.rs`): every chunk it has, once each,

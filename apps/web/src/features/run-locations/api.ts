@@ -6,8 +6,9 @@
  */
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { refreshRoleOnForbidden } from "@/features/settings/api";
+import { saveAtOnce } from "@/features/settings/api";
 import { runnerKeys } from "@/features/runners/api";
+import type { Runner } from "@/features/runners/types";
 import type { DeviceCodeKind, DeviceCodeRequest, InboxRunPlace, Place, RunLocationSettings, RunLocationSettingsPatch, RunOrder, RunOrderInput } from "./types";
 
 const ws = (workspaceId: string) => `/v1/workspaces/${encodeURIComponent(workspaceId)}`;
@@ -59,25 +60,43 @@ export const deviceCodeQuery = (userCode: string) =>
 
 export function usePutRunOrder(workspaceId: string) {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: RunOrderInput) => api.request<RunOrder>("PUT", `${ws(workspaceId)}/run-order/mine`, input),
-    onSuccess: (order) => {
-      queryClient.setQueryData(runLocationKeys.order(workspaceId), order);
-      void queryClient.invalidateQueries({ queryKey: runLocationKeys.all(workspaceId) });
-    },
-  });
+  const queryKey = runLocationKeys.order(workspaceId);
+  return useMutation(
+    saveAtOnce(queryClient, {
+      queryKey,
+      change: (order: RunOrder, { order: next, ...rest }: RunOrderInput) => {
+        const known = [...order.order, ...(queryClient.getQueryData<Place[]>(runLocationKeys.places(workspaceId, null)) ?? [])];
+        const places = next.flatMap(({ where }) => known.find((place) => place.where === where) ?? []);
+        return { ...order, ...rest, order: places.length === next.length ? places : order.order };
+      },
+      save: (input) => api.request<RunOrder>("PUT", `${ws(workspaceId)}/run-order/mine`, input),
+      onSaved: (order) => {
+        queryClient.setQueryData(queryKey, order);
+        void queryClient.invalidateQueries({ queryKey: runLocationKeys.all(workspaceId) });
+      },
+    }),
+  );
 }
 
 export function usePatchRunLocationSettings(workspaceId: string) {
   const queryClient = useQueryClient();
-  return useMutation({
-    onError: (error) => refreshRoleOnForbidden(queryClient, error),
-    mutationFn: (patch: RunLocationSettingsPatch) => api.request<RunLocationSettings>("PATCH", `${ws(workspaceId)}/run-locations`, patch),
-    onSuccess: (settings) => {
-      queryClient.setQueryData(runLocationKeys.settings(workspaceId), settings);
-      void queryClient.invalidateQueries({ queryKey: runLocationKeys.all(workspaceId) });
-    },
-  });
+  const queryKey = runLocationKeys.settings(workspaceId);
+  return useMutation(
+    saveAtOnce(queryClient, {
+      queryKey,
+      change: (settings: RunLocationSettings, patch: RunLocationSettingsPatch): RunLocationSettings => ({
+        ...settings,
+        ...patch,
+        allow: { ...settings.allow, ...patch.allow },
+        otterfloStarts: { ...settings.otterfloStarts, ...patch.otterfloStarts },
+      }),
+      save: (patch) => api.request<RunLocationSettings>("PATCH", `${ws(workspaceId)}/run-locations`, patch),
+      onSaved: (settings) => {
+        queryClient.setQueryData(queryKey, settings);
+        void queryClient.invalidateQueries({ queryKey: runLocationKeys.all(workspaceId) });
+      },
+    }),
+  );
 }
 
 /** Run it there / Finish there: the run stops and a new one carries it on at `where`. */
@@ -106,13 +125,17 @@ export const deviceCodeApi = {
 /** A team server's "Members can send runs here": owners and admins. */
 export function useRunnerMembers(workspaceId: string) {
   const queryClient = useQueryClient();
-  return useMutation({
-    onError: (error) => refreshRoleOnForbidden(queryClient, error),
-    mutationFn: ({ runnerId, members }: { runnerId: string; members: boolean }) =>
-      api.request<unknown>("PATCH", `/v1/runners/${encodeURIComponent(runnerId)}`, { members }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: runnerKeys.all(workspaceId) });
-      void queryClient.invalidateQueries({ queryKey: runLocationKeys.all(workspaceId) });
-    },
-  });
+  const queryKey = runnerKeys.all(workspaceId);
+  return useMutation(
+    saveAtOnce(queryClient, {
+      queryKey,
+      change: (runners: Runner[], { runnerId, members }: { runnerId: string; members: boolean }) =>
+        runners.map((runner) => (runner.id === runnerId ? { ...runner, members } : runner)),
+      save: ({ runnerId, members }) => api.request<unknown>("PATCH", `/v1/runners/${encodeURIComponent(runnerId)}`, { members }),
+      onSaved: () => {
+        void queryClient.invalidateQueries({ queryKey });
+        void queryClient.invalidateQueries({ queryKey: runLocationKeys.all(workspaceId) });
+      },
+    }),
+  );
 }

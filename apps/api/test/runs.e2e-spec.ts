@@ -136,6 +136,8 @@ describe('agent runs (e2e)', () => {
       maxRunMode: 'full_access',
       // The permission modes runs take here: Auto (sent as none) and Ask (contracts/agent-runs.md, "Ask").
       permissionModes: ['auto', 'ask'],
+      // What a message may say here besides its words, files and agent (contracts/product-api.md, "Chats").
+      messageFields: ['about', 'answer'],
       fastModel: null,
       runBudgetCaps: { member: 500, admin: 5_000, owner: 100_000 },
       // Posts and the session (contracts/agent-runs.md): off until an owner or admin turns it on.
@@ -277,8 +279,8 @@ describe('agent runs (e2e)', () => {
         expiresAt: null,
         // Not a write to an app account (contracts/plugins.md, "Approval cards for writes").
         plugin: null,
-        // Its run's permission mode: null without Ask (contracts/agent-runs.md, "Ask").
-        run: { kind: 'chat', chatId, taskId: null, agent: { id: 'otterflo', name: 'Otterflo' }, permissionMode: null },
+        // Its run's permission mode: null without Ask (contracts/agent-runs.md, "Ask"). Its chat has no title yet (contracts/product-api.md, "Inbox").
+        run: { kind: 'chat', chatId, taskId: null, agent: { id: 'otterflo', name: 'Otterflo' }, permissionMode: null, title: null },
         // A local session's card names its agent here instead (contracts/agents-anywhere.md, "Attribution").
         agent: null,
         // Not a card of an agent another run started (contracts/agent-swarms.md, "Approvals").
@@ -288,6 +290,10 @@ describe('agent runs (e2e)', () => {
         pullRequest: null,
         // Nor a plan card (contracts/agent-runs.md, "Plan first").
         plan: null,
+        // Nor one that would give a routine more (contracts/routines.md, "A routine's own rules").
+        routine: null,
+        // Nothing of it goes out to an app (contracts/plugins.md, "What became of it").
+        outcome: null,
       },
     ]);
     expect((await member.agent.get(`/v1/workspaces/${workspaceId}/approvals`).expect(200)).body).toEqual([]);

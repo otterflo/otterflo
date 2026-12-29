@@ -1,32 +1,27 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { useMemo, useState, type ReactNode } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { useRef, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { FieldError } from "@otterflo/ui/components/field";
+import { EmptyState } from "@otterflo/ui/components/empty-state";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
-import { ShortcutScope } from "@otterflo/ui/components/kbd";
+import { PageBody, ThingHead } from "@otterflo/ui/components/page-body";
+import { SectionTitle } from "@otterflo/ui/components/page-title";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import {
-  Alert02Icon,
-  ArrowRight01Icon,
-  HugeiconsIcon,
-  InformationCircleIcon,
-  Leaf01Icon,
-  SquareLock02Icon,
-  Tick02Icon,
-} from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { at } from "@/lib/links";
-import { WindowDragRow } from "@/shell/window-chrome";
+import { usePageKey } from "@/lib/page-keys";
 import { ProviderTile } from "@/features/plugins/provider-tile";
 import { cloudLinkQuery } from "@/features/cloud/api";
 import { useRunners } from "@/features/runners/api";
 import { defaultSourceSettings } from "@/features/runners/setup-commands";
 import { canManageWorkspace } from "@/features/settings/permissions";
+import { ToolPage } from "@/features/tools/tool-page";
 import { useCreateSource, useDeleteSource, useTestSource, useUpdateSource, type Source, type SourceCheck } from "./api";
 import {
   checkRows,
@@ -38,8 +33,9 @@ import {
   type ParsedConnection,
 } from "./connect";
 import { connectFromOffer, connectSteps, installFirst, privateHostNotice, refusedAsPrivate, type ConnectFrom, type ConnectStep } from "./connect-from";
-import { ConnectionField, FolderPicker } from "./connection-form";
-import { CheckList, DatabaseTile } from "./source-bits";
+import { ConnectionField } from "./connection-form";
+import { FolderChoice, foldersInOrder } from "./folder-choice";
+import { CheckList } from "./source-bits";
 import { queryErrorText } from "./errors";
 import { parseRunnerAddress, RUNNER_ADDRESS_EXAMPLE, runnerCheckRows, runnerSettings } from "./runner-source";
 import { ConnectFromCards, firstServingRunner, RunnerSelect, SourcesSnippet } from "./runner-source-bits";
@@ -56,12 +52,11 @@ const DEMO = {
 };
 
 /**
- * Connect Postgres (W37), in the Plugins activity: the connection string, the checks, and
- * the team folder it is mounted in. "Check" saves the source and tests it; "Connect and set
- * masking" opens its Masking tab, where every column starts hidden, with the recommended rules
- * offered first.
+ * Connect Postgres: the connection string, the checks, and the team folder it goes in. "Check" saves the
+ * source and tests it; "Connect and set masking" opens its Masking tab, where every column starts hidden,
+ * with the recommended rules offered first.
  *
- * Owners and admins with a runner can connect it from that runner instead (W104): Otterflo keeps
+ * Owners and admins with a runner can connect it from that runner instead: Otterflo keeps
  * no connection, only where it goes; the runner's sources file holds the settings, keyed by the
  * source's id, and the password stays on that machine. The source is saved to get its id, the
  * person puts the entry in the file, then Check asks the runner.
@@ -84,7 +79,7 @@ export function ConnectSourcePage() {
   // While the runner's install shows, the runners are asked for every 3 seconds, so the page goes on by itself once one connects.
   const [watching, setWatching] = useState(false);
   const { runners, allowed: runnersAllowed, loaded: runnersLoaded } = useRunners(workspace.id, workspace.role, { poll: watching ? 3_000 : false });
-  // Owners and admins choose where it connects from; everyone else sees W37 as it was.
+  // Owners and admins choose where it connects from.
   const offer = connectFromOffer({ hosted: cloud.data?.mode === "hosted", manageRunners: runnersAllowed, runnerCount: runners.length });
 
   const [chosenFrom, setChosenFrom] = useState<ConnectFrom | null>(null);
@@ -107,9 +102,12 @@ export function ConnectSourcePage() {
   const [check, setCheck] = useState<SourceCheck | null>(null);
   const [errors, setErrors] = useState<{ connection?: string; name?: string; folder?: string; runner?: string; form?: string }>({});
   const [checkedKey, setCheckedKey] = useState<string | null>(null);
+  // Its keys are for its own fields too. Only Escape isn't: it would throw away what is being typed.
+  const form = useRef<HTMLDivElement>(null);
+  const keys = { check: usePageKey("mod+r", form), demo: usePageKey("mod+d", form), connect: usePageKey("mod+enter", form), cancel: usePageKey("escape") };
 
-  const sortedTeams = useMemo(() => [...(teams.data ?? [])].sort((a, b) => Number(b.isGeneral) - Number(a.isGeneral)), [teams.data]);
-  const folder = sortedTeams.find((team) => team.id === teamId) ?? null;
+  const folders = foldersInOrder(teams.data);
+  const folder = folders.find((team) => team.id === teamId) ?? null;
   const parsed = from === "runner" ? parseRunnerAddress(address) : parseConnectionString(text);
   const shownName = nameTouched ? name : "problem" in parsed ? name : name || parsed.database;
   const busy = create.isPending || update.isPending || test.isPending;
@@ -119,11 +117,11 @@ export function ConnectSourcePage() {
   const runner = runners.find((item) => item.id === runnerId) ?? null;
   const settings = "problem" in parsed ? defaultSourceSettings(shownName || "database") : runnerSettings(parsed, shownName);
 
-  if (workspace.role === "member") {
+  if (!manage) {
     return (
-      <Column>
-        <p className="text-sm text-muted-foreground">Only owners and admins can connect databases.</p>
-      </Column>
+      <ToolPage places={[PLACE]}>
+        <EmptyState icon={<ProviderTile provider="postgres" size={56} />} as="h1" title="Only owners and admins can connect databases" />
+      </ToolPage>
     );
   }
 
@@ -283,85 +281,70 @@ export function ConnectSourcePage() {
   const step2Done = check !== null && !stale && isQueryable(check.status);
   const mountDone = Boolean(folder) && !sourceNameProblem(shownName);
 
-  const checksAside = (
-    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-      {checksSummary(rows)}
-      <Button variant="ghost" size="sm" shortcut="mod+r" loading={test.isPending || create.isPending || update.isPending} onClick={() => void runCheck()}>
-        {check || refused ? "Check again" : "Check"}
-      </Button>
-    </span>
-  );
+  const checking = test.isPending || create.isPending || update.isPending;
   const refusal = refusedAsPrivate(offer, from, stale ? null : check);
-  const checks = (
-    <>
-      <CheckList rows={rows} />
-      {stale ? <p className="text-xs text-muted-foreground">{from === "runner" ? "The address changed since the last check: update the runner's file, then check again." : "The connection changed since the last check. Check again."}</p> : null}
-      {refusal ? (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border px-3 py-2">
-          <span className="min-w-0 flex-1 text-xs text-muted-foreground">The Otterflo runner reaches it from next to the database, on your network.</span>
-          <Button variant="outline" size="sm" onClick={() => void switchFrom("runner")}>
-            Connect it from your network
-          </Button>
-        </div>
-      ) : null}
-    </>
-  );
-  const mountAside = <span className="text-xs text-muted-foreground">Who can read the folder can query it</span>;
-  const mount = (
-    <>
-      {teams.isPending ? (
-        <div className="h-[68px] rounded-xl border border-border" />
-      ) : (
-        <FolderPicker
-          label="Team folder"
-          teams={sortedTeams}
-          value={teamId}
-          onChange={(next) => {
-            setTeamId(next);
-            setErrors((previous) => ({ ...previous, folder: undefined }));
-          }}
-        />
-      )}
-      {errors.folder ? <FieldError>{errors.folder}</FieldError> : null}
-      <div className="flex items-center gap-2">
-        <label htmlFor="source-name" className="w-25 shrink-0 text-xs text-muted-foreground">
-          Name in the tree
-        </label>
-        <div className="w-65 shrink-0">
-          <Input
-            id="source-name"
-            value={shownName}
-            maxLength={80}
-            placeholder="prod database"
-            aria-invalid={errors.name ? true : undefined}
-            onChange={(event) => {
-              setName(event.target.value);
-              setNameTouched(true);
-              setErrors((previous) => ({ ...previous, name: undefined }));
-            }}
-          />
-        </div>
-        <span className="truncate text-xs text-muted-foreground">
-          {folder ? `${folder.name} / ${shownName.trim() || "…"}` : "Pick a folder"}
-        </span>
-      </div>
-      {errors.name ? <FieldError>{errors.name}</FieldError> : null}
-    </>
-  );
   // A private host typed for the internet, on hosted: it points back to the runner.
   const notice = privateHostNotice(offer, from, from === "otterflo" && !("problem" in parsed) ? parsed.host : null);
+  const toRunner = (
+    <Button variant="outline" size="sm" onClick={() => void switchFrom("runner")}>
+      Connect it from your network
+    </Button>
+  );
 
   /** Each step's title, its state and what it holds; `connectSteps` gives their order. */
   const stepViews: Record<ConnectStep, { title: string; done: boolean; current: boolean; aside?: ReactNode; content: ReactNode }> = {
+    connection: {
+      title: "Database",
+      done: step1Done,
+      current: !step1Done,
+      content: (
+        <>
+          <ConnectionField id="source-connection" label="Connection string" value={text} onChange={setText} invalid={Boolean(errors.connection)} describedBy="source-connection-hint" />
+          {errors.connection ? (
+            <FieldError id="source-connection-hint" className="wrap-anywhere">{errors.connection}</FieldError>
+          ) : notice ? (
+            <div id="source-connection-hint" className="flex flex-col items-start gap-2 text-sm">
+              {notice}
+              {toRunner}
+            </div>
+          ) : (
+            <p id="source-connection-hint" className="text-xs text-muted-foreground">
+              Use a login that can only read. Otterflo opens every session read-only either way, and keeps the password encrypted.
+            </p>
+          )}
+          {import.meta.env.DEV ? (
+            <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-muted-foreground">
+              Or try it with invented data from {DEMO.company}.
+              <Button
+                variant="outline"
+                size="sm"
+                shortcut={keys.demo}
+                onClick={() => {
+                  setText(DEMO.string);
+                  if (!nameTouched) {
+                    setName(DEMO.name);
+                    setNameTouched(true);
+                  }
+                  setErrors({});
+                }}
+              >
+                Use demo
+              </Button>
+            </p>
+          ) : null}
+        </>
+      ),
+    },
     address: {
       title: "Database",
       done: step1Done,
       current: !step1Done,
-      aside: <span className="text-xs text-muted-foreground">As {runner?.name ?? "the runner"} reaches it</span>,
+      aside: `As ${runner?.name ?? "the runner"} reaches it`,
       content: (
-        <div className="flex flex-col gap-2">
+        <>
           <Input
             id="source-address"
+            aria-label="Address"
             value={address}
             spellCheck={false}
             autoComplete="off"
@@ -375,157 +358,131 @@ export function ConnectSourcePage() {
             className="h-8"
           />
           {errors.connection ? (
-            <FieldError>{errors.connection}</FieldError>
+            <FieldError id="source-address-hint" className="wrap-anywhere">{errors.connection}</FieldError>
           ) : (
             <p id="source-address-hint" className="text-xs text-muted-foreground">
               No password: it stays on that machine, in the variable the file names. Only the runner reads this address.
             </p>
           )}
-        </div>
+        </>
       ),
     },
     mount: {
-      title: "Mount it in a team folder",
+      title: "Put it in a team folder",
       done: from === "runner" ? mountDone : false,
       current: from === "runner" ? step1Done && !mountDone : step2Done,
-      aside: mountAside,
-      content: mount,
+      content: (
+        <>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <FolderChoice
+              teams={folders}
+              value={teamId}
+              label={folder?.name ?? "Pick a team folder"}
+              disabled={!teams.data}
+              align="start"
+              onPick={(team) => {
+                setTeamId(team.id);
+                setErrors((previous) => ({ ...previous, folder: undefined }));
+              }}
+            />
+            <span className="text-xs text-muted-foreground">Whoever can open it can use the database.</span>
+          </div>
+          {errors.folder ? <FieldError>{errors.folder}</FieldError> : null}
+          <Field className="max-w-80 pt-1.5">
+            <FieldLabel htmlFor="source-name">Name</FieldLabel>
+            <Input
+              id="source-name"
+              value={shownName}
+              maxLength={80}
+              placeholder="prod database"
+              aria-invalid={errors.name ? true : undefined}
+              onChange={(event) => {
+                setName(event.target.value);
+                setNameTouched(true);
+                setErrors((previous) => ({ ...previous, name: undefined }));
+              }}
+            />
+            {errors.name ? <FieldError>{errors.name}</FieldError> : null}
+          </Field>
+        </>
+      ),
     },
     "runner-file": {
       title: `Put this on ${runner?.name ?? "the runner"}`,
       done: Boolean(source) && step2Done,
       current: step1Done && mountDone && !step2Done,
-      aside: <span className="text-xs text-muted-foreground">{offer?.hosted ? "On that machine, with sudo" : "Edits apply at once, no restart"}</span>,
+      aside: offer?.hosted ? "On that machine, with sudo" : "Edits apply at once, no restart",
       content: (
-        <SourcesSnippet
-          sourceId={source?.id ?? null}
-          settings={settings}
-          onSave={() => void saveRunnerSource()}
-          saving={create.isPending || update.isPending}
-          installed={Boolean(offer?.hosted)}
-        />
+        <SourcesSnippet sourceId={source?.id ?? null} settings={settings} onSave={() => void saveRunnerSource()} saving={create.isPending || update.isPending} installed={Boolean(offer?.hosted)} />
       ),
     },
     checks: {
       title: "Checks",
       done: step2Done,
       current: from === "runner" ? Boolean(source) && !step2Done : step1Done && !step2Done,
-      aside: checksAside,
-      content: checks,
-    },
-    connection: {
-      title: "Database",
-      done: step1Done,
-      current: !step1Done,
+      aside: (
+        <>
+          {checksSummary(rows)}
+          <Button variant="outline" size="sm" shortcut={keys.check} loading={checking} onClick={() => void runCheck()}>
+            {check || refused ? "Check again" : "Check"}
+          </Button>
+        </>
+      ),
       content: (
-        <div className="flex flex-col gap-3 @2xl:flex-row">
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <ConnectionField id="source-connection" value={text} onChange={setText} invalid={Boolean(errors.connection)} describedBy="source-connection-hint" />
-            {errors.connection ? (
-              <FieldError>{errors.connection}</FieldError>
-            ) : notice ? (
-              <div id="source-connection-hint" className="flex flex-col items-start gap-2">
-                <p className="flex items-start gap-1.5 text-xs text-warning">
-                  <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="mt-px size-3.5 shrink-0" />
-                  {notice}
-                </p>
-                <Button variant="outline" size="sm" onClick={() => void switchFrom("runner")}>
-                  Connect it from your network
-                </Button>
-              </div>
-            ) : (
-              <p id="source-connection-hint" className="text-xs text-muted-foreground">
-                Use a login that can only read. Otterflo opens every session read-only either way, and keeps the password encrypted.
-              </p>
-            )}
-          </div>
-          {import.meta.env.DEV ? (
-            <>
-              <div aria-hidden className="hidden w-5 shrink-0 flex-col items-center gap-1 pt-1 @2xl:flex">
-                <span className="h-4 w-px bg-border" />
-                <span className="text-xs text-muted-foreground">or</span>
-                <span className="w-px flex-1 bg-border" />
-              </div>
-              <div className="flex shrink-0 flex-col gap-2 rounded-xl border border-dashed border-border-focus px-3 py-2.5 @2xl:w-68">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-success/12 text-success">
-                    <HugeiconsIcon icon={Leaf01Icon} strokeWidth={1.75} className="size-[18px]" />
-                  </span>
-                  <div className="flex min-w-0 flex-col">
-                    <span className="text-sm font-semibold">Try the demo database</span>
-                    <span className="truncate text-xs text-muted-foreground">{DEMO.company} · invented data</span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="flex-1 text-xs text-muted-foreground">6 tables, read-only</span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    shortcut="mod+d"
-                    onClick={() => {
-                      setText(DEMO.string);
-                      if (!nameTouched) {
-                        setName(DEMO.name);
-                        setNameTouched(true);
-                      }
-                      setErrors({});
-                    }}
-                  >
-                    Use demo
-                  </Button>
-                </div>
-              </div>
-            </>
+        <>
+          <CheckList rows={rows} />
+          {stale ? (
+            <p role="status" className="text-xs text-muted-foreground">
+              {from === "runner" ? "The address changed since the last check. Update the runner’s file, then check again." : "The connection changed since the last check. Check again."}
+            </p>
           ) : null}
-        </div>
+          {refusal ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+              <span className="min-w-0 flex-[1_1_240px]">The Otterflo runner reaches it from next to the database, on your network.</span>
+              {toRunner}
+            </div>
+          ) : null}
+        </>
       ),
     },
   };
-  const steps = connectSteps(from);
 
-  const header = (
-    <header className="flex items-center gap-3">
-      <ProviderTile provider="postgres" size={36} />
-      <div className="flex min-w-0 flex-1 flex-col gap-px">
-        <Link {...at.plugins()} search={{}} className="flex w-fit items-center gap-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
-          Plugins
-          <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
-        </Link>
-        <h1 className="text-lg font-semibold tracking-[-0.03em] @lg:text-[26px] @lg:leading-8">Connect Postgres</h1>
-      </div>
-      <FlowDiagram />
-    </header>
+  const head = (
+    <ThingHead picture={<ProviderTile provider="postgres" size={56} />} name="Connect Postgres">
+      <span>Read-only</span>
+      <span>Every column is hidden until you say who sees it</span>
+    </ThingHead>
   );
 
   // Whether it is hosted Otterflo decides what comes first: wait for it (and there, for the runners)
   // rather than move the page under the person.
-  if (manage && (cloud.isPending || (cloud.data?.mode === "hosted" && !runnersLoaded))) {
+  if (cloud.isPending || (cloud.data?.mode === "hosted" && !runnersLoaded)) {
     return (
-      <Column>
-        {header}
-        <Skeleton className="h-[148px] w-full rounded-xl" />
-      </Column>
+      <ToolPage places={[PLACE]}>
+        <PageBody aria-busy="true">
+          {head}
+          <Skeleton className="mt-8 h-36 w-full rounded-xl" />
+        </PageBody>
+      </ToolPage>
     );
   }
 
+  const steps = connectSteps(from);
   return (
-    <Column>
-      {header}
-
-      {offer ? (
-        <section aria-label="Connect from" className="flex flex-col gap-2.5">
-          <h2 className="text-sm font-semibold">Connect from</h2>
-          <ConnectFromCards choices={offer.choices} value={from} onChange={(next) => void switchFrom(next)} />
-          {from !== "runner" ? null : installing ? (
-            <RunnerInstall origin={window.location.origin} workspaceName={workspace.name} waiting />
-          ) : (
-            <>
-              <div className="flex flex-col gap-1">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                  <label htmlFor="source-runner" className="w-[76px] shrink-0 text-sm text-muted-foreground">
-                    Runner
-                  </label>
-                  <div className="w-80 max-w-full">
+    <ToolPage places={[PLACE]}>
+      <PageBody>
+        {head}
+        <div ref={form} className="flex min-w-0 flex-col gap-7 pt-7">
+          {offer ? (
+            <section aria-label="Connect from" className="flex flex-col gap-3">
+              <SectionTitle>Connect from</SectionTitle>
+              <ConnectFromCards choices={offer.choices} value={from} onChange={(next) => void switchFrom(next)} />
+              {from !== "runner" ? null : installing ? (
+                <RunnerInstall origin={window.location.origin} workspaceName={workspace.name} waiting />
+              ) : (
+                <>
+                  <Field className="max-w-80">
+                    <FieldLabel htmlFor="source-runner">Runner</FieldLabel>
                     <RunnerSelect
                       id="source-runner"
                       runners={runners}
@@ -536,75 +493,64 @@ export function ConnectSourcePage() {
                         setErrors((previous) => ({ ...previous, runner: undefined }));
                       }}
                     />
-                  </div>
-                  <span className="text-xs text-muted-foreground">Otterflo sends every query to this runner only</span>
-                </div>
-                {errors.runner ? <FieldError className="pl-[88px]">{errors.runner}</FieldError> : null}
-              </div>
-              {offer.hosted ? (
-                anotherMachine ? (
-                  <RunnerInstall origin={window.location.origin} workspaceName={workspace.name} waiting={false} />
-                ) : (
-                  <Button variant="link" size="sm" className="self-start px-0" onClick={() => setAnotherMachine(true)}>
-                    Install the runner on another machine
-                  </Button>
-                )
-              ) : null}
-            </>
-          )}
-        </section>
-      ) : null}
+                    <FieldDescription>Every query goes to this runner only.</FieldDescription>
+                    {errors.runner ? <FieldError>{errors.runner}</FieldError> : null}
+                  </Field>
+                  {offer.hosted ? (
+                    anotherMachine ? (
+                      <RunnerInstall origin={window.location.origin} workspaceName={workspace.name} waiting={false} />
+                    ) : (
+                      <Button variant="ghost" size="sm" className="-ml-2 self-start text-link" onClick={() => setAnotherMachine(true)}>
+                        Install the runner on another machine
+                      </Button>
+                    )
+                  ) : null}
+                </>
+              )}
+            </section>
+          ) : null}
 
-      <ol className="flex flex-col">
-        {steps.map((id, index) => {
-          const view = stepViews[id];
-          const last = index === steps.length - 1;
-          // Until a runner connects, the steps after the install show what comes, and nothing to fill in.
-          return installing ? (
-            <Step key={id} number={index + 1} done={false} waiting title={view.title} last={last} />
-          ) : (
-            <Step key={id} number={index + 1} done={view.done} current={view.current} title={view.title} aside={view.aside} last={last}>
-              {view.content}
-            </Step>
-          );
-        })}
-      </ol>
+          <ol className="flex flex-col">
+            {steps.map((id, index) => {
+              const { title, done, current, aside, content } = stepViews[id];
+              const last = index === steps.length - 1;
+              // Until a runner connects, the steps after the install show what comes, and nothing to fill in.
+              return installing ? (
+                <Step key={id} number={index + 1} title={title} last={last} waiting />
+              ) : (
+                <Step key={id} number={index + 1} title={title} last={last} done={done} current={current} aside={aside}>
+                  {content}
+                </Step>
+              );
+            })}
+          </ol>
 
-      <footer className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-        <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} aria-hidden className="size-[13px] shrink-0 text-muted-foreground" />
-        <p className={cn("min-w-0 flex-1 basis-48 text-xs", errors.form ? "text-destructive" : "text-muted-foreground")}>
-          {errors.form ??
-            (from === "runner" && folder
-              ? `Mounts as ${folder.name} / ${shownName.trim() || "…"} · masking comes next`
-              : "Masking comes next, with recommended rules to start from. Every column stays hidden until you set it.")}
-        </p>
-        <Button variant="ghost" shortcut="escape" disabled={remove.isPending} onClick={() => void cancel()}>
-          Cancel
-        </Button>
-        <Button shortcut="mod+enter" loading={busy} disabled={installing} onClick={() => void connect()}>
-          Connect and set masking
-        </Button>
-      </footer>
-    </Column>
+          <footer className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-line-subtle pt-4">
+            <p role={errors.form ? "alert" : undefined} className={cn("min-w-0 flex-[1_1_260px] text-xs", errors.form ? "text-destructive" : "text-muted-foreground")}>
+              {errors.form ?? "Masking comes next, with recommended rules."}
+            </p>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <Button variant="ghost" shortcut={keys.cancel} disabled={remove.isPending} onClick={() => void cancel()}>
+                Cancel
+              </Button>
+              <Button shortcut={keys.connect} loading={busy} disabled={installing} onClick={() => void connect()}>
+                Connect and set masking
+              </Button>
+            </div>
+          </footer>
+        </div>
+      </PageBody>
+    </ToolPage>
   );
 }
 
-function Column({ children }: { children: ReactNode }) {
-  return (
-    <ShortcutScope page className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-      <WindowDragRow className="border-b border-border" />
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-8 pb-16 @lg:px-8">
-        <div className="mx-auto flex w-full max-w-[896px] min-w-0 flex-col gap-8">{children}</div>
-      </div>
-    </ShortcutScope>
-  );
-}
+const PLACE = { icon: <ProviderTile provider="postgres" size={16} />, label: "Connect Postgres" };
 
-/** A numbered step with the line down to the next one. `waiting`: its title alone, gray, until the steps before it are done. */
+/** A numbered step, with a line down to the next one. `waiting`: its title alone, until what comes before it is done. */
 function Step({
   number,
   title,
-  done,
+  done = false,
   current = false,
   waiting = false,
   aside,
@@ -613,58 +559,33 @@ function Step({
 }: {
   number: number;
   title: string;
-  done: boolean;
+  done?: boolean;
   current?: boolean;
   waiting?: boolean;
+  /** Quiet, at the right of the title. */
   aside?: ReactNode;
   last?: boolean;
   children?: ReactNode;
 }) {
   return (
-    <li className="flex gap-3.5">
-      <div className="flex w-[22px] shrink-0 flex-col items-center gap-1.5">
+    <li aria-current={current ? "step" : undefined} className="flex gap-3.5">
+      <div aria-hidden={!done} className="flex w-[22px] shrink-0 flex-col items-center gap-1.5 pt-[5px]">
         <span
           className={cn(
-            "flex size-[22px] shrink-0 items-center justify-center rounded-full text-xs font-semibold",
-            done ? "bg-tint text-tint-foreground" : current ? "bg-primary text-primary-foreground" : "border border-border-focus bg-background text-muted-foreground",
+            "flex size-[22px] shrink-0 items-center justify-center rounded-full text-xs font-medium",
+            done ? "bg-tag-green text-tag-green-foreground" : current ? "bg-primary text-primary-foreground" : "bg-chip text-chip-foreground",
           )}
         >
-          {done ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.5} aria-label="Done" className="size-3.5" /> : number}
+          {done ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.5} role="img" aria-label="Done" className="size-3.5" /> : number}
         </span>
-        {last ? null : <span aria-hidden className="w-px flex-1 bg-border" />}
+        {last ? null : <span className="w-px flex-1 bg-border" />}
       </div>
-      <div className={cn("flex min-w-0 flex-1 flex-col gap-2.5", !last && "pb-[22px]")}>
-        <div className="flex h-[22px] shrink-0 items-center justify-between gap-3">
-          <h2 className={cn("text-sm font-semibold", waiting && "text-muted-foreground")}>{title}</h2>
-          {aside}
-        </div>
+      <div className={cn("flex min-w-0 flex-1 flex-col gap-2", !last && "pb-7")}>
+        <SectionTitle action={aside} className={cn(waiting && "[&_h2]:text-muted-foreground")}>
+          {title}
+        </SectionTitle>
         {children}
       </div>
     </li>
-  );
-}
-
-/** Where queries go (W37, header): the database, the runner, the team folder, the people and agents, read-only. */
-function FlowDiagram() {
-  const arrow = (
-    <svg aria-hidden width="22" height="10" viewBox="0 0 22 10" className="shrink-0 text-border-focus">
-      <path d="M1 5H18" fill="none" stroke="currentColor" strokeWidth="1.25" strokeDasharray="2 2.5" />
-      <path d="M16 2L19.5 5L16 8" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-  return (
-    <div aria-label="Queries run through Otterflo's runner, read-only" role="img" className="hidden h-8 items-center gap-1.5 rounded-lg border border-border bg-sidebar px-2.5 @2xl:flex">
-      <DatabaseTile size={20} />
-      {arrow}
-      <span className="flex h-5 items-center gap-1 rounded-[5px] border border-border bg-background px-1.5 text-2xs font-medium">
-        <span className="size-1.5 rounded-full bg-success" />
-        runner
-      </span>
-      {arrow}
-      <span className="flex h-5 items-center rounded-[5px] border border-border bg-background px-1.5 text-2xs font-medium">team folder</span>
-      <span aria-hidden className="mx-0.5 h-3.5 w-px bg-border" />
-      <HugeiconsIcon icon={SquareLock02Icon} strokeWidth={2} className="size-3 text-muted-foreground" />
-      <span className="text-xs text-muted-foreground">Read-only</span>
-    </div>
   );
 }

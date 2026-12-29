@@ -20,3 +20,10 @@ export function viaOtterflo(body: string, name: string): string {
 export function byAgent(body: string, agent: string, person: string): string {
   return withFooter(body, `By ${agent} for ${person}, through Otterflo.`);
 }
+
+const FOOTER = /(?:^|\n\n)---\n(?:[^\n]+ via Otterflo|By [^\n]+, through Otterflo\.)\s*$/;
+
+/** The text without the line Otterflo put under it. A rule and a last line of the writer's own stay. */
+export function withoutFooter(body: string): string {
+  return body.replace(FOOTER, '');
+}

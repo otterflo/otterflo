@@ -57,7 +57,7 @@ describe('callRemoteTool', () => {
     ];
     for (const [what, answer] of lost) {
       const { error, called } = await thrown({ tool: () => answer });
-      expect({ kind: error.kind, called }, what).toEqual({ kind: 'unanswered', called: 1 });
+      expect({ kind: error.kind, message: error.message, called }, what).toEqual({ kind: 'unanswered', message: 'crm.acme.example was asked, but no answer came back.', called: 1 });
     }
   });
 

@@ -35,6 +35,8 @@ Notes for coding agents working in this repository. The [README](README.md) list
 |---|---|
 | Type checks in every package | `pnpm turbo run check-types` |
 | Unit tests in one package | `pnpm --filter <package> test` |
+| Every migration after the frozen version's (`FROZEN_TAG` in `.github/workflows/frozen-database.yml`) only adds to the database, the API's and the storage service's, read as text. One that has to do more goes into `ALLOWED` in `apps/api/src/database/lib/__tests__/additions-only.spec.ts`, with what the frozen version does with the change | `pnpm --filter @otterflo/api test` |
+| The frozen version's own end-to-end suite on the database this checkout's migrations make (needs Docker; it starts its own Postgres and Redis on 127.0.0.1, ports 5551 to 5558, and removes them; about 4 minutes; CI runs it once for each set of migrations) | `scripts/frozen-database.sh` (`--help` lists its options) |
 | The secret and credential rules in both languages, against the cases they share (`packages/policy/README.md`) | `pnpm --filter @otterflo/policy test` and `cargo test -p otterflo-policy` |
 | American spelling in every tracked file | `make spelling` |
 | Spelling, then Rust and TypeScript unit tests, in Docker | `make test` |

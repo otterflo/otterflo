@@ -17,12 +17,15 @@ export const STATE_WORDS: Record<PlaceState, string> = {
   unavailable: "Can't run it",
 };
 
-/** Green for ready, amber for a place that is there but can't take the run now, gray for the rest. */
+/** Ready, there but not free to take the run now, or neither. */
 export function stateTone(state: PlaceState): "ok" | "wait" | "off" {
   if (state === "ready") return "ok";
   if (state === "busy" || state === "asleep" || state === "signed_out") return "wait";
   return "off";
 }
+
+/** Signing in there is the only thing a place waits for a person with, and what is drawn in amber: a computer asleep waits for nobody. */
+export const waitsForSignIn = (state: PlaceState) => state === "signed_out";
 
 /** A place that takes a run now: a busy one too, where the run waits for a free slot. */
 export const takesRuns = (state: PlaceState) => state === "ready" || state === "busy";
@@ -60,6 +63,14 @@ export const billingLine = (place: { kind: PlaceKind; billing: PlaceBilling }, o
 
 /** How a place's kind reads on a row: "Your Mac", "Your server", "Team server", "Otterflo cloud". */
 export const KIND_WORDS: Record<PlaceKind, string> = { mac: "Your computer", server: "Your server", runner: "Team server", cloud: "Otterflo cloud", machine: "Your cloud machine" };
+
+/** A place's line in the run order: what it is, unless its name says so, who pays, and whose computer where that isn't said yet. */
+export function placeLine(place: Pick<Place, "kind" | "name" | "billing">, options: { workspaceName: string; harness?: string | null }): string {
+  const hints = billingHints(place, options);
+  const kind = place.kind === "cloud" || KIND_WORDS[place.kind] === place.name ? null : KIND_WORDS[place.kind];
+  const computer = kind && place.billing.compute === "own" ? null : hints.compute;
+  return [kind, hints.model, computer].filter(Boolean).join(" · ");
+}
 
 const AWAY: Record<PlaceState, string> = {
   ready: "is ready",

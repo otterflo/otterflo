@@ -15,7 +15,15 @@ import type { ToolRuleDto, ToolRuleOverrideDto, ToolRulesDto } from '../dto/tool
 
 export const DEFAULT_RULES_TEXT =
   'Changes that can be undone are allowed: reading, writing files and tasks, restoring versions, querying data sources, editing designs, generating images, sandbox commands and edits, starting subagents, routines and Guide changes. ' +
-  'Searching and reading the web runs; a sandbox\'s own internet access is off. Deleting a chat, merging, secrets in chats, rewriting a pushed branch, pull requests outside the conversation\'s own branch, and every tool Otterflo doesn\'t know ask. On a person\'s Mac, commands and edits outside the drive ask.';
+  'Searching and reading the web runs; a sandbox\'s own internet access is off. Deleting a chat, merging, letting agents do more with a plugin, secrets in chats, rewriting a pushed branch, pull requests outside the conversation\'s own branch, and every tool Otterflo doesn\'t know ask. On a person\'s Mac, commands and edits outside the drive ask.';
+
+/** Why each of ASK_ONLY_TOOLS is never Always allow. */
+const ASKS_EACH_TIME: Readonly<Record<string, string>> = {
+  use_secret: 'a chat asks each time before a run gets a secret',
+  delete_chat: 'deleting a chat for everyone asks each time',
+  merge_pull_request: 'merging a pull request asks each time',
+  change_plugin_rules: 'letting agents do more with a plugin asks each time',
+};
 
 const toDto = (rule: Pick<ToolRule, 'tool' | 'rule' | 'userId' | 'updatedAt'>): ToolRuleDto => ({
   tool: rule.tool,
@@ -99,14 +107,9 @@ export class ToolRulesService {
     if (BUTTON_TOOLS.has(input.tool) && input.rule === 'ask') {
       throw invalid(`${input.tool} can only be Allowed or Off: pressing its button is the ask.`);
     }
-    // Secrets in chats ask each time (contracts/secrets.md, "Chats"), and so does deleting a chat
-    // (contracts/product-api.md, "Pin, archive and delete").
+    // Some ask each time, whatever is set (ASK_ONLY_TOOLS).
     if (ASK_ONLY_TOOLS.has(input.tool) && input.rule === 'allowed') {
-      throw invalid(
-        input.tool === 'delete_chat'
-          ? 'delete_chat can only be Ask or Off: deleting a chat for everyone asks each time.'
-          : `${input.tool} can only be Ask or Off: a chat asks each time before a run gets a secret.`,
-      );
+      throw invalid(`${input.tool} can only be Ask or Off: ${ASKS_EACH_TIME[input.tool] ?? 'it asks each time'}.`);
     }
     if (input.personal) {
       await this.access.membership(actor, workspaceId);

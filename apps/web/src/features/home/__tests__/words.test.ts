@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countWord, documentTitle, greeting, greetingLine, greetingParts, itemTitle, kindLabel, listWords } from "../words";
+import { documentTitle, greeting, greetingParts, itemTitle, kindLabel, listWords } from "../words";
 
 describe("Home's greeting", () => {
   it("says the part of the day and the first name", () => {
@@ -10,17 +10,9 @@ describe("Home's greeting", () => {
     expect(greeting(new Date(2026, 11, 8, 9, 0), "")).toBe("Good morning");
   });
 
-  it("gives the name apart, for First Light's italic blue name", () => {
+  it("gives the name apart from the greeting", () => {
     expect(greetingParts(new Date(2026, 11, 8, 8, 0), "Alex Morgan")).toEqual({ lead: "Good morning", name: "Alex" });
     expect(greetingParts(new Date(2026, 11, 8, 19, 0), "")).toEqual({ lead: "Good evening", name: null });
-  });
-
-  it("counts what waits in words, and says what an agent finished", () => {
-    expect(greetingLine({ waiting: 3, finished: { agent: "Otterflo", what: "the changes in Holiday drop" } })).toBe("Three things need you. Otterflo finished the changes in Holiday drop.");
-    expect(greetingLine({ waiting: 1, finished: null })).toBe("One thing needs you.");
-    expect(greetingLine({ waiting: 0, finished: null })).toBe("Nothing needs you right now.");
-    expect(greetingLine({ waiting: 14, finished: null })).toBe("14 things need you.");
-    expect(countWord(2)).toBe("Two");
   });
 });
 
@@ -28,6 +20,13 @@ describe("a document's title", () => {
   it("is its first heading, without Markdown marks", () => {
     expect(documentTitle("hearth-brand.md", "# Hearth & Co. brand\n\nStoneware.")).toBe("Hearth & Co. brand");
     expect(documentTitle("notes.md", "Some text\n\n## The **plan** [here](x)\n")).toBe("The plan here");
+  });
+
+  it("reads as on the page: a character that Markdown keeps is itself, and only marks are gone", () => {
+    expect(documentTitle("plan.md", "# \\[Draft\\] Plan for 2\\*3\\*4")).toBe("[Draft] Plan for 2*3*4");
+    expect(documentTitle("plan.md", "# Use \\`npm test\\` in C\\#, C:\\\\")).toBe("Use `npm test` in C#, C:\\");
+    expect(documentTitle("plan.md", "# The _new_ plan for `max_*` in my__file__name ##")).toBe("The new plan for max_* in my__file__name");
+    expect(documentTitle("plan.md", "# First line\\\nand the second")).toBe("First line");
   });
 
   it("skips code fences and reads front matter's title", () => {
@@ -52,6 +51,7 @@ describe("a card's kind", () => {
     expect(kindLabel(file("cover.png", "/General/cover.png", "image/png"))).toBe("Image");
     expect(kindLabel(file("deck.pdf"))).toBe("PDF");
     expect(kindLabel({ name: "Landing page", path: "/General/Landing page", kind: "design", mediaType: null })).toBe("Design");
+    expect(kindLabel({ name: "Spring launch", path: "/General/Spring launch", kind: "folder", mediaType: null })).toBe("Folder");
     expect(kindLabel(file("archive.zip"))).toBe("File");
   });
 

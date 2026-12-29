@@ -22,6 +22,14 @@ export function writeStored(key: string, value: unknown): void {
   }
 }
 
+/** Keys nothing reads anymore: the choice of a color theme, from when there were several. */
+const RETIRED_KEYS = ["otterflo.colorTheme"];
+
+/** Removes them when the app starts, so they don't stay on a device forever. */
+export function removeRetiredKeys(): void {
+  for (const key of RETIRED_KEYS) writeStored(key, undefined);
+}
+
 export const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 export const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
 export const isStringArray = (value: unknown): value is string[] =>

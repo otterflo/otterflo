@@ -1,10 +1,9 @@
 /*
- * The page's blocks (Paper "Document components · spec", the tightened column; docs/design.md,
- * "Documents"). Every color is an app token (packages/ui/src/styles/globals.css), so dark mode and
- * the color themes follow. Type at the side panel's scale (the founder, 2026-12-13): title 28/34
- * semibold, H2 20/28, H3 16/24, H4–H6 14/22, body 14/22, tables 14/20, captions 13/18, code 13px. One gray (muted) for
- * inline and block code. The text column is at most 720px (page-editor.tsx).
- * Mono only for code and raw source. No focus rings.
+ * The page's blocks (docs/design.md, "Documents"). Every color is an app token
+ * (packages/ui/src/styles/globals.css), so dark mode follows. A page is for reading: text 16/26, title
+ * 32/40 semibold, H2 20/28, H3 16/26 semibold, H4–H6 16/26 medium, tables 14/20, captions 13/18, inline
+ * code 14. 26 above a heading and 8 under it, between texts. One gray (muted) for inline and block code.
+ * The text column is at most 720px (page-editor.tsx). Mono only for code and raw source. No focus rings.
  */
 
 .otterflo-page .page-prose {
@@ -12,8 +11,8 @@
   z-index: 1;
   outline: none;
   color: var(--foreground);
-  font-size: 14px;
-  line-height: 22px;
+  font-size: 16px;
+  line-height: 26px;
   white-space: pre-wrap;
   word-wrap: break-word;
   caret-color: var(--foreground);
@@ -25,6 +24,11 @@
 
 .otterflo-page .page-prose > * {
   margin: 0;
+}
+
+/* Each reads the way its own words do: Arabic and Hebrew begin at the right, with their period at the left. */
+.otterflo-page .page-prose :is(p, h1, h2, h3, h4, h5, h6, td, th) {
+  unicode-bidi: plaintext;
 }
 
 .otterflo-page .page-prose p {
@@ -44,11 +48,11 @@
 }
 
 .otterflo-page .page-prose h1 {
-  font-size: 28px;
-  line-height: 34px;
+  font-size: 32px;
+  line-height: 40px;
   font-weight: 600;
-  letter-spacing: -0.035em;
-  padding: 32px 0 8px;
+  letter-spacing: -0.02em;
+  padding: 32px 0 6px;
 }
 
 .otterflo-page .page-prose > h1:first-child {
@@ -59,25 +63,24 @@
   font-size: 20px;
   line-height: 28px;
   font-weight: 600;
-  letter-spacing: -0.015em;
-  padding: 28px 0 8px;
+  letter-spacing: -0.02em;
+  padding: 22px 0 4px;
 }
 
 .otterflo-page .page-prose h3 {
   font-size: 16px;
-  line-height: 24px;
+  line-height: 26px;
   font-weight: 600;
-  letter-spacing: -0.01em;
-  padding: 24px 0 4px;
+  padding: 18px 0 0;
 }
 
 .otterflo-page .page-prose h4,
 .otterflo-page .page-prose h5,
 .otterflo-page .page-prose h6 {
-  font-size: 14px;
-  line-height: 22px;
-  font-weight: 600;
-  padding: 24px 0 4px;
+  font-size: 16px;
+  line-height: 26px;
+  font-weight: 500;
+  padding: 14px 0 0;
 }
 
 .otterflo-page .page-prose > :first-child {
@@ -131,7 +134,7 @@
 
 /* Inline code is Inter on the gray chip (one font); code blocks below keep the system monospace. */
 .otterflo-page .page-prose code {
-  font-size: 13px;
+  font-size: 14px;
   border-radius: 4px;
   background: var(--muted);
   padding: 1px 4px;
@@ -196,7 +199,7 @@
   padding-bottom: 0;
 }
 
-/* To-dos: a 16px box, blue with a white tick when done; done text struck through in gray. */
+/* To-dos: a 16px box, filled with the main color and ticked when done; done text struck through in gray. */
 .otterflo-page .page-prose ul[data-type="taskList"] > li {
   display: flex;
   align-items: flex-start;
@@ -248,6 +251,11 @@
     center / 12px no-repeat;
 }
 
+/* An image can't read a token: the same tick in the navy that lies on dark's main color (`--primary-foreground`). */
+.dark .otterflo-page .page-prose ul[data-type="taskList"] input[type="checkbox"]:checked:not(.dark .light *) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 13L9.5 17.5L19 7' fill='none' stroke='%23101f4c' stroke-width='2.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
 .otterflo-page .page-prose ul[data-type="taskList"] input[type="checkbox"]:checked:hover {
   background-color: var(--primary-hover);
   border-color: var(--primary-hover);
@@ -275,7 +283,6 @@
  * 16px icon and the label (14/20 semibold) are in the callout's color, the text in ink at the body size.
  */
 .otterflo-page .page-callout {
-  /* The tint's own text color: the primary in light, a lighter blue on the dark tint. */
   --callout: var(--tint-foreground);
   --callout-fill: var(--callout-note);
   --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000'%3E%3Ccircle cx='12' cy='12' r='9.25' stroke-width='1.8'/%3E%3Cpath d='M12 11v5.5M12 8h.01' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
@@ -331,7 +338,7 @@
 }
 
 .otterflo-page .page-callout[data-callout="warning"] {
-  --callout: var(--callout-warning-foreground);
+  --callout: var(--warning);
   --callout-fill: var(--callout-warning);
   --callout-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 9v4M12 17h.01M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z'/%3E%3C/svg%3E");
 }
@@ -366,9 +373,9 @@
   border-top-color: var(--border-focus);
 }
 
-/* Tables: 32px rows, a 1px line in the border color, the header on the sidebar gray. */
+/* Tables: 32px rows, a 1px line in the border color, the header on the quiet gray. */
 .otterflo-page .page-prose .tableWrapper {
-  margin: 4px 0;
+  margin: 8px 0;
   overflow-x: auto;
 }
 
@@ -406,7 +413,7 @@
 }
 
 .otterflo-page .page-prose th {
-  background: var(--sidebar);
+  background: var(--muted);
   font-weight: 600;
 }
 
@@ -420,7 +427,7 @@
 }
 
 .otterflo-page .page-prose .selectedCell {
-  background: var(--accent);
+  background: var(--selected);
 }
 
 .otterflo-page .page-prose .selectedCell::after {
@@ -433,7 +440,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin: 4px 0;
+  margin: 8px 0;
   padding: 8px 12px 12px 14px;
   border-radius: 8px;
   background: var(--muted);
@@ -599,7 +606,7 @@
 /* A selected block (the ⋮⋮ handle, a divider or a raw block). */
 .otterflo-page .page-prose .ProseMirror-selectednode:not(hr):not(.page-raw-inline):not(.page-image) {
   border-radius: 6px;
-  background: color-mix(in oklab, var(--primary) 8%, transparent);
+  background: var(--selected);
 }
 
 .otterflo-page .page-prose .ProseMirror-gapcursor::after {
@@ -607,15 +614,11 @@
 }
 
 .otterflo-page .page-dropcursor {
-  background: var(--primary);
+  background: var(--link);
 }
 
 /* What's typed after "/" or "@" while its menu is open. */
 .otterflo-page .page-prose .suggestion {
-  color: var(--primary);
-}
-
-.dark .otterflo-page .page-prose .suggestion {
   color: var(--link);
 }
 
@@ -628,41 +631,24 @@
   pointer-events: none;
 }
 
-/*
- * An agent's changes waiting for Keep or Rewind (First Light, "File + chat"; docs/design.md,
- * "Agents"): each passage sits on the tint with the agent's face in the margin, both drawn behind
- * the text by review-layer.tsx, so the text never moves. Here: a passage's header cells let the
- * tint through, and the node the reviewer's row goes under (`data-review-row`: 8px gap, the 34px
- * row, room after) or anyone else's "Suggested by" line (`data-review-note`, inside the tint)
- * makes room for it.
- */
-.otterflo-page .page-agent-change {
+/* What changed last, brought into view when someone follows an agent. The bar beside it is changed-bars.tsx's. */
+.otterflo-page [data-hunk-index] {
   scroll-margin: 48px 0;
-}
-
-.otterflo-page .page-prose tr.page-agent-change > th {
-  background: transparent;
-}
-
-.otterflo-page .page-prose [data-review-row] {
-  margin-bottom: 44px;
-}
-
-.otterflo-page .page-prose [data-review-note] {
-  margin-bottom: 32px;
 }
 
 /*
  * Editing together (the live view, W143; features/live/page-presence.tsx): someone's caret is 2px
  * in their color with their name on a flag while they type; 3 s after, the flag folds to a cap and
- * hovering it shows the name. Their selection is 20% of their color (set inline); yours stays the
- * blue tint, so the two never mix. Selection never changes weight.
+ * hovering it shows the name. Their selection is 20% of their color (set inline); yours is a wash of
+ * the main color. Selection never changes weight.
  */
 .otterflo-page .page-prose .live-caret {
+  /* On the page itself the color is lighter in dark, as in lib/page-ink.ts. The flag keeps it, under white text. */
+  --live-line: light-dark(var(--live-color), color-mix(in srgb, var(--live-color) 40%, white));
   position: relative;
   margin-right: -1px;
   margin-left: -1px;
-  border-left: 2px solid var(--live-color);
+  border-left: 2px solid var(--live-line);
   word-break: normal;
   pointer-events: none;
 }
@@ -693,10 +679,54 @@
   padding: 0;
   overflow: hidden;
   border-radius: 1px;
+  background: var(--live-line);
   font-size: 0;
   line-height: 0;
 }
 
 .otterflo-page .page-prose .live-selection {
   border-radius: 2px;
+}
+
+/*
+ * High contrast: the system paints over every fill and drops shadows, so what they say is said with lines and in the
+ * system's own text color: bullets, a done to-do's tick, a callout's edge and icon, what is selected, and where a
+ * dragged block will land. Everything outside documents: the end of the design system's globals.css.
+ */
+@media (forced-colors: active) {
+  .otterflo-page .page-prose ul:not([data-type="taskList"]) > li::before,
+  .otterflo-page .page-callout::after,
+  .otterflo-page .page-dropcursor {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+
+  .otterflo-page .page-prose li ul:not([data-type="taskList"]) > li::before {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 1px CanvasText;
+  }
+
+  .otterflo-page .page-prose ul[data-type="taskList"] input[type="checkbox"]:checked {
+    forced-color-adjust: none;
+  }
+
+  .otterflo-page .page-callout {
+    outline: 1px solid;
+    outline-offset: -1px;
+  }
+
+  .otterflo-page .page-prose .selectedCell {
+    outline: 2px solid;
+    outline-offset: -2px;
+  }
+
+  .otterflo-page .page-prose .is-selected,
+  .otterflo-page .page-prose .ProseMirror-selectednode:not(.page-raw-comment, :has(.is-selected)) {
+    outline: 2px solid;
+    outline-offset: 1px;
+  }
+
+  .otterflo-page .page-prose ul[data-type="taskList"] input[type="checkbox"]:focus-visible {
+    outline: 2px solid Highlight;
+  }
 }

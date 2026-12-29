@@ -109,6 +109,27 @@ impl<'a> Caller<'a> {
         }
     }
 
+    /// Whether the caller may know that a deleted node was there, and read it again: they can read
+    /// the share root it was deleted in, or deleted it themselves. Being able to write where it was
+    /// says less: a folder takes what was deleted in it along into another root, and it can be
+    /// shared as an item after something in it was deleted (the service doesn't know since when it
+    /// is).
+    async fn may_know_of(&self, conn: &mut PgConnection, node: &NodeRow) -> ApiResult<bool> {
+        let Some(grants) = self.grants else {
+            return Ok(true);
+        };
+        // A deleted node's last author is whoever deleted it. For an agent, what its person deleted
+        // doesn't count, nor what the agent did in another run: it may not be let in there now.
+        // Every API key has one agent id, so the name counts too.
+        let (by, me) = (&node.updated_by, self.author);
+        let itself = me.agent.is_none() || (me.agent == by.agent && me.run_id == by.run_id);
+        if by.user_id == me.user_id && itself {
+            return Ok(true);
+        }
+        let root = db::deleted_in(conn, node).await?;
+        Ok(root.is_some_and(|root| grants.can(root, Action::Read)))
+    }
+
     /// The path the caller sees `node` at when it isn't `path` (a node they reach only through
     /// an item), for [`Written::shown`].
     pub async fn shown_for(
@@ -539,7 +560,7 @@ pub async fn create_root(
 /// New content for an existing file.
 pub struct SaveVersion<'a> {
     pub node_id: Uuid,
-    /// The version the client last saw; `None` skips the check (restore).
+    /// The version the client last saw; `None` skips the check (a rewind that names none).
     pub base_version: Option<i32>,
     pub content: &'a Content,
     pub media_type: Option<&'a str>,
@@ -856,4 +877,113 @@ pub async fn delete(
     let event = change.event(&node, ChangeKind::Delete, &path, caller.author);
     change.commit(state, &event).await?;
     Ok(())
+}
+
+/// Most files one call brings back. The workspace's other changes wait meanwhile.
+pub const MAX_UNDELETED_FILES: i64 = 2_000;
+
+/// Brings back a deleted node, in the folder it was in, with everything that was deleted with it
+/// and nothing that had been deleted before. Versions are never removed, so theirs are all there.
+///
+/// It is one change, so one event, whatever it brings back: a `restore` of the node. The rows
+/// all carry its `seq`, for clients that read the tree since a cursor.
+pub async fn undelete(state: &AppState, caller: &Caller<'_>, node_id: Uuid) -> ApiResult<Written> {
+    let mut change = Change::begin(state, caller.workspace_id).await?;
+    let (node, parent) = deleted_for(&mut change.tx, caller, node_id).await?;
+    let level = room_inside(&mut change.tx, parent.id).await?.len() as i32;
+    let files = db::files_deleted_with(&mut change.tx, &node, MAX_UNDELETED_FILES + 1).await?;
+    if files > MAX_UNDELETED_FILES {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "too_large",
+            "That folder held more than 2,000 files, too many to bring back at once.",
+        ));
+    }
+    let (name, key) = free_name(&mut change.tx, parent.id, &node.name).await?;
+    let stamp = change.stamp(caller.author);
+    let node = db::undelete_subtree(&mut change.tx, &node, &name, &key, stamp).await?;
+    // The folder it was in may sit deeper than it did.
+    if node.is_folder()
+        && db::subtree_deeper_than(&mut change.tx, node.id, MAX_DEPTH - level).await?
+    {
+        return Err(too_deep());
+    }
+    let path = db::path_of(&mut change.tx, node.id).await?;
+    let shown = caller.shown_for(&mut change.tx, &node, &path).await?;
+    let event = change.event(&node, ChangeKind::Restore, &path, caller.author);
+    change.commit(state, &event).await?;
+    Ok(Written {
+        node,
+        path,
+        version: None,
+        shown,
+    })
+}
+
+/// A deleted node the caller may bring back, and the folder it goes back into: the one it was
+/// in, where they may make a file now ([`folder_for`]). Anyone else, and whoever may not know that
+/// it was there ([`Caller::may_know_of`]), gets what an unknown id gets.
+async fn deleted_for(
+    conn: &mut PgConnection,
+    caller: &Caller<'_>,
+    id: Uuid,
+) -> ApiResult<(NodeRow, NodeRow)> {
+    let node = db::any_node(conn, id)
+        .await?
+        .filter(|node| node.workspace_id == caller.workspace_id && node.deleted_at.is_some())
+        .ok_or_else(ApiError::node_not_found)?;
+    // Team folders are archived through the product API, and never come back this way.
+    let folder = node.parent_id.ok_or_else(ApiError::node_not_found)?;
+    // With its folder deleted too, the nearest one above that is still there says who may write.
+    let place = match db::live_above(conn, folder).await? {
+        Some(place) => place,
+        None => db::any_node(conn, folder)
+            .await?
+            .ok_or_else(ApiError::node_not_found)?,
+    };
+    caller
+        .reach(conn, &place, Action::Write)
+        .await
+        .map_err(|err| match err.status {
+            StatusCode::FORBIDDEN => ApiError::node_not_found(),
+            _ => err,
+        })?;
+    if !caller.may_know_of(conn, &node).await? {
+        return Err(ApiError::node_not_found());
+    }
+    if place.id != folder || place.deleted_at.is_some() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "parent_gone",
+            "The folder it was in is deleted too. Bring that folder back first.",
+        ));
+    }
+    let parent = folder_for(conn, caller, folder).await?;
+    Ok((node, parent))
+}
+
+/// `name`, or the first numbered one that is free in `folder` ([`names::numbered`]), and its key.
+async fn free_name(
+    conn: &mut PgConnection,
+    folder: Uuid,
+    name: &str,
+) -> ApiResult<(String, String)> {
+    let mut named: Vec<String> = vec![name.to_string()];
+    let mut next = 2;
+    loop {
+        let keys: Vec<String> = named.iter().map(|name| names::name_key(name)).collect();
+        let taken = db::taken_keys(conn, folder, &keys).await?;
+        let free = named
+            .into_iter()
+            .zip(keys)
+            .find(|(_, key)| !taken.contains(key));
+        if let Some(free) = free {
+            return Ok(free);
+        }
+        // Many at a time, so a name with a long row of numbers takes few queries.
+        named = (next..next + 50)
+            .map(|n| names::numbered(name, n))
+            .collect();
+        next += 50;
+    }
 }

@@ -5,6 +5,7 @@ import { HttpException } from '@nestjs/common';
 import type { DeliveryState, MessageAttachment, MessageDelivery, MessageSentWith } from '../entities/chat-message.entity.js';
 import type { Effort } from '../../runs/lib/effort.js';
 import type { PermissionMode } from '../../runs/lib/run-types.js';
+import type { StoredAbout } from './message-about.js';
 
 /** A message's `delivery` as clients see it: how it goes to the agent, and whether the agent has it. Null on every other message. */
 export function deliveryOf(message: { delivery: MessageDelivery | null; deliveryState: DeliveryState | null }): { mode: MessageDelivery; state: 'queued' | 'delivered' } | null {
@@ -20,7 +21,13 @@ export interface QueuedMessage {
   sentWith: MessageSentWith | null;
   content: string;
   attachments: MessageAttachment[];
+  /** What it is about, when it says (contracts/product-api.md, "What a message is about"). */
+  about?: StoredAbout | null;
 }
+
+/** Whether a message names something in its sender's own My files: attached, or what it is about. */
+export const namesMyFiles = (message: Pick<QueuedMessage, 'attachments' | 'about'>): boolean =>
+  message.attachments.some((attachment) => attachment.myFile) || !!message.about?.file?.myFile;
 
 /** Its sender sent it signed in: not with an API key (nor as an agent). */
 export function sentSignedIn(message: Pick<QueuedMessage, 'sentWith'> & { authorAgent?: unknown }): boolean {
@@ -57,7 +64,7 @@ export function batchInstruction(batch: ReadonlyArray<{ content: string }>): str
  * only when they chose it or attached their own, signed in. Never anything of the run that ended.
  * `effort` null: the chat's last, else the defaults, as for a message that names none.
  */
-export function nextRunChoice(batch: ReadonlyArray<Pick<QueuedMessage, 'sentWith' | 'attachments'>>): {
+export function nextRunChoice(batch: ReadonlyArray<Pick<QueuedMessage, 'sentWith' | 'attachments' | 'about'>>): {
   agentId: string | null;
   model: { provider: string; id: string } | null;
   where: string | null;
@@ -72,7 +79,7 @@ export function nextRunChoice(batch: ReadonlyArray<Pick<QueuedMessage, 'sentWith
     agentId: first?.agent?.id ?? null,
     model: first?.agent?.model ?? null,
     where: first?.agent?.where ?? null,
-    myFiles: signedIn && batch.some((message) => message.sentWith?.agent?.myFiles === true || message.attachments.some((attachment) => attachment.myFile)),
+    myFiles: signedIn && batch.some((message) => message.sentWith?.agent?.myFiles === true || namesMyFiles(message)),
     effort: first?.agent?.effort ?? null,
     planFirst: first?.agent?.planFirst === true,
     permissionMode: first?.agent?.permissionMode === 'ask' ? 'ask' : null,

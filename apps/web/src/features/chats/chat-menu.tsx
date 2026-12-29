@@ -11,20 +11,19 @@ import {
   AlertDialogMedia,
   AlertDialogTitle,
 } from "@otterflo/ui/components/alert-dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
   Archive02Icon,
   ArchiveArrowUpIcon,
   Delete02Icon,
   HugeiconsIcon,
-  MoreHorizontalIcon,
   PinIcon,
   PinOffIcon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
 import type { Chat } from "@/lib/api/types";
+import { chatGone } from "./beside/moves";
 import {
   archiveChat,
   chatActions,
@@ -51,11 +50,19 @@ const ITEMS: Record<ChatAction, { label: string; icon: IconSvgElement }> = {
   delete: { label: "Delete", icon: Delete02Icon },
 };
 
-/** A chat's actions as menu items, for a dropdown or a context menu. Delete comes after a line. */
-export function ChatMenuItems({ chat, onAction }: { chat: Chat; onAction: (action: ChatAction, chat: Chat) => void }) {
+/** A chat's actions as menu items, for a dropdown or a context menu: all of them, or the ones `actions` names. Delete comes after a line. */
+export function ChatMenuItems({
+  chat,
+  actions = chatActions(chat),
+  onAction,
+}: {
+  chat: Chat;
+  actions?: readonly ChatAction[];
+  onAction: (action: ChatAction, chat: Chat) => void;
+}) {
   return (
     <>
-      {chatActions(chat).map((action) => (
+      {actions.map((action) => (
         <Fragment key={action}>
           {action === "delete" ? <DropdownMenuSeparator /> : null}
           <DropdownMenuItem variant={action === "delete" ? "destructive" : "default"} onClick={() => onAction(action, chat)}>
@@ -70,14 +77,12 @@ export function ChatMenuItems({ chat, onAction }: { chat: Chat; onAction: (actio
 
 /**
  * The actions for a list or a header: `run` does one, and `dialog` (render it once) asks before
- * deleting. `onDeleted` runs once a chat is deleted, before its queries go: a page showing it
- * moves to a new chat there.
+ * deleting. A chat that is deleted while it is on screen makes room for a new one, whichever menu
+ * it was.
  */
-export function useChatActions(workspaceId: string, options: { onDeleted?: (chatId: string) => unknown } = {}) {
+export function useChatActions(workspaceId: string) {
   const queryClient = useQueryClient();
   const [deleting, setDeleting] = useState<Chat | null>(null);
-  const onDeleted = useRef(options.onDeleted);
-  onDeleted.current = options.onDeleted;
   const context: ChatActionsContext = { workspaceId, queryClient };
   const run = (action: ChatAction, chat: Chat) => {
     if (action === "pin") void pinChat(context, chat);
@@ -90,7 +95,7 @@ export function useChatActions(workspaceId: string, options: { onDeleted?: (chat
     <DeleteChatDialog
       chat={deleting}
       onClose={() => setDeleting(null)}
-      onDelete={(chat) => deleteChat(context, chat, (chatId) => onDeleted.current?.(chatId))}
+      onDelete={(chat) => deleteChat(context, chat, chatGone)}
     />
   );
   return { run, dialog };
@@ -145,38 +150,5 @@ export function DeleteChatDialog({
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  );
-}
-
-/**
- * The … button on a list row, shown on hover or focus (and while its menu is open). `onOpenChange`
- * lets the row hide what the button covers.
- */
-export function ChatRowMenu({
-  chat,
-  onAction,
-  onOpenChange,
-  className,
-}: {
-  chat: Chat;
-  onAction: (action: ChatAction, chat: Chat) => void;
-  onOpenChange?: (open: boolean) => void;
-  className?: string;
-}) {
-  return (
-    <DropdownMenu onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger
-        aria-label={`More for ${chat.title ?? "New chat"}`}
-        className={cn(
-          "flex size-5 items-center justify-center rounded-[5px] text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground aria-expanded:bg-sidebar-accent aria-expanded:text-foreground [&>svg]:size-3.5",
-          className,
-        )}
-      >
-        <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" side="right" className="w-44">
-        <ChatMenuItems chat={chat} onAction={onAction} />
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }

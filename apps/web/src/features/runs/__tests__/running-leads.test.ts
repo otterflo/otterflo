@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NEEDS_YOU, READY, WORKING } from "@/features/swarms/fixtures";
 import { parseActiveRuns } from "../api";
-import { leadWaitLine, runningBadge, runningItemKind, runningRows, runningSummary } from "../running";
+import { isStill, leadWaitLine, runningBadge, runningItemKind, runningRows, runningSummary } from "../running";
 import { runningLabel } from "../running-popover";
 import { ALEX, entry, run, storeWithStreams } from "./helpers";
 
@@ -30,9 +30,9 @@ describe("a lead waiting for its agents in the Running list", () => {
     expect(lead).toMatchObject({ status: "waiting_helpers", step: null, waiting: null, agents: { going: 2, total: 3 } });
     expect(leadWaitLine(lead!)).toBe("Waiting for 2 of 3 subagents");
     const summary = runningSummary(rows);
-    expect(summary).toEqual({ running: 1, waiting: 0, toReview: 0, leads: 1 });
+    expect(summary).toEqual({ running: 1, waiting: 0, leads: 1 });
     expect(runningBadge(summary)).toMatchObject({ count: 1, text: "1" });
-    expect(runningLabel(summary)).toBe("Running: 1 running, 1 waits for the subagents it started");
+    expect(runningLabel(summary)).toBe("1 agent at work, 1 waits for the subagents it started");
     // A lead alone still shows the item (its agents may be out of this person's sight).
     expect(runningItemKind(runningSummary(rows.filter((row) => row.id === "run-lead")))).toBe("running");
     expect(runningBadge(runningSummary(rows.filter((row) => row.id === "run-lead")))).toBeNull();
@@ -61,6 +61,14 @@ describe("a lead waiting for its agents in the Running list", () => {
     stream.emit("run.finished", { status: "finished", summary: "Combined them.", usage: { inputTokens: 1, outputTokens: 1, costCents: 1 }, changedFiles: [], conflicts: [] });
     expect(rows()).toEqual([]);
     release();
+  });
+
+  it("lies still once all its agents have ended, unless it asks the person something itself", () => {
+    const parked = { status: "waiting_helpers", waiting: null } as const;
+    expect(isStill({ ...parked, agents: { going: 1, total: 3 } })).toBe(false);
+    expect(isStill({ ...parked, agents: { going: 0, total: 3 } })).toBe(true);
+    expect(isStill({ ...parked, agents: null })).toBe(true);
+    expect(isStill({ ...parked, agents: null, waiting: { kind: "approval", label: "Publish the page?" } })).toBe(false);
   });
 
   it("keeps a lead's own card for the person, and never a place to choose while it waits", () => {

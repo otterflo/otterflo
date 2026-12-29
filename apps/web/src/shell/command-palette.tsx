@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { CatchBoundary } from "@tanstack/react-router";
 import {
   Command,
   CommandDialog,
@@ -12,8 +13,12 @@ import {
   CommandList,
 } from "@otterflo/ui/components/command";
 import { useKbdPlatform } from "@otterflo/ui/components/kbd";
+import { WorkingDots } from "@otterflo/ui/components/working-dots";
+import { composing } from "@otterflo/ui/lib/composing";
 import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
+import { ChangeTags } from "@/features/changes/change-tags";
+import { PanelError } from "@/features/side-panel/panel-state";
 import {
   paletteGroups,
   type CommandEntry,
@@ -25,10 +30,12 @@ import {
   type PaletteSearch,
   type PaletteSearchView,
 } from "./commands";
+import { tryAgain } from "./page-code";
 
 /**
- * The ⌘K palette (Paper board 04), and search since the Search page went (2026-12-08). Every
- * registered command source adds groups; files come first. `search` (features/search/palette.tsx)
+ * The ⌘K palette, and search since the Search page went (2026-12-08). Every registered command source
+ * adds groups; files come first. A row says what the thing's row in a list says: its icon, its name,
+ * how it stands, its team folder and when it last changed. `search` (features/search/palette.tsx)
  * adds the filter chips under the field, the results the API finds in files, tasks and chats,
  * Otterflo's answer above the rows and, in a wide window, a preview of the highlighted row beside
  * them; with the answer or the preview the palette takes its large size. With a filter on, only
@@ -78,6 +85,8 @@ const NO_SEARCH: PaletteSearch = {
     groups: [],
     pending: false,
     empty: null,
+    note: null,
+    foot: null,
     previewing: false,
     large: false,
     preview: () => null,
@@ -126,6 +135,7 @@ function PaletteBody({
   const groups: CommandGroupResult[] = paletteGroups({ leading: view.leading, sources: fromSources, results: view.groups, filters });
   const entries = groups.flatMap((group) => group.entries);
   const active = entries.find((entry) => entry.id === activeId) ?? null;
+  const found = entries.some((entry) => !entry.offer);
 
   useLayoutEffect(() => onLarge(view.large), [view.large, onLarge]);
   useLayoutEffect(() => () => onLarge(false), [onLarge]);
@@ -144,26 +154,60 @@ function PaletteBody({
 
   // Esc stops a running answer first; the next one closes.
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    if (event.key !== "Escape" || composing(event.nativeEvent)) return;
     if (view.escape()) {
       event.preventDefault();
       event.stopPropagation();
     }
   };
 
-  // Nothing to list: searching, nothing matched (said once there's no answer above), or what to type with a filter on.
-  const empty = query.trim()
-    ? view.pending
-      ? "Searching…"
-      : view.answer
-        ? null
-        : (view.empty ?? <>Nothing matches “{query.trim()}”</>)
-    : filtered
-      ? view.empty
-      : null;
+  // Nothing was found: searching, nothing matched (said once there's no answer above), or what to type with a filter on.
+  const empty = found
+    ? null
+    : query.trim()
+      ? view.pending
+        ? "Searching…"
+        : view.answer || view.note
+          ? null
+          : (view.empty ?? <>Nothing matches “{query.trim()}”</>)
+      : filtered
+        ? view.empty
+        : null;
+
+  const rows = (group: CommandGroupResult) => (
+    <CommandGroup key={group.heading || "top"} heading={group.heading || undefined}>
+      {group.entries.map((entry) => (
+        <CommandItem
+          key={entry.id}
+          value={entry.id}
+          icon={entry.icon}
+          tags={entry.tags?.length ? <ChangeTags size="row" tags={entry.tags} /> : undefined}
+          place={entry.place}
+          time={entry.working ? <WorkingDots className="inline-block align-middle" /> : entry.time}
+          title={entry.tip}
+          meta={entry.meta}
+          description={entry.description}
+          hint={entry.hint}
+          shortcut={entry.shortcut}
+          tall={entry.tall}
+          passive={entry.passive}
+          onSelect={(event) => run(entry, event)}
+        >
+          <CommandHighlight text={entry.label} ranges={entry.highlight ?? []} />
+        </CommandItem>
+      ))}
+    </CommandGroup>
+  );
 
   return (
-    <Command resetKey={`${query}|${filters.kind}|${filters.team}`} onActiveChange={setActiveId} onKeyDown={onKeyDown}>
+    <Command
+      resetKey={`${query}|${filters.kind}|${filters.team}`}
+      // While nothing is there but the offers to ask, ↵ waits for what search finds: typing a name fast and
+      // pressing it is to open the thing, not to start a chat about it. A question is asked at once.
+      waiting={view.pending && !found && entries[0]?.passive === true}
+      onActiveChange={setActiveId}
+      onKeyDown={onKeyDown}
+    >
       <CommandInput
         ref={inputRef}
         autoFocus
@@ -177,38 +221,30 @@ function PaletteBody({
       <div className="flex min-h-0 flex-1">
         <CommandList className={cn("flex flex-col", view.previewing && "w-[46%] max-w-[480px] min-w-[360px] shrink-0 border-r border-border")}>
           {view.answer}
-          {groups.length === 0 && empty ? <CommandEmpty>{empty}</CommandEmpty> : null}
-          {groups.map((group) => (
-            <CommandGroup key={group.heading || "top"} heading={group.heading || undefined}>
-              {group.entries.map((entry) => (
-                <CommandItem
-                  key={entry.id}
-                  value={entry.id}
-                  icon={entry.icon}
-                  meta={entry.meta}
-                  description={entry.description}
-                  shortcut={entry.shortcut}
-                  passive={entry.passive}
-                  onSelect={(event) => run(entry, event)}
-                >
-                  <CommandHighlight text={entry.label} ranges={entry.highlight ?? []} />
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          ))}
+          {groups.filter((group) => !group.heading).map(rows)}
+          {empty ? <CommandEmpty>{empty}</CommandEmpty> : null}
+          {groups.filter((group) => group.heading).map(rows)}
         </CommandList>
         {view.previewing ? (
           <aside aria-label="Preview" className="flex min-h-0 min-w-0 flex-1 bg-background">
-            {view.preview(active)}
+            <CatchBoundary getResetKey={() => active?.id} errorComponent={PreviewFailed}>
+              {view.preview(active)}
+            </CatchBoundary>
           </aside>
         ) : null}
       </div>
+      {view.note}
       <CommandFooter>
         <CommandHint keys="↑↓">Move</CommandHint>
         <CommandHint keys={formatShortcut("enter", platform)}>Open</CommandHint>
         <CommandHint keys={formatShortcut("alt+enter", platform)}>Open to the side</CommandHint>
-        {search !== NO_SEARCH ? <CommandHint keys={formatShortcut("shift+enter", platform)}>Ask</CommandHint> : null}
+        {view.foot}
       </CommandFooter>
     </Command>
   );
+}
+
+/** The rows, and what they open, are there without it. */
+function PreviewFailed() {
+  return <PanelError what="the preview" onRetry={tryAgain} />;
 }

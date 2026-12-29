@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { DONE, EVERY_STATE, FAILED, HIDDEN, MERGED, NEEDS_YOU, PENDING, PR_FAILING, QUEUED, READY, STOPPED, THREE, WORKING, helper } from "../fixtures";
 import { parseEstimate } from "../parse";
 import {
+  agentsSummary,
   agentsText,
+  changedText,
   estimateLine,
   goingCount,
   hiddenRowText,
@@ -16,9 +18,7 @@ import {
   planWarning,
   poolLine,
   privateContextLine,
-  readyForReview,
   reservedLine,
-  rowText,
   rowWords,
   standingWord,
   startedByText,
@@ -26,58 +26,99 @@ import {
   startedTitle,
   startQuestion,
   startSummary,
+  stepsText,
   stopQuestion,
   waitingLine,
+  waitsText,
 } from "../words";
 
-const text = (row: Parameters<typeof rowWords>[0], person: Parameters<typeof rowWords>[1] = { name: "Alex Morgan", isViewer: true }) => rowText(rowWords(row, person));
+const ALEX = { name: "Alex Morgan", isViewer: true };
+const words = (row: Parameters<typeof rowWords>[0], person: Parameters<typeof rowWords>[1] = ALEX, task: Parameters<typeof rowWords>[2] = null) => {
+  const { label, detail } = rowWords(row, person, task);
+  return detail ? `${label} · ${detail}` : label;
+};
 
-describe("an agent's state, as screens say it", () => {
-  it("says each state in the contract's words", () => {
-    expect(text(PENDING)).toBe("Waiting for a place");
-    expect(text(QUEUED)).toBe("Starting · waiting for Alex's MacBook Pro");
-    expect(text(WORKING)).toBe("Working · 14 steps · Edit PricingTable.tsx");
-    expect(text(NEEDS_YOU)).toBe("Needs you · git_push");
-    expect(text(READY)).toBe("Ready for review · 3 files +142 −8");
-    expect(text(PR_FAILING)).toBe("PR open · checks failing");
-    expect(text(DONE)).toBe("Done");
-    expect(text(MERGED)).toBe("Done");
-    expect(text(FAILED)).toBe("Failed");
-    expect(text(STOPPED)).toBe("Stopped");
+describe("how a subagent stands, as screens say it", () => {
+  it("says each state in words", () => {
+    expect(words(PENDING)).toBe("Waiting for a place");
+    expect(words(QUEUED)).toBe("Starting · Waiting for Alex's MacBook Pro");
+    expect(words(WORKING)).toBe("Working · Edit PricingTable.tsx");
+    expect(words(NEEDS_YOU)).toBe("Waiting for you · Wants to push its branch");
+    expect(words(READY)).toBe("In review");
+    expect(words(PR_FAILING)).toBe("PR open · checks failing");
+    expect(words(DONE)).toBe("In review");
+    expect(words(MERGED)).toBe("Done");
+    expect(words(FAILED)).toBe("Failed");
+    expect(words(STOPPED)).toBe("Stopped");
   });
 
   it("names whom a card waits for when that isn't the reader", () => {
-    expect(text(NEEDS_YOU, { name: "Alex Morgan", isViewer: false })).toBe("Needs Alex · git_push");
+    expect(words(NEEDS_YOU, { name: "Alex Morgan", isViewer: false })).toBe("Waiting for Alex · Wants to push its branch");
+    expect(waitsText(null)).toBe("Waiting for an answer");
+  });
+
+  it("says what a card asks for, never the tool's own name", () => {
+    const asks = (tool: string) => rowWords(helper({ helper: "DEV-1", state: "needs_person", waitingFor: { kind: "approval", tool } })).detail;
+    expect(asks("ask_person")).toBe("Has a question");
+    expect(asks("ask_to_merge")).toBe("Wants to merge its pull request");
+    expect(asks("run_plugin_api")).toBe("Wants to use an app");
+    expect(asks("Bash")).toBe("Running a command");
+    expect(rowWords(helper({ helper: "DEV-1", state: "needs_person", waitingFor: null })).detail).toBeNull();
   });
 
   it("says Starting while its place is asleep or its plan signed out, and Working before its first step", () => {
-    expect(text(helper({ helper: "DEV-1", state: "queued", waitingFor: { kind: "sign_in", agent: "Claude Code" } }))).toBe("Starting · Claude Code needs signing in");
-    expect(text(helper({ helper: "DEV-2", state: "queued", waitingFor: null }))).toBe("Starting");
-    expect(text(helper({ helper: "DEV-3", state: "working", progress: { steps: 1, lastStep: null, lastEventAt: null } }))).toBe("Working · 1 step");
-    expect(text(helper({ helper: "DEV-4", state: "working", progress: null }))).toBe("Working");
+    expect(words(helper({ helper: "DEV-1", state: "queued", waitingFor: { kind: "sign_in", agent: "Claude Code" } }))).toBe("Starting · Claude Code needs signing in");
+    expect(words(helper({ helper: "DEV-2", state: "queued", waitingFor: null }))).toBe("Starting");
+    expect(words(helper({ helper: "DEV-3", state: "working", progress: { steps: 1, lastStep: null, lastEventAt: null } }))).toBe("Working");
+    expect(words(helper({ helper: "DEV-4", state: "working", progress: null }))).toBe("Working");
+    // How far it is stands in the tooltip.
+    expect(stepsText(WORKING)).toBe("14 steps");
+    expect(stepsText({ progress: { steps: 1, lastStep: null, lastEventAt: null } })).toBe("1 step");
+    expect(stepsText({ progress: null })).toBeNull();
   });
 
-  it("reads a finished agent's review: what is left, its pull request, then Done", () => {
-    const review = (patch: object) => helper({ helper: "DEV-5", state: "finished", review: { files: 3, kept: 1, rewound: 0, lines: { added: 10, removed: 2 }, pullRequest: null, ...patch } });
-    expect(text(review({}))).toBe("Ready for review · 2 files +10 −2");
-    expect(text(review({ kept: 2, rewound: 1 }))).toBe("Done");
-    expect(text(review({ pullRequest: { number: 7, state: "open", checks: "passing" } }))).toBe("PR open · checks passing");
-    expect(text(review({ pullRequest: { number: 7, state: "open", checks: "pending" } }))).toBe("PR open · checks running");
-    expect(text(review({ kept: 3, pullRequest: { number: 7, state: "closed", checks: null } }))).toBe("PR closed");
-    expect(text(helper({ helper: "DEV-6", state: "finished", review: null }))).toBe("Done");
+  it("says how a finished one's task stands, once that is known, and its pull request while that is open", () => {
+    const review = (patch: object) => helper({ helper: "DEV-5", state: "finished", review: { files: 3, kept: 0, rewound: 0, lines: { added: 10, removed: 2 }, pullRequest: null, ...patch } });
+    expect(words(review({}))).toBe("In review");
+    expect(words(review({}), ALEX, "done")).toBe("Done");
+    expect(words(review({}), ALEX, "canceled")).toBe("Canceled");
+    expect(words(review({ files: 0, lines: null }))).toBe("Done");
+    expect(words(review({ files: 0, lines: null }), ALEX, "in_review")).toBe("In review");
+    expect(words(review({ pullRequest: { number: 7, state: "open", checks: "passing" } }), ALEX, "in_review")).toBe("PR open · checks passing");
+    expect(words(review({ pullRequest: { number: 7, state: "open", checks: "pending" } }))).toBe("PR open · checks running");
+    expect(words(review({ pullRequest: { number: 7, state: "merged", checks: null } }))).toBe("Done");
+    expect(words(review({ pullRequest: { number: 7, state: "closed", checks: null } }))).toBe("In review");
+    expect(words(helper({ helper: "DEV-6", state: "finished", review: null }))).toBe("Done");
   });
 
-  it("offers Review only on rows ready for review", () => {
-    expect(EVERY_STATE.filter((row) => !("hidden" in row) && rowWords(row).review).map((row) => ("hidden" in row ? "" : row.helper))).toEqual(["DEV-15"]);
-    expect(readyForReview(EVERY_STATE).map((row) => row.helper)).toEqual(["DEV-15"]);
+  it("says what one changed, however much of it was kept before", () => {
+    expect(changedText(READY.review)).toBe("3 files changed +142 −8");
+    expect(changedText({ files: 1, kept: 1, rewound: 0, lines: null, pullRequest: null })).toBe("1 file changed");
+    expect(changedText({ files: 1, kept: 0, rewound: 0, lines: { added: 46, removed: 0 }, pullRequest: null })).toBe("1 file changed +46");
+    expect(changedText({ files: 0, kept: 0, rewound: 0, lines: null, pullRequest: null })).toBeNull();
+    expect(changedText(null)).toBeNull();
   });
 
-  it("tones each state: the working words blue, needing the person amber, failures red", () => {
-    expect(rowWords(WORKING).tone).toBe("working");
-    expect(rowWords(NEEDS_YOU).tone).toBe("waiting");
-    expect(rowWords(PR_FAILING).tone).toBe("failing");
-    expect(rowWords(FAILED).tone).toBe("failed");
-    expect(rowWords(DONE).tone).toBe("done");
+  it("is amber only for the person it waits for, and red only when something went wrong", () => {
+    expect(rowWords(NEEDS_YOU, ALEX).tone).toBe("waiting");
+    expect(rowWords(NEEDS_YOU, { name: "Alex Morgan", isViewer: false }).tone).toBe("quiet");
+    expect(rowWords(NEEDS_YOU).tone).toBe("quiet");
+    expect(rowWords(PR_FAILING).tone).toBe("bad");
+    expect(rowWords(FAILED).tone).toBe("bad");
+    for (const row of [PENDING, QUEUED, WORKING, READY, DONE, MERGED, STOPPED]) expect(rowWords(row, ALEX).tone).toBe("quiet");
+  });
+});
+
+describe("a closed card's line", () => {
+  it("says how many there are, and how many ended", () => {
+    expect(agentsSummary([WORKING])).toBe("1 subagent");
+    expect(agentsSummary(THREE)).toBe("3 subagents, 1 done");
+    expect(agentsSummary([READY, DONE, FAILED, WORKING])).toBe("4 subagents, 2 done, 1 failed");
+    expect(agentsSummary([READY, DONE])).toBe("2 subagents, all done");
+    expect(agentsSummary([READY])).toBe("1 subagent, done");
+    expect(agentsSummary([FAILED, STOPPED, READY])).toBe("3 subagents, 1 done, 1 failed, 1 stopped");
+    // One hidden from the reader counts as the API says it stands.
+    expect(agentsSummary([READY, HIDDEN])).toBe("2 subagents, 1 done");
   });
 });
 
@@ -151,7 +192,7 @@ describe("the start card's words", () => {
 
 describe("screen words", () => {
   it("never says helper, swarm, raft or sandbox", () => {
-    const words = [
+    const lines = [
       startedTitle("Claude Code", 3),
       stopQuestion("Claude Code", 3),
       stopQuestion("Claude Code", 1),
@@ -161,10 +202,10 @@ describe("screen words", () => {
       startedByText("OpenCode", "Claude Code", "Alex Morgan"),
       leadGroupTitle("Claude Code", "Alex Morgan", 3),
       agentsText(2),
-      ...EVERY_STATE.filter((row) => !("hidden" in row)).map((row) => text(row as never)),
+      ...EVERY_STATE.filter((row) => !("hidden" in row)).map((row) => words(row as never)),
     ];
-    expect(words).toEqual(expect.arrayContaining(["Claude Code started 3 subagents", "Stop Claude Code and the 3 subagents it started?", "A run in Sales", "Started from DEV-12"]));
-    for (const line of words) expect(line).not.toMatch(/helper|swarm|raft|sandbox/i);
+    expect(lines).toEqual(expect.arrayContaining(["Claude Code started 3 subagents", "Stop Claude Code and the 3 subagents it started?", "A run in Sales", "Started from DEV-12"]));
+    for (const line of lines) expect(line).not.toMatch(/helper|swarm|raft|sandbox/i);
     expect(stopQuestion("Claude Code", 1)).toBe("Stop Claude Code and the subagent it started?");
     expect(startedFromText({ leadTaskId: null, startedFor: "Alex Morgan" })).toBe("Started from a chat for Alex Morgan");
     expect(startedByText("OpenCode", "Claude Code", "Alex Morgan")).toBe("OpenCode, started by Claude Code for Alex Morgan");
@@ -173,7 +214,7 @@ describe("screen words", () => {
 
   it("says a standing lead's state", () => {
     expect(standingWord({ kind: "waiting", going: 2, total: 5 })).toBe("Waiting on 2 of 5");
-    expect(standingWord({ kind: "needs_you" })).toBe("Needs you");
+    expect(standingWord({ kind: "needs_you" })).toBe("Waiting for you");
     expect(standingWord({ kind: "working" })).toBe("Working");
     expect(standingWord({ kind: "idle" })).toBe("Idle");
   });

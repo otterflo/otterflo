@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { buttonVariants } from "@otterflo/ui/components/button";
 import { ArrowUpRight01Icon, HugeiconsIcon, MailLock02Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { SHEET, SHEET_BUTTON, SHEET_PADDING, SheetHead } from "./guest-frame";
 
 /** Better Auth's code for a refused sign-up on an invite-only server (contracts/product-api.md, "Sign-ups"). */
 export const INVITE_ONLY_CODE = "SIGNUP_INVITE_ONLY";
@@ -23,7 +24,8 @@ export function readableUrl(url: string): string {
  */
 export function InviteOnlyNotice({ email, waitlistUrl, onBack }: { email?: string | null; waitlistUrl: string | null; onBack?: () => void }) {
   return (
-    <div role="status" className="flex w-full flex-col gap-4 rounded-xl border border-foreground/10 bg-background p-5">
+    <div role="status" className={cn(SHEET, SHEET_PADDING, "gap-[18px]")}>
+      <SheetHead />
       <div className="flex items-start gap-3">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted">
           <HugeiconsIcon icon={MailLock02Icon} strokeWidth={1.5} aria-hidden className="size-4" />
@@ -41,7 +43,7 @@ export function InviteOnlyNotice({ email, waitlistUrl, onBack }: { email?: strin
         </div>
       </div>
       {waitlistUrl ? (
-        <a href={waitlistUrl} target="_blank" rel="noreferrer" className={cn(buttonVariants({ size: "lg" }), "w-full gap-1.5")}>
+        <a href={waitlistUrl} target="_blank" rel="noreferrer" className={cn(buttonVariants({ size: "page" }), SHEET_BUTTON, "gap-1.5")}>
           Join the waitlist at {readableUrl(waitlistUrl)}
           <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} aria-hidden data-icon="inline-end" />
         </a>

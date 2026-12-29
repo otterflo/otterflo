@@ -2,6 +2,8 @@ import { at, designParam, idFromSlug, workspaceRelativePath, workspaceSlugOf, ty
 import type { TrailEntry } from "@/lib/navigation-trail";
 import { getNode, type TreeState } from "@/lib/tree/tree-state";
 import { designOf } from "@/features/files/open-node";
+import { designFiles } from "../model/design-files";
+import { isBrandKit } from "./brand-kits";
 
 /*
  * A design's address in Design (contracts/web-addresses.md; contracts/design.md, "Where a design
@@ -12,18 +14,37 @@ import { designOf } from "@/features/files/open-node";
 
 /**
  * Where a Design address belongs once the tree is loaded (contracts/web-addresses.md,
- * "Redirects"): null when it shows its design as it is; else the address to replace it with. A
- * file inside a design opens its design, any other node its file address, and a name that is out
- * of date is put right. An id the tree doesn't have stays (the page says so).
+ * "Redirects"): null when it shows its design or its brand kit as it is; else the address to replace
+ * it with. A file inside a design opens its design, any other node its file address, and a name that
+ * is out of date is put right. An id the tree doesn't have stays (the page says so).
  */
 export function designRedirect(state: TreeState, param: string | undefined): Target | null {
   const id = idFromSlug(param);
   const node = id ? getNode(state, id) : undefined;
   if (!node) return null;
-  const design = designOf(state, node.id);
+  const design = designOf(state, node.id) ?? (isBrandKit(state, node.id) ? node : undefined);
   if (!design) return at.file(node);
   if (design.id !== node.id || param !== designParam(design)) return at.design(design);
   return null;
+}
+
+/** What a design's address can ask for beside the design. */
+export interface DesignSearch {
+  /** The artboard to show, by its id or its file's node id. It leaves the address once it shows. */
+  artboard?: string;
+}
+
+export function validateDesignSearch(search: Record<string, unknown>): DesignSearch {
+  return { artboard: typeof search.artboard === "string" && /^[A-Za-z0-9-]{1,64}$/.test(search.artboard) ? search.artboard : undefined };
+}
+
+/** The artboard's file a Design address names, when it leads to the design around it; else null. */
+export function artboardIn(state: TreeState, param: string | undefined): string | null {
+  const id = idFromSlug(param);
+  const node = id ? getNode(state, id) : undefined;
+  if (!node || node.kind !== "file") return null;
+  const design = designOf(state, node.id);
+  return design && designFiles(state, design.id).artboards.some((artboard) => artboard.node.id === node.id) ? node.id : null;
 }
 
 export type OriginKind =
@@ -101,7 +122,7 @@ export function placeOf(rest: string): Omit<DesignOrigin, "href"> {
 
 /**
  * Where a design's back button goes: the newest page in the tab's trail that isn't this design in
- * Design (its address under any name, `isThisDesign`). Files showing it counts: Open in Design
+ * Design (its address under any name, `isThisDesign`). Files showing it counts: Open in Designs
  * goes back to the design in Files. Null when that page is outside the workspace or there is
  * none: the design came from a link from outside, and the button goes to every design instead.
  */

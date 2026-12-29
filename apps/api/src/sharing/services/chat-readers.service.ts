@@ -29,6 +29,21 @@ export class ChatReadersService {
   }
 
   /**
+   * Everyone in a chat that other people are in: its creator and its members, whoever is still in
+   * its workspace. Empty when nobody else is in it, and for a deleted chat.
+   */
+  async peopleOf(chatId: string): Promise<string[]> {
+    const rows: Array<{ user_id: string }> = await this.members.query(
+      `SELECT m."user_id" FROM "chats" c JOIN "chat_members" m ON m."chat_id" = c."id" WHERE c."id" = $1 AND c."deleted_at" IS NULL
+       UNION
+       SELECT w."user_id" FROM "chats" c JOIN "workspace_members" w ON w."workspace_id" = c."workspace_id" AND w."user_id" = c."created_by"
+       WHERE c."id" = $1 AND c."deleted_at" IS NULL AND EXISTS (SELECT 1 FROM "chat_members" m WHERE m."chat_id" = c."id")`,
+      [chatId],
+    );
+    return rows.map((row) => row.user_id);
+  }
+
+  /**
    * A chat by id with a person's access to it, or null when there is no such chat. A deleted chat
    * is no chat (contracts/product-api.md, "Pin, archive and delete"): every chat route answers 404.
    */

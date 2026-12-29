@@ -181,11 +181,25 @@ describe('the agents a run starts, in its repos (e2e)', () => {
   it('opens its own pull request at the end of a helper that combines through pull requests, and lists it in its result', async () => {
     const checks = helpers[2]!;
     await pushed(checks.run.id, 'otterflo/ENG-4-check-prices', 'd'.repeat(40));
+    // Its lead asks while the pull request is being opened: its answer waits for it.
+    const openPull = fake.openPull.bind(fake);
+    let opening = false;
+    let go = () => {};
+    const held = new Promise<void>((resolve) => (go = resolve));
+    fake.openPull = async (...input) => {
+      opening = true;
+      await held;
+      return openPull(...input);
+    };
     await finish(checks.run.id, 'Checked the prices.');
-    const result = await eventually(async () => {
-      const found = await swarms.result(await callerOf(lead), 'ENG-4').catch(() => undefined);
-      return found?.status ? found : undefined;
-    }, 15_000);
+    await eventually(async () => opening || undefined, 15_000);
+    let answered = false;
+    const asked = swarms.result(await callerOf(lead), 'ENG-4').finally(() => (answered = true));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(answered).toBe(false);
+    go();
+    const result = await asked;
+    fake.openPull = openPull;
     const pull = fake.pulls.find((one) => one.headRef === 'otterflo/ENG-4-check-prices');
     expect(pull).toMatchObject({ baseRef: 'main', title: 'ENG-4 Check prices', draft: false });
     expect(result.pullRequests).toEqual([{ repo: 'acme/app', number: pull!.number, url: `https://github.com/acme/app/pull/${pull!.number}`, state: 'open', draft: false }]);

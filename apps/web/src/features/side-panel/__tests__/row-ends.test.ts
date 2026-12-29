@@ -19,26 +19,30 @@ const chat = { id: "c-1", title: "Weekly client report", updatedAt: new Date().t
 
 describe("the side panel's rows end their meta at one right edge", () => {
   it("chat rows (with their time) and tree rows (Favorites, Shared with you, the tree) pad their right end alike", () => {
-    const chatRow = classesOf(renderToStaticMarkup(createElement(ChatRow, { chat, selected: false, onOpen: () => undefined })), /<button[^>]*>/);
+    const chatRow = classesOf(renderToStaticMarkup(createElement(ChatRow, { chat, time: "8:41 AM", onOpen: () => undefined })), /<div[^>]*data-slot="panel-item"[^>]*>/);
     const treeRow = classesOf(
       renderToStaticMarkup(createElement(TreeRow, { trailing: createElement("span", null, "Hearth & Co.") }, "Holiday drop")),
       /<div[^>]*data-slot="tree-row"[^>]*>|<div[^>]*role="treeitem"[^>]*>/,
     );
     expect(endPadding(chatRow)).toEqual(endPadding(treeRow));
-    expect(endPadding(treeRow)).toEqual(["pr-1.5"]);
+    expect(endPadding(treeRow)).toEqual(["pr-2"]);
   });
 
-  it("keeps the file, chat and loading rows aligned, with more room on touchscreens", () => {
-    const rows = [
-      createElement(TreeRow, { icon: "◆" }, "Roadmap"),
-      createElement(ChatRow, { chat, selected: true, onOpen: () => {} }),
-      createElement(SidebarMenuSkeleton, { showIcon: true }),
-    ];
-    for (const row of rows) {
+  it("gives files and what loads one height, higher on touchscreens, and a chat room for its second line on both", () => {
+    for (const row of [createElement(TreeRow, { icon: "◆" }, "Roadmap"), createElement(SidebarMenuSkeleton, { showIcon: true })]) {
       const html = renderToStaticMarkup(row);
-      expect(html).toContain("h-[26px]");
+      expect(html).toContain("h-7");
       expect(html).toContain("pointer-coarse:h-11");
     }
+    const html = renderToStaticMarkup(createElement(ChatRow, { chat, selected: true, onOpen: () => {} }));
+    expect(classesOf(html, /<div[^>]*data-slot="panel-item"[^>]*>/)).toEqual(expect.arrayContaining(["min-h-12", "pointer-coarse:min-h-12"]));
+  });
+
+  it("starts a loading row where the rows that come have their icon", () => {
+    // 4 before the chevron, 14 for it and 7 after, or as far in as the list says.
+    expect(renderToStaticMarkup(createElement(SidebarMenuSkeleton, { showIcon: true }))).toContain("pl-[calc(var(--tree-start,4px)+21px)]");
+    expect(renderToStaticMarkup(createElement(TreeRow, null, "Roadmap"))).toContain("padding-left:var(--tree-start, 4px)");
+    expect(renderToStaticMarkup(createElement(TreeRow, { depth: 2 }, "Roadmap"))).toContain("padding-left:calc(var(--tree-start, 4px) + 32px)");
   });
 
   it("puts nothing after the trailing meta: no empty slot", () => {

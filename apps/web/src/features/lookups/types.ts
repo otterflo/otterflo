@@ -45,7 +45,7 @@ export interface LookupCategory {
   title: string;
   /** A Hugeicons name; the screens draw their own two-tone icon by `id` (category-icons.tsx). */
   icon: string;
-  /** After the logos on P9's card: "and the open web", or "". */
+  /** After its platforms' logos: "and the open web", or "". */
   platformsNote: string;
   platforms: LookupPlatform[];
   on: boolean;
@@ -61,7 +61,7 @@ export interface LookupCategory {
   status: CategoryStatus;
 }
 
-/** One entry of P9's flat list: its search and the Off tab. */
+/** One entry of the flat list of all lookups, for the search and what is off. */
 export interface LookupListItem {
   id: string;
   category: string;
@@ -72,7 +72,7 @@ export interface LookupListItem {
   available: boolean;
 }
 
-/** `GET /v1/workspaces/:id/lookups` (P9). */
+/** `GET /v1/workspaces/:id/lookups`. */
 export interface LookupsOverview {
   backend: LookupBackend;
   month: string;
@@ -84,7 +84,7 @@ export interface LookupsOverview {
   lookups: LookupListItem[];
 }
 
-/** A connected plugin account that can answer a lookup instead (P11). */
+/** A connected account that can answer a lookup instead. */
 export interface Answerer {
   accountId: string;
   provider: string;
@@ -112,7 +112,7 @@ export interface LookupAnsweredBy {
 /** `not_offered`: "Coming soon"; `paused`: "Not available right now". */
 export type LookupUnavailableReason = "not_offered" | "paused";
 
-/** One row of P10's list. */
+/** One lookup on its category's page. */
 export interface LookupRow {
   id: string;
   title: string;
@@ -136,7 +136,7 @@ export interface TeamLookupRow {
   monthCents: number;
 }
 
-/** `GET /v1/workspaces/:id/lookups/categories/:category` (P10). */
+/** `GET /v1/workspaces/:id/lookups/categories/:category`. */
 export interface LookupCategoryPage {
   category: Pick<LookupCategory, "id" | "title" | "icon" | "on" | "status" | "lookups" | "lookupsOn" | "monthCents" | "monthCalls" | "platforms"> &
     Partial<Pick<LookupCategory, "offBy" | "offAt" | "platformsNote">>;
@@ -147,7 +147,7 @@ export interface LookupCategoryPage {
   canManage?: boolean;
 }
 
-/** `GET /v1/workspaces/:id/lookups/:lookup/answerers` (P11's menu). */
+/** `GET /v1/workspaces/:id/lookups/:lookup/answerers`. */
 export interface LookupAnswerers {
   suggested: Answerer[];
   others: Answerer[];

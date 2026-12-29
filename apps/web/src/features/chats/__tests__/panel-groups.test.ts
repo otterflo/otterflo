@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Chat } from "@/lib/api/types";
+import { rowTime } from "@/lib/time";
 import { foldSection, isCollapsed, panelSectionId, setAllCollapsed } from "@/features/side-panel/sections";
-import { archivedChats, chatsPanelGroups, MORE_RECENT_CHATS, pagedChats, RECENT_CHATS } from "../panel-groups";
+import { archivedChats, chatDays, chatsOfTeam, chatsPanelGroups, MORE_RECENT_CHATS, pagedChats, RECENT_CHATS } from "../panel-groups";
 
-/* Chats' side panel: Pinned, Recent, Shared with you and Archived (no Teamspaces: chats belong to people, not teamspaces). */
+/* Chats' side panel: Pinned, the person's own chats by day, Shared with you, Archived, and the chats of each team folder. */
 
 const chat = (id: string, minutesAgo: number, extra: Partial<Chat> & { lead?: unknown } = {}): Chat & { lead?: unknown } => ({
   id,
@@ -31,9 +32,9 @@ describe("Chats' side panel sections", () => {
     expect(chatsPanelGroups(chats).pinned.map((each) => each.id)).toEqual(["pin-b", "pin-a"]);
   });
 
-  it("lists the person's own in Recent, a lead that stays first, then newest first; others' in Shared with you", () => {
+  it("lists the person's own newest first, a lead that stays by its time like the rest; others' in Shared with you", () => {
     const groups = chatsPanelGroups(chats);
-    expect(groups.recent.map((each) => each.id)).toEqual(["lead", "new", "old"]);
+    expect(groups.recent.map((each) => each.id)).toEqual(["new", "old", "lead"]);
     expect(groups.shared.map((each) => each.id)).toEqual(["theirs"]);
   });
 
@@ -48,6 +49,43 @@ describe("Chats' side panel sections", () => {
     expect(pagedChats(many, 0)).toEqual({ shown: many.slice(0, RECENT_CHATS), more: true });
     expect(pagedChats(many, MORE_RECENT_CHATS).shown).toHaveLength(20);
     expect(pagedChats(many, 2 * MORE_RECENT_CHATS)).toEqual({ shown: many, more: false });
+  });
+});
+
+describe("the days of the list", () => {
+  // Noon in this computer's zone, a Tuesday: days are the reader's own.
+  const now = new Date(2026, 11, 8, 12, 0);
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 30).toISOString();
+  const on = (id: string, day: number, hour: number) => ({ ...chat(id, 0), updatedAt: at(day, hour) });
+
+  it("are Today, a weekday for the six days before, and one name for all that is older", () => {
+    const days = chatDays([on("a", 8, 11), on("b", 8, 7), on("c", 7, 18), on("d", 2, 9), on("e", 1, 9), on("f", 1, 8)], now);
+    expect(days.map((day) => [day.title, day.chats.map((each) => each.id)])).toEqual([
+      ["Today", ["a", "b"]],
+      ["Monday", ["c"]],
+      ["Wednesday", ["d"]],
+      ["Earlier", ["e", "f"]],
+    ]);
+  });
+
+  it("tell clock times under a day's name, and dates under Earlier", () => {
+    const days = chatDays([on("a", 8, 7), on("c", 4, 18), on("e", 1, 9)], now);
+    expect(days.map((day) => rowTime(day.chats[0]!.updatedAt, day.now))).toEqual(["7:30 AM", "6:30 PM", "Dec 1"]);
+  });
+
+  it("are none without chats", () => {
+    expect(chatDays([], now)).toEqual([]);
+  });
+});
+
+describe("a team folder's chats", () => {
+  it("are those about something in it, pinned and shared ones too, newest first", () => {
+    const chats = [chat("old", 90), chat("pinned", 60, { pinned: true }), chat("theirs", 5, { access: "view" }), chat("other", 1), chat("none", 2), chat("gone", 3, { archived: true })];
+    const teams: Record<string, string | null> = { old: "dev", pinned: "dev", theirs: "dev", other: "sales", none: null, gone: "dev" };
+    const teamOf = (each: Chat) => teams[each.id] ?? null;
+    expect(chatsOfTeam(chats, "dev", teamOf).map((each) => each.id)).toEqual(["theirs", "pinned", "old"]);
+    expect(chatsOfTeam(chats, "sales", teamOf).map((each) => each.id)).toEqual(["other"]);
+    expect(chatsOfTeam(chats, "marketing", teamOf)).toEqual([]);
   });
 });
 

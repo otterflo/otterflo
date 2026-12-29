@@ -17,9 +17,9 @@ describe("refresh labels", () => {
 });
 
 describe("clockTime", () => {
-  it("writes the local time without a leading zero on the hour", () => {
-    expect(clockTime(at(9, 0))).toBe("9:00");
-    expect(clockTime(at(14, 5))).toBe("14:05");
+  it("writes the local time as every page does", () => {
+    expect(clockTime(at(9, 0))).toBe("9:00 AM");
+    expect(clockTime(at(14, 5))).toBe("2:05 PM");
   });
 
   it("answers null for nothing or a bad date", () => {
@@ -30,11 +30,11 @@ describe("clockTime", () => {
 
 describe("lastRunLabel", () => {
   it("writes the time, rows and milliseconds", () => {
-    expect(lastRunLabel({ refreshedAt: at(9, 0), rows: [[1], [2], [3], [4]], ms: 41 })).toBe("9:00 · 4 rows · 41 ms");
+    expect(lastRunLabel({ refreshedAt: at(9, 0), rows: [[1], [2], [3], [4]], ms: 41 })).toBe("9:00 AM · 4 rows · 41 ms");
   });
 
   it("uses the singular for one row and rounds the time", () => {
-    expect(lastRunLabel({ refreshedAt: at(9, 30), rows: [[1]], ms: 1234.6 })).toBe("9:30 · 1 row · 1,235 ms");
+    expect(lastRunLabel({ refreshedAt: at(9, 30), rows: [[1]], ms: 1234.6 })).toBe("9:30 AM · 1 row · 1,235 ms");
   });
 
   it("leaves out what the result doesn't have", () => {

@@ -353,7 +353,7 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
     const owners = await this.accountOwners(kept.flatMap((row) => row.plugin_uses ?? []));
     const teams = await this.shareRoots.teams(workspaceId);
     const sources = await this.sourceUses.sources(workspaceId);
-    const wordsOf = (row: (typeof kept)[number]): ChatWords => ({ role: row.role, content: row.content, authorAgent: row.author_agent, sourceRoots: row.source_roots, sourceUses: row.source_uses, pluginUses: row.plugin_uses });
+    const wordsOf = (row: (typeof kept)[number]): ChatWords => ({ role: row.role, content: row.content, authorAgent: row.author_agent, sourceRoots: row.source_roots, sourceUses: row.source_uses, pluginUses: row.plugin_uses, sourceChats: row.source_chats });
     // An agent's message from before its folders, or its data sources, were kept with it, and news from a folder from
     // before that was, drew on all its person can open, or query, now: as the chat counts it.
     const legacyRoots = new Map<string, readonly string[]>();
@@ -378,7 +378,7 @@ export class MemoryExtractionService implements OnApplicationBootstrap, BeforeAp
             const plugins = await this.pluginUses.reader(workspaceId, userId);
             const readable = await readableChats((sql, params) => this.db.query(sql, params), workspaceId, userId, kept.flatMap((row) => row.source_chats ?? []));
             return (row: (typeof kept)[number]) => {
-              if (row.role !== 'assistant') return !newsHiddenBy(wordsOf(row), legacyOf(row), reader, sourceReader, plugins);
+              if (row.role !== 'assistant') return !newsHiddenBy(wordsOf(row), legacyOf(row), reader, sourceReader, plugins, readable);
               const as = readerOfMessage({ role: row.role, authorUserId: row.author_user_id, runId: row.run_id, sourceChats: row.source_chats }, reader, userId);
               if (hiddenBy(rootsOf(row), usesOf(row), as, sourceReader, { accounts: row.plugin_uses ?? [], reader: plugins })) return false;
               return !hiddenChats(row.source_chats, readable).length;

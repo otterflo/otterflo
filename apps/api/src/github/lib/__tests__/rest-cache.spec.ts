@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clockUtc, RateLimits, RATE_LIMIT_FLOOR, RestCache } from '../rest-cache.js';
+import { clockUtc, RateLimits, RATE_LIMIT_FLOOR, RestCache, SPARE_CALLS_FLOOR } from '../rest-cache.js';
 
 const headers = (values: Record<string, string>) => ({ get: (name: string) => values[name] ?? null });
 
@@ -39,6 +39,10 @@ describe("what the direct provider keeps of GitHub's answers", () => {
     const reset = String(Math.floor(now / 1000) + 600);
     limits.note('77', 200, headers({ 'x-ratelimit-remaining': '4000', 'x-ratelimit-reset': reset }));
     expect(limits.heldUntil('77')).toBeNull();
+    // What nobody waits for stops long before what people open.
+    limits.note('77', 200, headers({ 'x-ratelimit-remaining': String(SPARE_CALLS_FLOOR - 1), 'x-ratelimit-reset': reset }));
+    expect(limits.heldUntil('77')).toBeNull();
+    expect(limits.heldUntil('77', SPARE_CALLS_FLOOR)).toBe(Number(reset) * 1000);
     limits.note('77', 200, headers({ 'x-ratelimit-remaining': String(RATE_LIMIT_FLOOR - 1), 'x-ratelimit-reset': reset }));
     expect(limits.heldUntil('77')).toBe(Number(reset) * 1000);
     expect(limits.heldUntil('78')).toBeNull();

@@ -51,6 +51,9 @@ import { ActiveRunsService } from './services/active-runs.service.js';
 import { RunRoutingService } from './services/run-routing.service.js';
 import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
 import { SeatsModule } from '../seats/seats.module.js';
+import { AboutKindsModule } from '../chats/about-kinds.module.js';
+import { RunAboutsService } from './services/run-abouts.service.js';
+import { RunPeopleWordsService } from './services/run-people-words.service.js';
 
 /**
  * Agent runs (contracts/agent-runs.md): the Run and its events, the runner protocol's streams,
@@ -86,6 +89,8 @@ import { SeatsModule } from '../seats/seats.module.js';
     MachinesModule,
     // Editors for billing's seats (contracts/plans-and-billing.md, "Counting editors").
     SeatsModule,
+    // What its messages are about, by the rules of the modules that own each kind (contracts/product-api.md, "What a message is about").
+    AboutKindsModule,
   ],
   controllers: [RunsController, RunsInternalController, RunsRemoteController, TaskRunsController, WorkspaceTaskRunsController, WorkspaceRunsController],
   providers: [
@@ -122,6 +127,10 @@ import { SeatsModule } from '../seats/seats.module.js';
     DeletedTaskRuns,
     // Auto's routing tables and their credentials (contracts/model-routing.md).
     RunRoutingService,
+    // What its messages are about, as its agent reads it (contracts/agent-runs.md, "What a message is about").
+    RunAboutsService,
+    // And what people wrote to each other before them (contracts/agent-runs.md, "Messages for people only").
+    RunPeopleWordsService,
   ],
   // TaskRunsService: routines start task runs (contracts/routines.md). RunContextParts: the GitHub module adds `repos` to contexts.
   // CheckFixes: the GitHub module checks "Fix the failing check" claims (contracts/github.md).

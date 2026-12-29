@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Team } from "@/lib/api/types";
-import { checkFolderUpload, defaultPlace, githubRepo, githubTree, placeKey, skillPlaces } from "../places";
+import { checkFolderUpload, checkZip, defaultPlace, githubRepo, githubTree, placeKey, skillFiles, skillPlaces } from "../places";
 
 /*
  * Where a skill can be made or imported, and the checks a folder upload gets before it is sent
@@ -31,7 +31,6 @@ describe("skillPlaces", () => {
   it("offers How we work to owners and admins, the teamspaces they can write (General first), and Private", () => {
     const places = skillPlaces({ teams, canManage: true, canWrite: (each) => each.id !== "copp", workspaceName: "Acme Studio" });
     expect(places.map((place) => place.label)).toEqual(["How we work", "General › Skills", "Fernway › Skills", "Private › Skills"]);
-    expect(places[2]!.rule).toBe("Only people who can edit Fernway can add skills there.");
     expect(places[2]!.target).toEqual({ scope: "team", teamId: "fern" });
   });
 
@@ -70,10 +69,52 @@ describe("checkFolderUpload", () => {
     expect(checkFolderUpload([{ path: "Launch email/SKILL.md", size: 1 }, { path: "../secrets.txt", size: 1 }]).problem).toMatch(/leaves the folder/);
   });
 
-  it("refuses a skill over 50 files or 5 MB", () => {
-    const many = Array.from({ length: 51 }, (_, index) => ({ path: `Big/file-${index}.md`, size: 1 }));
-    expect(checkFolderUpload([{ path: "Big/SKILL.md", size: 1 }, ...many]).problem).toMatch(/at most 50/);
+  it("refuses a skill over 50 files beside its SKILL.md, or over 5 MB", () => {
+    const files = (count: number) => [{ path: "Big/SKILL.md", size: 1 }, ...Array.from({ length: count }, (_, index) => ({ path: `Big/file-${index}.md`, size: 1 }))];
+    expect(checkFolderUpload(files(50)).problem).toBeNull();
+    expect(checkFolderUpload(files(51)).problem).toBe("Big has 52 files. A skill can hold at most 50.");
     expect(checkFolderUpload([{ path: "Big/SKILL.md", size: 1 }, { path: "Big/video.mp4", size: 6 * 1024 * 1024 }]).problem).toMatch(/5 MB/);
+  });
+
+  it("refuses skills that are too much together for one upload", () => {
+    const five = Array.from({ length: 5 }, (_, index) => [
+      { path: `skills/${index}/SKILL.md`, size: 1 },
+      { path: `skills/${index}/pictures.pdf`, size: 4 * 1024 * 1024 },
+    ]).flat();
+    expect(checkFolderUpload(five.slice(0, 8)).problem).toBeNull();
+    expect(checkFolderUpload(five).problem).toBe("Those skills are over 19 MB together. Upload fewer at a time.");
+  });
+
+  it("counts what a computer, git or a package manager left in the folder for nothing", () => {
+    const left = Array.from({ length: 300 }, (_, index) => ({ path: `Launch email/node_modules/a/${index}.js`, size: 1024 * 1024 }));
+    const git = [{ path: "Launch email/.git/objects/pack.bin", size: 60 * 1024 * 1024 }, { path: "Launch email/.DS_Store", size: 100 }];
+    expect(checkFolderUpload([{ path: "Launch email/SKILL.md", size: 900 }, ...left, ...git])).toEqual({ skills: ["Launch email"], problem: null });
+    expect(checkFolderUpload([{ path: "app/node_modules/pkg/SKILL.md", size: 1 }]).problem).toMatch(/no SKILL\.md/);
+  });
+
+  it("takes a skill inside another one's folder as a part of it", () => {
+    expect(checkFolderUpload([{ path: "Launch email/SKILL.md", size: 1 }, { path: "Launch email/examples/short/SKILL.md", size: 1 }]).skills).toEqual(["Launch email"]);
+    expect(checkFolderUpload([{ path: "SKILL.md", size: 1 }, { path: "more/SKILL.md", size: 1 }]).skills).toEqual(["Skill"]);
+    expect(checkFolderUpload([{ path: "Launch/SKILL.md", size: 1 }, { path: "Launch day/SKILL.md", size: 1 }]).skills).toEqual(["Launch", "Launch day"]);
+  });
+});
+
+describe("skillFiles", () => {
+  it("sends the skills' own files and nothing else of the folder", () => {
+    const files = ["repo/README.md", "repo/skills/One/SKILL.md", "repo/skills/One/.DS_Store", "repo/skills/One/parts/a.md", "repo/skills/Two/skill.md", "repo/.git/config", "repo/skills/notes.md"].map((path) => ({ path, size: 1 }));
+    expect(skillFiles(files).map((file) => file.path)).toEqual(["repo/skills/One/SKILL.md", "repo/skills/One/parts/a.md", "repo/skills/Two/skill.md"]);
+  });
+});
+
+describe("checkZip", () => {
+  it("takes a .zip that fits, in any letter case", () => {
+    expect(checkZip({ name: "Launch.ZIP", size: 10 })).toBeNull();
+    expect(checkZip({ name: "skill.zip", size: 19 * 1024 * 1024 })).toBeNull();
+  });
+
+  it("says what is wrong with anything else", () => {
+    expect(checkZip({ name: "notes.md", size: 10 })).toBe("Pick a .zip, or a folder with a SKILL.md.");
+    expect(checkZip({ name: "skill.zip", size: 20 * 1024 * 1024 })).toMatch(/over 19 MB/);
   });
 });
 

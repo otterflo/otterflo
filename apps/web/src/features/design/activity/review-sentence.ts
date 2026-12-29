@@ -1,13 +1,11 @@
 import type { ParsedArtboard, ParsedNode } from "@otterflo/design";
 
 /*
- * What an agent changed in a design, in one sentence for the Keep bar under the canvas (First
- * Light, "Design canvas"): "Otterflo updated the headline", "Otterflo updated 3 layers",
- * "Otterflo added “Story”", and "Otterflo changed this design" when it can't tell (yet).
+ * What changed between two versions of an artboard, layer by layer, and what a sentence calls a
+ * layer: "Updated the headline" (../history/, and features/changes/read-change.ts).
  *
- * Layers are told apart by `data-oid`: one the agent added, took out or changed (its own styles,
- * attributes, name, words or place, not its children's), comparing the artboard before the
- * agent's versions with the artboard now.
+ * Layers are told apart by `data-oid`: one that was added, taken out or changed (its own styles,
+ * attributes, name, words or place, not its children's).
  */
 
 export interface LayerChange {
@@ -101,27 +99,4 @@ export function changedLayers(before: ParsedArtboard, after: ParsedArtboard): La
   };
   removed(before.root, false);
   return changes;
-}
-
-export interface DesignChangeSummary {
-  /** The agent's name: "Otterflo", "Claude Code". */
-  agent: string;
-  /** The artboards it made, by name (null for one without a name). */
-  created: readonly (string | null)[];
-  /** The layers it changed in the artboards it changed; null while they aren't known. */
-  layers: readonly LayerChange[] | null;
-}
-
-/** The Keep bar's sentence for a design. */
-export function reviewSentence({ agent, created, layers }: DesignChangeSummary): string {
-  if (layers === null) return `${agent} changed this design`;
-  const parts: string[] = [];
-  if (created.length === 1) parts.push(`added ${created[0] ? `“${created[0]}”` : "an artboard"}`);
-  else if (created.length > 1) parts.push(`added ${created.length} artboards`);
-  if (layers.length === 1) parts.push(`${layers[0]!.change} ${layers[0]!.phrase}`);
-  else if (layers.length > 1) {
-    const verbs = new Set(layers.map((layer) => layer.change));
-    parts.push(`${verbs.size === 1 ? layers[0]!.change : "updated"} ${layers.length} layers`);
-  }
-  return parts.length > 0 ? `${agent} ${parts.join(" and ")}` : `${agent} changed this design`;
 }

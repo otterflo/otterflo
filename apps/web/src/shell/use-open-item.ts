@@ -1,23 +1,24 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, emptyTree, getNode, type TreeState } from "@/lib/tree/tree-state";
+import { showChat } from "@/features/chats/beside/moves";
 import type { ItemRef } from "@/features/chats/item-cards/item-links";
 import { filesStore } from "@/features/files/files-store";
 import { projectsQuery, taskQuery } from "@/features/tasks/queries";
 import { currentLayout } from "./layout-store";
-import { itemOfRef, needsLookup, openingHref, openingOf, taskFileOf, useCurrentActivity, type ActivityId, type OpenItem, type Opening } from "./open-item";
+import { BesideChatContext, itemOfRef, needsLookup, openingHref, openingOf, taskFileOf, useCurrentActivity, type ActivityId, type OpenItem, type Opening } from "./open-item";
 
 /*
  * Opening things where ./open-item.ts says, from the activity the tab shows: the router for a
- * page, Files' tree for a folder, its chat column for a chat. Every chip, card, link, row and
- * key that opens a task, file, design, folder, chat or plugin goes through here.
+ * page, Files' tree for a folder, the column beside the page for a chat. Every chip, card, link,
+ * row and key that opens a task, file, design, folder, chat or plugin goes through here.
  */
 
 export interface OpenOptions {
-  /** The chat the item was named in: Files opens files beside it. */
+  /** The chat the item was named in: it comes along to the item's page. */
   chat?: string | null;
 }
 
@@ -42,6 +43,7 @@ const LOOKUP = { staleTime: 30_000, retry: false } as const;
 
 export function useOpenItem(): ItemOpener {
   const from = useCurrentActivity();
+  const besideChat = useContext(BesideChatContext);
   const { workspace } = useActiveWorkspace();
   const session = useWorkspaceStorage();
   const navigate = useNavigate();
@@ -49,13 +51,16 @@ export function useOpenItem(): ItemOpener {
 
   return useMemo(() => {
     const tree = (): TreeState => session?.tree.getState() ?? emptyTree;
-    const opening = (item: OpenItem, options: OpenOptions = {}) => openingOf(from, item, { tree: tree(), chat: options.chat });
+    const opening = (item: OpenItem, options: OpenOptions = {}) => openingOf(from, item, { tree: tree(), chat: options.chat ?? besideChat });
 
-    /** A folder in Files' tree: its folders opened, it selected, and the side panel shown. */
-    const reveal = (folderId: string) => {
+    /** A folder in Files' tree: its folders opened and it selected. */
+    const select = (folderId: string) => {
       const store = filesStore(workspace.id);
       store.expand([...ancestorsOf(tree(), folderId).map((ancestor) => ancestor.id), folderId]);
       store.select(folderId);
+    };
+    /** The tree itself, when the side panel is hidden. */
+    const showTree = () => {
       const side = currentLayout().sidePanel;
       if (side && !side.open) side.toggle();
     };
@@ -63,29 +68,31 @@ export function useOpenItem(): ItemOpener {
     const perform = (next: Opening) => {
       switch (next.how) {
         case "reveal":
-          reveal(next.folder);
+          select(next.folder);
+          showTree();
           return;
-        case "beside": {
-          // The chat column may be hidden (File only): showing a chat shows it again.
-          const column = currentLayout().panels.find((panel) => panel.id === "chat");
-          if (column && !column.open) column.toggle();
-          void navigate({ to: ".", search: (previous: Record<string, unknown>) => ({ ...previous, chat: next.chat }) });
+        case "beside":
+          showChat(next.chat);
           return;
-        }
+        case "atChat":
+          void navigate({ to: ".", search: (previous: Record<string, unknown>) => ({ ...previous, file: next.file }) });
+          return;
         case "go": {
-          if (next.reveal) reveal(next.reveal);
+          if (next.reveal) select(next.reveal);
           // Within Files the address opens the tab (features/files/workbench.tsx), a new history
           // entry, and the chat beside stays unless the item names another. From elsewhere Files
-          // has the tab open, its folders opened in the tree, before it shows. A tab with no address of
-          // its own (a turn's changes: Home's) opens here either way.
+          // has the tab open, its folders opened in the tree, before it shows.
           const stays = from === "files" && next.activity === "files";
-          if (next.file && (!stays || !next.to.params)) filesStore(workspace.id).openFile(next.file, { reveal: ancestorsOf(tree(), next.file).map((ancestor) => ancestor.id) });
-          void navigate({
+          if (next.file && !stays) filesStore(workspace.id).openFile(next.file, { reveal: ancestorsOf(tree(), next.file).map((ancestor) => ancestor.id) });
+          const gone = navigate({
             ...next.to,
+            // `?ask=1` asked for Home's own page: what opens takes its place.
             search: stays
-              ? (previous: Record<string, unknown>) => ({ ...previous, ...next.search, ...(next.chat ? { chat: next.chat } : {}) })
+              ? ({ ask: _ask, ...previous }: Record<string, unknown>) => ({ ...previous, ...next.search, ...(next.chat ? { chat: next.chat } : {}) })
               : { ...next.search, ...(next.chat ? { chat: next.chat } : {}) },
           });
+          // After: a panel that lies over the page goes as the person moves.
+          if (next.reveal) void gone.then(showTree);
         }
       }
     };
@@ -121,5 +128,5 @@ export function useOpenItem(): ItemOpener {
       openRef: (ref, options) => open(itemOfRef(ref, tree()), options),
       perform,
     };
-  }, [from, workspace.id, workspace.slug, session, navigate, queryClient]);
+  }, [from, besideChat, workspace.id, workspace.slug, session, navigate, queryClient]);
 }

@@ -2,7 +2,7 @@
  * Business features (contracts/product-api.md, "A workspace's plan and features"): a route that
  * needs one refuses where the plan is `gated` and lacks it (`403 forbidden`, `reason:
  * "plan_feature"`). The web app answers the same before asking. Nothing that exists today is
- * gated: Ask cards and Keep and Rewind stay on every plan (decided 2026-11-30).
+ * gated: Ask cards and the history of agents' edits stay on every plan (decided 2026-11-30).
  */
 import { isApiError } from "@/lib/http/errors";
 import { FEATURE_LABELS } from "./format";

@@ -3,7 +3,6 @@ import type { SearchKind, SearchResult } from "../api";
 import {
   addRecent,
   buildGroups,
-  changedLabel,
   folderLabel,
   groupKinds,
   highlight,
@@ -107,14 +106,6 @@ describe("how results read", () => {
     expect(showsSnippet(result("file", { matchedIn: "name", snippet: [{ text: "plan.md", hit: true }] }))).toBe(false);
     expect(showsSnippet(result("file", { matchedIn: "content", snippet: [{ text: "…plan", hit: true }] }))).toBe(true);
     expect(showsSnippet(result("file", { matchedIn: "content", snippet: [] }))).toBe(false);
-  });
-
-  it("says when a result changed: the time today, the day this year, the day and year before", () => {
-    const now = new Date(2026, 10, 23, 15, 0);
-    expect(changedLabel(new Date(2026, 10, 23, 9, 45).toISOString(), now)).toBe("9:45 AM");
-    expect(changedLabel(new Date(2026, 10, 19, 9, 45).toISOString(), now)).toBe("Nov 19");
-    expect(changedLabel(new Date(2025, 10, 19, 9, 45).toISOString(), now)).toBe("Nov 19, 2025");
-    expect(changedLabel("not a date", now)).toBe("");
   });
 
   it("opens a task with an ID on its page, a task file without one as a file, and a chat in Chats", () => {

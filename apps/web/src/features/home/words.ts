@@ -1,9 +1,10 @@
 import { firstName } from "@/lib/storage/authors";
 import { markerTitle } from "@/features/files/item-titles";
+import { inlinePlainText } from "@/lib/markdown/inline";
 
 /*
- * Home's words (Paper "Home · For everyone", 3QSS-0): the greeting, the line under it, what a
- * document is called on a card, and the plain numbers. Plain functions, so every case is tested.
+ * Home's words: the greeting, what a document is called and what kind of thing it is, and names in a
+ * sentence. Plain functions, so every case is tested.
  */
 
 /** "Good morning", "Good afternoon" or "Good evening", by the reader's clock, and their first name (null without one). */
@@ -20,28 +21,15 @@ export function greeting(now: Date, name: string): string {
   return parts.name ? `${parts.lead}, ${parts.name}` : parts.lead;
 }
 
-const WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
-
-/** "Three", "12": a count at the start of a sentence. */
-export function countWord(count: number): string {
-  return WORDS[count] ?? String(count);
+/** "Welcome to Acme, Alex", on somebody's first day in a workspace. */
+export function welcome(workspace: string, name: string): string {
+  const first = firstName(name ?? "").trim();
+  return first ? `Welcome to ${workspace}, ${first}` : `Welcome to ${workspace}`;
 }
 
-/**
- * The line under the greeting: how many things need the person, then the newest thing an agent
- * finished for them since they were here ("Three things need you. Otterflo finished the changes
- * in Holiday drop."). Nothing to say gives an empty line.
- */
-export function greetingLine(input: { waiting: number; finished: { agent: string; what: string } | null }): string {
-  const parts: string[] = [];
-  if (input.waiting > 0) parts.push(`${countWord(input.waiting)} ${input.waiting === 1 ? "thing needs" : "things need"} you.`);
-  if (input.finished) parts.push(`${input.finished.agent} finished ${input.finished.what}.`);
-  if (!parts.length) return "Nothing needs you right now.";
-  return parts.join(" ");
-}
-
-/** What kind of item a card shows: "Doc", "Design", "Skill", "Task", "Project", "Sheet", "Image", "PDF" or "File". */
-export function kindLabel(file: { name: string; path: string; kind: "file" | "design" | "skill" | "memory"; mediaType: string | null }): string {
+/** What kind of thing a card or a row is about: "Doc", "Design", "Skill", "Task", "Project", "Sheet", "Image", "PDF", "Folder" or "File". */
+export function kindLabel(file: { name: string; path: string; kind: "file" | "design" | "skill" | "memory" | "folder"; mediaType: string | null }): string {
+  if (file.kind === "folder") return "Folder";
   if (file.kind === "design") return "Design";
   if (file.kind === "skill") return "Skill";
   if (file.kind === "memory") return "Memory";
@@ -58,7 +46,7 @@ export function kindLabel(file: { name: string; path: string; kind: "file" | "de
 
 /**
  * A document's title as people read it: its first heading, or for a page without one its name
- * without `.md`. Other files keep their name. Markdown marks in the heading are dropped.
+ * without `.md`. Other files keep their name. Of the heading's Markdown only the words show.
  */
 export function documentTitle(name: string, text: string | null | undefined): string {
   const stem = /\.md$/i.test(name) && name.length > 3 ? name.slice(0, -3) : name;
@@ -88,11 +76,8 @@ export function documentTitle(name: string, text: string | null | undefined): st
     if (fenced) continue;
     const heading = /^#{1,6}\s+(.+)$/.exec(line);
     if (heading) {
-      const plain = heading[1]!
-        .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-        .replace(/(\*\*|__|`|~~)/g, "")
-        .replace(/\s+#+\s*$/, "")
-        .trim();
+      // Without the `#`s that may close a heading, and the `\` of a line break in it.
+      const plain = inlinePlainText(heading[1]!.replace(/\s+#+\s*$/, "").replace(/(?<!\\)\\$/, "")).trim();
       if (plain) return plain;
     }
   }
@@ -100,10 +85,9 @@ export function documentTitle(name: string, text: string | null | undefined): st
 }
 
 /**
- * What Home calls a file (Jump back in, suggestions, Since you were here): a file that marks
- * something by what it marks (features/files/item-titles.ts: a skill's SKILL.md its skill, a
- * project's project.md its project, a design's design.json the design, a memory file its place's
- * memory, a folder's AGENTS.md its notes); anything else is `documentTitle`'s.
+ * What Home calls a file: a file that marks something by what it marks (features/files/item-titles.ts:
+ * a skill's SKILL.md its skill, a project's project.md its project, a design's design.json the design,
+ * a memory file its place's memory, a folder's AGENTS.md its notes); anything else is `documentTitle`'s.
  */
 export function itemTitle(file: { name: string; path: string }, text?: string | null): string {
   return markerTitle(file, text) ?? documentTitle(file.name, text);

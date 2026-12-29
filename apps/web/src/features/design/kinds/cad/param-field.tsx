@@ -44,7 +44,7 @@ export function ParamField({ name, spec, value, disabled, onChange }: Props) {
       {kind === "number" ? (
         <NumberInput id={id} spec={spec} value={typeof value === "number" ? value : Number(value) || 0} disabled={disabled} onChange={onChange} />
       ) : kind === "boolean" ? (
-        <Switch id={id} checked={value === true} disabled={disabled} onCheckedChange={(checked) => onChange(checked)} aria-label={label} className="data-disabled:cursor-not-allowed data-disabled:opacity-50" />
+        <Switch size="sm" id={id} checked={value === true} disabled={disabled} onCheckedChange={(checked) => onChange(checked)} aria-label={label} className="data-disabled:cursor-not-allowed data-disabled:opacity-50" />
       ) : kind === "option" ? (
         <Select value={String(value)} disabled={disabled} onValueChange={(next) => next !== null && onChange(optionValue(spec, String(next)))}>
           <SelectTrigger id={id} className="w-fit max-w-[148px] min-w-[88px]" aria-label={label}>

@@ -1,22 +1,16 @@
 /*
- * What the Plugins screens say (W120 to W125), as plain functions: the groups and their Connect
- * chips, each row's title, subtitle and rules, "Who can use it", the account page's summary line,
- * its actions, and the words on a write card. contracts/plugins.md has the fields.
+ * What the Plugins screens say, as plain functions: the groups, what connecting an app opens, who can
+ * use an account, and the words on a write card. contracts/plugins.md has the fields.
  */
-import { firstName, plural, timeAgo } from "@/features/chats/format";
+import {  } from "@/features/chats/format";
 import type {
   Account,
   AccountKind,
   CatalogEntry,
-  DatabaseDetail,
-  GithubDetail,
   Plugin,
-  PluginAction,
   PluginApproval,
   PluginCatalog,
   PluginGroup,
-  PluginRuleSummary,
-  Rule,
   UsedByEntry,
 } from "./types";
 
@@ -78,45 +72,7 @@ export function serverNotLinked(catalog: PluginCatalog | undefined): boolean {
   return !!catalog && catalog.cloud.mode === "self_hosted" && catalog.entries.some((entry) => entry.reason === "not_linked");
 }
 
-export interface PluginSection {
-  group: PluginGroup;
-  title: string;
-  rows: Plugin[];
-  /** The group's Connect chips: what isn't connected yet and this person can connect, or could once the server is linked (`isLockedEntry`). */
-  chips: CatalogEntry[];
-  /** "Spend changes always ask" in Ads. */
-  note: string | null;
-}
-
-/**
- * W120: each group with its rows, then its Connect chips (the catalog's entries of that group
- * not connected yet). Groups with neither are left out; their order is the contract's.
- */
-export function pluginSections(plugins: readonly Plugin[], catalog: PluginCatalog | undefined, role: Role): PluginSection[] {
-  const entries = catalog?.entries ?? [];
-  return GROUPS.flatMap(({ id, title }) => {
-    const rows = plugins.filter((plugin) => (GROUPS.some((group) => group.id === plugin.group) ? plugin.group : "more") === id);
-    const chips = entries.filter((entry) => entry.group === id && entry.connected === 0 && (connectAction(entry, role) !== null || isLockedEntry(entry)));
-    if (rows.length === 0 && chips.length === 0) return [];
-    return [{ group: id, title, rows, chips, note: id === "ads" ? "Spend changes always ask" : null }];
-  });
-}
-
-/** The entries the Add plugin menu offers: everything this person can connect, connected or not. */
-export function addableEntries(catalog: PluginCatalog | undefined, role: Role): Array<{ title: string; entries: CatalogEntry[] }> {
-  const entries = (catalog?.entries ?? []).filter((entry) => connectAction(entry, role) !== null);
-  return GROUPS.flatMap(({ id, title }) => {
-    const inGroup = entries.filter((entry) => entry.group === id);
-    return inGroup.length ? [{ title, entries: inGroup }] : [];
-  });
-}
-
 // Rows (W120) ------------------------------------------------------------------------------------
-
-/** "Email  2 connected", or "None yet". */
-export function groupCount(rows: number): string {
-  return rows === 0 ? "None yet" : `${rows} connected`;
-}
 
 const KIND_WORDS: Partial<Record<AccountKind, string>> = { page: "page", channel: "channel", server: "server", store: "store", workspace: "workspace" };
 
@@ -134,12 +90,6 @@ export function teamList(names: readonly string[]): string {
   return `${unique.slice(0, 2).join(", ")} and ${unique.length - 2} more`;
 }
 
-/** "Support and Sales can use it", or "Nobody can use it yet" for a workspace account with no entry. */
-export function usedByLine(usedBy: readonly UsedByEntry[] | null | undefined): string {
-  if (!usedBy || usedBy.length === 0) return "Nobody can use it yet";
-  return `${teamList(usedBy.map((entry) => entry.name))} can use it`;
-}
-
 /** An entry's second line on W122: "Every folder", "Only the Leads folder". */
 export function folderLine(entry: Pick<UsedByEntry, "folder">): string {
   if (!entry.folder) return "Every folder";
@@ -150,89 +100,6 @@ export function folderLine(entry: Pick<UsedByEntry, "folder">): string {
 /** A folder path in words: `/Sales/Leads` → "Sales › Leads". */
 export function pathLabel(path: string): string {
   return path.split("/").filter(Boolean).join(" › ");
-}
-
-/** Two connections can share a provider. Lead with the same name as the folder tree. */
-export function rowTitle(plugin: Pick<Plugin, "name" | "providerName">): string {
-  return plugin.name || plugin.providerName;
-}
-
-/**
- * The row's gray line: "Email (IMAP) · only runs for Alex", "Notion workspace · Marketing can use it",
- * "GitHub · 4 repos, 3 in Files" ("GitHub · 3 repos in Files" in the list, which doesn't ask GitHub),
- * "Postgres · Read-only · in Customer data · through Alex's Mac".
- */
-export function rowSubtitle(plugin: Plugin): string {
-  if (plugin.kind === "github") {
-    const detail = plugin.detail as GithubDetail | null;
-    if (!detail) return plugin.providerName;
-    // The list doesn't ask GitHub how many repos the App sees (`repos: null`): only what is in Files.
-    if (detail.repos === null) return `${plugin.providerName} · ${plural(detail.mounted, "repo", "repos")} in Files`;
-    return `${plugin.providerName} · ${plural(detail.repos, "repo", "repos")}, ${detail.mounted} in Files`;
-  }
-  if (plugin.kind === "database") {
-    const detail = plugin.detail as DatabaseDetail | null;
-    const place = plugin.usedBy?.[0] ? `in ${plugin.usedBy[0].folder ? pathLabel(plugin.usedBy[0].folder) : plugin.usedBy[0].name}` : null;
-    return [plugin.providerName, ruleSummary(plugin.rules), place, detail?.runner ? `through ${detail.runner.name}` : null].filter(Boolean).join(" · ");
-  }
-  const kind = (plugin.detail as { accountKind?: AccountKind | null } | null)?.accountKind ?? null;
-  // Under the account's own name: its provider and the account there.
-  const lead = [providerLine(plugin.providerName, kind), plugin.handle && plugin.handle !== plugin.name ? plugin.handle : null].filter(Boolean).join(" · ");
-  if (plugin.owner.kind === "person") return `${lead} · only runs for ${firstName(plugin.owner.name)}`;
-  return `${lead} · ${usedByLine(plugin.usedBy)}`;
-}
-
-/** "Runs", "Needs approval", "Asks first", "Off": a rule's chip. */
-export function ruleLabel(rule: Rule): string {
-  return rule === "allowed" ? "Runs" : rule === "needs_approval" ? "Needs approval" : rule === "ask" ? "Asks first" : "Off";
-}
-
-/** A rule's line under it in a rule menu: what it does in each mode. */
-export function ruleHint(rule: Rule): string {
-  return rule === "allowed"
-    ? "Agents use it without asking"
-    : rule === "needs_approval"
-      ? "Asks before each use, except in Auto mode"
-      : rule === "ask"
-        ? "Asks before each use, even in Auto mode"
-        : "Agents can’t use it";
-}
-
-/** "run", "asks", "off" after a subject: "Reads run · sending asks". */
-function ruleVerb(rule: Rule, plural = false): string {
-  return rule === "allowed" ? (plural ? "run" : "runs") : rule === "needs_approval" ? (plural ? "need approval" : "needs approval") : rule === "ask" ? (plural ? "ask" : "asks") : "off";
-}
-
-/** W120's right column: "Reads run · sending asks", or "Read-only". */
-export function ruleSummary(rules: PluginRuleSummary | null | undefined): string {
-  if (!rules) return "";
-  if (rules.readOnly) return rules.reads === "off" ? "Off" : "Read-only";
-  const reads = `Reads ${ruleVerb(rules.reads, true)}`;
-  return rules.changes ? `${reads} · ${rules.changes.label} ${ruleVerb(rules.changes.rule)}` : reads;
-}
-
-/** A row that isn't working says so in place of its rules. */
-export function statusNote(plugin: Pick<Plugin, "kind" | "status">): { text: string; tone: "warning" | "muted" } | null {
-  switch (plugin.status) {
-    case "needs_reconnect":
-      return { text: "Needs reconnecting", tone: "warning" };
-    case "disconnected":
-      return { text: "Disconnected", tone: "muted" };
-    case "paused":
-      return { text: "Paused · not allowed here", tone: "muted" };
-    case "suspended":
-      return { text: "Suspended on GitHub", tone: "warning" };
-    case "untested":
-      return { text: "Not tested yet", tone: "muted" };
-    case "warning":
-      return { text: "Ready, with a warning", tone: "warning" };
-    case "refused":
-      return { text: "Test failed", tone: "warning" };
-    case "unreachable":
-      return { text: "Can't reach it", tone: "warning" };
-    default:
-      return null;
-  }
 }
 
 /**
@@ -256,82 +123,9 @@ export function canOpen(plugin: Pick<Plugin, "owner">, viewerId: string): boolea
 
 // The account page (W122) -----------------------------------------------------------------------
 
-/** "Notion workspace · Acme's · added by Dana Brooks on Nov 20". */
-export function accountByline(account: Account, workspaceName: string, viewerId: string): string {
-  const owner = account.owner.kind === "workspace" ? `${workspaceName}’s` : account.owner.userId === viewerId ? "yours" : `${firstName(account.owner.name)}’s`;
-  const added = account.createdBy
-    ? `added by ${account.createdBy.name} on ${new Date(account.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
-    : null;
-  return [providerLine(account.providerName, account.accountKind), owner, added].filter(Boolean).join(" · ");
-}
-
-/** The strip under W122's header: reads, the headline change, who uses it, when it was last used. */
-export function accountFacts(account: Account, viewerId: string, now = new Date()): Array<{ key: "reads" | "changes" | "people" | "used"; text: string }> {
-  const facts: Array<{ key: "reads" | "changes" | "people" | "used"; text: string }> = [];
-  const reads = account.abilities.find((ability) => ability.id === "read")?.rule ?? account.rules?.reads ?? "allowed";
-  facts.push({ key: "reads", text: reads === "allowed" ? "Reads run on their own" : reads === "ask" ? "Reads ask a person" : "Reads are off" });
-  const headline = account.rules?.changes;
-  if (headline) {
-    const rule = account.abilities.find((ability) => ability.id === headline.ability)?.rule ?? headline.rule;
-    const subject = headline.label.charAt(0).toUpperCase() + headline.label.slice(1);
-    facts.push({ key: "changes", text: rule === "allowed" ? `${subject} runs on its own` : rule === "ask" ? `${subject} asks a person` : `${subject} is off` });
-  }
-  if (account.owner.kind === "person") {
-    facts.push({ key: "people", text: account.owner.userId === viewerId ? "Only runs for you" : `Only runs for ${firstName(account.owner.name)}` });
-  } else {
-    const teams = new Set((account.usedBy ?? []).map((entry) => entry.teamId)).size;
-    facts.push({ key: "people", text: teams === 0 ? "No team uses it yet" : `${plural(teams, "team", "teams")} use${teams === 1 ? "s" : ""} it` });
-  }
-  const used = account.lastUsedAt ? timeAgo(account.lastUsedAt, now) : null;
-  facts.push({ key: "used", text: used ? `Last used ${used === "Now" ? "just now" : used.charAt(0).toLowerCase() + used.slice(1)}` : "Not used yet" });
-  return facts;
-}
-
 /** "Marketing and Development can't see it." */
 export function cantSeeLine(cantSee: Account["cantSee"]): string | null {
   return cantSee && cantSee.length ? `${teamList(cantSee.map((team) => team.name))} can’t see it.` : null;
-}
-
-/** Disconnect's gray line: what happens, with how many routines pause (default 8). */
-export function disconnectLine(account: Pick<Account, "routinesUsing">): string {
-  const routines = account.routinesUsing.length;
-  return routines === 0 ? "Agents stop using it now." : `Agents stop using it now. ${plural(routines, "routine that needs it", "routines that need it")} will pause.`;
-}
-
-/** An action's outcome chip: "Sam Taylor said yes", "Ran", "Waiting for you", "Dana Brooks said no". */
-export function actionOutcome(action: Pick<PluginAction, "outcome" | "decidedBy" | "waitingFor">, viewerId: string): { text: string; tone: "success" | "muted" | "agent" | "destructive" } {
-  switch (action.outcome) {
-    case "ran":
-      return { text: "Ran", tone: "muted" };
-    case "allowed":
-      return { text: action.decidedBy ? `${action.decidedBy.name} said yes` : "Allowed", tone: "success" };
-    case "waiting":
-      return {
-        text: !action.waitingFor || action.waitingFor.userId === viewerId ? "Waiting for you" : `Waiting for ${firstName(action.waitingFor.name)}`,
-        tone: "agent",
-      };
-    case "denied":
-      return { text: action.decidedBy ? `${action.decidedBy.name} said no` : "Denied", tone: "destructive" };
-    case "expired":
-      return { text: "Nobody answered", tone: "muted" };
-    case "failed":
-      return { text: "Failed", tone: "destructive" };
-    case "refused":
-      return { text: "Off · didn’t run", tone: "muted" };
-    default:
-      return { text: "Canceled", tone: "muted" };
-  }
-}
-
-/** "Claude Code for Sam · task SUP-41", "Routine · Sort the support inbox", "Claude Code for Dana · Sales › Leads". */
-export function actionPlace(action: Pick<PluginAction, "agent" | "person" | "where">): string {
-  const where = action.where;
-  if (where?.kind === "routine") return `Routine · ${where.name}`;
-  const who = `${action.agent.name} for ${firstName(action.person.name)}`;
-  if (!where) return who;
-  if (where.kind === "task") return `${who} · task ${where.taskId}`;
-  if (where.kind === "chat") return `${who} · chat`;
-  return `${who} · ${pathLabel(where.path)}`;
 }
 
 // Write cards (W125) ----------------------------------------------------------------------------
@@ -367,17 +161,52 @@ export function sendLabel(plugin: PluginApproval, count = plugin.items, people =
   return "Allow";
 }
 
+/** What a yes did, once the API says that it went out: "Sent to 4 people", "Saved 3 drafts", "Posted to LinkedIn". */
+export function outWords(plugin: PluginApproval, { calls, people }: GoingOut): string {
+  const { preview, ability, account } = plugin;
+  if (preview.kind === "email") {
+    if (ability.id === "draft") return calls > 1 ? `Saved ${calls} drafts` : "Saved in Drafts";
+    if (answersOf(plugin) === "reply" || people.length === 0) return calls > 1 ? `Sent ${calls} replies` : "Sent";
+    return people.length === 1 ? `Sent to ${people[0]}` : `Sent to ${people.length} people`;
+  }
+  if (preview.kind === "post") return calls > 1 ? `Posted ${calls} to ${account.providerName}` : `Posted to ${account.providerName}`;
+  if (preview.kind === "message") return calls > 1 ? `Sent ${calls} messages` : `Sent to ${preview.to}`;
+  return "Done";
+}
+
 /**
  * An email card's title once someone is taken out, in the API's words: "Send this email to 2
  * people?", "Send 2 emails to 2 people?" when they aren't one and the same, "Send this reply?".
  */
-export function titleFor(plugin: PluginApproval, { calls, people }: ReturnType<typeof goingOut>, same: boolean): string {
+export function titleFor(plugin: PluginApproval, { calls, people }: GoingOut, same: boolean): string {
   if (plugin.ability.id === "draft") return calls === 1 ? "Save this draft?" : `Save ${calls} drafts?`;
   const answers = answersOf(plugin);
   if (answers === "reply") return calls === 1 ? "Send this reply?" : `Send ${calls} replies?`;
   const one = calls === 1 || same;
   const what = answers === "forward" ? `Forward ${one ? "this" : `${calls} emails`}` : `Send ${one ? "this email" : `${calls} emails`}`;
   return `${what} to ${people.length === 1 ? people[0] : `${people.length} people`}?`;
+}
+
+/** One line of a subject, for a title. */
+const inOneLine = (value: unknown): string => (typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "");
+
+/**
+ * What a list calls the card: "Send “Your notes are back”?", "Save the draft “Price change”?",
+ * "Post to LinkedIn?", "Message #support?". The API's own title says whom an email goes to, which
+ * the card says too; its subject is what tells it from the next one. Any other title stays as it is.
+ */
+export function cardQuestion(plugin: PluginApproval, title: string): string {
+  const { preview, items } = plugin;
+  if (preview.kind === "email") {
+    const subjects = new Set((plugin.inputs ?? [undefined]).map((call) => inOneLine(call && preview.paths?.subject ? getPath(call, preview.paths.subject) : preview.subject)));
+    const [subject] = subjects;
+    if (/^Save (?:a draft|\d+ drafts) /.test(title)) return items > 1 ? `Save ${items} drafts?` : subject ? `Save the draft “${subject}”?` : "Save the draft?";
+    if (/^Send (?:this email|\d+ (?:different )?emails)\b/.test(title)) return subjects.size > 1 ? `Send ${items} emails?` : subject ? `Send “${subject}”?` : title;
+  }
+  // Which of the app's accounts it goes through stands over the card.
+  if (preview.kind === "post") return title.replace(/^(Post (?:\d+ times )?to .+?) as .+\?$/, "$1?");
+  if (preview.kind === "message") return title.replace(/^Send a message (?:in|to) (.+\?)$/, "Message $1");
+  return title;
 }
 
 /** The edit button: "Edit the draft", "Edit the post", "Edit the message"; null when it can't be edited here. */
@@ -532,10 +361,19 @@ export function hasEdits(plugin: PluginApproval, edits: CardEdits): boolean {
   return editedInputs(plugin, edits).some((call, n) => call !== plugin.inputs?.[n]);
 }
 
-/** What still goes out after the edits: how many calls, and everyone they go to, once each. */
-export function goingOut(plugin: PluginApproval, edits: CardEdits): { calls: number; people: string[] } {
-  if (!plugin.inputs) return { calls: plugin.items, people: recipients(plugin) };
-  const calls = editedInputs(plugin, edits).filter((call) => call !== null);
+/** What goes out: how many calls, and everyone they go to, once each. */
+export interface GoingOut {
+  calls: number;
+  people: string[];
+}
+
+/** What still goes out after the edits. */
+export const goingOut = (plugin: PluginApproval, edits: CardEdits): GoingOut => goingOutWith(plugin, plugin.inputs && editedInputs(plugin, edits));
+
+/** The same for calls as they are sent, null for one that isn't. */
+export function goingOutWith(plugin: PluginApproval, inputs: ReadonlyArray<Input | null> | undefined): GoingOut {
+  if (!inputs) return { calls: plugin.items, people: recipients(plugin) };
+  const calls = inputs.filter((call) => call !== null);
   const people = new Map<string, string>();
   for (const call of calls) {
     for (const field of ["to", "cc", "bcc"]) for (const address of addressesOf(textAt(plugin, call, field))) people.set(address.toLowerCase(), people.get(address.toLowerCase()) ?? address);

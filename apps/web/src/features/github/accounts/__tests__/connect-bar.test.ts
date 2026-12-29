@@ -5,8 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import type { GithubAccount, GithubAccountConnection } from "../types";
 
-let preview = true;
-vi.mock("@/features/github/git-preview", () => ({ gitPreview: () => preview }));
 vi.mock("@/lib/api", () => ({ api: { request: vi.fn(() => new Promise(() => undefined)) } }));
 
 const { githubAccountKeys } = await import("../api");
@@ -31,7 +29,6 @@ const NOW = new Date("2026-12-17T12:00:00Z").getTime();
 /** This device's storage, in memory. */
 let stored: Map<string, string>;
 beforeEach(() => {
-  preview = true;
   stored = new Map();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => stored.get(key) ?? null,
@@ -96,14 +93,13 @@ describe("× on the bar", () => {
 });
 
 describe("the bar", () => {
-  it("not connected: Comment and review as yourself, Connect GitHub and ×", () => {
+  it("not connected: Comment and review as yourself, Connect GitHub and ×, in one quiet line", () => {
     const html = bar(NOT_CONNECTED);
     expect(html).toContain('data-variant="connect"');
-    expect(html).toContain("bg-tint");
+    expect(html).not.toMatch(/bg-tint|bg-primary/);
     expect(html).toContain(">Comment and review as yourself</p>");
     expect(html).toMatch(/<button[^>]*>Connect GitHub<\/button>/);
     expect(html).toContain('aria-label="Hide for 30 days"');
-    expect(html).toContain('data-provider="github"');
   });
 
   it("needs reconnecting: Your GitHub sign-in ended and Connect again, with no ×", () => {
@@ -126,12 +122,6 @@ describe("the bar", () => {
     expect(bar(ENDED)).toContain("Your GitHub sign-in ended");
     vi.setSystemTime(NOW + 30 * DAY + 1);
     expect(bar(NOT_CONNECTED)).toContain("Comment and review as yourself");
-  });
-
-  it("is nothing at all until git parity ships", () => {
-    preview = false;
-    expect(bar(NOT_CONNECTED)).toBe("");
-    expect(bar(ENDED)).toBe("");
   });
 
   it("spins Connect while the API answers", () => {

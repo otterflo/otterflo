@@ -1,15 +1,20 @@
 import { designDisplayName } from "@otterflo/design";
+import type { Author } from "@/lib/storage/types";
 import { getNode, pathOf, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 import { isDesignNode } from "@/features/files/display-name";
+import { lastDesignChange } from "../preview/preview-model";
 
-/** A design as the Designs page lists it. */
+/** A design as the Designs page lists it, or a brand kit (./brand-kits.ts). */
 export interface DesignEntry {
   node: TreeNode;
-  /** Its name, without a legacy `.design` ending: "Social posts". */
+  /** Its name, without a legacy `.design` ending: "Social posts". A kit's is "Acme brand kit". */
   stem: string;
   /** The folder it's in: "/Marketing/Spring launch". */
   folderPath: string;
+  /** When anything in it changed last, and who changed it. */
   updatedAt: string;
+  updatedBy: Author;
+  isKit?: boolean;
 }
 
 const listCache = new WeakMap<TreeState, DesignEntry[]>();
@@ -38,11 +43,23 @@ export function listDesigns(state: TreeState): DesignEntry[] {
     if (!isDesignNode(node, state) || insideDesign(state, node)) continue;
     const path = pathOf(state, node.id) ?? node.path;
     const folderPath = path.slice(0, path.lastIndexOf("/")) || "/";
-    designs.push({ node, stem: designDisplayName(node.name), folderPath, updatedAt: node.updatedAt });
+    const change = lastDesignChange(state, node.id) ?? { at: node.updatedAt, by: node.updatedBy };
+    designs.push({ node, stem: designDisplayName(node.name), folderPath, updatedAt: change.at, updatedBy: change.by });
   }
-  designs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.stem.localeCompare(b.stem));
+  designs.sort(newestFirst);
   listCache.set(state, designs);
   return designs;
+}
+
+const timeOf = (design: Pick<DesignEntry, "updatedAt">): number => Date.parse(design.updatedAt) || 0;
+
+export const byName = (a: DesignEntry, b: DesignEntry): number => a.stem.localeCompare(b.stem, undefined, { numeric: true, sensitivity: "base" });
+export const newestFirst = (a: DesignEntry, b: DesignEntry): number => timeOf(b) - timeOf(a) || byName(a, b);
+
+/** The newest change in any of them, in milliseconds: whether a closed section has something new (features/side-panel/new-dot.ts). */
+export function newestChange(designs: readonly DesignEntry[]): number | null {
+  const latest = Math.max(0, ...designs.map(timeOf));
+  return latest > 0 ? latest : null;
 }
 
 /** The designs whose name or folder holds `query` (case-insensitive); all of them for an empty one. */

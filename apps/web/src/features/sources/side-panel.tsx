@@ -1,13 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import type { KeyboardEvent } from "react";
 import { TreeReadOnly, TreeRow } from "@otterflo/ui/components/tree";
-import { cn } from "@otterflo/ui/lib/utils";
 import { at } from "@/lib/links";
 import { rulesQuery, schemaQuery, type Source } from "./api";
 import { isQueryable } from "./connect";
 import { maskedCount } from "./rules";
 import { DatabaseTile, MaskedIcon, RelationIcon, StatusDot } from "./source-bits";
-import { UnreachableBadge } from "./runner-source-bits";
+import { Unreachable } from "./runner-source-bits";
 import { tableId } from "./table-query";
 
 /** Connect Postgres (W37), in the Plugins activity. */
@@ -96,7 +95,6 @@ export function SourceRows({
       <TreeRow
         data-tree-row=""
         depth={depth}
-        strong
         expanded={expanded}
         selected={selected}
         tabIndex={focusable ? 0 : -1}
@@ -105,8 +103,7 @@ export function SourceRows({
           queryable ? (
             <TreeReadOnly label="Read-only" />
           ) : source.runner && source.status === "unreachable" ? (
-            // W103: a database whose runner is gone or can't reach it.
-            <UnreachableBadge compact />
+            <Unreachable />
           ) : (
             <StatusDot status={source.status} />
           )
@@ -146,10 +143,7 @@ export function SourceRows({
                   table.masked > 0 ? (
                     <span
                       title={`${table.masked} masked ${table.masked === 1 ? "column" : "columns"}`}
-                      className={cn(
-                        "flex h-4 items-center gap-[3px] rounded-[4px] px-1 text-2xs font-semibold",
-                        isSelected ? "bg-background text-tint-foreground" : "bg-accent text-muted-foreground",
-                      )}
+                      className="flex h-4 items-center gap-[3px] rounded-[4px] bg-chip px-1 text-2xs font-semibold text-chip-foreground"
                     >
                       <MaskedIcon className="size-2.5" />
                       {table.masked}

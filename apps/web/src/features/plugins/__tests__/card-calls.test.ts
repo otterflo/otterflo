@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readPluginApproval } from "../approval";
-import { attachmentsLine, cardPages, fieldText, shownWhole } from "../card-calls";
+import { cardPages, fieldText, shownWhole } from "../card-calls";
 import { editedInputs, withoutAddress } from "../format";
 import type { EmailPreview, PluginApproval } from "../types";
 import { EMAIL_CARD, FORWARD_CARD, POST_CARD, REPLY_CARD } from "./fixtures";
@@ -43,10 +43,7 @@ describe("a write card shows the call itself, whole", () => {
       { filename: "terms.txt", mimeType: "text/plain", contentBase64: file(12) },
     ];
     const plugin = cardFor({ to: ["riley@globex.example"], subject: "Invoice", text: "Attached.", attachments }, { attachments: [{ name: "invoice.pdf", size: null }] });
-    const preview = cardPreview(plugin);
-    expect(preview).toMatchObject({ attachments: [{ name: "invoice.pdf", size: 48_000 }, { name: "terms.txt", size: 12 }], more: [] });
-    expect(preview.kind === "email" && attachmentsLine(preview.attachments)).toBe("2 attachments · invoice.pdf (48 KB) · terms.txt (12 B)");
-    expect(attachmentsLine([{ name: "invoice.pdf", size: null }])).toBe("1 attachment · invoice.pdf");
+    expect(cardPreview(plugin)).toMatchObject({ attachments: [{ name: "invoice.pdf", size: 48_000 }, { name: "terms.txt", size: 12 }], more: [] });
   });
 
   it("names a file of the most an email takes, in one line or wrapped as mail wraps it", () => {

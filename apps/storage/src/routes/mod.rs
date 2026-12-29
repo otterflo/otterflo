@@ -63,6 +63,7 @@ pub fn router(state: AppState) -> Router {
             "/v1/nodes/{node_id}",
             get(nodes::get).patch(nodes::update).delete(nodes::delete),
         )
+        .route("/v1/nodes/{node_id}/undelete", post(nodes::undelete))
         .route("/v1/nodes/{node_id}/content", get(files::read).put(files::write))
         .route("/v1/nodes/{node_id}/versions", get(files::versions))
         .route("/v1/nodes/{node_id}/restore", post(files::restore))
@@ -150,6 +151,19 @@ pub(crate) fn check_media_type(text: &str) -> ApiResult<String> {
 /// (`application/octet-stream`), and curl's default for `--data-binary`.
 const UNKNOWN_TYPES: [&str; 2] = [OCTET_STREAM, "application/x-www-form-urlencoded"];
 
+const TYPESCRIPT: &str = "text/typescript";
+
+/// TypeScript's endings are a video's too, and browsers and systems name that type. In a
+/// workspace they are code: people read it and agents search it.
+pub(crate) fn is_typescript(name: &str) -> bool {
+    let extension = name.rsplit_once('.').map(|(_, extension)| extension);
+    extension.is_some_and(|e| {
+        ["ts", "mts", "cts"]
+            .iter()
+            .any(|each| e.eq_ignore_ascii_case(each))
+    })
+}
+
 /// The media type of new content: the request's `Content-Type`, else a guess from the file
 /// name, else the previous version's, else `application/octet-stream`. The types in
 /// [`UNKNOWN_TYPES`] count as no `Content-Type`.
@@ -167,10 +181,13 @@ pub(crate) fn pick_media_type(
             let generic = checked
                 .parse::<mime::Mime>()
                 .is_ok_and(|m| UNKNOWN_TYPES.contains(&m.essence_str()));
-            if !generic {
+            if !generic && !(checked.starts_with("video/") && is_typescript(name)) {
                 return Ok(checked);
             }
         }
+    }
+    if is_typescript(name) {
+        return Ok(TYPESCRIPT.to_string());
     }
     if let Some(guess) = mime_guess::from_path(name).first() {
         return Ok(guess.essence_str().to_string());
@@ -225,5 +242,23 @@ mod tests {
             "text/markdown"
         );
         assert!(pick_media_type(Some(&header("not a type")), "a", None).is_err());
+        // TypeScript, whatever its ending is taken for.
+        for name in ["app.ts", "vite.config.mts", "Old.CTS"] {
+            for given in [None, Some("video/mp2t"), Some("video/vnd.dlna.mpeg-tts")] {
+                let given = given.map(header);
+                assert_eq!(
+                    pick_media_type(given.as_ref(), name, None).unwrap(),
+                    "text/typescript"
+                );
+            }
+        }
+        assert_eq!(
+            pick_media_type(Some(&header("text/plain")), "app.ts", None).unwrap(),
+            "text/plain"
+        );
+        assert_eq!(
+            pick_media_type(Some(&header("video/mp4")), "clip.mp4", None).unwrap(),
+            "video/mp4"
+        );
     }
 }

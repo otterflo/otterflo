@@ -3,7 +3,9 @@ import { useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
 import { toast } from "@otterflo/ui/components/sonner";
-import { HugeiconsIcon, LockKeyIcon, Logout03Icon } from "@otterflo/ui/lib/icons";
+import { CUT, showCutText } from "@otterflo/ui/lib/cut-text";
+import { HugeiconsIcon, LockKeyIcon } from "@otterflo/ui/lib/icons";
+import { PeopleError } from "@/features/people/person-row";
 import { queryKeys } from "@/lib/api/queries";
 import { chatKeys, chatMembersQuery, chatsApi, type ChatMembers } from "./api";
 import { firstName } from "./format";
@@ -31,8 +33,8 @@ export function PeopleDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0 p-0">
-        {open ? <PeopleBody chatId={chatId} chatTitle={chatTitle} workspaceId={workspaceId} viewerId={viewerId} /> : null}
+      <DialogContent className="sm:max-w-[480px]">
+        <PeopleBody chatId={chatId} chatTitle={chatTitle} workspaceId={workspaceId} viewerId={viewerId} />
       </DialogContent>
     </Dialog>
   );
@@ -63,30 +65,38 @@ function PeopleBody({ chatId, chatTitle, workspaceId, viewerId }: { chatId: stri
 
   return (
     <>
-      <DialogHeader className="pt-4 pr-12 pl-4.5">
+      <DialogHeader>
         <DialogTitle>People in this chat</DialogTitle>
-        <DialogDescription className="truncate">{chatTitle}</DialogDescription>
+        <DialogDescription {...CUT} onPointerEnter={showCutText} className="truncate">
+          {chatTitle}
+        </DialogDescription>
       </DialogHeader>
-      <div className="flex flex-col gap-3.5 px-4.5 pt-3.5 pb-4.5">
-        <p className="flex h-8 items-center gap-2 rounded-md bg-muted px-2.5 text-xs text-muted-foreground">
-          <HugeiconsIcon icon={LockKeyIcon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0" />
-          Only {data ? firstName(data.creator.name) : "its creator"} can add people or change their access.
+      <div className="flex flex-col gap-3.5">
+        <p className="flex items-start gap-2 text-xs text-muted-foreground">
+          <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span>
+            {isMember && data ? `Shared by ${firstName(data.creator.name)}. ` : ""}Only {data ? firstName(data.creator.name) : "its creator"} can add people or change their access.
+          </span>
         </p>
         {data ? (
           <PeopleWithAccess members={data} viewerId={viewerId} />
+        ) : sharing.isError ? (
+          <PeopleError onRetry={() => void sharing.refetch()} retrying={sharing.isFetching}>
+            Couldn't load who's in this chat.
+          </PeopleError>
         ) : (
-          <p className="text-xs text-muted-foreground">{sharing.isError ? "Couldn't load who's in this chat." : "Loading"}</p>
+          <p role="status" className="text-sm text-muted-foreground">
+            Loading
+          </p>
         )}
       </div>
-      <DialogFooter className="mx-0 mb-0 gap-2 rounded-b-xl bg-sidebar px-3.5 py-2.5 sm:justify-start">
+      <DialogFooter>
         {isMember ? (
-          <Button variant="ghost" loading={leaving} onClick={() => void leave()} className="px-1 text-destructive hover:text-destructive">
-            <HugeiconsIcon icon={Logout03Icon} strokeWidth={1.5} data-icon="inline-start" />
+          <Button variant="ghost" loading={leaving} onClick={() => void leave()} className="font-normal text-muted-foreground sm:mr-auto sm:-ml-4">
             Leave chat
           </Button>
         ) : null}
-        <span className="flex-1" />
-        <DialogClose render={<Button variant="outline" shortcut="escape" />}>Done</DialogClose>
+        <DialogClose render={<Button shortcut="escape" />}>Done</DialogClose>
       </DialogFooter>
     </>
   );

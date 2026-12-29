@@ -35,9 +35,9 @@ export function useMyMachine(workspaceId: string) {
   return useQuery({ ...myMachineQuery(workspaceId), refetchInterval: (query) => machinePollMs(query.state.data) });
 }
 
-/** Whether this server offers cloud machines, for the settings navigation. */
-export function useMachinesOffered(workspaceId: string): boolean {
-  const query = useQuery({ ...myMachineQuery(workspaceId), staleTime: 60_000 });
+/** Whether this server offers cloud machines, for the list of settings pages. `ask` false leaves the server alone. */
+export function useMachinesOffered(workspaceId: string, ask = true): boolean {
+  const query = useQuery({ ...myMachineQuery(workspaceId), staleTime: 60_000, enabled: ask });
   return query.data?.offered === true;
 }
 

@@ -1,7 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
 import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
+import { safeText } from '../../common/lib/safe-text.js';
 import { RunDto } from './runs.dto.js';
 import { EFFORTS, type Effort } from '../lib/effort.js';
 import { AGENT_ID_PATTERN } from '../lib/agents-catalog.js';
@@ -41,6 +42,9 @@ export class FixesCheckInputDto {
   @Length(1, CHECK_NAME_MAX)
   check: string;
 }
+
+/** The most characters of `note`. */
+export const MAX_NOTE = 4_000;
 
 /** `POST /v1/tasks/:taskId/runs`. */
 export class StartTaskRunDto {
@@ -128,6 +132,20 @@ export class StartTaskRunDto {
   @ValidateNested()
   @Type(() => FixesCheckInputDto)
   fixesCheck?: FixesCheckInputDto;
+
+  @ApiPropertyOptional({
+    example: 'Make it shorter, and drop the second table.',
+    minLength: 1,
+    maxLength: MAX_NOTE,
+    description:
+      'What you ask for now, such as a change to what an earlier run made (contracts/tasks-api.md, "Words for the agent"): saved as your comment on the task, ' +
+      "and told to the agent after the task's own instruction. When the run doesn't start, nothing is saved.",
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? safeText(value).trim() : value))
+  @IsString()
+  @Length(1, MAX_NOTE)
+  note?: string;
 }
 
 /** At most this many tasks in one `POST /v1/workspaces/:id/task-runs` (contracts/github.md, "Running several at once"). */

@@ -7,6 +7,7 @@ import { Cancel01Icon, Clock01Icon, HugeiconsIcon, Tick02Icon, UnavailableIcon }
 import { cn } from "@otterflo/ui/lib/utils";
 import { queryKeys } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { UnsentMessage, WordButton } from "@/features/chats/sent-while-working";
 import { budgetsQuery } from "./api";
 import { budgetAllowsRuns, budgetNotes, budgetNoteText } from "./budget-notes";
 import { BudgetGauge } from "./spend-bits";
@@ -31,7 +32,7 @@ import {
 } from "./requests";
 
 /*
- * Asking to go over a budget, where a run is refused (W44): the refusal in the task's start
+ * Asking to go over a budget, where a run is refused: the refusal in the task's start
  * popover with Ask to go over, the same offer when a chat message's run is refused, and Ask to
  * carry on under a run a budget stopped. Owners and admins answer in their Inbox
  * (./inbox-rows.tsx). A chat message asked about leaves the composer and waits above it until it
@@ -53,10 +54,10 @@ export function useAskToGoOver() {
   });
 }
 
-/** The refusal, as the start popover shows it (W44 · run refused). */
+/** The refusal, as the start popover shows it. */
 export function BudgetRefusedPanel({ refusal, className }: { refusal: BudgetRefusal; className?: string }) {
   return (
-    <div role="alert" className={cn("flex items-start gap-2.5 border-y border-destructive/20 bg-destructive/6 px-3 pt-3 pb-2.5 dark:bg-destructive/10", className)}>
+    <div role="alert" className={cn("flex items-start gap-2.5 border-y border-destructive/20 bg-destructive/8 px-3 pt-3 pb-2.5", className)}>
       <BudgetGauge percent={100} level="spent" className="mt-px" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="text-sm font-semibold text-foreground">{refusalTitle(refusal)}</p>
@@ -127,7 +128,7 @@ export function noteBudgetRefusal(error: unknown, context: { workspaceId: string
 }
 
 /**
- * Above a chat's composer after a budget refused its run (W44): the budget is spent until it
+ * Above a chat's composer after a budget refused its run: the budget is spent until it
  * resets, the person can still write, and a new run needs an OK. Ask to go over sends the refused
  * start through the same flow as everywhere (`useAskToGoOver`); once asked, the message leaves the
  * composer (`onAsked`) and waits above it (`ChatAskedMessages`). While an earlier message of theirs
@@ -193,7 +194,7 @@ export function ChatBudgetNote({
           Ask to go over
         </Button>
       )}
-      <Button variant="ghost" size="icon-sm" aria-label="Dismiss" onClick={() => notes.clear(chatId)} className="shrink-0">
+      <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={() => notes.clear(chatId)} className="shrink-0">
         <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
       </Button>
     </div>
@@ -234,7 +235,7 @@ export function useChatAsks(workspaceId: string, chatId: string | null): ChatAsk
 }
 
 /**
- * A message asked about, waiting above the composer (W44): sent as soon as an owner or admin
+ * A message asked about, waiting above the composer: sent as soon as an owner or admin
  * allows it, so it isn't in the chat yet and can't be sent twice. One that wasn't sent says why,
  * with Edit (back into the composer) and Dismiss; both mark the request's outcome done.
  */
@@ -247,48 +248,35 @@ export function ChatAskedMessages({ workspaceId, asks, onEdit }: { workspaceId: 
   });
   return (
     <>
-      {asks.map((ask) => (
-        <div key={ask.requestId} className="flex flex-col items-end gap-1.5">
-          <div className="max-w-[min(498px,85%)] rounded-[14px] border border-dashed border-border-focus/60 bg-subtle/50 px-3.5 py-[7px] text-reading tracking-[-0.01em] break-words whitespace-pre-wrap text-muted-foreground">
-            {ask.content}
-          </div>
-          <div className="flex min-w-0 items-center gap-1.5 text-xs">
-            {ask.state === "waiting" ? (
-              <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
-                <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-                <span className="truncate">Sends once an owner or admin allows it</span>
-              </span>
-            ) : (
-              <>
-                <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
-                  <HugeiconsIcon icon={UnavailableIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-                  <span className="truncate">Not sent: {ask.reason}</span>
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={done.isPending}
-                  onClick={() => {
-                    onEdit(ask.content);
-                    done.mutate(ask.requestId);
-                  }}
-                >
-                  Edit
-                </Button>
-                <Button size="icon-sm" variant="ghost" aria-label="Dismiss" disabled={done.isPending} onClick={() => done.mutate(ask.requestId)}>
-                  <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
-                </Button>
-              </>
-            )}
-          </div>
-        </div>
-      ))}
+      {asks.map((ask) =>
+        ask.state === "waiting" ? (
+          <UnsentMessage key={ask.requestId} content={ask.content} icon={Clock01Icon}>
+            <span className="min-w-0">Sends once an owner or admin allows it</span>
+          </UnsentMessage>
+        ) : (
+          <UnsentMessage key={ask.requestId} content={ask.content}>
+            <span className="min-w-0 wrap-anywhere">Not sent: {ask.reason}</span>
+            <WordButton
+              disabled={done.isPending}
+              onClick={() => {
+                onEdit(ask.content);
+                done.mutate(ask.requestId);
+              }}
+            >
+              Edit
+            </WordButton>
+            <WordButton disabled={done.isPending} onClick={() => done.mutate(ask.requestId)}>
+              Dismiss
+            </WordButton>
+          </UnsentMessage>
+        ),
+      )}
     </>
   );
 }
 
 /**
- * Under a run a budget stopped (W44 · run stopped mid-way), for its person: Ask to carry on, or
+ * Under a run a budget stopped, for its person: Ask to carry on, or
  * where the request stands. Allowed, the run carries on in a new run.
  */
 export function BudgetStopNotice({
@@ -321,35 +309,26 @@ function CarryOn({ runId, className }: { runId: string; className?: string }) {
   const answered = request && request.status !== "pending" ? request : null;
   const canAsk = spend.requestable && !waiting && !(answered && (answered.status === "allowed" || answered.status === "raised"));
 
+  const says = waiting
+    ? "Asked to carry on. It starts again as soon as an owner or admin allows it."
+    : answered?.status === "allowed" || answered?.status === "raised"
+      ? `${answered.decidedBy?.name.split(/\s+/)[0] ?? "An owner"} ${answered.status === "allowed" ? "allowed it" : "raised the budget"}${
+          answered.startedRunId ? ": it carries on in a new run." : `, but it couldn't start again: ${answered.startError ?? "try again"}.`
+        }`
+      : answered?.status === "denied"
+        ? `${answered.decidedBy?.name.split(/\s+/)[0] ?? "An owner"} didn't let it go over.`
+        : answered?.status === "expired"
+          ? "Nobody answered within 7 days."
+          : `An owner or admin can let it carry on past ${askerPossessive(spend.refusedBy)} budget.`;
+  const icon = waiting ? Clock01Icon : answered?.status === "allowed" || answered?.status === "raised" ? Tick02Icon : answered ? UnavailableIcon : null;
+
   return (
-    <ShortcutScope className={cn("flex min-h-8 items-center gap-2 text-xs text-muted-foreground", className)}>
-      {waiting ? (
-        <>
-          <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">Asked to carry on. It starts again as soon as an owner or admin allows it.</span>
-        </>
-      ) : answered?.status === "allowed" || answered?.status === "raised" ? (
-        <>
-          <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-success" />
-          <span className="min-w-0 flex-1 truncate">
-            {answered.decidedBy?.name.split(/\s+/)[0] ?? "An owner"} {answered.status === "allowed" ? "allowed it" : "raised the budget"}
-            {answered.startedRunId ? ": it carries on in a new run." : `, but it couldn't start again: ${answered.startError ?? "try again"}.`}
-          </span>
-        </>
-      ) : (
-        <>
-          {answered?.status === "denied" || answered?.status === "expired" ? (
-            <HugeiconsIcon icon={UnavailableIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-          ) : null}
-          <span className="min-w-0 flex-1 truncate">
-            {answered?.status === "denied"
-              ? `${answered.decidedBy?.name.split(/\s+/)[0] ?? "An owner"} didn't let it go over.`
-              : answered?.status === "expired"
-                ? "Nobody answered within 7 days."
-                : `An owner or admin can let it carry on past ${askerPossessive(spend.refusedBy)} budget.`}
-          </span>
-        </>
-      )}
+    <ShortcutScope className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground", className)}>
+      {/* The button goes under the words where there is no room beside them. */}
+      <span className="flex min-w-0 flex-[1_1_200px] items-start gap-2">
+        {icon ? <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className={cn("mt-0.5 size-4 shrink-0", icon === Tick02Icon && "text-success")} /> : null}
+        <span className="min-w-0 wrap-anywhere">{says}</span>
+      </span>
       {canAsk ? (
         <Button
           size="sm"
@@ -371,4 +350,3 @@ function CarryOn({ runId, className }: { runId: string; className?: string }) {
     </ShortcutScope>
   );
 }
-

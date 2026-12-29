@@ -1,5 +1,5 @@
 /*
- * Each lookup's icon in P10's rows (the catalog has none of its own): Hugeicons, drawn in ink on
+ * Each lookup's icon in its row (the catalog has none of its own): Hugeicons, drawn in ink on
  * a muted tile. A lookup the screens don't know yet gets the search icon.
  */
 import {

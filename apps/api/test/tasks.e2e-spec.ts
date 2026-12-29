@@ -238,7 +238,7 @@ describe('team keys, projects and tasks (e2e)', () => {
       expect(Object.keys(board[0]!).sort()).toEqual(
         [
           'assignee', 'createdAt', 'createdBy', 'design', 'due', 'error', 'helperOf', 'icon', 'id', 'labels', 'lastGoodVersion', 'lastRun', 'nodeId', 'parent', 'path', 'priority',
-          'projectId', 'rank', 'recovered', 'reviewer', 'running', 'status', 'teamId', 'title', 'unreadFields', 'updatedAt',
+          'projectId', 'rank', 'recovered', 'reviewer', 'running', 'startedBy', 'status', 'teamId', 'title', 'unreadFields', 'updatedAt',
         ].sort(),
       );
       // Who made each task, from its file's first version (lists show it, as the task does).

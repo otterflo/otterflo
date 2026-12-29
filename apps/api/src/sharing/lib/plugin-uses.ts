@@ -10,11 +10,11 @@ import { MAP_ROOTS_REF } from '../../workspace-map/lib/chat-scope.js';
 import { OTTERFLO_SERVER } from './step-places.js';
 
 /**
- * The plugin tools that reach an account: what they return is the account's. The others
- * (list_plugins, find_plugin_apis, describe_plugin_api) read nothing from one, and like these work
- * in no folder (step-places.ts, PLUGIN_TOOL_ARGS).
+ * The plugin tools that reach an account: what they return is the account's, its rules included. The
+ * others (list_plugins, find_plugin_apis, describe_plugin_api) read nothing from one, and like these
+ * work in no folder (step-places.ts, PLUGIN_TOOL_ARGS).
  */
-export const PLUGIN_CALL_TOOLS: ReadonlySet<string> = new Set(['run_plugin_api', 'get_plugin_result']);
+export const PLUGIN_CALL_TOOLS: ReadonlySet<string> = new Set(['run_plugin_api', 'get_plugin_result', 'change_plugin_rules']);
 
 /** The step the API records for `plugin.used` in `run_roots` (`ref`). */
 export const PLUGIN_USE_REF = 'plugin';
@@ -204,11 +204,11 @@ export function accountNames(ids: readonly string[], reader: PluginReader): stri
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
-/** What a plugin tool's step names of its account: an id or a handle (run_plugin_api), a request (get_plugin_result), or nothing it can be told by. */
+/** What a plugin tool's step names of its account: its name, handle or id (run_plugin_api, change_plugin_rules), a request (get_plugin_result), or nothing it can be told by. */
 export type PluginStepTarget = { kind: 'plugin'; name: string } | { kind: 'request'; requestId: string } | { kind: 'unknown' };
 
 /**
- * The account a `run_plugin_api` or `get_plugin_result` step names, from what the runner sent on
+ * The account a step of one of PLUGIN_CALL_TOOLS names, from what the runner sent on
  * `step.started` (or a card's input). Anything it can't read is `unknown`: the step then counts
  * every account its person could use.
  */

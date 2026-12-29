@@ -1,10 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useId } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
+  AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@otterflo/ui/components/alert-dialog";
@@ -24,9 +26,9 @@ import {
 import { startFreshCopy, startFreshFailure } from "./session-state";
 
 /*
- * W118: Start fresh, in the chat's and the task's menu, and its confirmation: what stays (the
- * chat, saved files, branch and commits) and what is cleared (installed tools, unsaved scratch
- * work, open programs). For when an agent is stuck on old setup; rarely needed.
+ * Start fresh, in the chat's and the task's menu, and its confirmation: what stays (the chat, saved
+ * files, branch and commits) and what is cleared (installed tools, unsaved scratch work, open
+ * programs). For when an agent is stuck on old setup; rarely needed.
  */
 
 /** The menu item's icon and two lines. */
@@ -56,33 +58,33 @@ export function StartFreshMenuItem({ kind, onSelect }: { kind: "chat" | "task"; 
 const STAYS: IconSvgElement[] = [ChatOutlineIcon, FolderOutlineIcon, BranchOutlineIcon];
 const CLEARED: IconSvgElement[] = [ToolsOutlineIcon, ScratchOutlineIcon, ProgramsOutlineIcon];
 
-/** What stays and what is cleared, side by side: green for what stays, gray for what goes. */
+/** What stays and what is cleared, side by side; under each other where the window is narrow. */
 export function StartFreshPanels({ kind }: { kind: "chat" | "task" }) {
   const copy = startFreshCopy(kind);
   return (
-    <div className="flex gap-2.5">
-      <div className="flex flex-1 basis-0 flex-col gap-1.75 rounded-md border border-[#DCFCE7] bg-[#F0FDF4] p-2.5 dark:border-success/20 dark:bg-success/10">
-        <span className="text-xs leading-4 font-semibold text-success">{copy.staysTitle}</span>
-        {copy.stays.map((label, index) => (
-          <PanelLine key={label} icon={STAYS[index]!} label={label} iconClassName="text-foreground" />
-        ))}
-      </div>
-      <div className="flex flex-1 basis-0 flex-col gap-1.75 rounded-md border border-border bg-muted p-2.5">
-        <span className="text-xs leading-4 font-semibold text-muted-foreground">{copy.clearedTitle}</span>
-        {copy.cleared.map((label, index) => (
-          <PanelLine key={label} icon={CLEARED[index]!} label={label} iconClassName="text-muted-foreground" />
-        ))}
-      </div>
+    <div className="flex flex-wrap gap-x-4 gap-y-3.5">
+      <Panel title={copy.staysTitle} icons={STAYS} lines={copy.stays} />
+      <Panel title={copy.clearedTitle} icons={CLEARED} lines={copy.cleared} />
     </div>
   );
 }
 
-function PanelLine({ icon, label, iconClassName }: { icon: IconSvgElement; label: string; iconClassName: string }) {
+function Panel({ title, icons, lines }: { title: string; icons: IconSvgElement[]; lines: readonly string[] }) {
+  const id = useId();
   return (
-    <span className="flex items-center gap-1.5">
-      <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className={`size-[13px] shrink-0 ${iconClassName}`} />
-      <span className="text-xs leading-4 text-foreground">{label}</span>
-    </span>
+    <div className="flex flex-[1_1_152px] flex-col gap-1.5">
+      <span id={id} className="text-[12px] leading-4 text-muted-foreground">
+        {title}
+      </span>
+      <ul aria-labelledby={id} className="flex flex-col gap-1.5">
+        {lines.map((line, index) => (
+          <li key={line} className="flex items-start gap-2 text-sm text-foreground">
+            <HugeiconsIcon icon={icons[index]!} strokeWidth={1.5} aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+            {line}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -115,24 +117,19 @@ export function StartFreshDialog({
   });
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="gap-3.5 p-4.5 data-[size=default]:sm:max-w-95">
+      <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{copy.title}</AlertDialogTitle>
           <AlertDialogDescription>{copy.description}</AlertDialogDescription>
         </AlertDialogHeader>
         <StartFreshPanels kind={target.kind} />
-        <div className="flex items-center justify-end gap-2">
-          {/* No key chips (W118); Esc still closes it. */}
-          <AlertDialogCancel shortcut="">{copy.cancel}</AlertDialogCancel>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{copy.cancel}</AlertDialogCancel>
           {/* AlertDialogAction doesn't close the dialog: the mutation does, once it answers. */}
-          <AlertDialogAction
-            loading={startFresh.isPending}
-            onClick={() => startFresh.mutate()}
-            className="bg-foreground text-background hover:bg-foreground/85 focus-visible:bg-foreground/85"
-          >
+          <AlertDialogAction loading={startFresh.isPending} onClick={() => startFresh.mutate()}>
             {copy.confirm}
           </AlertDialogAction>
-        </div>
+        </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
   );

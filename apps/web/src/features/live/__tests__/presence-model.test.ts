@@ -1,8 +1,11 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { PersonPresence } from "@/lib/live/presence";
 import type { Person } from "@/lib/live/protocol";
+import { pageInk } from "@/lib/page-ink";
 import { designMarks } from "../design-presence";
-import { stackFaces, type FaceSubject } from "../faces";
+import { stackFaces, TinyFace, type FaceSubject } from "../faces";
 import { agentLabel, canOpen, placeOf, whereLabel } from "../presence-model";
 
 const PRICING = "8c2e5a3c-1f2b-4c3d-9e8f-0a1b2c3d4e5f";
@@ -36,6 +39,16 @@ describe("face stacks", () => {
     const { shown, rest } = stackFaces([person("Alex", true), person("Sam"), agent("Claude Code"), person("Dana"), person("Jordan")]);
     expect(shown.map((each) => each.name)).toEqual(["Claude Code", "Sam", "Dana"]);
     expect(rest.map((each) => each.name)).toEqual(["Alex", "Jordan"]);
+  });
+});
+
+describe("small faces", () => {
+  it("have the person's own color under a letter, and one that is seen in dark without it", () => {
+    const face = (size: 14 | 16) => renderToStaticMarkup(createElement(TinyFace, { subject: person("Sam"), size }));
+    expect(face(16)).toContain("background-color:#2563EB");
+    expect(face(16)).toContain(">S<");
+    expect(face(14)).toContain(`background-color:${pageInk("#2563EB")}`);
+    expect(face(14)).not.toContain(">S<");
   });
 });
 

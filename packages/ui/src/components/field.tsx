@@ -109,7 +109,7 @@ function FieldContent({ className, ...props }: React.ComponentProps<"div">) {
 
 /**
  * The label of a field. Wrapping a whole `Field` in it makes an option card: radius 12,
- * a 1px line, and a blue line on the tint when its radio or checkbox is chosen.
+ * a 1px line, and the main color's line and a wash of it when its radio or checkbox is chosen.
  */
 function FieldLabel({
   className,
@@ -120,7 +120,7 @@ function FieldLabel({
       data-slot="field-label"
       className={cn(
         "group/field-label peer/field-label flex w-fit gap-2 group-data-[disabled=true]/field:opacity-50",
-        "has-[>[data-slot=field]]:w-full has-[>[data-slot=field]]:flex-col has-[>[data-slot=field]]:rounded-xl has-[>[data-slot=field]]:border has-[>[data-slot=field]]:border-border has-[>[data-slot=field]]:bg-field has-[>[data-slot=field]]:transition-colors has-[>[data-slot=field]]:has-[:focus-visible]:border-border-focus has-[>[data-slot=field]]:has-data-checked:border-primary has-[>[data-slot=field]]:has-data-checked:bg-tint *:data-[slot=field]:gap-2.5 *:data-[slot=field]:px-3.5 *:data-[slot=field]:py-3",
+        "has-[>[data-slot=field]]:w-full has-[>[data-slot=field]]:flex-col has-[>[data-slot=field]]:rounded-xl has-[>[data-slot=field]]:border has-[>[data-slot=field]]:border-line-raised has-[>[data-slot=field]]:bg-field has-[>[data-slot=field]]:transition-colors has-[>[data-slot=field]]:has-[:focus-visible]:border-border-focus has-[>[data-slot=field]]:has-data-checked:border-primary has-[>[data-slot=field]]:has-data-checked:bg-primary/8 *:data-[slot=field]:gap-2.5 *:data-[slot=field]:px-3.5 *:data-[slot=field]:py-3",
         className
       )}
       {...props}

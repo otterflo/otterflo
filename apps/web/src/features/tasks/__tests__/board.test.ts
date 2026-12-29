@@ -7,6 +7,7 @@ import {
   needsFixing,
   patchTask,
   planDrop,
+  planStatus,
   replaceTask,
   sameTask,
   sortTasks,
@@ -147,6 +148,51 @@ describe("matching rows", () => {
       lastGoodVersion: 3,
       unreadFields: ["status"],
     });
+  });
+});
+
+describe("a card after a save", () => {
+  const alex = { type: "user" as const, id: "u_alex", name: "Alex Morgan" };
+  const drew = { type: "user" as const, id: "u_drew", name: "Drew Ellis" };
+  const full = task("MKT-1", "in_review", "a0", {
+    nodeId: "a",
+    icon: "🚀",
+    assignee: alex,
+    reviewer: drew,
+    startedBy: alex,
+    design: "/Marketing/Launch cover",
+    parent: { id: "MKT-9", title: "Launch" },
+    lastRun: { status: "finished", changedFiles: 1, agent: { id: "otterflo", name: "Otterflo" } },
+    designs: ["d1", "d2"],
+  });
+
+  it("keeps its icon, its reviewer, its agent and its pictures when the answer says less", () => {
+    // The answer to a save holds one task: no designs, and from an older server no run, reviewer or icon either.
+    const { designs: _designs, lastRun: _run, reviewer: _reviewer, icon: _icon, startedBy: _startedBy, ...answer } = full;
+    const [next] = replaceTask([full], { ...answer, status: "done", title: "Renamed" } as TaskSummary);
+    expect(next).toEqual({ ...full, status: "done", title: "Renamed" });
+  });
+
+  it("takes what the answer does say, nothing included", () => {
+    const [next] = replaceTask([full], { ...full, reviewer: null, icon: null, lastRun: null, designs: undefined });
+    expect(next).toMatchObject({ reviewer: null, icon: null, lastRun: null, designs: ["d1", "d2"] });
+  });
+
+  it("never takes what only a task's own page has", () => {
+    const answer = { ...full, description: "Long", version: 7, updatedBy: { userId: "u_alex", name: "Alex Morgan", agent: null } } as unknown as TaskSummary;
+    const summary = toSummary(answer);
+    for (const field of ["description", "version", "updatedBy"]) {
+      expect(summary).not.toHaveProperty(field);
+      expect(replaceTask([full], answer)[0]).not.toHaveProperty(field);
+    }
+    expect(summary).toMatchObject({ reviewer: drew, design: "/Marketing/Launch cover", parent: { id: "MKT-9" }, startedBy: alex });
+  });
+});
+
+describe("planStatus", () => {
+  it("changes the status alone, where a place in the column means nothing", () => {
+    expect(planStatus({ status: "todo" }, "in_progress")).toEqual({ status: "in_progress" });
+    expect(planStatus({ status: "todo" }, "todo")).toBeNull();
   });
 });
 

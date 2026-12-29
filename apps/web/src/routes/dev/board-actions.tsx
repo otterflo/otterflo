@@ -16,7 +16,7 @@ import {
   Add01Icon,
   ArrowDataTransferHorizontalIcon,
   ArrowExpand01Icon,
-  ArrowTurnBackwardIcon,
+  Undo02Icon,
   ArrowUp02Icon,
   Cancel01Icon,
   Delete02Icon,
@@ -33,7 +33,7 @@ import { BoardBody, Caption, Group, PinnedExamplesContext, Specimen } from "./ga
 
 const VARIANTS = [
   { variant: "default", name: "Default", label: "Share", icon: UserAdd01Icon, iconLabel: "Share" },
-  { variant: "secondary", name: "Secondary", label: "Rewind", icon: ArrowTurnBackwardIcon, iconLabel: "Rewind" },
+  { variant: "secondary", name: "Secondary", label: "Undo", icon: Undo02Icon, iconLabel: "Undo" },
   { variant: "outline", name: "Outline", label: "Copy link", icon: Link01Icon, iconLabel: "Copy link" },
   { variant: "ghost", name: "Ghost", label: "New chat", icon: Add01Icon, iconLabel: "New chat" },
   { variant: "destructive", name: "Destructive", label: "Deny", icon: Delete02Icon, iconLabel: "Delete" },
@@ -137,7 +137,7 @@ function ButtonMatrix() {
   );
 }
 
-/** ⌘↵ in the approval card and ⌘↵ in the Keep / Rewind bar never collide: each works where focus is. */
+/** ⌘↵ in the approval card and ⌘↵ in a form never collide: each works where focus is. */
 function ShortcutDemo() {
   const [last, setLast] = React.useState("Click into a surface, then press its keys.");
   return (
@@ -161,14 +161,14 @@ function ShortcutDemo() {
         </div>
       </Card>
       <ShortcutScope className="flex h-11 w-[420px] items-center gap-2 rounded-xl border border-border bg-background pr-2 pl-3">
-        <span className="flex-1 text-sm">12 changes</span>
-        <Button variant="ghost" size="sm" shortcut="mod+backspace" onClick={() => setLast("Rewind · keep bar")}>
-          <HugeiconsIcon icon={ArrowTurnBackwardIcon} strokeWidth={1.75} data-icon="inline-start" />
-          Rewind
+        <span className="flex-1 text-sm">2 fields changed</span>
+        <Button variant="ghost" size="sm" shortcut="mod+backspace" onClick={() => setLast("Discard · form")}>
+          <HugeiconsIcon icon={Undo02Icon} strokeWidth={1.75} data-icon="inline-start" />
+          Discard
         </Button>
-        <Button size="sm" shortcut="mod+enter" onClick={() => setLast("Keep · keep bar")}>
+        <Button size="sm" shortcut="mod+enter" onClick={() => setLast("Save · form")}>
           <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} data-icon="inline-start" />
-          Keep
+          Save
         </Button>
       </ShortcutScope>
       <span className="text-xs text-muted-foreground" aria-live="polite">
@@ -391,7 +391,7 @@ function Fields() {
 export function ActionsBoard() {
   return (
     <BoardBody>
-      <Group title="Buttons" note="One blue button per surface. 28 is the default, 24 in dense rows, 32 only on sign-in and onboarding.">
+      <Group title="Buttons" note="One filled button on a page. 28 is the default, 24 in dense rows, 32 only on sign-in and onboarding, 36 for a page's own actions (/dev/parts).">
         <ButtonMatrix />
       </Group>
       <Group title="Shortcut scopes" note="Shortcuts act on whatever has focus: an open dialog first, then the focused card, bar or form.">

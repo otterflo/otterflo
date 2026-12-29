@@ -12,7 +12,12 @@ export function usePlaceChoices(
   workspaceId: string,
   agentId: string | null | undefined,
   options: { enabled?: boolean; blockMac?: string | null; routine?: boolean } = {},
-): { choices: PlaceChoices | null; loaded: boolean } {
+): {
+  choices: PlaceChoices | null;
+  loaded: boolean;
+  /** These are this agent's own places and what fills them in, or the API has said it has none: a pick settled with them stays. */
+  settled: boolean;
+} {
   const enabled = options.enabled !== false && Boolean(agentId);
   // Another agent keeps the last agent's places on screen until its own load, so the rows don't jump.
   const places = useQuery({ ...placesQuery(workspaceId, agentId ?? null), enabled, retry: false, refetchInterval: 30_000, placeholderData: keepPreviousData });
@@ -25,5 +30,6 @@ export function usePlaceChoices(
     return placeChoices(places.data, order.data, { blockMac: options.blockMac });
   }, [places.data, order.data, settings.data, options.blockMac, options.routine]);
   const loaded = !enabled || places.isSuccess || places.isError;
-  return { choices: places.isError ? null : choices, loaded };
+  const settled = !enabled || (places.isFetched && (options.routine ? settings : order).isFetched);
+  return { choices: places.isError ? null : choices, loaded, settled };
 }

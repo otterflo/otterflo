@@ -14,13 +14,14 @@ import { chargeFor } from '../../search-answers/services/search-answers.service.
 import { monthOf } from '../../spend/lib/budget-math.js';
 import { highestRates, worstCaseCents } from '../../spend/lib/model-rates.js';
 import { LedgerService } from '../../spend/services/ledger.service.js';
-import { type DescriptionInputs, descriptionPrompt, readOpenAnswer, readRewriteAnswer } from '../lib/description-prompt.js';
+import { type DescriptionInputs, descriptionPrompt, filesRead, readOpenAnswer, readRewriteAnswer, readRewriteFiles } from '../lib/description-prompt.js';
+import { type FileWords, fileWords } from '../lib/file-words.js';
 import { githubPulls } from '../lib/github-pulls.js';
 import { diffFiles, type GithubFile } from '../lib/patches.js';
 import type { PullRewrite } from '../lib/pull-types.js';
 import { PullGithubService, type PullCtx } from './pull-github.service.js';
 import { PullReadsService } from './pull-reads.service.js';
-import { PullRecordsService } from './pull-records.service.js';
+import { type LinkedConversation, PullRecordsService } from './pull-records.service.js';
 import { PullWritesService } from './pull-writes.service.js';
 
 /** The answer at most, in output tokens: its worst case is held for it. */
@@ -62,8 +63,15 @@ export interface OpenWrite {
 /** Why the writer at open fell back to the run's summary; logged, never shown on GitHub. */
 export type OpenFallback = 'budget_spent' | 'included_spent' | 'model_unpriced' | 'no_model' | 'email_unverified' | 'plan_limit' | 'model_error' | 'bad_answer' | 'timeout' | 'unavailable';
 
+/** A title and body as written at open, and what changed in each file. */
+export interface OpenText {
+  title: string;
+  body: string;
+  files?: FileWords[];
+}
+
 /** What the writer at open answers: the title and body, or why not. */
-export type OpenWritten = { title: string; body: string } | { fallback: OpenFallback };
+export type OpenWritten = OpenText | { fallback: OpenFallback };
 
 /** The seam PullOpenerService calls (contracts/pull-request-review.md, "The title and description at open"). */
 export interface PullDescriptionWriter {
@@ -113,7 +121,9 @@ export class PullDescriptionService implements PullDescriptionWriter {
     const view = await this.reads.view(actor, mountId, number);
     // Whoever may edit the description may rewrite it.
     await this.writes.actorFor(actor, view, 'edit');
-    const { ctx, pull, conversation } = view;
+    const { ctx, pull } = view;
+    // What was said in a chat or a task they can't open isn't theirs to read here either.
+    const conversation = view.conversation?.readable ? view.conversation : null;
     const [files, commits] = await Promise.all([
       this.reads.rawFiles(ctx).catch(() => [] as GithubFile[]),
       this.github.call<Array<{ commit: { message: string } }>>(ctx, this.github.reader, githubPulls.commits(ctx.mount.repo, number, 1)).catch(() => []),
@@ -145,7 +155,7 @@ export class PullDescriptionService implements PullDescriptionWriter {
     });
     const body = readRewriteAnswer(outcome.text);
     if (!body) throw new AppError('unavailable', `${outcome.model.label} answered nothing. Try again.`, 503);
-    await this.writes.rememberRewrite(actor.userId, mountId, number, body);
+    await this.writes.rememberRewrite(actor.userId, mountId, number, body, fileWords(readRewriteFiles(outcome.text), filesRead(prompt, diff)));
     return {
       body,
       model: { provider: outcome.model.model.provider, id: outcome.model.model.id },
@@ -196,7 +206,8 @@ export class PullDescriptionService implements PullDescriptionWriter {
         this.logger.warn(`The description at open for ${input.repo} ${input.branch} fell back: the answer wasn't the JSON asked for`);
         return { fallback: 'bad_answer' };
       }
-      const written = { title: input.typed?.title?.trim() || answer.title, body: input.typed?.body?.trim() || answer.body };
+      const files = fileWords(answer.files, filesRead(prompt, diff));
+      const written: OpenText = { title: input.typed?.title?.trim() || answer.title, body: input.typed?.body?.trim() || answer.body, ...(files.length ? { files } : {}) };
       await this.keep(input.branchId, written);
       return written;
     } catch (error) {
@@ -207,18 +218,18 @@ export class PullDescriptionService implements PullDescriptionWriter {
   }
 
   /** A retry of the run-end listener reuses what was written, so it is never charged twice. */
-  private async keptFor(branchId: string): Promise<{ title: string; body: string } | null> {
+  private async keptFor(branchId: string): Promise<OpenText | null> {
     try {
       const sealed = await this.redis.client.get(descriptionKey(branchId));
       if (!sealed) return null;
-      const value = JSON.parse(this.sealer.openText(sealed, `pull-description:${branchId}`)) as { title?: unknown; body?: unknown };
-      return typeof value.title === 'string' && typeof value.body === 'string' ? { title: value.title, body: value.body } : null;
+      const value = JSON.parse(this.sealer.openText(sealed, `pull-description:${branchId}`)) as { title?: unknown; body?: unknown; files?: FileWords[] };
+      return typeof value.title === 'string' && typeof value.body === 'string' ? { title: value.title, body: value.body, ...(value.files ? { files: value.files } : {}) } : null;
     } catch {
       return null;
     }
   }
 
-  private async keep(branchId: string, written: { title: string; body: string }): Promise<void> {
+  private async keep(branchId: string, written: OpenText): Promise<void> {
     await this.redis.client
       .set(descriptionKey(branchId), this.sealer.seal(JSON.stringify(written), `pull-description:${branchId}`), 'EX', KEEP_SECONDS)
       .catch((error: unknown) => this.logger.warn(`A written description wasn't kept for a retry: ${String(error)}`));
@@ -226,7 +237,7 @@ export class PullDescriptionService implements PullDescriptionWriter {
 
   /** A pull request opened: how its description was written is kept, and the copy for retries forgotten. */
   async opened(input: OpenedBody): Promise<void> {
-    await this.records.setBodyBy({ mountId: input.mountId, number: input.number, source: input.source, userId: input.userId, runId: input.runId, body: input.body });
+    await this.records.setBodyBy({ mountId: input.mountId, number: input.number, source: input.source, userId: input.userId, runId: input.runId, body: input.body, files: input.files });
     await this.redis.client.del(descriptionKey(input.branchId)).catch(() => undefined);
   }
 
@@ -356,19 +367,21 @@ export class PullDescriptionService implements PullDescriptionWriter {
     return this.ledger.settleStaleAnswers(workspaceId, STALE_MINUTES, 'pull_request_rewrites');
   }
 
-  private async conversationOf(conversation: Awaited<ReturnType<PullRecordsService['conversation']>>): Promise<DescriptionInputs['conversation']> {
-    if (!conversation) return null;
-    if (conversation.view.taskId) {
-      return { kind: 'task', title: conversation.view.taskTitle ?? conversation.view.taskId, description: await this.records.taskDescription(conversation.workspaceId, conversation.view.taskId) };
-    }
-    return { kind: 'chat', title: conversation.view.chatTitle ?? 'New chat' };
+  /** The task it is for. What a chat is called isn't told, as at open: the answer goes to people who can't open the chat. */
+  private async conversationOf(conversation: LinkedConversation | null): Promise<DescriptionInputs['conversation']> {
+    if (!conversation?.view?.taskId) return null;
+    return { kind: 'task', title: conversation.view.taskTitle ?? conversation.view.taskId, description: await this.records.taskDescription(conversation.workspaceId, conversation.view.taskId) };
   }
 }
 
 const OPEN_SCHEMA = {
   type: 'object',
-  properties: { title: { type: 'string' }, body: { type: 'string' } },
-  required: ['title', 'body'],
+  properties: {
+    title: { type: 'string' },
+    body: { type: 'string' },
+    files: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, what: { type: 'string' } }, required: ['path', 'what'], additionalProperties: false } },
+  },
+  required: ['title', 'body', 'files'],
   additionalProperties: false,
 };
 

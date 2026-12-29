@@ -2,11 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
+import { EmptyState } from "@otterflo/ui/components/empty-state";
 import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { at } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
+import { PageTop } from "@/shell/page-top";
 import { skillsClient, useSkillsSettle } from "./api";
 import { markNewSkill } from "./new-skills";
 import { SKILL_TEMPLATE } from "./model";
@@ -18,11 +21,9 @@ import { untitledTitle } from "./start-from";
 import type { Skill } from "./types";
 
 /*
- * New skill (contracts/skills.md, "By hand"; the founder, 2026-12-08: "works like New doc"): it
- * makes "Untitled skill" at once, where the person started (a teamspace's Skills, How we work,
- * Private; else their first teamspace), with a light template, and opens it as a tab in Home's
- * workbench beside the chat, its title selected, once the tree has its folder. Everything after
- * that is the skill page's: typing saves, as in a doc.
+ * New skill works as New page does: it makes "Untitled skill" at once, where the person started (a team
+ * folder's Skills, How we work, Private; else their first team folder), with a light template, and opens
+ * it with its title selected once the tree has its folder. The rest is the skill page's.
  */
 
 const ATTEMPTS = 8;
@@ -81,18 +82,26 @@ export function NewSkillPage() {
 
   if (failed) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-        <span>Couldn't make the skill. {failed}</span>
-        <Button
-          variant="outline"
-          onClick={() => {
-            started.current = false;
-            setFailed(null);
-            setAttempt((value) => value + 1);
-          }}
-        >
-          Try again
-        </Button>
+      <div className="flex min-h-0 flex-1 flex-col bg-background">
+        <PageTop>{null}</PageTop>
+        <EmptyState
+          icon={<ColorIcon name="skill" size={72} />}
+          as="h1"
+          title="The skill couldn't be made"
+          note={failed}
+          action={
+            <Button
+              variant="outline"
+              onClick={() => {
+                started.current = false;
+                setFailed(null);
+                setAttempt((value) => value + 1);
+              }}
+            >
+              Try again
+            </Button>
+          }
+        />
       </div>
     );
   }

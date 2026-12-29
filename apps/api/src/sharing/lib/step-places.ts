@@ -84,7 +84,7 @@ export const OTTERFLO_TOOL_LOCATIONS: Readonly<Record<string, ToolLocations>> = 
   // contracts/workspace-map.md. Without a path (or at "/"), the map covers every folder.
   workspace_map: { rule: { kind: 'path', arg: 'path' }, within: [], other: ['depth'] },
   describe_folder: { rule: { kind: 'path', arg: 'path' }, within: [], other: [] },
-  list_tasks: { rule: { kind: 'team', arg: 'team' }, within: ['project'], other: ['status', 'assignee', 'query', 'limit'] },
+  list_tasks: { rule: { kind: 'team', arg: 'team' }, within: ['project'], other: ['status', 'assignee', 'dueBy', 'query', 'limit'] },
   get_task: { rule: { kind: 'task', arg: 'id' }, within: [], other: [] },
   create_task: {
     rule: { kind: 'team', arg: 'team' },
@@ -187,16 +187,17 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The plugin tools (src/plugins/lib/plugin-tools.ts, contracts/plugins.md, "Agent tools") and their
- * arguments. They work in no folder, whatever they name: `run_plugin_api` and `get_plugin_result`
- * reach an app account, whose own rule hides them (plugin-uses.ts), and the others read nothing
- * from an account. A unit test keeps their arguments in step with the server's.
+ * arguments. They work in no folder, whatever they name: `run_plugin_api`, `get_plugin_result` and
+ * `change_plugin_rules` reach an app account, whose own rule hides them (plugin-uses.ts), and the
+ * others read nothing from an account. A unit test keeps their arguments in step with the server's.
  */
 export const PLUGIN_TOOL_ARGS: Readonly<Record<string, readonly string[]>> = {
   list_plugins: ['kind', 'provider'],
   find_plugin_apis: ['query', 'plugin', 'provider', 'limit'],
   describe_plugin_api: ['api'],
   get_plugin_result: ['requestId', 'fields', 'maxItems'],
-  run_plugin_api: ['api', 'plugin', 'input', 'inputs', 'reason', 'fields', 'maxItems'],
+  run_plugin_api: ['api', 'plugin', 'input', 'inputs', 'reason', 'replaces', 'fields', 'maxItems'],
+  change_plugin_rules: ['plugin', 'changes'],
 };
 
 /**
@@ -224,6 +225,12 @@ export const MEMORY_TOOL_ARGS: Readonly<Record<string, readonly string[]>> = {
   remember: ['text', 'scope', 'team', 'project', 'kind', 'since', 'replaces', 'reason'],
   recall: ['query', 'in', 'scope', 'team', 'past', 'limit'],
 };
+
+/**
+ * The step the API records in `run_roots` (`ref`) for what a run's `recall` returned, or what it was
+ * told its messages are about (`recall.used`).
+ */
+export const RECALL_USE_REF = 'recall';
 
 /**
  * The skill tools (src/skills/lib/skill-tools.ts, contracts/skills.md, "Using a skill") and their

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pageLines, previewKind, sheetCorner, withoutFrontMatter } from "../previews";
+import { pageLines, previewKind, sheetCorner, textStart, withoutFrontMatter } from "../previews";
 
 describe("previewKind", () => {
   const file = (name: string, mediaType: string | null = null) => ({ name, mediaType, kind: "file" as const });
@@ -51,14 +51,46 @@ describe("pageLines", () => {
     ]);
   });
 
+  it("shows a character that Markdown keeps as itself, without its backslash", () => {
+    const words = (text: string) => pageLines(text).map((line) => line.text);
+    expect(words("# \\[Draft\\] Plan\n\n\\- no list\n\n2\\*3\\*4, \\_this\\_ and a \\`tick\\`\n\n| a \\| b | \\[c\\](d) |")).toEqual(["[Draft] Plan", "- no list", "2*3*4, _this_ and a `tick`", "a | b · [c](d)"]);
+    // In code a backslash is a backslash. At a line's end it is the break, unless it is kept.
+    expect(words("Match `\\.` and **`\\d+`**\\\nin C:\\\\")).toEqual(["Match \\. and \\d+", "in C:\\"]);
+  });
+
   it("takes out tags until none is left, and reads a long line's start only", () => {
     expect(pageLines("<<b>script>Hello</script> <i>there</i>")).toEqual([{ kind: "text", text: "Hello there" }]);
     expect(pageLines(`Start ${"x".repeat(5000)}`)[0]!.text).toHaveLength(2000);
   });
 
+  it("starts a new line after a hard break, whose mark never shows", () => {
+    expect(pageLines("- A list that opens fast\\\n  Kestrel waited 6 seconds\n\nOne line\\\nthe next  \nand the last,\ngoing on").map((line) => line.text)).toEqual([
+      "A list that opens fast",
+      "Kestrel waited 6 seconds",
+      "One line",
+      "the next",
+      "and the last, going on",
+    ]);
+  });
+
   it("stops at the most lines a glance shows", () => {
     expect(pageLines(Array.from({ length: 40 }, (_, index) => `Line ${index}`).join("\n\n"), 5)).toHaveLength(5);
     expect(pageLines(Array.from({ length: 40 }, (_, index) => `- Item ${index}`).join("\n"), 5)).toHaveLength(5);
+  });
+});
+
+describe("textStart", () => {
+  it("keeps a text file's or code's own lines, their indents and their marks", () => {
+    const code = ["# Reads the orders", "def total(items):", "    # a comment, no heading", "    return sum(item['price'] * item['count'] for item in items)", "", "print(total([]))", ""].join("\n");
+    expect(textStart(code)).toBe(code.trimEnd());
+    expect(textStart("<div>\r\n  *not* bold\r\n</div>\r\n")).toBe("<div>\n  *not* bold\n</div>");
+  });
+
+  it("starts at the first line that says something, and stops at what a card has room for", () => {
+    expect(textStart("\uFEFF\n  \n    indented first\nsecond")).toBe("    indented first\nsecond");
+    expect(textStart(Array.from({ length: 40 }, (_, index) => `Line ${index}`).join("\n")).split("\n")).toHaveLength(9);
+    expect(textStart("x".repeat(50_000))).toHaveLength(2000);
+    expect(textStart(" \n\n")).toBe("");
   });
 });
 
@@ -74,6 +106,12 @@ describe("sheetCorner", () => {
       ["Nov 2", "412", "", ""],
     ]);
     expect(sheetCorner([])).toEqual([]);
+  });
+
+  it("takes what a card has room for: six rows of three columns", () => {
+    const corner = sheetCorner(Array.from({ length: 40 }, (_, row) => Array.from({ length: 9 }, (_, column) => `${row}.${column}`)));
+    expect(corner).toHaveLength(6);
+    expect(corner[5]).toEqual(["5.0", "5.1", "5.2"]);
   });
 });
 

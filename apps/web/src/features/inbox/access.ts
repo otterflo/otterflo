@@ -2,6 +2,7 @@ import { api } from "@/lib/api";
 import { firstName } from "@/features/chats/format";
 import { parseAccessRequest, type AccessRequest } from "@/features/chats/access-requests";
 import type { ChatAccess } from "@/features/chats/api";
+import type { InboxCrumb } from "./rows";
 
 /*
  * Requests for access to chats in the Inbox (W46; contracts/product-api.md, "Inbox"):
@@ -62,15 +63,14 @@ export const accessInboxApi = {
 
 const ACCESS_VERB: Record<ChatAccess, string> = { reply: "reply", view: "view" };
 
-/** "Blake Price asks to reply in Accounts likely to churn", "Alex Morgan said no to your request". */
-export function accessTitle(entry: InboxAccessEntry, handled: boolean): string {
-  const where = entry.chat.title ? ` in ${entry.chat.title}` : " in a chat";
-  if (entry.kind === "access_request") {
-    const verb = handled ? "asked" : "asks";
-    return `${entry.request.requester.name} ${verb} to ${ACCESS_VERB[entry.request.access]}${where}`;
-  }
-  const who = entry.request.answeredBy?.name || "Someone";
-  return `${who} said no to your request to ${ACCESS_VERB[entry.request.access]}${entry.chat.title ? where : ""}`;
+/** Whose chat it is about: by its title, or for whoever can't read that, by its creator. */
+export function accessChatName({ chat }: Pick<InboxAccessEntry, "chat">): string {
+  return chat.title ?? (chat.creator.name ? `${firstName(chat.creator.name)}'s chat` : "A chat");
+}
+
+export function accessCrumbs(entry: InboxAccessEntry): InboxCrumb[] {
+  const leads: InboxCrumb["leads"] = entry.chat.title ? { item: { kind: "chat", chat: entry.chat } } : undefined;
+  return [{ label: accessChatName(entry), icon: "chats", ...(leads ? { leads } : {}) }, { label: entry.kind === "access_request" ? "Request to join" : "Your request" }];
 }
 
 /** How a handled access item ended, from the person's side: "You let Blake reply", "You said no". */

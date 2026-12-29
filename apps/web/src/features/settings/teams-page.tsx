@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useState } from "react";
-import { Button } from "@otterflo/ui/components/button";
+import { Button, buttonVariants } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -11,24 +11,20 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { toast } from "@otterflo/ui/components/sonner";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import {
   Add01Icon,
   ArrowDown01Icon,
-  Folder01Icon,
+  ArrowLeft01Icon,
   HugeiconsIcon,
-  PaintBoardIcon,
   PencilEdit02Icon,
+  SmileIcon,
   Tag01Icon,
   UserRemove01Icon,
 } from "@otterflo/ui/lib/icons";
-import { TEAM_COLORS, teamGradient, type TeamColor } from "@otterflo/ui/lib/team-colors";
+import { CUT, showCutText } from "@otterflo/ui/lib/cut-text";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
@@ -37,18 +33,18 @@ import {
   settingsMembersQuery,
   settingsTeamsQuery,
   useTeamMembers,
-  useUpdateTeam,
   type SettingsMember,
   type SettingsTeam,
 } from "./api";
 import { peopleLabel } from "./format";
 import { canManageWorkspace } from "./permissions";
-import { EmptyBox, LoadError, PersonAvatar, RowMenuButton, SettingsPage, SkeletonRows } from "./settings-page";
+import { EmptyBox, LoadError, PersonAvatar, RowMenuButton, SettingsCard, SettingsPage, SkeletonRows } from "./settings-page";
 import { TeamDialog, type TeamDialogState } from "./team-dialog";
 
 /**
- * W10, Teams: every team folder on the left, the chosen one on the right with its members.
- * Owners and admins create teams, rename them, change their color and task key, and choose
+ * W10, Teams: every team folder on the left, the chosen one on the right with its members. In a page
+ * under 760px the list stands alone, and a team folder opens in its place with a way back.
+ * Owners and admins create teams, rename them, change their icon and task key, and choose
  * who is in them. General holds everyone, so its people can't change.
  */
 export function TeamsPage() {
@@ -61,15 +57,16 @@ export function TeamsPage() {
   const [dialog, setDialog] = useState<TeamDialogState | null>(null);
 
   const list = teams.data ?? [];
-  const selected = list.find((team) => team.id === search.team) ?? list[0] ?? null;
+  const chosen = list.find((team) => team.id === search.team) ?? null;
+  const selected = chosen ?? list[0] ?? null;
 
   return (
     <SettingsPage
       title="Team Folders"
       action={
         manage ? (
-          <Button shortcut="mod+enter" onClick={() => setDialog({ mode: "create" })}>
-            <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
+          <Button size="page" shortcut="mod+enter" onClick={() => setDialog({ mode: "create" })}>
+            <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" />
             New team folder
           </Button>
         ) : null
@@ -80,25 +77,36 @@ export function TeamsPage() {
       ) : teams.isError ? (
         <LoadError error={teams.error} onRetry={() => void teams.refetch()} />
       ) : list.length === 0 ? (
-        <EmptyBox icon={Folder01Icon}>No team folders yet.</EmptyBox>
+        <EmptyBox>No team folders yet.</EmptyBox>
       ) : (
         <div className="flex items-start gap-6">
-          <nav aria-label="Team Folders" className="flex w-[340px] shrink-0 flex-col gap-0.5">
+          <nav aria-label="Team Folders" className={cn("flex w-[340px] shrink-0 flex-col gap-0.5 @max-[760px]/page:w-full", chosen && "@max-[760px]/page:hidden")}>
             {list.map((team) => (
-              <TeamListRow key={team.id} team={team} selected={team.id === selected?.id} />
+              <TeamListRow key={team.id} team={team} selected={team.id === selected?.id} chosen={chosen !== null} />
             ))}
           </nav>
           {selected ? (
-            <TeamCard
-              team={selected}
-              members={members.data ?? null}
-              membersError={members.isError ? members.error : null}
-              onRetry={() => void members.refetch()}
-              viewerId={me.user.id}
-              manage={manage}
-              workspaceId={workspace.id}
-              onEdit={(focus) => setDialog({ mode: "edit", team: selected, focus })}
-            />
+            <div className={cn("flex min-w-0 flex-1 flex-col gap-3", !chosen && "@max-[760px]/page:hidden")}>
+              <Link
+                {...at.settings("teams")}
+                search={{}}
+                replace
+                className={cn(buttonVariants({ variant: "ghost" }), "-ml-3 hidden self-start @max-[760px]/page:inline-flex")}
+              >
+                <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.75} data-icon="inline-start" />
+                All team folders
+              </Link>
+              <TeamCard
+                team={selected}
+                members={members.data ?? null}
+                membersError={members.isError ? members.error : null}
+                onRetry={() => void members.refetch()}
+                viewerId={me.user.id}
+                manage={manage}
+                workspaceId={workspace.id}
+                onEdit={(focus) => setDialog({ mode: "edit", team: selected, focus })}
+              />
+            </div>
           ) : null}
         </div>
       )}
@@ -115,22 +123,26 @@ export function TeamsPage() {
   );
 }
 
-/** A 36 row: the team's square, its name and how many people are in it. The open team is tinted. */
-function TeamListRow({ team, selected }: { team: SettingsTeam; selected: boolean }) {
+/** A 36 row: the team's icon, its name and how many people are in it. The open team is gray, except where the list stands alone. */
+function TeamListRow({ team, selected, chosen }: { team: SettingsTeam; selected: boolean; chosen: boolean }) {
   return (
     <Link
       {...at.settings("teams")}
       search={{ team: team.id }}
       replace
       aria-current={selected ? "true" : undefined}
+      onPointerEnter={showCutText}
       className={cn(
         "flex h-9 shrink-0 items-center gap-3 rounded-xl pr-3 pl-2 transition-colors outline-none hover:bg-accent focus-visible:bg-accent",
-        selected && "bg-tint text-tint-foreground hover:bg-tint focus-visible:bg-tint-hover",
+        selected && "bg-selected hover:bg-selected focus-visible:bg-selected-hover",
+        selected && !chosen && "@max-[760px]/page:bg-transparent @max-[760px]/page:hover:bg-accent @max-[760px]/page:focus-visible:bg-accent",
       )}
     >
-      <TeamFolderSquare team={team} size={24} className="size-[22px] rounded-[6px] [&_svg]:size-[13px]" />
-      <span className={cn("min-w-0 flex-1 truncate text-sm font-medium", !selected && "text-foreground")}>{team.name}</span>
-      <span className={cn("shrink-0", selected ? "text-sm" : "text-xs text-muted-foreground")}>
+      <TeamFolderSquare team={team} size={22} />
+      <span {...CUT} className="min-w-0 flex-1 truncate text-left text-sm font-medium">
+        {team.name}
+      </span>
+      <span className="shrink-0 text-xs text-muted-foreground">
         {team.isGeneral ? `Everyone · ${team.memberCount}` : peopleLabel(team.memberCount)}
       </span>
     </Link>
@@ -154,9 +166,8 @@ function TeamCard({
   viewerId: string;
   manage: boolean;
   workspaceId: string;
-  onEdit: (focus: "name" | "key") => void;
+  onEdit: (focus: "name" | "icon" | "key") => void;
 }) {
-  const update = useUpdateTeam(workspaceId);
   const membership = useTeamMembers(workspaceId);
   // General holds everyone. Other teams need the API's teamIds to list their people.
   const listable = team.isGeneral || (members?.some((member) => Array.isArray(member.teamIds)) ?? false);
@@ -167,14 +178,6 @@ function TeamCard({
     : [];
   const others = members && listable ? members.filter((member) => !people.includes(member)) : [];
   const editable = manage && !team.isGeneral;
-
-  function setColor(color: TeamColor) {
-    if (color === team.color) return;
-    update.mutate(
-      { teamId: team.id, color },
-      { onError: (error) => toast.error(`Couldn't change the color of ${team.name}`, { description: error.message }) },
-    );
-  }
 
   function changePeople(change: { add?: string[]; remove?: string[] }, done: string) {
     membership.mutate(
@@ -187,48 +190,38 @@ function TeamCard({
   }
 
   return (
-    <section aria-label={team.name} className="flex min-w-0 flex-1 flex-col rounded-xl border border-border">
-      <header className="flex items-center gap-3 border-b border-border py-3.5 pr-3 pl-4">
-        <TeamFolderSquare team={team} size={32} />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <h2 className="truncate text-md font-semibold">{team.name}</h2>
-          <p className="truncate text-xs text-muted-foreground">Task key {team.key}</p>
-        </div>
-        {manage ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<RowMenuButton label={`More for ${team.name}`} />} />
-            <DropdownMenuContent align="end" className="w-48">
-              <DropdownMenuItem onClick={() => onEdit("name")}>
-                <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.5} />
-                Rename
-              </DropdownMenuItem>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>
-                  <HugeiconsIcon icon={PaintBoardIcon} strokeWidth={1.5} />
-                  Color
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="w-40">
-                  <DropdownMenuRadioGroup value={team.color} onValueChange={(value) => setColor(value as TeamColor)}>
-                    {TEAM_COLORS.map((color) => (
-                      <DropdownMenuRadioItem key={color} value={color}>
-                        <TeamSquare color={color} size={12} />
-                        {teamGradient(color).label}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              <DropdownMenuItem onClick={() => onEdit("key")}>
-                <HugeiconsIcon icon={Tag01Icon} strokeWidth={1.5} />
-                Change task key
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-      </header>
+    <section aria-label={team.name} className="min-w-0">
+      <SettingsCard>
+        <header className="flex items-center gap-3 border-b border-border py-3.5 pr-4 pl-5">
+          <TeamFolderSquare team={team} size={32} />
+          <div className="flex min-w-0 flex-1 flex-col" onPointerEnter={showCutText}>
+            <h2 {...CUT} className="truncate text-md font-semibold">
+              {team.name}
+            </h2>
+            <p className="truncate text-xs text-muted-foreground">Task key {team.key}</p>
+          </div>
+          {manage ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<RowMenuButton label={`More for ${team.name}`} />} />
+              <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuItem onClick={() => onEdit("name")}>
+                  <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.5} />
+                  Rename
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onEdit("icon")}>
+                  <HugeiconsIcon icon={SmileIcon} strokeWidth={1.5} />
+                  Change icon
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onEdit("key")}>
+                  <HugeiconsIcon icon={Tag01Icon} strokeWidth={1.5} />
+                  Change task key
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+        </header>
 
-      <div className="flex flex-col pt-2 pr-3 pb-2 pl-4">
-        <div className="flex h-8 shrink-0 items-center gap-2">
+        <div className="flex h-11 shrink-0 items-center gap-2 pt-1 pr-4 pl-5">
           <h3 className="text-sm font-semibold">Members</h3>
           <span className="flex-1 text-xs text-muted-foreground tabular-nums">{team.memberCount}</span>
           {editable && listable ? (
@@ -268,35 +261,39 @@ function TeamCard({
         ) : members === null ? (
           <SkeletonRows rows={2} height="h-11" />
         ) : !listable ? (
-          <p className="py-3 text-xs text-muted-foreground">This team folder's member list isn't available yet.</p>
+          <p className="px-5 pt-1 pb-3.5 text-sm text-muted-foreground">This team folder's member list isn't available yet.</p>
         ) : people.length === 0 ? (
-          <p className="py-3 text-xs text-muted-foreground">Nobody is in this team folder yet.</p>
+          <p className="px-5 pt-1 pb-3.5 text-sm text-muted-foreground">Nobody is in this team folder yet.</p>
         ) : (
           <ul className="flex flex-col">
             {people.map((member) => (
-              <li key={member.userId} className="flex h-11 items-center gap-3 border-b border-border last:border-b-0">
+              <li key={member.userId} onPointerEnter={showCutText} className="flex h-12 items-center gap-3 border-b border-border px-5 last:border-b-0">
                 <PersonAvatar name={member.name || member.email} image={member.image} />
                 <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate font-medium">
+                  <span {...CUT} className="truncate font-medium">
                     {member.name || member.email}
                     {member.userId === viewerId ? <span className="font-normal text-muted-foreground"> (you)</span> : null}
                   </span>
-                  {member.name ? <span className="truncate text-xs text-muted-foreground">{member.email}</span> : null}
+                  {member.name ? (
+                    <span {...CUT} className="truncate text-xs text-muted-foreground">
+                      {member.email}
+                    </span>
+                  ) : null}
                 </div>
-                <div className="flex w-[104px] shrink-0 items-center">
+                <div className="flex shrink-0 items-center">
                   {editable ? (
                     <DropdownMenu>
                       <DropdownMenuTrigger
                         aria-label={`${member.name || member.email} can edit ${team.name}`}
                         disabled={membership.isPending}
-                        className="inline-flex h-7 items-center gap-1 rounded-md pr-1.5 pl-2 text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent disabled:opacity-50 aria-expanded:bg-accent"
+                        className="-mr-1.5 inline-flex h-7 items-center gap-1 rounded-md pr-1.5 pl-2 text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent disabled:opacity-50 aria-expanded:bg-accent"
                       >
                         Can edit
                         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-48">
                         <DropdownMenuRadioGroup value="edit">
-                          <DropdownMenuRadioItem value="edit">Can edit</DropdownMenuRadioItem>
+                          <DropdownMenuRadioItem value="edit" closeOnClick>Can edit</DropdownMenuRadioItem>
                         </DropdownMenuRadioGroup>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
@@ -314,14 +311,14 @@ function TeamCard({
                       </DropdownMenuContent>
                     </DropdownMenu>
                   ) : (
-                    <span className="pl-2">Can edit</span>
+                    <span className="text-muted-foreground">Can edit</span>
                   )}
                 </div>
               </li>
             ))}
           </ul>
         )}
-      </div>
+      </SettingsCard>
     </section>
   );
 }

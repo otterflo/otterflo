@@ -27,9 +27,10 @@ const view = (state: Parameters<typeof FixWithAgentView>[0]["state"]) => renderT
 const off = { tool: "fix_file", rule: "off" as const, personal: false, updatedAt: "2026-12-03T10:00:00Z" };
 
 describe("the Fix with agent button", () => {
-  it("is a button with the sparkle while idle", () => {
+  it("is a button with Otterflo's face while idle", () => {
     const markup = view({ phase: "idle" });
     expect(markup).toContain("<button");
+    expect(markup).toContain('data-slot="otter-face"');
     expect(markup).toContain("Fix with agent");
     expect(markup).not.toMatch(/ data-loading=""| data-disabled=""/);
     expect(markup).not.toContain("aria-busy");
@@ -72,7 +73,7 @@ describe("the Fix with agent button", () => {
     expect(runSheetTarget()).toBeNull();
   });
 
-  it("goes once the run changed the file: its agent edit shows for Keep or Rewind", () => {
+  it("goes once the run changed the file: a bar shows what changed", () => {
     expect(view({ phase: "fixed", runId: "run-1" })).toBe("");
   });
 

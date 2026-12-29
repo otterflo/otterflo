@@ -3,8 +3,10 @@ import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { PersonRefDto } from '../../runs/dto/runs.dto.js';
 import { APPROVAL_DECISIONS, APPROVAL_STATUSES, type ApprovalDecision, type ApprovalStatus } from '../entities/approval.entity.js';
+import { type CardOutcome, OUTCOME_STATES, type OutcomeState } from '../lib/card-outcomes.js';
 import { PLAN_ANSWERS, type PlanAnswer } from '../lib/plan-cards.js';
 import { PERMISSION_MODES, type PermissionMode, RUN_MODES, type RunMode } from '../../runs/lib/run-types.js';
+import { RAISE_KINDS, type RaiseKind } from '../../routines/lib/routine-raises.js';
 
 export class DecideApprovalDto {
   @ApiProperty({ enum: APPROVAL_DECISIONS, description: '`always_allow` also allows this tool for the caller from now on, in this workspace. On a write to an app account it counts as `allow_once`.' })
@@ -80,6 +82,16 @@ class ApprovalRunDto {
     description: '`ask`: the run asks before each change (contracts/agent-runs.md, "Ask"), so its cards take Allow once or Deny, never Always allow (400). Null: without it.',
   })
   permissionMode: PermissionMode | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example: 'Draft launch emails',
+    description:
+      "Its chat's or task's title as it is now. Null: the chat has none yet, the task's file is gone, or the caller can't open it any more. " +
+      "Left out of a run's events: anyone who may read those may not read this.",
+  })
+  title?: string | null;
 }
 
 /** The lead of a helper's card (contracts/agent-swarms.md, "Approvals"): the Inbox groups a lead's helpers' cards under it. */
@@ -102,7 +114,7 @@ export class ApprovalLeadDto {
   @ApiProperty({ type: String, nullable: true, example: 'DEV-12' })
   taskId: string | null;
 
-  @ApiProperty({ type: String, nullable: true, example: 'Rebuild the pricing page', description: "The lead's chat or task title, or null." })
+  @ApiProperty({ type: String, nullable: true, example: 'Rebuild the pricing page', description: "The lead's chat or task title as it is now; null when there is none, or the caller can't open it any more." })
   title: string | null;
 }
 
@@ -116,6 +128,45 @@ class ApprovalAgentDto {
 
   @ApiProperty({ type: String, nullable: true, example: 'Alex’s Mac' })
   device: string | null;
+}
+
+/** What a card would give a routine more of. `title` and `details` say it in words, from what to what. */
+class ApprovalRoutineDto {
+  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: 'Null for a new routine with the name of one there is already.' })
+  id: string | null;
+
+  @ApiProperty({ enum: RAISE_KINDS, isArray: true, description: '`plan`: its runs stop planning first. `resume`: another person paused it.' })
+  raises: RaiseKind[];
+}
+
+/** What became of a write to an app account or a custom plugin (contracts/plugins.md, "What became of it"). */
+class ApprovalOutcomeDto implements CardOutcome {
+  @ApiProperty({
+    enum: OUTCOME_STATES,
+    description:
+      '`waiting` for its person. `sending`: they said yes, and it is on its way. `sent`: it went out, or was done, whatever the write is. `partly`: some of it was. ' +
+      "`failed`: it didn't go out, or nobody can tell (`unsure`). `denied`, `expired`, `canceled`: it never went out.",
+  })
+  state: OutcomeState;
+
+  @ApiProperty({ type: String, format: 'date-time', description: 'Since when it is so.' })
+  at: Date;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: "It didn't go out: the account needs to be connected again.",
+    description: "Why, as one plain sentence of Otterflo's own: never what the provider answered, an address or an account's name. Null when there is nothing to explain.",
+  })
+  reason: string | null;
+
+  @ApiPropertyOptional({
+    type: Boolean,
+    example: true,
+    description:
+      "Only when nobody can tell whether it went out (`failed`), or whether all of it did (`partly`): its answer never came, so it may have. A page that said it didn't would have it sent twice.",
+  })
+  unsure?: true;
 }
 
 export class ApprovalDto {
@@ -176,6 +227,7 @@ export class ApprovalDto {
       'A write to an app account (contracts/plugins.md, "Approval cards for writes"): `{ account, api, ability, items, inputs, preview, rule, notes, editable, waitsUntil }`, ' +
       'and `waiting: true` once its call stopped being held. `inputs` are its calls as they go out, one per item: `preview` shows the first one, cut to a length. ' +
       'Too big to keep with its files, it has `tooBig: true` and `{ leftOut: <bytes> }` in the place of each: it ends when its call stops being held. ' +
+      '`replaces`: the card it took the place of. `replacedBy`, on that one, now `canceled`: this one (contracts/plugins.md, "Changing a card that waits"). ' +
       'Null on every other card.',
   })
   plugin: Record<string, unknown> | null;
@@ -222,6 +274,24 @@ export class ApprovalDto {
     description: 'A plan card (`propose_plan`, contracts/agent-runs.md, "Plan first"): the plan, the mode after approval and the answer. Null on every other card.',
   })
   plan: ApprovalPlanDto | null;
+
+  @ApiProperty({
+    type: ApprovalRoutineDto,
+    nullable: true,
+    description:
+      'An agent that would give a routine more (contracts/routines.md, "A routine\'s own rules"): which one, and what of. It asks every time, so Always allow counts as Allow once. ' +
+      'Null on every other card.',
+  })
+  routine: ApprovalRoutineDto | null;
+
+  @ApiPropertyOptional({
+    type: ApprovalOutcomeDto,
+    nullable: true,
+    description:
+      'A write to an app account or a custom plugin: what became of it (contracts/plugins.md, "What became of it"). While it is `sending`, read the card again after a second. ' +
+      "Null on every other card, and once the call is no longer kept (90 days). Left out of a run's events.",
+  })
+  outcome?: ApprovalOutcomeDto | null;
 }
 
 export class ListApprovalsQuery {

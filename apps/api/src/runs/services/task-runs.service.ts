@@ -4,7 +4,9 @@ import type { DataSource, EntityManager, Repository } from 'typeorm';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { AppError, conflict, invalid } from '../../common/lib/errors.js';
+import { oneLine } from '../../common/lib/quoted-text.js';
 import type { TaskDto } from '../../tasks/dto/tasks.dto.js';
+import { TaskComment } from '../../tasks/entities/task-comment.entity.js';
 import { type TaskFolder, TasksService } from '../../tasks/services/tasks.service.js';
 import { Run } from '../entities/run.entity.js';
 import type { RunEndedEvent } from './run-hooks.js';
@@ -25,6 +27,9 @@ import { BUILT_IN_AGENT_ID } from '../lib/agents-catalog.js';
  * form ("ofrt"), so it never meets the run-events leader lock.
  */
 const TASK_LOCK = 0x6f66_7274;
+
+/** How many of a person's newest comments on a task are looked at for the words they started a run with. */
+const COMMENTS_READ = 200;
 
 function lockTask(manager: EntityManager, workspaceId: string, taskId: string): Promise<unknown> {
   return manager.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [TASK_LOCK, `${workspaceId}:${taskId}`]);
@@ -52,6 +57,15 @@ export function taskInstruction(task: Pick<TaskDto, 'title' | 'description' | 'p
       "Don't change the task's status: it moves to In review when you finish.",
   );
   return parts.join('\n\n');
+}
+
+/**
+ * What someone asks of the task's agent as they start it (contracts/tasks-api.md, "Words for the agent"),
+ * after the task's own instruction: whose words they are, then the words, as their comment has them.
+ */
+export function noteInstruction(note: Pick<TaskComment, 'content' | 'authorName' | 'authorAgent'>): string {
+  const who = note.authorAgent ? `${note.authorAgent.name}, for ${note.authorName},` : note.authorName;
+  return `${oneLine(who)} asks for this now. Where the task was worked on before, change what is there instead of starting over:\n\n${note.content}`;
 }
 
 /**
@@ -104,7 +118,8 @@ export class TaskRunsService implements OnModuleInit {
   /**
    * Starts an agent on a task: a run with `kind: "task"`, then the task moves to In progress as
    * the agent for the person, assigned to the agent, then the run is queued. 409 while another
-   * run is on the task. When the run can't be queued, the task goes back to where it was.
+   * run is on the task. When the run can't be queued, the task goes back to where it was. What the
+   * person asks for now (`note`) is their comment, saved with the run and gone when it can't start.
    */
   async start(
     actor: Actor,
@@ -136,6 +151,8 @@ export class TaskRunsService implements OnModuleInit {
       helper?: RunTree;
       /** The run `extraInstruction` tells of: the one a move carries on, or whose card was answered (contracts/chat-sharing.md, "Moved runs"). */
       tellsOf?: string;
+      /** The run this one goes on for: what its person asked for as they started it is told again. */
+      carriesOn?: string;
     } = {},
   ): Promise<RunDto> {
     const target = await this.tasks.forRun(actor, taskId, workspaceId);
@@ -159,11 +176,15 @@ export class TaskRunsService implements OnModuleInit {
     const { logs, ...claimedFix } = verified ?? { logs: undefined };
     const claimed = verified ? (claimedFix as RunFixesCheck) : null;
     const fix = options.checkedFix ?? claimed;
+    const comment = input.note ? this.tasks.draftComment({ actor }, target.workspaceId, task.id, input.note) : null;
+    // Without words of its own, a run that goes on for another hears that one's, and so does a plain start after one that failed.
+    const goesOn = Boolean(options.carriesOn) || !(input.fixesCheck || options.extraInstruction || options.routine || options.helper);
+    const words = comment ? noteInstruction(comment) : goesOn ? await this.askedBefore(actor, target.workspaceId, task.id, options.carriesOn) : null;
     const prepared = await this.runs.prepare({
       workspaceId: target.workspaceId,
       kind: 'task',
       startedBy: actor,
-      instruction: [taskInstruction(task, target.folder), options.extraInstruction, claimed ? checkFixInstruction(claimed, logs) : null].filter(Boolean).join('\n\n'),
+      instruction: [taskInstruction(task, target.folder), words, options.extraInstruction, claimed ? checkFixInstruction(claimed, logs) : null].filter(Boolean).join('\n\n'),
       fixesCheck: fix,
       agent: agent.id,
       model: input.model ?? null,
@@ -185,6 +206,7 @@ export class TaskRunsService implements OnModuleInit {
       const active = await this.runs.activeOnTask(target.workspaceId, task.id, tx);
       if (active) return { busy: active };
       const created = await this.runs.insert(prepared, tx);
+      if (comment) await tx.save(comment);
       if (options.ownFolderOnly) await keepToOwnFolder(tx, created.id, target.workspaceId, task.id, this.tasks);
       return { created };
     });
@@ -208,8 +230,13 @@ export class TaskRunsService implements OnModuleInit {
         assignee: `agent:${agent.id}`,
       });
     } catch (error) {
-      // The run never started: take it back, so the task doesn't show it.
-      await this.runRows.delete({ id: run.id }).catch(() => undefined);
+      // The run never started: take it back, with what was asked of it, so the task shows neither.
+      await this.dataSource
+        .transaction(async (tx) => {
+          if (comment) await tx.delete(TaskComment, { id: comment.id });
+          await tx.delete(Run, { id: run.id });
+        })
+        .catch(() => undefined);
       throw error;
     }
     try {
@@ -232,9 +259,31 @@ export class TaskRunsService implements OnModuleInit {
         .catch((revertError: unknown) =>
           this.logger.error(`Run ${run.id} could not be queued, and ${task.id} could not go back to ${task.status}: ${String(revertError)}`),
         );
+      // Nobody was asked for it, so it isn't on the task either: the person asks again.
+      if (comment) {
+        await this.dataSource.manager
+          .delete(TaskComment, { id: comment.id })
+          .catch((deleteError: unknown) => this.logger.error(`Run ${run.id} could not be queued, and its comment on ${task.id} stays: ${String(deleteError)}`));
+      }
       throw error;
     }
+    if (comment) this.tasks.commented(comment);
     return toRunDto(run, displayName(actor));
+  }
+
+  /**
+   * What this person asked for as they started the run a new one goes on for: `carriesOn`, else the task's
+   * newest, when that was theirs and failed, so what they asked for wasn't done. Its instruction has the
+   * words, first hand or told again: the longest of their comments found in it, as a shorter one there is
+   * only the start of them.
+   */
+  private async askedBefore(actor: Actor, workspaceId: string, taskId: string, carriesOn?: string): Promise<string | null> {
+    const run = carriesOn
+      ? await this.runRows.findOneBy({ id: carriesOn })
+      : await this.runRows.findOne({ where: { workspaceId, taskId }, order: { createdAt: 'DESC' } });
+    if (run?.startedBy !== actor.userId || (!carriesOn && run.status !== 'failed')) return null;
+    const notes = (await this.tasks.commentsBy(actor.userId, workspaceId, taskId, COMMENTS_READ)).map(noteInstruction);
+    return notes.filter((note) => run.instruction.includes(note)).sort((a, b) => b.length - a.length)[0] ?? null;
   }
 
   /**

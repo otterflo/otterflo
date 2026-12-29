@@ -8,7 +8,7 @@ import { usePortalContainer } from "@otterflo/ui/lib/portal-container"
 
 /*
  * Popover (Paper boards W16 and W21, the agent picker): a panel anchored to its trigger. Radius
- * 12 with a 10% ink line and the popover shadow, 6 inside. Like a dialog, it owns the shortcuts
+ * 12 with a raised edge and the popover shadow, 6 inside. Like a dialog, it owns the shortcuts
  * of its buttons while it is open (⌘↵ starts, Esc closes), and the page's keys wait.
  */
 
@@ -50,7 +50,7 @@ function PopoverContent({
           data-slot="popover-content"
           data-shortcut-scope="modal"
           className={cn(
-            "z-50 flex max-h-(--available-height) w-72 origin-(--transform-origin) flex-col overflow-y-auto rounded-xl border border-foreground/10 bg-popover p-1.5 text-sm text-popover-foreground shadow-popover outline-none duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "z-50 flex max-h-(--available-height) w-72 origin-(--transform-origin) flex-col overflow-y-auto rounded-xl border border-line-raised bg-popover p-1.5 text-sm text-popover-foreground shadow-popover outline-none duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
             className
           )}
           {...props}
@@ -86,7 +86,7 @@ function PopoverFooter({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="popover-footer"
       className={cn(
-        "-mx-1.5 -mb-1.5 mt-1.5 flex items-center justify-between gap-2 rounded-b-xl border-t border-border bg-sidebar px-2.5 py-2",
+        "-mx-1.5 -mb-1.5 mt-1.5 flex items-center justify-between gap-2 rounded-b-xl border-t border-border bg-muted px-2.5 py-2",
         className
       )}
       {...props}

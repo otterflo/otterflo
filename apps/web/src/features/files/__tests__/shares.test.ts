@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createSharesApi, itemSetKey, peopleLosingShare, sharedByText, sharedPeopleByNode, sharedWithText } from "../shares";
+import { accessTo, createSharesApi, itemSetKey, peopleLosingShare, sharedByText, sharedPeopleByNode, sharedWithText, withLevel, type ShareLevel } from "../shares";
 
 const person = (name: string) => ({ shareId: name, userId: name, name, image: null, level: "view" as const, sharedAt: "2026-12-08T10:00:00.000Z" });
 
@@ -54,5 +54,59 @@ describe("peopleLosingShare", () => {
     const inside = new Set(["doc", "inside"]);
     expect(peopleLosingShare(items, (id) => inside.has(id)).map((p) => p.userId)).toEqual(["sam", "dana"]);
     expect(peopleLosingShare(items, () => false)).toEqual([]);
+  });
+});
+
+describe("who can open an item besides its owner", () => {
+  const has = (name: string, level: ShareLevel) => ({ ...person(name), level });
+  const offsite = { id: "offsite", name: "Offsite" };
+  const plans = { id: "plans", name: "Plans" };
+  const list = (...items: Parameters<typeof accessTo>[0] & object) =>
+    accessTo(items, "doc", [plans, offsite]).map(({ person, own, through }) => [person.name, person.level, own, through && `${through.name}: ${through.level}`]);
+
+  it("is who it is shared with, then who has a folder around it", () => {
+    expect(
+      list(
+        { nodeId: "offsite", people: [has("Dana Brooks", "edit")] },
+        { nodeId: "doc", people: [has("Sam Taylor", "view")] },
+        { nodeId: "elsewhere", people: [has("Jordan Hayes", "edit")] },
+      ),
+    ).toEqual([
+      ["Sam Taylor", "view", true, null],
+      ["Dana Brooks", "edit", false, "Offsite: edit"],
+    ]);
+  });
+
+  it("names somebody once who has both, with what the folder lets them do", () => {
+    expect(list({ nodeId: "doc", people: [has("Sam Taylor", "view")] }, { nodeId: "plans", people: [has("Sam Taylor", "edit")] })).toEqual([
+      ["Sam Taylor", "view", true, "Plans: edit"],
+    ]);
+  });
+
+  it("takes the folder that lets them do more, and the nearest of two alike", () => {
+    expect(list({ nodeId: "plans", people: [has("Sam Taylor", "view")] }, { nodeId: "offsite", people: [has("Sam Taylor", "edit")] })).toEqual([
+      ["Sam Taylor", "edit", false, "Offsite: edit"],
+    ]);
+    expect(list({ nodeId: "plans", people: [has("Sam Taylor", "view")] }, { nodeId: "offsite", people: [has("Sam Taylor", "view")] })).toEqual([
+      ["Sam Taylor", "view", false, "Plans: view"],
+    ]);
+  });
+
+  it("is nobody while the lists aren't here, or when nothing is shared", () => {
+    expect(accessTo(undefined, "doc", [plans])).toEqual([]);
+    expect(list()).toEqual([]);
+  });
+});
+
+describe("a level just chosen", () => {
+  it("shows for that person and that item only", () => {
+    const items = [
+      { nodeId: "doc", people: [person("sam"), person("dana")] },
+      { nodeId: "other", people: [person("sam")] },
+    ];
+    const after = withLevel(items, { nodeId: "doc", userId: "sam", level: "edit" });
+    expect(after.map((item) => item.people.map((one) => one.level))).toEqual([["edit", "view"], ["view"]]);
+    // Somebody who doesn't have it yet comes with the server's answer.
+    expect(withLevel(items, { nodeId: "doc", userId: "jordan", level: "edit" })).toEqual(items);
   });
 });

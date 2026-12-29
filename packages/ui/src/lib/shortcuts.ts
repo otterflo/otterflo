@@ -234,3 +234,8 @@ export function isEditableTarget(target: EventTarget | null): boolean {
 export function worksWhileTyping(shortcut: ParsedShortcut): boolean {
   return shortcut.mod || shortcut.ctrl || shortcut.meta || shortcut.alt || shortcut.key === "escape" || shortcut.key === "enter"
 }
+
+/** A key presses a button only where a finger could: not one that is off, nor one on a page that something else covers (`inert`). */
+export function answersKeys(button: Element): boolean {
+  return button.isConnected && !button.matches(':disabled, [aria-disabled="true"], [data-disabled]') && !button.closest("[inert]")
+}

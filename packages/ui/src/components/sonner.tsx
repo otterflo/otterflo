@@ -18,7 +18,7 @@ import { Spinner } from "@otterflo/ui/components/spinner"
 
 /*
  * Toasts (Paper board 04): bottom right, 360 wide, radius 12. One line when it can be, one
- * action at most. Pass `icon: <AgentTile size="sm" />` for agent news.
+ * action at most. Pass `icon: <AgentAvatar agent={{ id }} />` for agent news.
  */
 const Toaster = ({ toastOptions, style, ...props }: ToasterProps) => {
   const { theme = "system" } = useTheme()
@@ -55,8 +55,9 @@ const Toaster = ({ toastOptions, style, ...props }: ToasterProps) => {
         unstyled: true,
         ...toastOptions,
         classNames: {
+          // The library's own ring for the keyboard is black, also in dark, and takes the edge away: a stronger edge instead.
           toast:
-            "flex w-(--width) items-center gap-2.5 rounded-xl bg-popover py-3 pr-2.5 pl-3 font-sans text-sm text-popover-foreground shadow-toast",
+            "flex w-(--width) items-center gap-2.5 rounded-xl bg-popover py-3 pr-2.5 pl-3 font-sans text-sm text-popover-foreground shadow-toast focus-visible:shadow-[0_0_0_1px_var(--border-focus),var(--toast-shadow)]!",
           content: "flex min-w-0 flex-1 flex-col",
           title: "text-sm font-medium text-foreground",
           description: "text-xs text-muted-foreground",

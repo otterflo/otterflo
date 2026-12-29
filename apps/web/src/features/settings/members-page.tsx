@@ -23,7 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
 import {
   ArrowDown01Icon,
   Cancel01Icon,
@@ -35,6 +35,7 @@ import {
   UserAdd01Icon,
   UserRemove01Icon,
 } from "@otterflo/ui/lib/icons";
+import { CUT, showCutText } from "@otterflo/ui/lib/cut-text";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { WorkspaceRole } from "@/lib/api/types";
 import { roleLabel, useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -54,8 +55,15 @@ import {
 } from "./api";
 import { dayLabel, expiresLabel, lastSeenLabel } from "./format";
 import { InviteDialog } from "./invite-dialog";
+import { useInviteAsked } from "./to-invite";
 import { canManageWorkspace, memberControls, ROLE_OPTIONS, roleChangeAsksFirst } from "./permissions";
-import { EmptyBox, LoadError, PersonAvatar, RowMenuButton, SettingsPage, SettingsSection, SkeletonRows } from "./settings-page";
+import { EmptyBox, LoadError, NarrowLine, PersonAvatar, RowMenuButton, SettingsPage, SettingsSection, SettingsTable, SkeletonRows } from "./settings-page";
+
+/* The columns both tables have, so that people and invitations line up. */
+const NAME_COLUMN = "w-[36%] @max-[620px]/page:w-auto";
+const ROLE_COLUMN = "w-28 @max-[760px]/page:w-24 @max-[460px]/page:w-[86px]";
+const WHEN_COLUMN = "w-28 @max-[760px]/page:w-24 @max-[620px]/page:hidden";
+const MENU_COLUMN = "w-13";
 
 /** Teams shown in a member's row before "+2": two short names, or one long one. */
 function teamsShown(teams: readonly SettingsTeam[]): number {
@@ -81,6 +89,7 @@ export function MembersPage() {
   const invitations = useQuery({ ...invitationsQuery(workspace.id), enabled: manage });
   const queryClient = useQueryClient();
   const [inviting, setInviting] = useState(false);
+  useInviteAsked(() => manage && setInviting(true));
 
   // Invitations are for owners and admins: a 403 means this person's role just changed.
   useEffect(() => refreshRoleOnForbidden(queryClient, invitations.error), [queryClient, invitations.error]);
@@ -92,8 +101,8 @@ export function MembersPage() {
       title="Members"
       action={
         manage ? (
-          <Button shortcut="mod+enter" onClick={() => setInviting(true)}>
-            <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
+          <Button size="page" shortcut="mod+enter" onClick={() => setInviting(true)}>
+            <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={1.75} data-icon="inline-start" />
             Invite people
           </Button>
         ) : null
@@ -163,18 +172,18 @@ function MembersTable({
   const showLastActive = members.some((member) => member.lastActiveAt !== undefined);
   const teamsById = new Map(teams.map((team) => [team.id, team]));
 
-  if (members.length === 0) return <EmptyBox icon={UserAdd01Icon}>No members yet.</EmptyBox>;
+  if (members.length === 0) return <EmptyBox>No members yet.</EmptyBox>;
 
   return (
-    <Table className="table-fixed">
+    <SettingsTable>
       <TableHeader>
         <TableRow className="hover:bg-transparent">
-          <TableHead className={cn("pl-2 font-normal", showTeams && "w-[300px]")}>Name</TableHead>
-          {showTeams ? <TableHead className="px-0 font-normal">Team Folders</TableHead> : null}
-          <TableHead className="w-32 px-0 font-normal">Role</TableHead>
+          <TableHead className={cn(showTeams && NAME_COLUMN)}>Name</TableHead>
+          {showTeams ? <TableHead className="@max-[620px]/page:hidden">Team Folders</TableHead> : null}
+          <TableHead className={ROLE_COLUMN}>Role</TableHead>
           {/* Kept, empty, until the API sends lastActiveAt: Role stays in line with the invitations below. */}
-          <TableHead className="w-[120px] px-0 font-normal">{showLastActive ? "Last active" : null}</TableHead>
-          <TableHead className="w-10 px-0">
+          <TableHead className={WHEN_COLUMN}>{showLastActive ? "Last active" : null}</TableHead>
+          <TableHead className={MENU_COLUMN}>
             <span className="sr-only">Actions</span>
           </TableHead>
         </TableRow>
@@ -195,7 +204,7 @@ function MembersTable({
           />
         ))}
       </TableBody>
-    </Table>
+    </SettingsTable>
   );
 }
 
@@ -225,6 +234,8 @@ function MemberRow({
   const isYou = member.userId === viewer.userId;
   const name = member.name || member.email;
   const shown = teamsShown(teams);
+  const lastActive = isYou ? "Now" : lastSeenLabel(member.lastActiveAt);
+  const teamNames = teams.map((team) => team.name).join(", ");
 
   function setRole(role: WorkspaceRole) {
     if (role === member.role) return;
@@ -244,42 +255,40 @@ function MemberRow({
 
   return (
     <TableRow className="hover:bg-transparent">
-      <TableCell className="h-12 pr-3 pl-2">
+      <TableCell className="h-12 py-1" onPointerEnter={showCutText}>
         <div className="flex min-w-0 items-center gap-3">
-          <PersonAvatar name={name} image={member.image} />
+          {/* On a phone their name needs the room. */}
+          <PersonAvatar name={name} image={member.image} className="@max-[460px]/page:hidden" />
           <div className="flex min-w-0 flex-col">
-            <span className="truncate font-medium">
+            <span {...CUT} className="truncate font-medium">
               {name}
               {isYou ? <span className="font-normal text-muted-foreground"> (you)</span> : null}
             </span>
-            {member.name ? <span className="truncate text-xs text-muted-foreground">{member.email}</span> : null}
+            {member.name ? (
+              <span {...CUT} className="truncate text-xs text-muted-foreground">
+                {member.email}
+              </span>
+            ) : null}
+            <NarrowLine>{[showLastActive ? lastActive : null, showTeams ? teamNames : null].filter(Boolean).join(" · ")}</NarrowLine>
           </div>
         </div>
       </TableCell>
       {showTeams ? (
-        <TableCell className="h-12 px-0 pr-3">
-          <div className="flex min-w-0 items-center gap-3">
-            {teams.slice(0, shown).map((team) => (
-              <span key={team.id} className="flex min-w-0 items-center gap-1.5">
-                <TeamFolderSquare team={team} size={12} plain />
+        <TableCell className="h-12 @max-[620px]/page:hidden">
+          {/* The names in full on hover: with less than 760 only the first has room. */}
+          <div className="flex min-w-0 items-center gap-3" title={teams.length > 1 ? teamNames : undefined}>
+            {teams.slice(0, shown).map((team, index) => (
+              <span key={team.id} className={cn("flex min-w-0 items-center gap-1.5", index > 0 && "@max-[760px]/page:hidden")}>
+                <TeamFolderSquare team={team} size={14} />
                 <span className="truncate">{team.name}</span>
               </span>
             ))}
-            {teams.length > shown ? (
-              <span
-                className="shrink-0 text-xs text-muted-foreground"
-                title={teams
-                  .slice(shown)
-                  .map((team) => team.name)
-                  .join(", ")}
-              >
-                +{teams.length - shown}
-              </span>
-            ) : null}
+            {teams.length > shown ? <span className="shrink-0 text-xs text-muted-foreground @max-[760px]/page:hidden">+{teams.length - shown}</span> : null}
+            {teams.length > 1 ? <span className="hidden shrink-0 text-xs text-muted-foreground @max-[760px]/page:inline">+{teams.length - 1}</span> : null}
           </div>
         </TableCell>
       ) : null}
-      <TableCell className="h-12 px-0">
+      <TableCell className="h-12">
         {controls.roles.length > 0 ? (
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -305,14 +314,12 @@ function MemberRow({
           roleLabel(member.role)
         )}
       </TableCell>
-      <TableCell className="h-12 px-0 text-xs text-muted-foreground">
-        {showLastActive ? (isYou ? "Now" : lastSeenLabel(member.lastActiveAt)) : null}
-      </TableCell>
-      <TableCell className="h-12 px-0 text-center">
+      <TableCell className={cn("h-12 text-xs text-muted-foreground", WHEN_COLUMN)}>{showLastActive ? lastActive : null}</TableCell>
+      <TableCell className="h-12 text-right">
         {controls.canRemove ? (
           <DropdownMenu>
             <DropdownMenuTrigger render={<RowMenuButton label={`More for ${name}`} />} />
-            <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuItem variant="destructive" onClick={onRemove}>
                 <HugeiconsIcon icon={UserRemove01Icon} strokeWidth={1.5} />
                 Remove from workspace
@@ -327,14 +334,14 @@ function MemberRow({
 
 function PendingInvitations({ invitations, workspaceId }: { invitations: SettingsInvitation[]; workspaceId: string }) {
   return (
-    <SettingsSection title="Pending invitations" count={invitations.length} inset="md">
-      <Table aria-label="Pending invitations" className="table-fixed border-t border-border">
+    <SettingsSection title="Pending invitations" count={invitations.length}>
+      <SettingsTable aria-label="Pending invitations">
         <TableBody>
           {invitations.map((invitation) => (
             <InvitationRow key={invitation.id} invitation={invitation} workspaceId={workspaceId} />
           ))}
         </TableBody>
-      </Table>
+      </SettingsTable>
     </SettingsSection>
   );
 }
@@ -343,10 +350,12 @@ function InvitationRow({ invitation, workspaceId }: { invitation: SettingsInvita
   const cancel = useCancelInvitation(workspaceId);
   const resend = useInvitePeople(workspaceId);
   const inviter = invitation.invitedBy.name.split(/\s+/)[0] || invitation.invitedBy.name;
+  const invited = `Invited by ${inviter}${invitation.createdAt ? ` · ${dayLabel(invitation.createdAt)}` : ""}`;
+  const expires = expiresLabel(invitation.expiresAt);
 
   return (
     <TableRow className="hover:bg-transparent">
-      <TableCell className="h-10 w-[300px] pr-3 pl-2">
+      <TableCell className={cn("h-11 py-1 @max-[760px]/page:w-auto", NAME_COLUMN)} onPointerEnter={showCutText}>
         <div className="flex min-w-0 items-center gap-3">
           <span
             aria-hidden
@@ -354,16 +363,21 @@ function InvitationRow({ invitation, workspaceId }: { invitation: SettingsInvita
           >
             <HugeiconsIcon icon={Mail01Icon} strokeWidth={1.5} className="size-[15px] text-muted-foreground" />
           </span>
-          <span className="truncate">{invitation.email}</span>
+          <span className="flex min-w-0 flex-col">
+            <span {...CUT} className="truncate">
+              {invitation.email}
+            </span>
+            <NarrowLine under={760}>
+              <span className="hidden @max-[620px]/page:inline">{expires} · </span>
+              {invited}
+            </NarrowLine>
+          </span>
         </div>
       </TableCell>
-      <TableCell className="h-10 truncate px-0 pr-3 text-xs text-muted-foreground">
-        Invited by {inviter}
-        {invitation.createdAt ? ` · ${dayLabel(invitation.createdAt)}` : null}
-      </TableCell>
-      <TableCell className="h-10 w-32 px-0">{roleLabel(invitation.role)}</TableCell>
-      <TableCell className="h-10 w-[120px] px-0 text-xs text-muted-foreground">{expiresLabel(invitation.expiresAt)}</TableCell>
-      <TableCell className="h-10 w-10 px-0 text-center">
+      <TableCell className="h-11 truncate text-xs text-muted-foreground @max-[760px]/page:hidden">{invited}</TableCell>
+      <TableCell className={cn("h-11", ROLE_COLUMN)}>{roleLabel(invitation.role)}</TableCell>
+      <TableCell className={cn("h-11 text-xs text-muted-foreground", WHEN_COLUMN)}>{expires}</TableCell>
+      <TableCell className={cn("h-11 text-right", MENU_COLUMN)}>
         <DropdownMenu>
           <DropdownMenuTrigger
             render={<RowMenuButton label={`More for ${invitation.email}`} disabled={cancel.isPending || resend.isPending} />}

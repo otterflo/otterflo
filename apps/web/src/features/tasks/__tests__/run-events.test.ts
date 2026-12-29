@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyRunEvent, emptyRunView, furthestStatus, type RunView } from "../run-events";
-import { diffRows, toggleChecklistLine } from "../text-helpers";
+import { toggleChecklistLine } from "../text-helpers";
 
 function play(events: Array<[string, Record<string, unknown>]>, from: RunView = emptyRunView): RunView {
   return events.reduce((view, [type, data]) => applyRunEvent(view, type, data), from);
@@ -217,21 +217,6 @@ describe("task text", () => {
     expect(toggleChecklistLine(text, 4)).toBe("Emails:\n\n- [ ] Announcement\n- [ ] Reminder\n* [ ] Last call");
     // A line that isn't a checklist item stays as it is.
     expect(toggleChecklistLine(text, 1)).toBe(text);
-  });
-
-  it("shows changed lines with a line of context and folds the rest", () => {
-    const before = "# FAQ\n\n## Seats\n\nSeats are billed monthly.\n\n## Support\n\nEmail us.\n";
-    const after = "# FAQ\n\n## Seats\n\nSeats are billed monthly or yearly.\n\n## Support\n\nEmail us.\n";
-    expect(diffRows(before, after)).toEqual([
-      { kind: "same", text: "" },
-      { kind: "removed", text: "Seats are billed monthly." },
-      { kind: "added", text: "Seats are billed monthly or yearly." },
-      { kind: "same", text: "" },
-    ]);
-    expect(diffRows("", "One\nTwo\n")).toEqual([
-      { kind: "added", text: "One" },
-      { kind: "added", text: "Two" },
-    ]);
   });
 });
 

@@ -6,9 +6,11 @@ import { isSignedIn, requireSignedIn } from '../../auth/lib/looser.js';
 import { slugWithId } from '../../common/lib/app-links.js';
 import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
+import { policyOf } from '../../plugin-policy/lib/policy.js';
 import type { PluginRule } from '../../plugins/lib/abilities.js';
 import { openPlaces, whereOf } from '../../plugins/lib/action-places.js';
 import { widerUse } from '../../plugins/lib/rule-changes.js';
+import { recordRuleChanges, type RuleHistory, ruleChangesOf } from '../../plugins/lib/rule-log.js';
 import { type AccessEntry, entryPath, PluginAccountsService, type Reach } from '../../plugins/services/plugin-accounts.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { type McpPolicyGate, MCP_POLICY_GATE, policyKey, type ToolPolicy } from '../lib/policy-gate.js';
@@ -28,7 +30,7 @@ import {
   type ServerSharing,
 } from '../lib/servers.js';
 import { checkTool } from '../lib/poisoning.js';
-import { looserTool, ruleUnder, startingRule, toolKind, type ListedTool, type ToolAnnotations, type ToolKind } from '../lib/tools.js';
+import { looserTool, ruleUnder, startingRule, toolKind, type ListedTool, type ToolAnnotations, type ToolKind, toolRuleChanges } from '../lib/tools.js';
 import { ConnectionProblem, McpConnectionsService, SERVER_COLUMNS, SERVER_FROM } from './mcp-connections.service.js';
 import { McpToolsService, parseToolRules, type ToolView } from './mcp-tools.service.js';
 
@@ -86,8 +88,8 @@ export interface ToolJson extends ToolView {
   policy: ToolPolicy | null;
 }
 
-/** `GET /v1/mcp-servers/:id` (the web's `McpServerPage`). */
-export interface ServerPage {
+/** `GET /v1/mcp-servers/:id` (the web's `McpServerPage`), with what changed in its tools' rules ("What changed"). */
+export interface ServerPage extends RuleHistory {
   server: ServerJson;
   myConnection: ConnectionJson | null;
   connections: number;
@@ -285,9 +287,11 @@ export class McpServersService {
     const connections = await this.connections.connections([server.id]);
     const mine = this.mine(server, connections, reach.userId);
     const tools: ToolJson[] = [];
+    // One look at the policy for all of its tools, where there is one.
+    const held = await this.gate.tools?.(server.workspace_id, policyKey(server.id));
     for (const tool of await this.tools.views(server.id)) {
-      const applied = await this.gate.apply(server.workspace_id, policyKey(server.id), tool.name, tool.rule);
-      tools.push({ ...tool, rule: ruleUnder(tool, applied.policy), policy: applied.policy });
+      const policy = held ? policyOf(held, tool.name) : (await this.gate.apply(server.workspace_id, policyKey(server.id), tool.name, tool.rule)).policy;
+      tools.push({ ...tool, rule: ruleUnder(tool, policy), policy });
     }
     return {
       server: await this.json(server, entries),
@@ -297,6 +301,7 @@ export class McpServersService {
       tools,
       canManage: this.manages(server, reach, connections),
       canReview: this.reviews(server, reach),
+      ...(await ruleChangesOf(this.db, { mcpServerId: server.id })),
     };
   }
 
@@ -541,16 +546,15 @@ export class McpServersService {
           await this.cancelWaiting(manager, server.id, 'Who uses this plugin changed, so this no longer applies.');
         }
         if (rules.size) {
-          await this.tools.setRules(manager, server.id, rules);
-          if (reviews) {
-            const turnedOn = [...rules].filter(([, rule]) => rule !== null && rule !== 'off').map(([tool]) => tool);
-            if (turnedOn.length) {
-              await manager.query(
-                `UPDATE "mcp_server_tools" SET "state" = 'active', "reviewed_by" = $3, "reviewed_at" = now() WHERE "server_id" = $1 AND "name" = ANY($2::text[]) AND "state" <> 'active'`,
-                [server.id, turnedOn, actor.userId],
-              );
-            }
-          }
+          await this.changingRules(manager, server, actor.userId, async () => {
+            await this.tools.setRules(manager, server.id, rules);
+            const turnedOn = reviews ? [...rules].filter(([, rule]) => rule !== null && rule !== 'off').map(([tool]) => tool) : [];
+            if (!turnedOn.length) return;
+            await manager.query(
+              `UPDATE "mcp_server_tools" SET "state" = 'active', "reviewed_by" = $3, "reviewed_at" = now() WHERE "server_id" = $1 AND "name" = ANY($2::text[]) AND "state" <> 'active'`,
+              [server.id, turnedOn, actor.userId],
+            );
+          });
         }
         return true;
       });
@@ -560,6 +564,21 @@ export class McpServersService {
     }
     // It became someone else's, or the team's, meanwhile: answered as if it was asked now.
     return current ? this.get(actor, server.id) : this.update(actor, serverId, input);
+  }
+
+  /** A change of its tools' rules, its row held, with a line for each rule that changed (contracts/plugins.md, "What changed"). */
+  private async changingRules(manager: EntityManager, server: Pick<ServerRow, 'id' | 'workspace_id'>, userId: string, change: () => Promise<void>): Promise<void> {
+    await this.tools.hold(manager, server.id);
+    const before = await this.tools.rows(server.id, manager);
+    await change();
+    const policy = (await this.gate.tools?.(server.workspace_id, policyKey(server.id), manager)) ?? {};
+    const changes = toolRuleChanges(before, await this.tools.rows(server.id, manager), { before: policy, after: policy });
+    await recordRuleChanges(
+      manager,
+      server.workspace_id,
+      changes.map((one) => ({ ...one, mcpServerId: server.id })),
+      { userId },
+    );
   }
 
   /** Whether new teams or rules let agents do more with a plugin than they may now, its row held (contracts/plugins.md, "With an API key"). */
@@ -610,7 +629,7 @@ export class McpServersService {
     requireSignedIn(actor);
     const rules = parseToolRules(input.tools, 'tools', false);
     if (!rules.size) throw invalid('Name the tools to review, each with its rule.', { field: 'tools' });
-    await this.tools.review(server.id, rules, actor.userId);
+    await this.db.transaction((manager) => this.changingRules(manager, server, actor.userId, () => this.tools.review(manager, server.id, rules, actor.userId)));
     return this.get(actor, server.id);
   }
 

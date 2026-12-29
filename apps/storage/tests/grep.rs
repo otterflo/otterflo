@@ -164,6 +164,34 @@ async fn finds_lines_in_the_text_files_under_a_folder() {
     );
 }
 
+/// TypeScript's endings are a video's too, and files were stored with that type.
+#[tokio::test]
+async fn reads_typescript_stored_as_a_video() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let root = app.root("Code").await;
+    for (name, data) in [
+        ("app.ts", b"const needle = 1;\n".as_slice()),
+        ("clip.ts", b"\x47\x40\x00\x10\x00needle".as_slice()),
+    ] {
+        app.upload(&token, root, name, None, data).await;
+    }
+    let stored =
+        sqlx::query("UPDATE storage.nodes SET media_type = 'video/mp2t' WHERE kind = 'file'")
+            .execute(&app.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored.rows_affected(), 2);
+    let body = grep(&app, &token, json!({ "under": root, "pattern": "needle" }))
+        .await
+        .json();
+    // A real video says so in its first bytes.
+    assert_eq!(
+        matches(&body),
+        vec![("/Code/app.ts".into(), 1, "const needle = 1;".into())]
+    );
+}
+
 #[tokio::test]
 async fn reads_files_stored_in_chunks() {
     let app = TestApp::new().await;
@@ -610,6 +638,68 @@ async fn files_changed_after_since_are_read_with_their_paths_now() {
         .await
         .json();
     assert_eq!(quiet["foldersMoved"], false);
+}
+
+/// A folder that was deleted and brought back has one change of its own, and none for what is in
+/// it: its files count as changed, and its paths as moved (it may have a new name).
+#[tokio::test]
+async fn files_that_came_back_are_found_again() {
+    let app = TestApp::new().await;
+    let (marketing, _, drafts) = workspace(&app).await;
+    let token = app.token();
+    let plan = file_ids(&app, &token)
+        .await
+        .into_iter()
+        .find(|(path, _)| path == "/Marketing/plan.md")
+        .unwrap()
+        .1;
+    let send = async |method: Method, uri: String| {
+        app.send(method, &uri, Some(&token), None, axum::body::Body::empty())
+            .await
+            .status
+    };
+    for node in [drafts, plan] {
+        let gone = send(Method::DELETE, format!("/v1/nodes/{node}")).await;
+        assert_eq!(gone, StatusCode::NO_CONTENT);
+    }
+    // The index is here now: it dropped the files of both.
+    let since = last_seq(&app.journal().await);
+    let search = async |since: i64| {
+        let query = json!({ "under": marketing, "pattern": "launch", "ignoreCase": true, "candidates": [],
+            "since": since });
+        matches(&grep(&app, &token, query).await.json())
+            .into_iter()
+            .map(|(path, line, _)| (path, line))
+            .collect::<Vec<_>>()
+    };
+    let folders_moved = async |since: i64| {
+        let query = json!({ "pattern": "launch", "since": since });
+        let plan = app.json(Method::POST, "/v1/grep/plan", &token, query).await;
+        plan.json()["foldersMoved"].clone()
+    };
+    assert_eq!(search(since).await, []);
+    assert_eq!(folders_moved(since).await, false);
+
+    app.folder(&token, marketing, "Drafts").await;
+    for node in [drafts, plan] {
+        let back = send(Method::POST, format!("/v1/nodes/{node}/undelete")).await;
+        assert_eq!(back, StatusCode::CREATED);
+    }
+    let found = [
+        ("/Marketing/plan.md".to_string(), 2),
+        ("/Marketing/Drafts 2/email.txt".to_string(), 1),
+        ("/Marketing/Drafts 2/email.txt".to_string(), 2),
+    ];
+    assert_eq!(search(since).await, found);
+    assert_eq!(folders_moved(since).await, true);
+    // And by a full search.
+    let full = json!({ "under": marketing, "pattern": "launch", "ignoreCase": true });
+    let full = grep(&app, &token, full).await.json();
+    assert_eq!(matches(&full).len(), 3);
+    // An index that is past it has nothing to read again.
+    let now = last_seq(&app.journal().await);
+    assert_eq!(search(now).await, []);
+    assert_eq!(folders_moved(now).await, false);
 }
 
 #[tokio::test]

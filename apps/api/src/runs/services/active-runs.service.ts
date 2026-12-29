@@ -4,6 +4,7 @@ import { type DataSource, In, IsNull, Not, type Repository } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
 import { chatFilesRootName } from '../../chats/lib/chat-files.js';
+import { readableChats } from '../../chats/lib/readable-chats.js';
 import { CLOUD_NAME } from '../../run-locations/services/places.service.js';
 import { RunLocationsService } from '../../run-locations/services/run-locations.service.js';
 import { type ChatFilesRoot, newsHiddenBy, unplacedNews, withChatFiles } from '../../sharing/lib/hidden-parts.js';
@@ -155,16 +156,18 @@ export class ActiveRunsService {
     if (!news.length) return new Set();
     const teams = await this.shareRoots.teams(workspaceId);
     const people = [...new Set(news.filter(unplacedNews).map((message) => message.authorUserId))].filter((id): id is string => !!id);
-    const [reader, sources, plugins, opened] = await Promise.all([
+    const told = news.flatMap((message) => message.sourceChats ?? []);
+    const [reader, sources, plugins, readable, opened] = await Promise.all([
       this.shareRoots.reader(workspaceId, userId, teams),
       this.sourceUses.reader(workspaceId, userId),
       this.pluginUses.reader(workspaceId, userId),
+      readableChats((sql, params) => this.dataSource.query(sql, params), workspaceId, userId, told),
       Promise.all(people.map(async (person) => [person, await this.shareRoots.rootsOf(workspaceId, person, teams)] as const)),
     ]);
     const personRoots = new Map(opened);
     const hides = (message: ChatMessage) => {
       const inItsChat = withChatFiles(reader, chats.get(message.chatId)?.files ?? null);
-      return newsHiddenBy(message, personRoots.get(message.authorUserId ?? '') ?? [], inItsChat, sources, plugins) !== null;
+      return newsHiddenBy(message, personRoots.get(message.authorUserId ?? '') ?? [], inItsChat, sources, plugins, readable) !== null;
     };
     return new Set(news.filter(hides).map((message) => message.id));
   }

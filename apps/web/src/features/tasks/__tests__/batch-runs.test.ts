@@ -13,6 +13,7 @@ import {
   RunGroups,
   runState,
   startedText,
+  togetherFacts,
   taskRunsInput,
   type TaskRunsResult,
 } from "../batch-runs";
@@ -88,7 +89,7 @@ describe("starting several runs (\"Running several at once\")", () => {
     expect(runState(run("2", { status: "running" })).label).toBe(workingWord("2"));
     expect(runState(run("1", { status: "queued" })).label).toBe("Queued");
     expect(runState(run("1", { status: "queued", waiting: { for: { where: MAC.where, name: MAC.name }, since: "", reason: "asleep", offers: [] } })).label).toBe("Waiting");
-    expect(runState(run("1", { status: "waiting_approval" })).label).toBe("Needs you");
+    expect(runState(run("1", { status: "waiting_approval" })).label).toBe("Waiting for you");
     expect(runState(run("1", { status: "finished" })).tone).toBe("done");
     expect(runState(run("1", { status: "failed" })).tone).toBe("failed");
     expect(runState(run("1", { status: "stopped" })).label).toBe("Stopped");
@@ -98,6 +99,30 @@ describe("starting several runs (\"Running several at once\")", () => {
       "waiting_approval",
     ]);
     expect(progressText([run("1"), run("2"), run("3", { status: "finished" }), run("4", { status: "queued" })])).toBe("2 working · 1 waiting · 1 done");
+  });
+});
+
+describe("agents that were started together, in one line", () => {
+  const says = (...statuses: Run["status"][]) =>
+    togetherFacts(statuses.map((status) => ({ status })), statuses.length)
+      .map(({ text, waits }) => (waits ? `[${text}]` : text))
+      .join(" · ");
+
+  it("says what goes on now: who works, who waits for the person, who hasn't had their turn", () => {
+    expect(says("running", "running", "running", "waiting_approval")).toBe("3 agents at work · [1 waits for you]");
+    expect(says("running", "waiting_approval", "waiting_approval", "queued")).toBe("1 agent at work · [2 wait for you] · 1 hasn't started yet");
+    expect(says("waiting_approval", "finished")).toBe("[1 agent waits for you]");
+    expect(says("queued", "queued")).toBe("2 agents haven't started yet");
+    // What is over says so while others go on only when it went wrong.
+    expect(says("running", "finished", "stopped")).toBe("1 agent at work");
+    expect(says("running", "failed")).toBe("1 agent at work · 1 failed");
+  });
+
+  it("says how it ended once nothing goes on anymore, and only how many before any run is known", () => {
+    expect(says("finished", "finished")).toBe("2 agents are done");
+    expect(says("finished", "failed", "stopped")).toBe("1 agent is done · 1 failed · 1 stopped");
+    expect(togetherFacts([], 1)).toEqual([{ text: "1 agent started" }]);
+    expect(togetherFacts([], 4)).toEqual([{ text: "4 agents started" }]);
   });
 });
 

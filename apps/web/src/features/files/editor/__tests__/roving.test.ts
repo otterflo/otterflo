@@ -1,6 +1,6 @@
-// The UI kit's roving focus (packages/ui/src/lib/roving.ts), which the version history and the
-// file tabs use. Tested here: packages/ui has no test runner of its own.
-import { moveRovingFocus, rovingIndex } from "@otterflo/ui/lib/roving";
+// The UI kit's roving focus (packages/ui/src/lib/roving.ts), which the version history and the list
+// of open files use.
+import { moveRovingFocus, rovingIndex, rowOver } from "@otterflo/ui/lib/roving";
 import { describe, expect, it, vi } from "vitest";
 
 describe("rovingIndex", () => {
@@ -24,6 +24,25 @@ describe("rovingIndex", () => {
     expect(rovingIndex("ArrowDown", -1, 3)).toBe(0);
     expect(rovingIndex("ArrowUp", -1, 3)).toBe(2);
     expect(rovingIndex("ArrowDown", 0, 0)).toBeNull();
+  });
+});
+
+describe("rowOver", () => {
+  const key = (name: string, modifiers: Partial<KeyboardEvent> = {}) => ({ key: name, altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, ...modifiers });
+  const ids = ["plan", "notes", "budget"];
+
+  it("is the row whose place a row takes with ⌥ and an arrow", () => {
+    expect(rowOver(ids, "notes", key("ArrowUp"))).toBe("plan");
+    expect(rowOver(ids, "notes", key("ArrowDown"))).toBe("budget");
+  });
+
+  it("is nothing at the ends, for a row that has gone, and for every other key", () => {
+    expect(rowOver(ids, "plan", key("ArrowUp"))).toBeNull();
+    expect(rowOver(ids, "budget", key("ArrowDown"))).toBeNull();
+    expect(rowOver(ids, "gone", key("ArrowDown"))).toBeNull();
+    expect(rowOver(ids, "notes", key("ArrowDown", { altKey: false }))).toBeNull();
+    expect(rowOver(ids, "notes", key("ArrowDown", { shiftKey: true }))).toBeNull();
+    expect(rowOver(ids, "notes", key("Enter"))).toBeNull();
   });
 });
 

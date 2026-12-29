@@ -21,11 +21,12 @@ function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
   )
 }
 
+/** A long value ends in "…". It starts 2px early, because it is cut off at its edge and an icon in it reaches a little past its slot. */
 function SelectValue({ className, ...props }: SelectPrimitive.Value.Props) {
   return (
     <SelectPrimitive.Value
       data-slot="select-value"
-      className={cn("flex flex-1 text-left", className)}
+      className={cn("-my-0.5 -ml-0.5 block min-w-0 flex-1 truncate py-0.5 pl-0.5 text-left has-[>*]:flex has-[>*]:items-center has-[>*]:gap-1.5", className)}
       {...props}
     />
   )
@@ -38,17 +39,21 @@ function SelectTrigger({
   children,
   ...props
 }: SelectPrimitive.Trigger.Props & {
-  /** `sm` is 24px, `default` 28px, `lg` 32px (forms). Inside a `Field` it defaults to `lg`. */
-  size?: "sm" | ControlSize
+  /**
+   * `sm` is 24px, `default` 28px, `lg` 32px (forms). Inside a `Field` it defaults to `lg`. `page` is 36px
+   * with one chevron, for a line of fields with a button of that size at its end.
+   */
+  size?: "sm" | "page" | ControlSize
 }) {
-  const controlSize = useControlSize(size === "sm" ? "default" : size)
-  const resolved = size === "sm" ? "sm" : controlSize
+  const own = size === "sm" || size === "page" ? size : undefined
+  const controlSize = useControlSize(own ? "default" : (size as ControlSize | undefined))
+  const resolved = own ?? controlSize
   return (
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       data-size={resolved}
       className={cn(
-        "flex w-fit items-center justify-between gap-1.5 border border-input bg-field pr-2 pl-2.5 text-sm whitespace-nowrap text-foreground transition-colors outline-none select-none focus-visible:border-border-focus disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive data-placeholder:text-muted-foreground data-popup-open:border-border-focus data-[size=default]:h-7 data-[size=default]:rounded-md data-[size=lg]:h-8 data-[size=lg]:rounded-lg data-[size=sm]:h-6 data-[size=sm]:rounded-sm data-[size=sm]:pl-2 data-[size=sm]:pr-1.5 data-[size=sm]:text-xs *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "flex w-fit items-center justify-between gap-1.5 border border-input bg-field pr-2 pl-2.5 text-sm whitespace-nowrap text-foreground transition-colors outline-none select-none focus-visible:border-border-focus disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive data-placeholder:text-muted-foreground data-popup-open:border-border-focus data-[size=default]:h-7 data-[size=default]:rounded-md data-[size=lg]:h-8 data-[size=lg]:rounded-lg data-[size=page]:h-9 data-[size=page]:gap-2 data-[size=page]:rounded-[9px] data-[size=page]:px-3 data-[size=sm]:h-6 data-[size=sm]:rounded-sm data-[size=sm]:pl-2 data-[size=sm]:pr-1.5 data-[size=sm]:text-xs [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
@@ -56,7 +61,11 @@ function SelectTrigger({
       {children}
       <SelectPrimitive.Icon
         render={
-          <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={1.5} className="pointer-events-none size-4 text-muted-foreground" />
+          <HugeiconsIcon
+            icon={own === "page" ? ArrowDown01Icon : UnfoldMoreIcon}
+            strokeWidth={1.5}
+            className={cn("pointer-events-none text-muted-foreground", own === "page" ? "size-3.5" : "size-4")}
+          />
         }
       />
     </SelectPrimitive.Trigger>
@@ -93,7 +102,7 @@ function SelectContent({
           data-slot="select-content"
           data-align-trigger={alignItemWithTrigger}
           className={cn(
-            "relative isolate z-50 max-h-(--available-height) w-(--anchor-width) min-w-36 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg border border-foreground/10 bg-popover p-1 text-popover-foreground shadow-popover outline-none duration-100 data-[align-trigger=true]:animate-none data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "relative isolate z-50 max-h-(--available-height) w-(--anchor-width) min-w-36 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg border border-line-raised bg-popover p-1 text-popover-foreground shadow-popover outline-none duration-100 data-[align-trigger=true]:animate-none data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
             className
           )}
           {...props}
@@ -135,7 +144,7 @@ function SelectItem({
       )}
       {...props}
     >
-      <SelectPrimitive.ItemText className="flex flex-1 shrink-0 gap-2 whitespace-nowrap">
+      <SelectPrimitive.ItemText className="flex min-w-0 flex-1 gap-2 whitespace-nowrap">
         {children}
       </SelectPrimitive.ItemText>
       <SelectPrimitive.ItemIndicator

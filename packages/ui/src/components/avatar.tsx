@@ -5,8 +5,9 @@ import { Avatar as AvatarPrimitive } from "@base-ui/react/avatar"
 import { cn } from "cn"
 
 /*
- * Avatars (Paper board 02). People are gray circles with a 1px line and semibold initials,
- * at 40, 32, 24 and 20. Agents are sparkle tiles (`AgentTile`), so the two never get confused.
+ * Avatars. People are semibold initials on gray, or their photo with a 1px line round it, at 40, 32,
+ * 24, 20 and 16. `Face` puts one together. An agent has its own face or logo, so the two never get
+ * confused.
  */
 
 function Avatar({
@@ -22,7 +23,7 @@ function Avatar({
       data-slot="avatar"
       data-size={size}
       className={cn(
-        "group/avatar relative flex size-8 shrink-0 rounded-full select-none after:pointer-events-none after:absolute after:inset-0 after:rounded-full after:border after:border-border data-[size=lg]:size-10 data-[size=sm]:size-6 data-[size=xs]:size-5 data-[size=2xs]:size-4",
+        "group/avatar relative flex size-8 shrink-0 rounded-full select-none after:pointer-events-none after:absolute after:inset-0 after:rounded-full after:border-foreground/10 has-[[data-slot=avatar-image]]:after:border data-[size=lg]:size-10 data-[size=sm]:size-6 data-[size=xs]:size-5 data-[size=2xs]:size-4",
         className
       )}
       {...props}
@@ -51,7 +52,7 @@ function AvatarFallback({
     <AvatarPrimitive.Fallback
       data-slot="avatar-fallback"
       className={cn(
-        "flex size-full items-center justify-center rounded-full bg-muted text-sm leading-4 font-semibold text-foreground group-data-[size=lg]/avatar:text-md group-data-[size=lg]/avatar:leading-5 group-data-[size=sm]/avatar:text-[10px] group-data-[size=sm]/avatar:leading-3 group-data-[size=xs]/avatar:text-[10px] group-data-[size=xs]/avatar:leading-3 group-data-[size=2xs]/avatar:text-[9px] group-data-[size=2xs]/avatar:leading-[10px]",
+        "flex size-full items-center justify-center rounded-full bg-face text-xs leading-4 font-semibold text-face-foreground group-data-[size=lg]/avatar:text-md group-data-[size=lg]/avatar:leading-5 group-data-[size=sm]/avatar:text-[9px] group-data-[size=sm]/avatar:leading-3 group-data-[size=xs]/avatar:text-[9px] group-data-[size=xs]/avatar:leading-3 group-data-[size=2xs]/avatar:text-[8px] group-data-[size=2xs]/avatar:leading-[10px]",
         className
       )}
       {...props}
@@ -59,7 +60,7 @@ function AvatarFallback({
   )
 }
 
-/** A presence dot at the bottom right: green when online, blue for an agent at work. */
+/** A presence dot at the bottom right: green when online, the main color for an agent at work. */
 function AvatarBadge({
   className,
   variant = "online",

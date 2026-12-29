@@ -47,16 +47,6 @@ describe("the agents API, before and after it ships", () => {
     expect(await swarmsApi.tasksOf("ws-acme", "DEV-12")).toEqual([]);
   });
 
-  it("keeps or rewinds every file of a lead and its agents", async () => {
-    request.mockResolvedValueOnce({ files: [{ path: "/a.md", nodeId: "n1", runId: "r1", decision: "keep", result: "kept" }, { path: "/b.md", result: "elsewhere" }], tasks: [{ id: "DEV-13", status: "done" }] });
-    const result = await swarmsApi.reviewAll({ runId: "run-lead" }, "keep");
-    expect(request).toHaveBeenCalledWith("POST", "/v1/runs/run-lead/review-all", { decision: "keep" });
-    expect(result).toEqual({ files: [{ path: "/a.md", nodeId: "n1", runId: "r1", decision: "keep", result: "kept" }], tasks: [{ id: "DEV-13", status: "done" }] });
-    request.mockResolvedValueOnce({ files: [], tasks: [] });
-    await swarmsApi.reviewAll({ swarmId: "swarm-1" }, "rewind");
-    expect(request).toHaveBeenLastCalledWith("POST", "/v1/swarms/swarm-1/review-all", { decision: "rewind" });
-  });
-
   it("stops a lead with its agents, or a swarm's agents alone", async () => {
     request.mockResolvedValueOnce({ helpersStopping: 3 });
     expect(await swarmsApi.stopRun("run-lead")).toEqual({ helpersStopping: 3 });

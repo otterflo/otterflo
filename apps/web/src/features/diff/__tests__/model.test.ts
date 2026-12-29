@@ -9,6 +9,7 @@ import {
   navigationStep,
   nextLoad,
   positionOf,
+  shortView,
   splitRows,
   stepFile,
   unifiedRows,
@@ -156,5 +157,40 @@ describe("comment anchors", () => {
     const up = commentAnchor("a.ts", { side: "RIGHT", line: 5, index: 4 }, { side: "LEFT", line: 2, index: 1 });
     expect(down).toEqual({ path: "a.ts", side: "RIGHT", line: 5, startSide: "LEFT", startLine: 2 });
     expect(up).toEqual(down);
+  });
+});
+
+describe("the part of a file to show first", () => {
+  const rows = (lines: string[]): Row[] =>
+    lines.map((text, index) => {
+      const kind = text.startsWith("+") ? "add" : text.startsWith("-") ? "del" : "context";
+      return { kind: "line", key: String(index), loaded: false, line: { kind, oldLine: index + 1, newLine: index + 1, text: text.slice(1), noNewline: false } };
+    });
+  const rest = Array.from({ length: 20 }, (_, i) => `+  const more${i} = ${i};`);
+
+  it("starts at the line before the first change that is more than an import", () => {
+    const file = rows([" import a from 'a';", "-import b from 'b';", "+import { b } from 'b';", "+", " ", " export function list() {", "-  old();", ...rest]);
+    expect(shortView(file, 4)).toEqual({ from: 5, to: 9, left: 3 + 20 - 2 });
+  });
+
+  it.each(["import x from 'x';", "export * from './x';", "from os import path", "#include <stdio.h>", "use std::fs;", "using System;", "const fs = require('fs');"])("passes over %s", (line) => {
+    expect(shortView(rows([`+${line}`, ...rest]), 4).from).toBe(1);
+  });
+
+  it("starts at the first change when there are only imports", () => {
+    const imports = Array.from({ length: 12 }, (_, i) => `+import x${i} from "x";`);
+    expect(shortView(rows([" // The top", " ", ...imports]), 4)).toEqual({ from: 1, to: 5, left: 9 });
+  });
+
+  it("is the whole file when that is hardly longer, or when nothing in it changed", () => {
+    expect(shortView(rows(rest.slice(0, 7)), 4)).toEqual({ from: 0, to: 7, left: 0 });
+    expect(shortView(rows(Array.from({ length: 30 }, () => " same")), 4)).toEqual({ from: 0, to: 30, left: 0 });
+  });
+
+  it("never ends on the bar between two changes", () => {
+    const two: Row[] = unifiedRows(TWO_HUNKS);
+    const part = shortView(two, 5);
+    expect(two[part.to - 1]!.kind).toBe("line");
+    expect(part.left).toBeGreaterThan(0);
   });
 });

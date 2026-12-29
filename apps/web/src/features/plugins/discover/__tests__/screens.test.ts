@@ -1,11 +1,12 @@
-import { createElement, type ReactNode } from "react";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { OVERVIEW } from "@/features/lookups/__tests__/fixtures";
-import { CATALOG, CONNECTED, HUBSPOT_PAGE, HUBSPOT_REQUEST, PEOPLE, TEAMS } from "../fixtures";
-import { HELLO_ACCOUNT } from "../../__tests__/fixtures";
-import type { Account, Plugin } from "../../types";
+import { lookupsCount } from "@/features/lookups/format";
+import { navCount } from "@/features/lookups/model";
+import { CATALOG, CONNECTED, PEOPLE, TEAMS } from "../fixtures";
+import type { ConnectedRow, Plugin } from "../../types";
 import { SERVERS } from "../../custom/__tests__/fixtures";
 
 let role: "owner" | "admin" | "member" = "owner";
@@ -14,11 +15,13 @@ let viewer = PEOPLE.alex;
 
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
-  Link: ({ className, children }: { className?: string; children: ReactNode }) => createElement("a", { href: "#", className }, children),
+  Link: ({ to: _to, params: _params, search: _search, activeOptions: _active, ...props }: Record<string, unknown>) => createElement("a", { ...props, href: "#" }),
   useNavigate: () => () => undefined,
   useRouterState: () => ({}),
+  useRouter: () => ({ state: { location: { pathname: "/w/acme/plugins", search: {} }, matches: [] }, subscribe: () => () => undefined }),
   useParams: () => ({ provider: "hubspot" }),
   useSearch: () => search,
+  useMatchRoute: () => () => true,
 }));
 vi.mock("@/lib/api/use-workspace", async (original) => ({
   ...(await original<typeof import("@/lib/api/use-workspace")>()),
@@ -28,8 +31,10 @@ vi.mock("@/lib/api/use-workspace", async (original) => ({
   }),
 }));
 
+// It asks in a real chat, of the workspace's own files.
+vi.mock("@/features/empty/ask-first", () => ({ AskFirst: ({ words }: { words: string }) => createElement("p", null, words) }));
+
 const { DiscoverPage } = await import("../discover-page");
-const { AppPage } = await import("../app-page");
 const { pluginKeys } = await import("../../api");
 const { lookupKeys } = await import("@/features/lookups/api");
 const { queryKeys } = await import("@/lib/api/queries");
@@ -41,223 +46,173 @@ function render(element: ReturnType<typeof createElement>, seed: (client: QueryC
   client.setQueryData(pluginKeys.connected("ws-1"), CONNECTED);
   client.setQueryData(lookupKeys.overview("ws-1"), OVERVIEW);
   client.setQueryData(queryKeys.teams("ws-1"), TEAMS);
+  client.setQueryData(pluginKeys.list("ws-1"), ACCOUNTS);
+  client.setQueryData(mcpKeys.list("ws-1"), []);
   seed(client);
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, element));
 }
 
-describe("the Plugins page (P16; Discover renamed, P12)", () => {
-  it("shows the tabs, every category with its icon, the built-in lookups, Popular and All apps", () => {
-    role = "owner";
-    search = {};
-    const html = render(createElement(DiscoverPage));
-    expect(html).toContain('<h1 class="text-[26px] leading-8 font-semibold tracking-[-0.02em] text-foreground">Plugins</h1>');
-    expect(html).toContain("The apps your team has connected, and every app you can add. Agents use them under your rules.");
-    expect(html).not.toContain("Discover");
-    expect(html).toContain("Add a custom plugin");
-    expect(html).not.toContain("Add custom MCP");
-    // The breadcrumb is just "Plugins", the page itself.
-    expect(html).toMatch(/<span class="truncate text-sm text-foreground" aria-current="page">Plugins<\/span><\/div><\/header>/);
-    // Every catalog app is Verified (Otterflo adds and checks them): the check alone on the cards.
-    expect(html).toContain('aria-label="Verified"');
-    expect(html).not.toContain(">Custom<");
-    for (const title of ["All apps", "Built-in Lookups", "Communication", "Sales/CRM", "Projects/Tasks", "Files/Documents", "Finance/Accounting", "Data/Analytics", "HR/Recruiting"]) expect(html).toContain(title);
-    expect(html.match(/data-category-icon=/g)?.length).toBeGreaterThanOrEqual(14);
-    expect(html).toContain("All 64 lookups ›");
-    expect(html).toContain("No account needed · paid per call");
-    expect(html).toContain("Search &amp; SEO");
-    expect(html).toContain("E-commerce");
-    expect(html).not.toContain("Job data");
-    expect(html).toContain("Active");
-    expect(html).toContain("Popular in Acme Studio");
-    expect(html).toContain("Requested by Sam");
-    expect(html).toContain("· for Marketing");
-    expect(html).toContain("9 people signed in");
-    expect(html).toContain("Request an app");
-    expect(html).toContain("Sort");
-  });
+const account = (id: string, provider: string, providerName: string, name: string, extra: Partial<Plugin> = {}): Plugin =>
+  ({ id, kind: "account", provider, providerName, group: "more", name, handle: null, owner: { kind: "workspace" }, usedBy: [], status: "connected", statusMessage: null, createdBy: PEOPLE.dana, ...extra }) as Plugin;
+const EVERY_TEAM = TEAMS.map((team) => ({ teamId: team.id, name: team.name, folder: null }));
+/** The accounts behind `CONNECTED`, one of Sam's own and one of Alex's. */
+const ACCOUNTS: Plugin[] = [
+  account("acct-slack", "slack", "Slack", "Acme workspace", { handle: "acme.slack.example", usedBy: EVERY_TEAM }),
+  account("acct-notion", "notion", "Notion", "Acme wiki", { usedBy: [EVERY_TEAM[3]!] }),
+  account("acct-hootsuite", "hootsuite", "Hootsuite", "Acme social", { usedBy: EVERY_TEAM }),
+  account("acct-stripe", "stripe", "Stripe", "Acme Stripe", { usedBy: [EVERY_TEAM[3]!] }),
+  account("acct-alex", "gmail", "Gmail", "Alex's mail", { handle: "alex@acme.example", owner: { kind: "person", ...PEOPLE.alex } }),
+];
+const SAMS = account("acct-sam", "gmail", "Gmail", "Sam's mail", { handle: "sam@acme.example", owner: { kind: "person", ...PEOPLE.sam } });
 
-  it("hides Request an app off hosted servers, and shows a category's apps alone", () => {
-    search = { category: "sales_crm" };
-    const html = render(createElement(DiscoverPage), (client) => client.setQueryData(pluginKeys.catalog("ws-1"), { ...CATALOG, cloud: { ...CATALOG.cloud, mode: "self_hosted" } }));
-    expect(html).not.toContain("Request an app");
-    expect(html).not.toContain("All 64 lookups");
-    expect(html).toContain("Salesforce");
-    expect(html).not.toContain("Figma");
-  });
+/** One part of the page, by its name for screen readers. */
+const part = (html: string, name: string) => {
+  const from = html.indexOf(`<section aria-label="${name}"`);
+  return from < 0 ? "" : html.slice(from, html.indexOf("</section>", from));
+};
+const titles = (html: string) => [...html.matchAll(/data-connected="[^"]+"[\s\S]*?data-slot="row-control"[^>]*>([^<]+)</g)].map((match) => match[1]!.replace("&#x27;", "'"));
 
-  it("shows what the team connected on the Connected tab (P15), with Remind and Remove for managers", () => {
-    search = { tab: "connected" };
-    role = "admin";
-    const html = render(createElement(DiscoverPage));
-    expect(html).toContain("The apps your team has connected, and every app you can add.");
-    expect(html).toContain("3 need to sign in again");
-    expect(html).toContain(">Remind<");
-    expect(html).toContain("Unused for 30 days");
-    expect(html).toContain(">Remove<");
-    expect(html).toContain("Answers Search social posts");
-    expect(html).toContain("Dana&#x27;s account");
-    // A shared account goes by its own name, its provider and handle under it.
-    expect(html).toContain(">Acme workspace</span>");
-    expect(html).toContain("Slack · acme.slack.example");
-    role = "member";
-    const member = render(createElement(DiscoverPage));
-    expect(member).not.toContain(">Remind<");
-    expect(member).not.toContain(">Remove<");
-  });
-
-  it("labels catalog apps Verified and an app the workspace added itself Custom on the Connected tab", () => {
-    search = { tab: "connected" };
-    role = "owner";
-    const own: (typeof CONNECTED)[number] = { ...CONNECTED[2]!, provider: "acme-crm", providerName: "Acme CRM", accountIds: ["acct-acme-crm"] };
-    const html = render(createElement(DiscoverPage), (client) => client.setQueryData(pluginKeys.connected("ws-1"), [...CONNECTED, own]));
-    const rowOf = (provider: string) => html.slice(html.indexOf(`data-provider="${provider}"`), html.indexOf("</div>", html.indexOf(`data-provider="${provider}"`)));
-    expect(rowOf("slack")).toContain(">Verified<");
-    expect(rowOf("acme-crm")).toContain(">Custom<");
-    expect(rowOf("acme-crm")).not.toContain(">Verified<");
-  });
-
-  it("lists the workspace's custom plugins in All and on the Connected tab, marked Custom, and counts them in both tabs", () => {
-    role = "owner";
-    search = {};
-    const seed = (client: QueryClient) => client.setQueryData(mcpKeys.list("ws-1"), SERVERS);
-    const all = render(createElement(DiscoverPage), seed);
-    expect(all).toContain(">Custom plugins</h2>");
-    expect(all).toContain("MCP servers Acme Studio added");
-    for (const name of ["Acme CRM", "Studio Assets", "Weather Desk"]) expect(all).toContain(`>${name}<`);
-    expect(all.match(/data-glyph="custom"/g)).toHaveLength(3);
-    expect(all).toContain("4 tools · each person signs in · 2 to review");
-    expect(all).toContain("Waiting for approval");
-    expect(all).toContain(`>${(CATALOG.entries.length + 3).toLocaleString("en-US")}<`);
-    search = { tab: "connected" };
-    const connected = render(createElement(DiscoverPage), seed);
-    const row = connected.slice(connected.indexOf(`data-custom-server="${SERVERS[0]!.id}"`));
-    expect(row).toContain(">Custom<");
-    expect(row).toContain("https://mcp.acmecrm.example/mcp");
-    expect(row).toContain("Engineering and Studio");
-    expect(row).toContain("2 tools to review");
-    expect(connected).toContain(`>${CONNECTED.length + 3}<`);
-    search = {};
-  });
-});
-
-/** The rule a toggle has chosen: its checked segment's value; null with none checked. */
-function chosen(html: string, label: string): string | null {
-  const at = html.indexOf(`role="radiogroup" aria-label="${label}"`);
-  if (at < 0) throw new Error(`No toggle ${label}`);
-  const group = html.slice(at, html.indexOf("</div>", at));
-  const input = [...group.matchAll(/<input[^>]*>/g)].map((match) => match[0]).find((tag) => tag.includes('checked=""'));
-  return input ? (/value="([a-z_]+)"/.exec(input)?.[1] ?? null) : null;
-}
-
-describe("an app's page (P13)", () => {
-  const seed = (client: QueryClient) => client.setQueryData(pluginKeys.app("ws-1", "hubspot", true), HUBSPOT_PAGE);
-
-  it("shows the request with Decline and Approve, what agents can do, and the side column", () => {
+describe("the Plugins page", () => {
+  beforeEach(() => {
     role = "owner";
     viewer = PEOPLE.alex;
     search = {};
-    const html = render(createElement(AppPage), seed);
-    expect(html).toContain("CRM and marketing · 355 tools · works in chats, agents and routines");
-    expect(html).toContain(">Connect");
-    expect(html).toContain("Sam Taylor");
-    expect(html).toContain(" asked for HubSpot in Marketing");
-    expect(html).toContain("&quot;So the weekly report agent can pull deal stages and campaign results.&quot;");
-    expect(html).toContain(">Decline<");
-    expect(html).toContain(">Approve<");
-    expect(html).toContain("184 tools · run on their own by default");
-    expect(html).toContain("171 tools · ask a person first by default");
-    // Every tool shows, none folded away.
-    expect(html).toContain("Find contacts and companies");
-    expect(html).toContain("Read lists");
-    expect(html).not.toContain("See all");
-    expect(html).not.toContain("Show fewer");
-    expect(html).toContain("Ask first");
-    expect(html).toContain(">Off<");
-    expect(html).toContain("One shared account, or each person signs in");
-    expect(html).toContain("Signs in on HubSpot&#x27;s own page");
-    expect(html).toContain("Look up a company");
-    expect(html).toContain("Lookups › Lead gen");
-    expect(html).toContain("Free with your HubSpot plan");
   });
 
-  it("lets a member ask an admin, and shows them their own request, declined", () => {
-    role = "member";
-    viewer = PEOPLE.sam;
-    const declined = { ...HUBSPOT_REQUEST, declinedAt: new Date().toISOString(), declinedBy: PEOPLE.alex };
-    const html = render(createElement(AppPage), (client) =>
-      client.setQueryData(pluginKeys.app("ws-1", "hubspot", true), { ...HUBSPOT_PAGE, entry: { ...HUBSPOT_PAGE.entry, requested: { open: 0, teams: [], mine: false, by: [] } }, requests: [declined] }),
-    );
-    expect(html).toContain("Ask an admin");
-    expect(html).toContain(">You<");
-    expect(html).toContain("Declined");
-    expect(html).not.toContain(">Approve<");
+  it("has its name with how many apps there are, All and Connected, one search, and every app by category", () => {
+    const html = render(createElement(DiscoverPage));
+    expect(html).toMatch(/<h1[^>]*>Plugins<\/h1>/);
+    expect(html).toContain(`>${CATALOG.entries.length} apps<`);
+    expect(html).toMatch(/role="radiogroup"[^>]*aria-label="What shows"|aria-label="What shows"[^>]*role="radiogroup"/);
+    expect(html).toContain(`placeholder="Search ${CATALOG.entries.length} apps"`);
+    expect(html).not.toContain("Discover");
+    // One control has every category, wherever there is room for the page.
+    expect(html).toContain('aria-label="Category: all of them"');
+    // What is popular comes first, and isn't there a second time.
+    expect(part(html, "Popular in Acme Studio")).toContain('data-app="slack"');
+    expect(part(html, "More apps")).not.toContain('data-app="slack"');
+    expect(part(html, "More apps")).toContain('data-app="jira"');
+    expect(html.match(/data-app="/g)).toHaveLength(CATALOG.entries.length);
+    expect(html).toContain("CRM and marketing · Sam asked");
+    expect(html).toContain('aria-label="Connect Jira"');
+    expect(html).not.toContain('aria-label="Connect Slack"');
+  });
+
+  it("has one number for the lookups, the ones agents can use", () => {
+    const html = render(createElement(DiscoverPage));
+    expect(part(html, "Built-in Lookups")).toContain(lookupsCount(navCount(OVERVIEW)));
+    expect(html).not.toContain("64 lookups");
+  });
+
+  it("shows a category's apps alone", () => {
+    search = { category: "sales_crm" };
+    const html = render(createElement(DiscoverPage));
+    expect(html.match(/data-app="[^"]+"/g)).toEqual(['data-app="hubspot"', 'data-app="salesforce"']);
+    for (const other of ["Built-in Lookups", "Popular in Acme Studio", "Custom plugins"]) expect(html).not.toContain(`aria-label="${other}"`);
+  });
+
+  it("looks through the lookups and the custom plugins too", () => {
+    search = { q: "crm" };
+    const html = render(createElement(DiscoverPage), (client) => client.setQueryData(mcpKeys.list("ws-1"), SERVERS));
+    expect(part(html, "Custom plugins")).toContain("Acme CRM");
+    expect(part(html, "Custom plugins")).not.toContain("Weather Desk");
+    expect(html.match(/data-app="[^"]+"/g)).toEqual(['data-app="hubspot"', 'data-app="salesforce"']);
+  });
+
+  it("offers a way on when nothing is found: asking for the app where someone reads it, else a custom plugin", () => {
+    search = { q: "zzz" };
+    const hosted = render(createElement(DiscoverPage));
+    expect(hosted).toContain("No app like that here");
+    expect(hosted).toContain("Request an app");
+    const own = render(createElement(DiscoverPage), (client) => client.setQueryData(pluginKeys.catalog("ws-1"), { ...CATALOG, cloud: { ...CATALOG.cloud, mode: "self_hosted" } }));
+    expect(own).not.toContain("Request an app");
+    expect(own).toContain("Add a custom plugin");
+  });
+
+  it("draws 60 apps of thousands, and says how many there are", () => {
+    const many = Array.from({ length: 2600 }, (_, index) => ({ ...CATALOG.entries[7]!, provider: `app-${index}`, name: `App ${index}` }));
+    const html = render(createElement(DiscoverPage), (client) => client.setQueryData(pluginKeys.catalog("ws-1"), { ...CATALOG, popular: [], entries: many }));
+    expect(html.match(/data-app="/g)).toHaveLength(60);
+    expect(html).toContain("Show all 2,600");
+  });
+
+  it("lists what the workspace added itself, with how each stands", () => {
+    const html = part(render(createElement(DiscoverPage), (client) => client.setQueryData(mcpKeys.list("ws-1"), SERVERS)), "Custom plugins");
+    for (const name of ["Acme CRM", "Studio Assets", "Weather Desk"]) expect(html).toContain(`>${name}<`);
+    expect(html.match(/data-glyph="custom"/g)).toHaveLength(3);
+    expect(html).toContain("4 tools");
+    for (const stands of ["2 tools changed", "Connected", "Waiting for you"]) expect(html).toContain(stands);
   });
 });
 
-describe("an app's page with its accounts (one page since 2026-12-19)", () => {
-  const four = ["allowed", "needs_approval", "ask", "off"] as const;
-  const ACME: Account = {
-    ...HELLO_ACCOUNT,
-    id: "0d5c1c1e-1111-4222-8333-944455556666",
-    provider: "hubspot",
-    providerName: "HubSpot",
-    via: "cloud",
-    name: "Acme HubSpot",
-    handle: "acme.example",
-    accountKind: null,
-    mail: null,
-    triggers: [],
-    abilities: [
-      { id: "read", label: "Read", effect: "read", rule: "allowed", default: "allowed", takes: [...four], apis: 4 },
-      { id: "change", label: "Make changes", effect: "write", rule: "ask", default: "ask", takes: [...four], apis: 4 },
-    ],
-    apis: [
-      ...HUBSPOT_PAGE.apis.reads.items.map((item) => ({ api: item.api, title: item.title, ability: "read", writes: "never" as const, rule: "allowed" as const, own: false })),
-      ...HUBSPOT_PAGE.apis.changes.items.map((item) => ({
-        api: item.api,
-        title: item.title,
-        ability: "change",
-        writes: "always" as const,
-        rule: item.api === "hubspot.emails.send" ? ("off" as const) : ("ask" as const),
-        own: item.api === "hubspot.emails.send",
-      })),
-    ],
-  };
-  const SALES: Plugin = { ...ACME, id: "0d5c1c1e-2222-4222-8333-944455556666", name: "Acme Sales HubSpot", handle: "sales.acme.example" };
-  const seed = (client: QueryClient) => {
-    client.setQueryData(pluginKeys.app("ws-1", "hubspot", true), { ...HUBSPOT_PAGE, requests: [] });
-    client.setQueryData(pluginKeys.list("ws-1"), [ACME, SALES]);
-    client.setQueryData(pluginKeys.account(ACME.id), ACME);
-  };
-
-  it("shows a tab per account, the one picked with its name, menu and rules, a rule per tool, and Lately", () => {
+describe("what is connected", () => {
+  beforeEach(() => {
     role = "owner";
-    search = {};
-    const html = render(createElement(AppPage), seed);
-    expect(html).toMatch(/role="tablist"[^>]*aria-label="Accounts"|aria-label="Accounts"[^>]*role="tablist"/);
-    const tabs = [...html.matchAll(/<button[^>]*role="tab"[^>]*>(?:(?!<\/button>).)*<\/button>/g)].map((match) => match[0]);
-    expect(tabs).toHaveLength(2);
-    expect(tabs.find((tab) => tab.includes('aria-selected="true"'))).toContain("Acme HubSpot");
-    expect(html).toMatch(/>\s*Acme HubSpot\s*<\/h2>/);
-    expect(html).toContain("Use in a chat");
-    expect(html).toContain("What agents can do");
-    // One tool off on its own: the others keep their ability's rule, and the section's toggle shows none.
-    expect(chosen(html, "Send a marketing email")).toBe("off");
-    expect(chosen(html, "Move a deal to another stage")).toBe("ask");
-    expect(chosen(html, "Every change")).toBeNull();
-    expect(chosen(html, "Every read")).toBe("allowed");
-    expect(html).toContain("Who can use it");
-    expect(html).toContain("Disconnect Acme HubSpot");
+    viewer = PEOPLE.alex;
+    search = { tab: "connected" };
   });
 
-  it("opens on the account an old address names", () => {
-    role = "owner";
-    search = { account: SALES.id };
-    const html = render(createElement(AppPage), (client) => {
-      seed(client);
-      client.setQueryData(pluginKeys.account(SALES.id), { ...ACME, ...SALES });
+  it("has a row for each account by its own name, the workspace's first, then this person's own", () => {
+    const html = render(createElement(DiscoverPage));
+    expect(titles(part(html, "Shared with the team"))).toEqual(["Google Drive", "Email (IMAP)", "Acme workspace", "Linear", "Acme wiki", "Acme social", "Acme Stripe"]);
+    expect(titles(part(html, "Only you"))).toEqual(["Alex's mail"]);
+    // Slack goes by the name its account has here; which app it is, and its handle, come after it.
+    expect(html).toContain("acme.slack.example");
+    expect(html).toContain("Answers Search social posts");
+    expect(html).toContain("3 need to sign in again");
+    expect(html).toContain("214 this week");
+    expect(html).toContain("Not used");
+  });
+
+  it("counts the apps and the accounts once all of it is here", () => {
+    const second = account("acct-second", "slack", "Slack", "Customer Slack");
+    expect(render(createElement(DiscoverPage), (client) => client.setQueryData(pluginKeys.list("ws-1"), [...ACCOUNTS, second]))).toContain(">8 apps, 9 accounts<");
+    expect(render(createElement(DiscoverPage), (client) => client.removeQueries({ queryKey: pluginKeys.connected("ws-1") }))).not.toMatch(/>\d+ apps?/);
+  });
+
+  it("tells owners and admins whose own accounts there are, as far as the server does, and leads nowhere from there", () => {
+    const seed = (client: QueryClient) => client.setQueryData(pluginKeys.list("ws-1"), [...ACCOUNTS, SAMS]);
+    const own = part(render(createElement(DiscoverPage), seed), "Other people&#x27;s own");
+    expect(own).toContain("Sam Taylor");
+    expect(own).not.toContain("sam@acme.example");
+    expect(own).not.toContain("<a ");
+  });
+
+  it("shows one team folder's when the address names it, then what everyone has", () => {
+    search = { tab: "connected", team: TEAMS[3]!.id };
+    const html = render(createElement(DiscoverPage));
+    expect(html).toMatch(/<h1[^>]*>Connected in Studio<\/h1>/);
+    expect(titles(part(html, "Studio"))).toEqual(["Google Drive", "Acme wiki", "Acme Stripe"]);
+    // Drive is Engineering's too. The others would only repeat the heading.
+    expect(part(html, "Studio").match(/Engineering and Studio/g)).toHaveLength(1);
+    expect(part(html, "Studio").match(/>Studio</g)).toHaveLength(1);
+    expect(part(html, "Shared with everyone")).not.toContain(">Everyone<");
+    expect(titles(part(html, "Shared with everyone"))).toEqual(["Email (IMAP)", "Acme workspace", "Acme social"]);
+    expect(html).not.toContain("Alex&#x27;s mail");
+  });
+
+  it("offers a menu to whoever can do something about a row", () => {
+    const menus = (html: string) => [...html.matchAll(/aria-label="More for ([^"]+)"/g)].map((match) => match[1]!.replace("&#x27;", "'"));
+    // Google Drive's is Remind, Stripe's Remove; an app that each person signs in to and nothing is wrong with has none.
+    expect(menus(render(createElement(DiscoverPage)))).toEqual(["Google Drive", "Acme workspace", "Acme wiki", "Acme social", "Acme Stripe", "Alex's mail"]);
+    role = "member";
+    expect(menus(render(createElement(DiscoverPage)))).not.toContain("Google Drive");
+  });
+
+  it("says when nothing is connected, and when it can't tell", () => {
+    const nothing: ConnectedRow[] = [];
+    const empty = render(createElement(DiscoverPage), (client) => {
+      client.setQueryData(pluginKeys.list("ws-1"), []);
+      client.setQueryData(pluginKeys.connected("ws-1"), nothing);
     });
-    expect(html).toMatch(/>\s*Acme Sales HubSpot\s*<\/h2>/);
-    search = {};
+    expect(empty).toContain("Nothing is connected yet");
+    expect(empty).toContain("Sum up my unread email");
+    expect(empty).toContain("Browse all apps");
+    search = { tab: "connected", q: "no such thing" };
+    const none = render(createElement(DiscoverPage));
+    expect(none).toContain("Nothing connected by that name");
+    expect(none).toContain("Clear search");
+    search = { tab: "connected" };
+    expect(render(createElement(DiscoverPage), (client) => client.removeQueries({ queryKey: pluginKeys.list("ws-1") }))).toContain('aria-label="Loading what is connected"');
   });
 });

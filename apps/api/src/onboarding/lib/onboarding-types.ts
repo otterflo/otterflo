@@ -76,6 +76,16 @@ export interface EnrichmentFinding {
   source: FindingSource;
 }
 
+/** The pages of a company's own site worth pointing an agent at, in the order they are given. */
+export const COMPANY_LINK_KINDS = ['help', 'docs', 'changelog', 'blog', 'pricing', 'careers'] as const;
+export type CompanyLinkKind = (typeof COMPANY_LINK_KINDS)[number];
+
+/** A page of the company's own site, as its homepage links it. Never opened by the lookup. */
+export interface CompanyLink {
+  kind: CompanyLinkKind;
+  url: string;
+}
+
 /** What a lookup found, as stored. `pages` text and the logo's bytes are kept beside it, never returned. */
 export interface Findings {
   name: { value: string; short: string; source: FindingSource } | null;
@@ -87,6 +97,8 @@ export interface Findings {
   tools: DetectedTool[];
   enrichment: EnrichmentFinding | null;
   pages: Array<{ url: string; title: string | null }>;
+  /** Missing from a lookup kept from before links were read. */
+  links?: CompanyLink[];
 }
 
 /** A page's text, kept for the company knowledge run. */
@@ -140,6 +152,31 @@ export interface ConfirmedCompany {
   /** Workspace paths of the files written on confirm. */
   files: string[];
   logoPath: string | null;
+  /** The start of the logo's node id, once it was changed: its address says it, so no browser shows the old one. */
+  logoVersion?: string;
+  /** The lookup's `links`. Missing from a record made before links were read. */
+  links?: CompanyLink[];
+  /** A change being made now, or one that broke off. Never returned. */
+  pending?: PendingChange;
+}
+
+/** A change of the company from its start until it lands (PendingChangesService). */
+export interface PendingChange {
+  id: string;
+  /** Other changes wait until then. After it, whoever made this one is gone. */
+  until: string;
+  /** The files it writes, noted before the first is written: what to put back when it doesn't land. */
+  files: PendingFile[];
+}
+
+export interface PendingFile {
+  path: string;
+  /** Null for a new file. */
+  nodeId: string | null;
+  /** The version it replaces, or 0 for a new file: what the change writes is the next one. */
+  version: number;
+  /** What it writes, so that nobody else's words are taken for it. */
+  sha256: string;
 }
 
 /** What the person chose along the way. */

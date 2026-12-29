@@ -1,8 +1,7 @@
-import { useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
-import { HugeiconsIcon, Message01Icon, SquareLock02Icon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import type { TreeState } from "@/lib/tree/tree-state";
@@ -15,8 +14,7 @@ import { SharedWithYouBody, useHasSharedItems, useNewestShared } from "@/feature
 import { freeName } from "@/features/files/tree-ops";
 import { useFileActions } from "@/features/files/use-file-actions";
 import { useTeamsByRoot } from "@/features/files/use-teams";
-import { at } from "@/lib/links";
-import { ChatsSectionRows, useOpenChat } from "./chats-section";
+import { ChatsSectionRows, SeeAllChats, useChatsVisible, useNewChat } from "./chats-section";
 import { FavoritesRows } from "./favorites-section";
 import { useFavorites } from "./favorites";
 import { useFolderHeaderActions, useHiddenFilesMenuItem } from "./folder-actions";
@@ -92,7 +90,6 @@ registerSidePanelSection({
 registerSidePanelSection({
   id: "private",
   label: "Private",
-  labelIcon: <HugeiconsIcon icon={SquareLock02Icon} strokeWidth={2} aria-label="Only you" className="size-3 shrink-0" />,
   Body: () => <FilesTree scope="private" />,
   useVisible: () => {
     const state = useTreeState();
@@ -139,13 +136,10 @@ registerSidePanelSection({
     const chats = useQuery(chatsListQuery(workspace.id));
     return (chats.data ?? []).reduce<number | null>((newest, chat) => Math.max(newest ?? 0, Date.parse(chat.updatedAt) || 0), null);
   },
+  useVisible: useChatsVisible,
+  useAction: () => <SeeAllChats />,
   useNewItem: () => {
-    const openChat = useOpenChat();
-    return { label: "New chat", icon: <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} />, onSelect: () => openChat(undefined) };
-  },
-  // The same destination as All chats below the recent rows.
-  useMenuItems: () => {
-    const navigate = useNavigate();
-    return [{ label: "Open Chats page", onSelect: () => void navigate(at.chats()) }];
+    const newChat = useNewChat();
+    return { label: "New chat", icon: <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} />, onSelect: newChat };
   },
 });

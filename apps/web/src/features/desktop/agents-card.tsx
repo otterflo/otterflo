@@ -1,13 +1,12 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { Spinner } from "@otterflo/ui/components/spinner";
 import { Switch } from "@otterflo/ui/components/switch";
+import { Tag } from "@otterflo/ui/components/tag";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
-  AiNetworkIcon,
   Alert02Icon,
   ArrowDown01Icon,
   ArrowUpRight01Icon,
@@ -18,6 +17,8 @@ import {
   InformationCircleIcon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { saveAtOnce } from "@/features/settings/api";
+import { CardHead, CardHeadSkeleton, CardStrip, LoadError, SettingsCard } from "@/features/settings/settings-page";
 import { AgentLogo } from "@/lib/agents";
 import { bridgeErrorMessage, DESKTOP_EVENT } from "./bridge";
 import {
@@ -29,6 +30,7 @@ import {
   agentsStale,
   agentStateLine,
   agentSwitchProblem,
+  agentUse,
   desktopAgents,
   movedFilePath,
   pointerFileHint,
@@ -90,205 +92,177 @@ export function AgentsCard({
   const queryClient = useQueryClient();
   const view = useDesktopAgents(workspaceId, userId);
   const [working, setWorking] = useState<string | null>(null);
-  const [more, setMore] = useState(false);
+  /** The switches the app is still answering for. */
+  const [going, setGoing] = useState<readonly string[]>([]);
+  // Every agent, in the order they were listed when the rest was asked for: a row doesn't jump away from under the pointer when its switch goes on.
+  const [order, setOrder] = useState<readonly string[] | null>(null);
   const key = agentsKeys.one(userId, workspaceId);
+  const options = { userId };
+  const connect = useMutation(
+    saveAtOnce(queryClient, {
+      queryKey: key,
+      // Whether it is connected then is the app's to say.
+      change: (data: AgentsView, { id, on }: { id: string; on: boolean }) => ({ ...data, agents: data.agents.map((agent) => (agent.id === id ? { ...agent, on } : agent)) }),
+      save: ({ id, on }) => bridge!.setAgentConnected(workspaceId, id, on, options),
+      onSaved: (data) => queryClient.setQueryData(key, data),
+    }),
+  );
   if (!bridge) return null;
-  if (view.isPending) return <Skeleton className="h-[220px] rounded-lg" />;
+  if (view.isPending) return <CardHeadSkeleton />;
+  if (view.isError) return <LoadError error={new Error(bridgeErrorMessage(view.error))} onRetry={() => void view.refetch()} />;
   const data = view.data;
   if (!data) return null;
-  const options = { userId };
 
-  const act = async (what: string, call: () => Promise<AgentsView>, problem: (error: unknown) => string) => {
-    setWorking(what);
+  const toggle = (agent: DesktopAgent, on: boolean) => {
+    setGoing((ids) => [...ids, agent.id]);
+    void connect
+      .mutateAsync({ id: agent.id, on })
+      .catch((error: unknown) => toast.error(agentSwitchProblem(error, agent)))
+      .finally(() => setGoing((ids) => ids.filter((id, index) => index !== ids.indexOf(agent.id))));
+  };
+  const act = async (file: MovedAgentFile, call: () => Promise<AgentsView>) => {
+    setWorking(file.path);
     try {
       queryClient.setQueryData(key, await call());
     } catch (error) {
-      toast.error(problem(error));
+      toast.error(bridgeErrorMessage(error));
       void queryClient.invalidateQueries({ queryKey: key });
     } finally {
       setWorking(null);
     }
   };
-  const toggle = (agent: DesktopAgent, on: boolean) =>
-    void act(agent.id, () => bridge.setAgentConnected(workspaceId, agent.id, on, options), (error) => agentSwitchProblem(error, agent));
-  const addToInstructions = (file: MovedAgentFile) =>
-    void act(`moved:${file.path}`, () => bridge.addMovedToInstructions(workspaceId, file.path, options), (error) => bridgeErrorMessage(error));
-  const dismiss = (file: MovedAgentFile) =>
-    void act(`moved:${file.path}`, () => bridge.dismissMovedFile(workspaceId, file.path, options), (error) => bridgeErrorMessage(error));
   const reveal = (file: MovedAgentFile) => {
     const path = movedFilePath(data.root, file.to);
     if (path) void bridge.revealInFinder(path).catch((error) => toast.error(bridgeErrorMessage(error)));
   };
 
   const rows = agentRows(data.agents);
-  const listed = more ? [...rows.shown, ...rows.more] : rows.shown;
+  const listed = order ? order.flatMap((id) => data.agents.find((agent) => agent.id === id) ?? []) : rows.shown;
   return (
-    <section aria-label="Agents" className="flex flex-col rounded-lg border border-border bg-background">
-      <div className="flex items-center gap-3 px-4 py-3.5">
-        <span aria-hidden className="flex size-[30px] shrink-0 items-center justify-center rounded-md bg-tint text-primary">
-          <HugeiconsIcon icon={AiNetworkIcon} strokeWidth={1.6} className="size-[18px]" />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-sm font-semibold text-foreground">Agents</span>
-          <span className="text-xs text-muted-foreground">{agentsDescription(data, displayRoot)}</span>
-        </div>
-      </div>
+    <section aria-label="Agents">
+      <SettingsCard>
+        <CardHead mark={<ColorIcon name="agent" size={32} />} title="Agents" line={agentsDescription(data, displayRoot)} />
 
-      {data.notice ? (
-        <p className="flex items-center gap-2 border-t border-border bg-tint px-4 py-2.5 text-xs text-tint-foreground">
-          <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0" />
-          <span className="min-w-0 flex-1">{data.notice}</span>
-        </p>
-      ) : null}
+        {data.notice ? <CardStrip icon={InformationCircleIcon}>{data.notice}</CardStrip> : null}
 
-      {data.moved.map((file) => (
-        <MovedRow
-          key={file.path}
-          file={file}
-          busy={working === `moved:${file.path}`}
-          canReveal={data.root !== null}
-          onAdd={() => addToInstructions(file)}
-          onDismiss={() => dismiss(file)}
-          onReveal={() => reveal(file)}
-        />
-      ))}
-
-      <div role="table" aria-label="Agents and their connection" className="flex flex-col">
-        {listed.map((agent) => (
-          <AgentRow
-            key={agent.id}
-            agent={agent}
-            agents={data.agents}
-            busy={working === agent.id}
-            disabled={working !== null}
-            onToggle={(on) => toggle(agent, on)}
+        {data.moved.map((file) => (
+          <MovedRow
+            key={file.path}
+            file={file}
+            busy={working === file.path}
+            canReveal={data.root !== null}
+            onAdd={() => void act(file, () => bridge.addMovedToInstructions(workspaceId, file.path, options))}
+            onDismiss={() => void act(file, () => bridge.dismissMovedFile(workspaceId, file.path, options))}
+            onReveal={() => reveal(file)}
           />
         ))}
-      </div>
 
-      {rows.more.length > 0 ? (
-        <button
-          type="button"
-          aria-expanded={more}
-          onClick={() => setMore((open) => !open)}
-          className="flex h-9 items-center gap-1.5 border-t border-border px-4 text-left text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} aria-hidden className={cn("size-3.5 transition-transform", more && "rotate-180")} />
-          {more ? "Fewer agents" : `${rows.more.length} more ${rows.more.length === 1 ? "agent" : "agents"}, not on this computer`}
-          {!more ? (
-            <span aria-hidden className="ml-1 flex items-center gap-1">
-              {rows.more.map((agent) => (
-                <AgentLogo key={agent.id} agent={{ id: agent.id, logo: agentLogoName(agent.id) }} size={16} className="opacity-70" />
-              ))}
-            </span>
-          ) : null}
-        </button>
-      ) : null}
+        <div role="table" aria-label="Agents and their connection" className="flex flex-col">
+          {listed.map((agent) => (
+            <AgentRow key={agent.id} agent={agent} agents={data.agents} busy={going.includes(agent.id)} onToggle={(on) => toggle(agent, on)} />
+          ))}
+        </div>
 
-      <div className="flex items-center gap-2 border-t border-border bg-sidebar px-4 py-2.5 text-xs text-muted-foreground last:rounded-b-lg">
-        <span className="shrink-0">Another agent?</span>
-        <code className="min-w-0 truncate text-foreground">{data.serverUrl}</code>
-        <Tooltip>
-          <TooltipTrigger
-            render={<Button variant="ghost" size="icon-sm" aria-label="Copy the MCP address" onClick={() => void copy(data.serverUrl, "MCP address")} />}
+        {order || rows.more.length > 0 ? (
+          <button
+            type="button"
+            aria-expanded={order !== null}
+            onClick={() => setOrder(order ? null : [...rows.shown, ...rows.more].map((agent) => agent.id))}
+            className="flex min-h-11 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-t border-border px-5 py-2.5 text-left text-xs text-muted-foreground outline-none hover:bg-accent focus-visible:bg-accent"
           >
-            <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} />
-          </TooltipTrigger>
-          <TooltipContent>Copy the MCP address: it signs in the same way</TooltipContent>
-        </Tooltip>
-      </div>
+            <span className="flex items-center gap-1.5">
+              <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} aria-hidden className={cn("size-3.5 shrink-0 transition-transform", order && "rotate-180")} />
+              {order ? "Fewer agents" : `${rows.more.length} more ${rows.more.length === 1 ? "agent" : "agents"}, not on this computer`}
+            </span>
+            {order ? null : (
+              <span aria-hidden className="flex items-center gap-1">
+                {rows.more.map((agent) => (
+                  <AgentLogo key={agent.id} agent={{ id: agent.id, logo: agentLogoName(agent.id) }} size={16} className="opacity-70" />
+                ))}
+              </span>
+            )}
+          </button>
+        ) : null}
 
-      {data.problem ? (
-        <p role="alert" className="flex items-center gap-1.5 rounded-b-lg border-t border-border px-4 py-2.5 text-xs text-muted-foreground">
-          <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-warning" />
-          <span className="min-w-0 flex-1">{data.problem}</span>
-        </p>
-      ) : null}
+        <CardStrip
+          action={
+            <Tooltip>
+              <TooltipTrigger
+                render={<Button variant="ghost" size="icon-sm" aria-label="Copy the MCP address" onClick={() => void copy(data.serverUrl, "MCP address")} />}
+              >
+                <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} />
+              </TooltipTrigger>
+              <TooltipContent>Copy the MCP address: it signs in the same way</TooltipContent>
+            </Tooltip>
+          }
+        >
+          Another agent? <code className="wrap-anywhere text-foreground">{data.serverUrl}</code>
+        </CardStrip>
+
+        {data.problem ? (
+          <CardStrip role="alert" tone="red" icon={Alert02Icon}>
+            {data.problem}
+          </CardStrip>
+        ) : null}
+      </SettingsCard>
     </section>
   );
 }
 
-function StateDot({ tone }: { tone: ReturnType<typeof agentStateLine>["tone"] }) {
-  if (tone === "failed") return <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-warning" />;
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "size-[7px] shrink-0 rounded-full",
-        tone === "ok" && "bg-success",
-        tone === "waiting" && "bg-primary",
-        tone === "off" && "border-[1.5px] border-border-focus",
-      )}
-    />
-  );
+/** How an agent stands, beside its name. Nothing for one that is off: its switch says so. */
+function StateTag({ agent }: { agent: DesktopAgent }) {
+  const { tone } = agentStateLine(agent);
+  if (tone === "off") return null;
+  return <Tag tone={tone === "ok" ? "green" : tone === "waiting" ? "blue" : "red"}>{tone === "failed" ? "Not connected" : "Connected"}</Tag>;
 }
 
-function AgentRow({
-  agent,
-  agents,
-  busy,
-  disabled,
-  onToggle,
-}: {
-  agent: DesktopAgent;
-  agents: readonly DesktopAgent[];
-  busy: boolean;
-  disabled: boolean;
-  onToggle: (on: boolean) => void;
-}) {
+function AgentRow({ agent, agents, busy, onToggle }: { agent: DesktopAgent; agents: readonly DesktopAgent[]; busy: boolean; onToggle: (on: boolean) => void }) {
   const state = agentStateLine(agent);
+  const use = agentUse(agent);
   return (
-    <div role="row" className="flex flex-col border-t border-border px-4 py-2.5">
-      <div className="flex items-center gap-3">
-        <span role="cell" className="flex min-w-0 flex-1 items-center gap-2.5">
-          <AgentLogo agent={{ id: agent.id, logo: agentLogoName(agent.id) }} size={20} className={cn(!agent.found && !agent.on && "opacity-60")} />
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate text-sm font-medium text-foreground">{agent.name}</span>
-            <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-              <span className="shrink-0">{agentFoundLine(agent)}</span>
-              {!agent.found ? (
-                <a href={agent.installUrl} target="_blank" rel="noreferrer" className="flex shrink-0 items-center gap-0.5 font-medium text-link hover:underline">
+    <div role="row" className="flex items-start gap-4 border-t border-border px-5 py-3">
+      <div role="cell" className="flex min-w-0 flex-1 items-start gap-3">
+        <AgentLogo agent={{ id: agent.id, logo: agentLogoName(agent.id) }} size={24} className={cn("mt-px", !agent.found && !agent.on && "opacity-60")} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="text-[15px] leading-[22px] font-medium text-foreground">{agent.name}</span>
+            <StateTag agent={agent} />
+          </span>
+          <span className="text-xs wrap-anywhere text-muted-foreground">
+            {agentFoundLine(agent)}
+            {!agent.found ? (
+              <>
+                {" "}
+                <a href={agent.installUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-medium text-link outline-none hover:underline focus-visible:underline">
                   Get it
                   <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
                 </a>
-              ) : null}
-              <span aria-hidden>·</span>
-              <Tooltip>
-                <TooltipTrigger render={<code tabIndex={0} className="truncate outline-none focus-visible:underline" />}>{agent.file}</TooltipTrigger>
-                <TooltipContent className="h-auto max-w-72 py-1.5 whitespace-normal">{pointerFileHint(agent, agents)}</TooltipContent>
-              </Tooltip>
+              </>
+            ) : null}
+            {" · "}
+            <Tooltip>
+              <TooltipTrigger render={<code tabIndex={0} className="outline-none focus-visible:underline" />}>{agent.file}</TooltipTrigger>
+              <TooltipContent>{pointerFileHint(agent, agents)}</TooltipContent>
+            </Tooltip>
+            {use ? ` · ${use}` : ""}
+          </span>
+          {state.tone === "failed" ? <span className="mt-1 text-xs wrap-anywhere text-foreground">{state.text}</span> : null}
+          {agent.state === "waiting" && agent.firstSteps ? (
+            <span className="mt-2 rounded-md bg-muted px-2.5 py-1.5 text-xs wrap-anywhere text-muted-foreground">
+              <span className="font-medium text-foreground">Once:</span> {agent.firstSteps}
             </span>
-          </span>
-        </span>
-        <span role="cell" className="flex w-[264px] shrink-0 items-center gap-1.5">
-          <StateDot tone={state.tone} />
-          <span
-            className={cn(
-              "min-w-0 text-xs",
-              state.tone === "ok" && "font-medium text-success",
-              state.tone === "waiting" && "font-medium text-foreground",
-              state.tone === "off" && "text-muted-foreground",
-              state.tone === "failed" && "text-foreground",
-            )}
-          >
-            {state.text}
-          </span>
-        </span>
-        <span role="cell" className="flex w-[52px] shrink-0 items-center justify-end gap-1.5">
-          {busy ? <Spinner className="size-3.5 text-muted-foreground" aria-label="Working" /> : null}
-          <Switch checked={agent.on} disabled={disabled} onCheckedChange={onToggle} aria-label={`Connect ${agent.name}`} />
-        </span>
+          ) : null}
+        </div>
       </div>
-      {agent.state === "waiting" && agent.firstSteps ? (
-        <span className="mt-1.5 ml-[30px] flex items-start gap-1.5 rounded-sm bg-sidebar px-2 py-1.5 text-xs text-muted-foreground">
-          <span className="shrink-0 font-medium text-foreground">Once:</span>
-          <span className="min-w-0">{agent.firstSteps}</span>
-        </span>
-      ) : null}
+      {/* Beside the name and its line, also when more comes under them. */}
+      <span role="cell" className="flex h-10 shrink-0 items-center">
+        <Switch checked={agent.on} aria-busy={busy || undefined} onCheckedChange={onToggle} aria-label={`Connect ${agent.name}`} />
+      </span>
     </div>
   );
 }
 
+/** A file of the person's own that was in the way: where it is now, and what to do with it. */
 function MovedRow({
   file,
   busy,
@@ -306,36 +280,35 @@ function MovedRow({
 }) {
   const platform = useDesktopPlatform();
   return (
-    <div className="flex items-start gap-3 border-t border-border bg-[#FBFAFF] px-4 py-3 dark:bg-tint/40">
-      <HugeiconsIcon icon={FileImportIcon} strokeWidth={1.6} aria-hidden className="mt-px size-[18px] shrink-0 text-primary" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="text-sm text-foreground">{file.message}</span>
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <code className="truncate">{file.to}</code>
-          {canReveal ? (
-            <Button variant="link" size="sm" className="h-auto gap-1 px-0 text-xs font-medium" onClick={onReveal}>
-              <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.75} data-icon="inline-start" className="size-3" />
-              {revealLabel(platform)}
-            </Button>
-          ) : null}
-        </span>
-      </div>
-      <span className="flex shrink-0 items-center gap-1.5">
-        {file.instructions ? (
+    <CardStrip
+      icon={FileImportIcon}
+      action={
+        file.instructions ? (
           <>
             <Button size="sm" variant="ghost" disabled={busy} onClick={onDismiss}>
               Not now
             </Button>
-            <Button size="sm" loading={busy} disabled={busy} onClick={onAdd}>
+            <Button size="sm" variant="outline" loading={busy} onClick={onAdd}>
               Add to my instructions
             </Button>
           </>
         ) : (
-          <Button size="sm" variant="outline" loading={busy} disabled={busy} onClick={onDismiss}>
+          <Button size="sm" variant="outline" loading={busy} onClick={onDismiss}>
             Dismiss
           </Button>
-        )}
+        )
+      }
+    >
+      <span className="text-foreground">{file.message}</span>
+      <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <code className="wrap-anywhere">{file.to}</code>
+        {canReveal ? (
+          <Button variant="link" size="sm" className="h-auto gap-1 px-0 text-xs font-medium has-data-[icon=inline-start]:pl-0" onClick={onReveal}>
+            <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.75} data-icon="inline-start" className="size-3" />
+            {revealLabel(platform)}
+          </Button>
+        ) : null}
       </span>
-    </div>
+    </CardStrip>
   );
 }

@@ -2,7 +2,7 @@ import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationB
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import { Routine } from '../entities/routine.entity.js';
-import { CATCH_UP_MS, type FiringChange, type ScheduleTrigger, type Trigger } from '../lib/routine-types.js';
+import { CATCH_UP_MS, type FiringChange, GOING_RUN_SQL, type ScheduleTrigger, type Trigger } from '../lib/routine-types.js';
 import { dueSlots, nextSlot } from '../lib/cron.js';
 import { jitterSeconds, jitterSql } from '../lib/jitter.js';
 import { InjectEnv } from '../../config/config.module.js';
@@ -12,7 +12,7 @@ import { nodeOf, RoutineChangesService } from './routine-changes.service.js';
 import { RoutineFiringService } from './routine-firing.service.js';
 import { RoutinePluginEventsService } from './routine-plugin-events.service.js';
 import { RoutineLaneRunsService } from './routine-lane-runs.service.js';
-import { lockRoutine } from './routines.service.js';
+import { lockRoutine } from '../lib/routine-lock.js';
 
 /** How often each API instance's scheduler looks for work. */
 export const TICK_MS = 15_000;
@@ -39,6 +39,8 @@ export interface TickResult {
  * - closes debounce windows that are due, in one firing each, and plugin events' windows
  *   (RoutinePluginEventsService), in one firing of the events that match;
  * - finishes firings an instance left `starting`, and pauses routines whose owner left;
+ * - tries the starts that wait for their routine's chat again, once it is free or their hour is over
+ *   (contracts/routines.md, "A start that waits for its chat");
  * - starts lanes waiting for a free slot, finishes lane starts an instance left, and passes the
  *   keepers' deadlines that came (RoutineLaneRunsService, contracts/routines.md, "Lanes" and "Keeper").
  * `tick(now)` is public, so tests drive the clock.
@@ -92,10 +94,32 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
     await this.staleStarting();
     const firings = [...(await this.claimSchedules(now)), ...(await this.closeWindows(now)), ...(await this.pluginEvents.closeWindows(now))];
     for (const id of firings) {
-      await this.firing.start(id).catch((error: unknown) => this.logger.warn(`Firing ${id} could not start: ${error instanceof Error ? error.message : String(error)}`));
+      await this.firing.start(id, now).catch((error: unknown) => this.logger.warn(`Firing ${id} could not start: ${error instanceof Error ? error.message : String(error)}`));
     }
+    await this.waitingStarts(now);
     await this.lanes(now);
     return { firings };
+  }
+
+  /**
+   * Starts that wait for their routine's chat, once there is something to do with them: the chat is
+   * free, their time is over, their routine was paused, or an instance made their run and stopped
+   * before it said so. After this tick's own firings: a newer start goes first, and ends the wait.
+   */
+  private async waitingStarts(now: Date): Promise<void> {
+    // The limit keeps each look to one chat's runs: with many waiting, NOT EXISTS would read every run there is.
+    const waiting: Array<{ id: string }> = await this.dataSource.query(
+      `SELECT f."id" FROM "routine_firings" f JOIN "routines" r ON r."id" = f."routine_id"
+       WHERE f."retry_until" IS NOT NULL
+         AND (f."retry_until" <= $1 OR r."state" = 'paused' OR r."action"->>'kind' <> 'chat'
+           OR (SELECT 1 FROM "runs" WHERE "chat_id" = r."chat_id" AND "status" IN ${GOING_RUN_SQL} LIMIT 1) IS NULL
+           OR EXISTS (SELECT 1 FROM "runs" WHERE "routine_id" = f."routine_id" AND "created_at" >= f."created_at" AND "firing_id" = f."id"))
+       ORDER BY f."created_at" DESC LIMIT 100`,
+      [now],
+    );
+    for (const { id } of waiting) {
+      await this.firing.startWaiting(id, now).catch((error: unknown) => this.logger.warn(`Firing ${id} still waits: ${error instanceof Error ? error.message : String(error)}`));
+    }
   }
 
   /** Lanes waiting for a free slot start, lane starts an instance left finish, and the keepers' deadlines that came pass. */

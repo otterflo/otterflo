@@ -1,6 +1,7 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { forgetPerson, storagePerson } from "@/lib/person-storage";
 import { authClient, authErrorMessage } from "@/lib/auth/auth-client";
+import { signOutHere } from "@/lib/auth/sign-out";
 import { isApiError } from "@/lib/http/errors";
 import { api } from "./index";
 import type {
@@ -113,7 +114,7 @@ export function useSetActiveWorkspace() {
 export function useSignOut() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => unwrap(authClient.signOut()),
+    mutationFn: signOutHere,
     onSettled: () => {
       queryClient.clear();
       // What this device kept for them (open tabs and the like) goes with them.

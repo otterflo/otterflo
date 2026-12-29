@@ -1,9 +1,9 @@
 import { formatCents, parseDollars } from "@/features/spend/money";
 import type { Effort } from "@/lib/effort";
-import { emptyKeeper, keeperDraft, keeperInput, LANE_LIMITS, laneChanges, laneDraft, laneProblems, lanesInput, type KeeperDraft, type LaneDraft } from "./lanes";
+import { checkCron } from "./cron";
+import { emptyKeeper, keeperDraft, keeperInput, LANE_LIMITS, laneChanges, laneDraft, laneInput, laneProblems, lanesInput, type KeeperDraft, type LaneDraft } from "./lanes";
 import type { TemplateId } from "./paths";
 import {
-  MAX_TRIGGERS,
   newTrigger,
   triggerDraft,
   triggerInput,
@@ -16,7 +16,7 @@ import {
 import type { CreateRoutineInput, Routine, RoutineActionInput, RunMode, TriggerInput, UpdateRoutineInput } from "./types";
 
 /*
- * The new routine and edit form (W49) as plain state: what the person filled in, what it sends
+ * A routine's settings as plain state: what the person filled in, what it sends
  * (a create, or a change with only what changed), why it can't be saved yet, and the day's cost
  * cap it adds up to. Tested on its own (__tests__/form.test.ts).
  */
@@ -44,12 +44,12 @@ export interface RoutineDraft {
   /** How hard its runs think (contracts/model-routing.md); null: the defaults. The built-in agent's only. */
   effort: Effort | null;
   /**
-   * A remote runner every firing's run goes to, `runner:<id>` (W102); `auto`: where the workspace
+   * A remote runner every firing's run goes to, `runner:<id>`; `auto`: where the workspace
    * sends runs Otterflo starts (contracts/run-locations.md); null: Otterflo cloud.
    */
   where: `runner:${string}` | "auto" | null;
   triggers: TriggerDraft[];
-  /** The folders it works for, one run each per firing (W141b); empty without (contracts/routines.md, "Lanes"). */
+  /** The folders it works for, one run each per firing; empty without (contracts/routines.md, "Lanes"). */
   lanes: LaneDraft[];
   /** Who keeps what it makes, by when, and the backup. */
   keeper: KeeperDraft;
@@ -134,23 +134,41 @@ export function draftFromRoutine(routine: Routine): RoutineDraft {
   };
 }
 
-// Templates (W48's empty state) ---------------------------------------------------------------
-
-export interface Template {
-  id: TemplateId;
-  name: string;
-  /** Three steps, as the card draws them. */
-  steps: readonly [string, string, string];
+/**
+ * A list the person changed, on top of how it is now, one by one: what they left alone is as it is now,
+ * what they changed is theirs, and what someone else added or took out meanwhile stays so.
+ */
+function rebasedList<T extends { key: string; id?: string | null }>(mine: readonly T[], was: readonly T[], now: readonly T[], sent: (item: T) => unknown): T[] {
+  const old = new Map(was.map((item) => [item.id, item]));
+  const current = new Map(now.map((item) => [item.id, item]));
+  const kept = mine.flatMap((item) => {
+    const before = item.id ? old.get(item.id) : undefined;
+    if (!before) return [item];
+    const theirs = current.get(item.id);
+    if (!same(sent(item), sent(before))) return [theirs ? item : { ...item, id: undefined }];
+    // The same row on screen, so what is open or typed in it stays.
+    return theirs ? [{ ...theirs, key: item.key }] : [];
+  });
+  return [...kept, ...now.filter((item) => !old.has(item.id))];
 }
 
-/** The empty state's three cards, in a folder named `folder`. */
-export function templates(folder: string): Template[] {
-  return [
-    { id: "morning-brief", name: "Morning brief", steps: ["Weekdays at 8:00", "Reads deals, tasks, chats", "Posts a brief in its chat"] },
-    { id: "watch-folder", name: "Watch a folder", steps: [`File added in ${folder}/inbox`, "Reads the new file", "Posts a summary in its chat"] },
-    { id: "webhook-task", name: "Webhook to task", steps: ["A form or CRM calls a URL", "Makes a task and starts it", "Lands In review for you"] },
-  ];
+/**
+ * The form of a routine that changed while it was open, by an agent or on another screen: what the
+ * person hasn't touched is as it is now, and only what they changed is sent.
+ */
+export function rebased(draft: RoutineDraft, was: Routine, now: Routine): RoutineDraft {
+  const before = draftFromRoutine(was);
+  const after = draftFromRoutine(now);
+  const untouched = Object.fromEntries(Object.entries(after).filter(([field]) => same(draft[field as keyof RoutineDraft], before[field as keyof RoutineDraft])));
+  return {
+    ...draft,
+    ...untouched,
+    triggers: rebasedList(draft.triggers, before.triggers, after.triggers, triggerInput),
+    lanes: rebasedList(draft.lanes, before.lanes, after.lanes, laneInput),
+  };
 }
+
+// Templates ------------------------------------------------------------------------------------
 
 /** A template's routine in the form, in its folder. */
 export function draftFromTemplate(id: TemplateId, base: RoutineDraft, folderName: string): RoutineDraft {
@@ -237,9 +255,6 @@ export function draftProblems(draft: RoutineDraft): DraftProblem[] {
   problems.push(...laneProblems(draft));
   return problems;
 }
-
-export const canAddTrigger = (draft: Pick<RoutineDraft, "triggers">) => draft.triggers.length < MAX_TRIGGERS;
-export const hasWebhook = (draft: Pick<RoutineDraft, "triggers">) => draft.triggers.some((trigger) => trigger.kind === "webhook");
 
 // What it sends -------------------------------------------------------------------------------
 
@@ -347,10 +362,23 @@ export function perRunCents(draft: Pick<RoutineDraft, "budget">, defaultCents: n
   return roleCapCents ? Math.min(cents, roleCapCents) : cents;
 }
 
+/** The most runs a day it can have: as many as its schedules start when nothing else does, and never more than its limit. */
+export function runsADay({ triggers, lanes, maxRunsPerDay }: Pick<RoutineDraft, "triggers" | "lanes" | "maxRunsPerDay">): number {
+  if (!triggers.length) return maxRunsPerDay;
+  let starts = 0;
+  for (const trigger of triggers) {
+    const input = triggerInput(trigger);
+    const cron = input.kind === "schedule" ? checkCron(input.cron) : null;
+    if (!cron?.ok) return maxRunsPerDay;
+    starts += cron.fields.hour.length * cron.fields.minute.length;
+  }
+  return Math.min(maxRunsPerDay, starts * Math.max(1, lanes.length));
+}
+
 /** The most a day of runs can cost: a run's budget times the runs a day. */
-export function dailyCap(draft: Pick<RoutineDraft, "budget" | "maxRunsPerDay">, defaultCents: number | null, roleCapCents?: number | null): number | null {
+export function dailyCap(draft: Pick<RoutineDraft, "budget" | "triggers" | "lanes" | "maxRunsPerDay">, defaultCents: number | null, roleCapCents?: number | null): number | null {
   const perRun = perRunCents(draft, defaultCents, roleCapCents);
-  return perRun === null ? null : perRun * draft.maxRunsPerDay;
+  return perRun === null ? null : perRun * runsADay(draft);
 }
 
 /** Whether a typed budget is above what the person's role may give one run (the API answers `403`). */

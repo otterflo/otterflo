@@ -7,9 +7,12 @@ import { Field, FieldError, FieldLabel } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { AlertCircleIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
 import { authProvidersQuery, useSignIn, useSignUp, useSocialSignIn, type SocialProvider } from "@/lib/api/queries";
 import { capabilitiesQuery } from "@/features/onboarding/api";
-import { AuthCard, AuthLayout, GoogleMark, MicrosoftMark, OrDivider } from "./auth-layout";
+import { failureText } from "@/lib/http/failure-text";
+import { AuthCard, GoogleMark, MicrosoftMark, OrDivider } from "./auth-layout";
+import { GuestFrame, SHEET_BUTTON, SHEET_FIELD } from "./guest-frame";
 import { InviteOnlyNotice, isInviteOnly } from "./invite-only";
 import { useTurnstile } from "./turnstile";
 
@@ -75,7 +78,7 @@ export function returnedSignInError(search: string = typeof window === "undefine
   return signInErrorMessage(query.get("error") ?? undefined, via === "google" || via === "microsoft" ? via : undefined);
 }
 
-/** "Continue with Google" and "Continue with Microsoft", each when the API has it on, then "or". */
+/** Google and Microsoft side by side, each when the API has it on, why one didn't start, then "or". One alone says "Continue with Google". */
 export function SocialButtons({ redirect }: { redirect?: string }) {
   const providers = useQuery(authProvidersQuery());
   const social = useSocialSignIn();
@@ -83,21 +86,25 @@ export function SocialButtons({ redirect }: { redirect?: string }) {
   if (offered.length === 0) return null;
   return (
     <>
-      {offered.map((provider) => (
-        <Button
-          key={provider}
-          type="button"
-          variant="outline"
-          size="lg"
-          className="w-full gap-2.5"
-          loading={social.isPending && social.variables?.provider === provider}
-          disabled={social.isPending && social.variables?.provider !== provider}
-          onClick={() => social.mutate({ provider, callbackURL: `${window.location.origin}${redirect ?? "/"}` })}
-        >
-          {provider === "google" ? <GoogleMark /> : <MicrosoftMark />}
-          Continue with {PROVIDER_NAMES[provider]}
-        </Button>
-      ))}
+      <div className="flex gap-2.5">
+        {offered.map((provider) => (
+          <Button
+            key={provider}
+            type="button"
+            variant="outline"
+            size="page"
+            aria-label={`Continue with ${PROVIDER_NAMES[provider]}`}
+            className={cn(SHEET_BUTTON, "min-w-0 flex-1 gap-2.5")}
+            loading={social.isPending && social.variables?.provider === provider}
+            disabled={social.isPending && social.variables?.provider !== provider}
+            onClick={() => social.mutate({ provider, callbackURL: `${window.location.origin}${redirect ?? "/"}` })}
+          >
+            {provider === "google" ? <GoogleMark /> : <MicrosoftMark />}
+            {offered.length > 1 ? PROVIDER_NAMES[provider] : `Continue with ${PROVIDER_NAMES[provider]}`}
+          </Button>
+        ))}
+      </div>
+      <FormAlert message={social.error ? failureText(social.error, "That didn't start. Try again.") : undefined} />
       <OrDivider />
     </>
   );
@@ -112,7 +119,7 @@ export function FormAlert({ message }: { message?: string }) {
   );
 }
 
-/** W01: sign in with email and password, or Google and Microsoft when the API has them on. */
+/** Sign in with email and password, or Google and Microsoft when the API has them on. */
 export function SignInPage() {
   const search = useSearch({ strict: false }) as AuthSearch;
   // Accounts made with an email code have no password: they sign in with a code (contracts/onboarding.md).
@@ -121,15 +128,15 @@ export function SignInPage() {
   // Google or Microsoft with an address that has no account, on an invite-only server.
   if (isInviteOnly(search.error)) {
     return (
-      <AuthLayout title="Sign in to Otterflo">
+      <GuestFrame title="Sign in">
         <InviteOnlyNotice waitlistUrl={codes.data?.signup?.waitlistUrl ?? null} />
-      </AuthLayout>
+      </GuestFrame>
     );
   }
 
   return (
-    <AuthLayout
-      title="Sign in to Otterflo"
+    <GuestFrame
+      title="Sign in"
       footer={
         <>
           {codes.data?.emailCodes ? "New, or no password?" : "New to Otterflo?"}{" "}
@@ -142,13 +149,13 @@ export function SignInPage() {
       <ShortcutScope page className="w-full">
         <PasswordSignInForm redirect={search.redirect} formError={signInErrorMessage(search.error, search.via)} onSignedIn={() => void navigate({ href: search.redirect ?? "/" })} />
       </ShortcutScope>
-    </AuthLayout>
+    </GuestFrame>
   );
 }
 
 /**
- * W01's card: Google and Microsoft, then email and password. `redirect` is where they come back to (a path in
- * the app); `header` goes first in the card (the desktop sign-in's "For Alex's Mac" chip and title).
+ * The sheet: Google and Microsoft, then email and password. `redirect` is where they come back to (a path in
+ * the app); `header` goes first in the sheet (the desktop sign-in's "For Alex's Mac" chip and title).
  */
 export function PasswordSignInForm({
   redirect,
@@ -193,6 +200,7 @@ export function PasswordSignInForm({
           <FieldLabel htmlFor="email">Email</FieldLabel>
           <Input
             id="email"
+            className={SHEET_FIELD}
             type="email"
             autoComplete="email"
             autoFocus
@@ -215,6 +223,7 @@ export function PasswordSignInForm({
           </div>
           <Input
             id="password"
+            className={SHEET_FIELD}
             type="password"
             autoComplete="current-password"
             value={password}
@@ -223,7 +232,7 @@ export function PasswordSignInForm({
           />
           <FieldError>{errors.password}</FieldError>
         </Field>
-        <Button type="submit" size="lg" shortcut="mod+enter" className="mt-1 w-full" loading={signIn.isPending}>
+        <Button type="submit" size="page" shortcut="mod+enter" className={SHEET_BUTTON} loading={signIn.isPending}>
           Sign in
         </Button>
       </AuthCard>
@@ -231,7 +240,7 @@ export function PasswordSignInForm({
   );
 }
 
-/** Creating an account: name, email and password, or Google or Microsoft. Then the workspace (W02). */
+/** Creating an account: name, email and password, or Google or Microsoft. Then the workspace. */
 export function SignUpPage() {
   const search = useSearch({ strict: false }) as AuthSearch;
   const navigate = useNavigate();
@@ -267,14 +276,14 @@ export function SignUpPage() {
 
   if (refused !== null) {
     return (
-      <AuthLayout title="Create your account">
+      <GuestFrame title="Create your account">
         <InviteOnlyNotice email={refused || null} waitlistUrl={capabilities.data?.signup?.waitlistUrl ?? null} onBack={() => setRefused(null)} />
-      </AuthLayout>
+      </GuestFrame>
     );
   }
 
   return (
-    <AuthLayout
+    <GuestFrame
       title="Create your account"
       footer={
         <>
@@ -294,6 +303,7 @@ export function SignUpPage() {
               <FieldLabel htmlFor="name">Name</FieldLabel>
               <Input
                 id="name"
+                className={SHEET_FIELD}
                 autoComplete="name"
                 autoFocus
                 value={name}
@@ -306,6 +316,7 @@ export function SignUpPage() {
               <FieldLabel htmlFor="email">Work email</FieldLabel>
               <Input
                 id="email"
+                className={SHEET_FIELD}
                 type="email"
                 autoComplete="email"
                 value={email}
@@ -318,6 +329,7 @@ export function SignUpPage() {
               <FieldLabel htmlFor="password">Password</FieldLabel>
               <Input
                 id="password"
+                className={SHEET_FIELD}
                 type="password"
                 autoComplete="new-password"
                 value={password}
@@ -331,12 +343,12 @@ export function SignUpPage() {
               )}
             </Field>
             {turnstile.widget}
-            <Button type="submit" size="lg" shortcut="mod+enter" className="mt-1 w-full" loading={signUp.isPending}>
+            <Button type="submit" size="page" shortcut="mod+enter" className={SHEET_BUTTON} loading={signUp.isPending}>
               Create account
             </Button>
           </AuthCard>
         </form>
       </ShortcutScope>
-    </AuthLayout>
+    </GuestFrame>
   );
 }

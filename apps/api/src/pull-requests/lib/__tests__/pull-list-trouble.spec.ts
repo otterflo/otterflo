@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { AppError } from '../../../common/lib/errors.js';
+import { AppError, unavailable } from '../../../common/lib/errors.js';
 import { CloudError } from '../../../cloud/lib/cloud-wire.js';
 import { cloudProviderError } from '../../../github/lib/cloud-github.js';
 import { ProviderError } from '../../../github/lib/github-provider.js';
-import { installationSettingsUrl, listTrouble, troubleError, troubleHoldMs, troubleText, troubleUrl, type TroubleWhere } from '../pull-list-trouble.js';
+import { checksError, checksProblem, installationSettingsUrl, listTrouble, troubleError, troubleHoldMs, troubleText, troubleUrl, troubleWhere, type TroubleWhere } from '../pull-list-trouble.js';
 
 const NOW = Date.parse('2026-12-18T14:00:00Z');
 const where: TroubleWhere = { repo: 'acme/api', owner: 'acme', settingsUrl: 'https://github.com/organizations/acme/settings/installations/9001' };
@@ -86,6 +86,40 @@ describe('why the repo page’s list can’t be read', () => {
     expect(troubleHoldMs({ kind: 'rate_limited', retryAt: NOW + 1_000 }, NOW)).toBe(5_000);
     expect(troubleHoldMs({ kind: 'rate_limited', retryAt: NOW + 3_600_000 }, NOW)).toBe(15 * 60_000);
     expect(troubleHoldMs({ kind: 'permissions' }, NOW)).toBe(60_000);
+  });
+
+  it('says why a pull request’s checks can’t be read, with the page where an owner fixes it', () => {
+    expect(checksProblem(new ProviderError(403, 'GitHub answered PullRequestChecks: Resource not accessible by integration', null, { graphqlType: 'FORBIDDEN' }), where)).toEqual({
+      message: "Checks aren't shown. Otterflo's GitHub App needs new permissions on acme. An owner of acme accepts them on GitHub.",
+      url: where.settingsUrl,
+    });
+    // Not of the list of pull requests, which the list's words are about.
+    expect(checksProblem(new ProviderError(422, 'GitHub answered PullRequestChecks: Field is invalid'), where)).toEqual({ message: "Checks aren't shown. GitHub couldn't read them right now.", url: null });
+    // Worded for the page already: what GitHub said is under it, else its own words stay.
+    const worded = unavailable("GitHub can't be reached right now. Try again shortly.");
+    worded.cause = new ProviderError(429, 'GitHub answered PullRequestChecks: API rate limit exceeded', null, { graphqlType: 'RATE_LIMITED' });
+    expect(checksProblem(worded, where)).toEqual({ message: "Checks aren't shown. GitHub's rate limit for acme/api is used up for now. Try again in a minute.", url: null });
+    const ended = cloud(404, 'not_found', 'This GitHub installation isn’t linked to this workspace.');
+    expect(checksProblem(Object.assign(ended.problem!, { cause: ended }), where)).toEqual({ message: `Checks aren't shown. ${ended.problem!.message}`, url: null });
+    expect(checksProblem(new Error('a bug'), where)).toEqual({ message: "Checks aren't shown. GitHub couldn't read them right now.", url: null });
+  });
+
+  it('answers the checks alone with the same words, the installation’s page and the code the refusal had', () => {
+    const limited = cloud(429, 'rate_limited', 'GitHub’s rate limit for Otterflo’s App is used up. Try again in a minute.', { reason: 'github_rate_limited' });
+    const refused = checksError(Object.assign(limited.problem!, { cause: limited }), where);
+    expect(refused.getStatus()).toBe(429);
+    expect(refused).toMatchObject({ code: 'rate_limited', message: "Checks aren't shown. GitHub's rate limit for acme/api is used up for now. Try again in a minute." });
+    const raw = checksError(new ProviderError(403, 'GitHub answered 403: Forbidden', null, { rateRemaining: '4000' }), where);
+    expect(raw.getStatus()).toBe(503);
+    expect(raw.getResponse()).toEqual({ error: { code: 'unavailable', message: "Checks aren't shown. GitHub refused Otterflo's App on acme (suspended, or a permission not approved).", url: where.settingsUrl } });
+    expect(checksError(new ProviderError(0, "GitHub can't be reached."), where).getResponse()).toEqual({ error: { code: 'unavailable', message: "Checks aren't shown. GitHub can't be reached right now. Try again shortly." } });
+  });
+
+  it('names the installation a repo is reached through, or the repo’s owner when the provider doesn’t say', () => {
+    const installation = { installationId: '9001', accountLogin: 'acme', accountType: 'Organization' };
+    expect(troubleWhere('https://github.com', 'acme/api', installation)).toEqual(where);
+    expect(troubleWhere('https://github.com', 'acme/api', { ...installation, accountLogin: '' })).toEqual({ ...where, settingsUrl: null });
+    expect(troubleWhere('https://github.com', 'acme/api', null)).toEqual({ ...where, settingsUrl: null });
   });
 
   it('links an organization’s installation page, or a user’s own', () => {

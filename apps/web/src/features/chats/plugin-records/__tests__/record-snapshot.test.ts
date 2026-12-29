@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseDelimited } from "@/features/files/delimited";
 import { DEAL_RECORD, emailRecord, RFI_RECORDS } from "../fixtures";
 import { parseRecord, type RecordSet, type SingleRecord } from "../record-parse";
-import { escapeInline, fileName, recordMarkdown, recordsCsv, recordTask, rowTask, safeCell } from "../record-snapshot";
+import { dateWords, escapeInline, fileName, recordMarkdown, recordsCsv, recordTask, rowTask, safeCell } from "../record-snapshot";
 
 /* What Save writes: a record's Markdown page, a set's CSV sheet, task drafts and file names. */
 
@@ -36,6 +36,11 @@ describe("a record's page", () => {
     expect(page.split("\n")[0]).toBe("# \\# \\[Click\\](https://evil.example) \\*now\\*");
     expect(page).toContain("- **Note:** \\<img src=x\\> \\| a");
     expect(escapeInline("a\nb  c")).toBe("a b c");
+  });
+
+  it("writes a day without a time", () => {
+    expect(dateWords("2026-12-14")).toBe("Dec 14, 2026");
+    expect(dateWords("Thu 10:00")).toBe("Thu 10:00");
   });
 
   it("encodes parentheses in links", () => {

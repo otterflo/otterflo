@@ -145,6 +145,7 @@ export class RunMovesService {
         created = await this.taskRuns.start(actor, run.taskId, input, run.workspaceId, {
           extraInstruction: note,
           tellsOf: run.id,
+          carriesOn: run.id,
           ...(carried.routine ? { routine: carried.routine } : {}),
           ...(carried.ownFolderOnly ? { ownFolderOnly: true } : {}),
           ...(carried.tree ? { helper: carried.tree } : {}),

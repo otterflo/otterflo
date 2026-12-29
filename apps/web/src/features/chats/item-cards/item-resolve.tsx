@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useSyncExternalStore } from "react";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import { WorkspaceIcon } from "@otterflo/ui/components/workspace-icon";
-import { HugeiconsIcon, MessageCircleIcon } from "@otterflo/ui/lib/icons";
 import { teamsQuery } from "@/lib/api/queries";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { emptyTree, nodeAtPath, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
@@ -14,7 +14,6 @@ import { ItemIcon, iconNodeId } from "@/features/icons";
 import { accountQuery } from "@/features/plugins/api";
 import { ProviderTile } from "@/features/plugins/provider-tile";
 import { routineQuery } from "@/features/routines/api";
-import { RoutineIcon } from "@/features/routines/bits";
 import { sourcesQuery } from "@/features/sources/api";
 import { projectsQuery, taskQuery } from "@/features/tasks/queries";
 import type { Project } from "@/features/tasks/types";
@@ -115,7 +114,7 @@ export function TaskItem({ taskId, shape, fallback, label }: ShapeProps & { task
   if (!task.data?.id) return fallback;
   // In Files, its task file: the task page there.
   const { href, onOpen } = opening({ kind: "task", id: task.data.id, title: task.data.title, file: taskFileOf(task.data, tree) });
-  const icon = task.data.status ? <TaskStatusIcon status={task.data.status} /> : <FileIcon name="task.md" />;
+  const icon = task.data.status ? <TaskStatusIcon status={task.data.status} className="size-3.5" /> : <FileIcon name="task.md" className="size-3.5" />;
   return <ItemShaped shape={shape} href={href} icon={icon} facts={taskFacts(task.data, items.now)} onOpen={onOpen} label={label} />;
 }
 
@@ -129,7 +128,7 @@ function ProjectShape({ project, shape, label }: { project: Project; shape: Item
   const team = project.teamId ? teams.data?.find((candidate) => candidate.id === project.teamId) : undefined;
   // In Files, its folder in the tree.
   const { href, onOpen } = opening({ kind: "project", project, folder: project.nodeId ? { id: project.nodeId, name: project.name } : null });
-  return <ItemShaped shape={shape} href={href} icon={<ProjectIcon project={project} />} facts={projectFacts(project, team?.name)} onOpen={onOpen} label={label} />;
+  return <ItemShaped shape={shape} href={href} icon={<ProjectIcon project={project} size="xs" />} facts={projectFacts(project, team?.name)} onOpen={onOpen} label={label} />;
 }
 
 /** A project: its icon and name; its team · done/total tasks. */
@@ -159,9 +158,9 @@ function NodeShape({ node, shape, label }: { node: TreeNode; shape: ItemShape; l
       href={href}
       icon={
         role === "project" || role === "projectFolder" ? (
-          <ItemIcon nodeId={iconNodeId(node, role)} fallback={<ProjectIcon />} />
+          <ItemIcon nodeId={iconNodeId(node, role)} size="xs" fallback={<ProjectIcon size="xs" />} />
         ) : (
-          <NodeIcon name={node.name} mediaType={node.mediaType} role={role} />
+          <NodeIcon name={node.name} mediaType={node.mediaType} role={role} className="size-3.5" />
         )
       }
       facts={nodeFacts(node, tree)}
@@ -223,7 +222,7 @@ export function ChatItem({ chatId, shape, fallback, label }: ShapeProps & { chat
   if (!chat.data || chat.data.workspaceId !== items.workspaceId) return fallback;
   // In Files, beside the file in its chat column.
   const { href, onOpen } = opening({ kind: "chat", chat: chat.data });
-  const icon = <HugeiconsIcon icon={MessageCircleIcon} strokeWidth={1.5} aria-hidden />;
+  const icon = <ColorIcon name="chats" size={14} />;
   return <ItemShaped shape={shape} href={href} icon={icon} facts={chatFacts(chat.data, items.now)} onOpen={onOpen} label={label} />;
 }
 
@@ -235,7 +234,7 @@ export function RoutineItem({ routineId, shape, fallback, label }: ShapeProps & 
   if (routine.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   if (!routine.data) return fallback;
   const { href, onOpen } = opening({ kind: "routine", routine: routine.data });
-  const icon = <HugeiconsIcon icon={RoutineIcon} strokeWidth={1.5} aria-hidden />;
+  const icon = <ColorIcon name="routines" size={14} />;
   return <ItemShaped shape={shape} href={href} icon={icon} facts={routineFacts(routine.data)} onOpen={onOpen} label={label} />;
 }
 

@@ -28,7 +28,7 @@ function StatusIcon({ status }: { status: CheckResult["status"] }) {
   if (status === "running") return <Spinner variant="current" className="size-4 text-muted-foreground" />;
   if (status === "passed") return <HugeiconsIcon icon={CheckmarkCircle02Icon} aria-label="Passed" className="size-4 text-success" />;
   if (status === "failed") return <HugeiconsIcon icon={Cancel01Icon} aria-label="Failed" className="size-4 text-destructive" />;
-  return <HugeiconsIcon icon={CircleIcon} aria-label="Waiting" className="size-4 text-muted-foreground/60" />;
+  return <HugeiconsIcon icon={CircleIcon} aria-label="Waiting" className="size-4 text-line-number" />;
 }
 
 function ChecksBoard() {

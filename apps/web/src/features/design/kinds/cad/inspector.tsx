@@ -61,7 +61,7 @@ function SwitchRow({ label, checked, disabled, onChange }: { label: string; chec
       <label htmlFor={id} className={cn("text-sm text-foreground", disabled && "text-muted-foreground")}>
         {label}
       </label>
-      <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onChange} className="data-disabled:cursor-not-allowed data-disabled:opacity-50" />
+      <Switch size="sm" id={id} checked={checked} disabled={disabled} onCheckedChange={onChange} className="data-disabled:cursor-not-allowed data-disabled:opacity-50" />
     </div>
   );
 }

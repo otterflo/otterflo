@@ -47,7 +47,7 @@ Use the dates in ../Q4 roadmap.md.
 
 | | Tasks as files (recommended) | Tasks in the database |
 |---|---|---|
-| Version history and Rewind | Free, from the storage service | Built separately |
+| Version history and going back | Free, from the storage service | Built separately |
 | Desktop sync and offline | Free | Needs its own sync |
 | Any agent can read and edit tasks | Yes, as plain files, with no integration | Only through MCP |
 | Fast boards and filters | Through an index built from change events (milliseconds behind) | Direct queries |
@@ -66,8 +66,8 @@ Use the dates in ../Q4 roadmap.md.
    - It writes its output into the project folder.
    - It posts progress to the task's activity.
    - It asks for approval before sensitive actions (approval cards).
-4. **Review.** When it finishes, the task moves to In review with a summary and the list of changed files. The person keeps or rewinds the changes, then marks the task Done or sends it back with a comment.
-5. **On the board.** A running task shows the blue agent spinner and "Claude Code for Alex". Several tasks can run at once. Stop is ⌘.
+4. **Review.** When it finishes, the task moves to In review with a summary and the list of changed files. What it changed is there already and stands on the task's page, a row for each thing, where any of it can be undone. The person marks the task done, which finishes its subagents' tasks that are in review too, or says what should change: the same agent starts again on what is there.
+5. **On the board.** A task an agent works on shows moving dots and the agent's name. Several tasks can run at once. Stop is ⌘.
 
 Each run has a budget (time and spend) and a full log.
 
@@ -75,11 +75,13 @@ Each run has a budget (time and spend) and a full log.
 
 | Tool | Does |
 |---|---|
-| `list_tasks` | Tasks by team, project, status or assignee |
+| `list_tasks` | Tasks by team, project, status, assignee or due date |
 | `get_task` | One task with its description, properties and recent activity |
 | `create_task` | A new task in a project |
 | `update_task` | Status, assignee, priority or a comment |
 | `next_task` | The next task assigned to this agent, so a local Claude Code can pick up work |
+
+`assignee` and `reviewer` take a member's name: the whole name, or a first name only one person has. A name that fits two people sets neither; the error lists both with their IDs, never an email.
 
 ## Screens to design
 
@@ -89,9 +91,9 @@ Each run has a budget (time and spend) and a full log.
 | | Team board (kanban by status) |
 | | List view |
 | | Project page (overview, tasks, files) |
-| | Task detail (properties, description, activity, "Start with an agent") |
+| | Task detail (one line of facts, description, activity, "Start with an agent") |
 | | A task with an agent running |
-| | A task in review (changed files, Keep / Rewind) |
+| | A task in review (what changed, "What should change?", Mark done) |
 | | Create project, which creates the folder |
 | | Quick create task (`C`) |
 | | My tasks |
@@ -99,7 +101,7 @@ Each run has a budget (time and spend) and a full log.
 | | My tasks |
 | | Task with the agent's progress |
 | | Review an agent's work |
-| Components | Status and priority icons, task card, board column, list row, property pills, run row, project header |
+| Components | Status and priority icons, task card, board column, list row, facts, run row, project progress |
 
 ## Where it fits in the build order
 

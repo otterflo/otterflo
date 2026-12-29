@@ -81,6 +81,7 @@ describe("inline Markdown in a run's summary", () => {
       "[a label] (no address), [another](",
       "`unclosed code and <b>tags</b> stay words",
       "snake_case_name, 5_000_000 and a_b_c",
+      "card__title to card__text, and my__file__name",
     ]) {
       expect(inlineMarkdown(written)).toEqual([text(written)]);
     }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { starterRoutine, startersFor } from "../starters";
 
-describe("starter routines from a plugin's triggers (Q4)", () => {
+describe("starter routines from a plugin's triggers", () => {
   it("offers a mailbox's starters for the events it sends, GitHub's, and none without triggers", () => {
     expect(startersFor({ kind: "account", triggers: [{ event: "email.received" }, { event: "email.reply" }] }).map((starter) => starter.id)).toEqual([
       "mail-draft-replies",

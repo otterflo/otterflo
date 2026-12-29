@@ -55,7 +55,8 @@ export function createWorkspaceStorage(
   };
 }
 
-const WorkspaceStorageContext = createContext<WorkspaceStorage | null>(null);
+/** The provider below fills it; a gallery gives its own session here, with a tree and no server. */
+export const WorkspaceStorageContext = createContext<WorkspaceStorage | null>(null);
 
 /**
  * Loads the workspace's tree and follows its live feed while mounted. Switching workspaces

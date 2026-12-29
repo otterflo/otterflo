@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
+import { Segmented } from "@otterflo/ui/components/segmented";
 import { Alert02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { FileIcon } from "@/features/files/file-icon";
@@ -87,17 +87,18 @@ export function KindCodeView({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <Tabs value={active} onValueChange={(next) => onActive(String(next))} className="gap-0">
-        <TabsList variant="line" aria-label="Source files" className="h-9 gap-4 px-4">
-          {files.map((file) => (
-            <TabsTrigger key={file} value={file} className="gap-1.5 text-sm">
-              <FileIcon name={file} className="size-3.5" />
-              {file}
-              {errors.some((error) => error.file === file) ? <span aria-label="Has errors" className="size-1.5 rounded-full bg-destructive" /> : null}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
+      <div className="flex shrink-0 overflow-x-auto px-4 py-2 [scrollbar-width:none]">
+        <Segmented
+          label="Source files"
+          value={active}
+          onChange={onActive}
+          items={files.map((file) => {
+            const isBroken = errors.some((error) => error.file === file);
+            // The file with the error is the one with the red mark. Which line it is on, the list under the text says.
+            return { value: file, label: file, icon: isBroken ? <span role="img" aria-label="Has errors" className="size-1.5 rounded-full bg-destructive" /> : <FileIcon name={file} className="size-3.5" /> };
+          })}
+        />
+      </div>
       <div ref={box} className="flex min-h-0 flex-1 flex-col">
         <TextEditor key={active} label={active} value={texts[active] ?? ""} readOnly={readOnly} onChange={(text) => onChange(active, text)} onSave={onSave} />
       </div>
@@ -108,7 +109,7 @@ export function KindCodeView({
 
 function ErrorList({ errors, onPick }: { errors: readonly BuildError[]; onPick: (error: BuildError) => void }) {
   return (
-    <div role="region" aria-label="Build errors" className="max-h-40 shrink-0 overflow-y-auto border-t border-border bg-sidebar py-1">
+    <div role="region" aria-label="Build errors" className="max-h-40 shrink-0 overflow-y-auto border-t border-border bg-muted py-1">
       <ul>
         {errors.map((error, index) => {
           const place = errorPlace(error);

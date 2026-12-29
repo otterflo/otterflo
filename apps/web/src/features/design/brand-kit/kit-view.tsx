@@ -1,17 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { fontStack, type BrandKit } from "@otterflo/design";
 import { Button } from "@otterflo/ui/components/button";
+import { Segmented } from "@otterflo/ui/components/segmented";
 import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Switch } from "@otterflo/ui/components/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import {
   Alert02Icon,
   Cancel01Icon,
-  CodeIcon,
-  File02Icon,
-  Folder01Icon,
   HugeiconsIcon,
   PencilEdit02Icon,
   Tick02Icon,
@@ -22,14 +19,15 @@ import { useStoredState } from "@/lib/local-storage";
 import { authorLabel } from "@/lib/storage/authors";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { childrenOf, pathOf, type TreeNode } from "@/lib/tree/tree-state";
-import { shortTimeAgo } from "@/features/chats/format";
+import { useNow } from "@/features/chats/use-now";
 import { Breadcrumb } from "@/features/files/editor/file-bar";
-import { FolderIcon } from "@/features/files/file-icon";
+import { FileIcon, FolderIcon } from "@/features/files/file-icon";
 import { filesStore } from "@/features/files/files-store";
 import { NodeIcon } from "@/features/files/node-icon";
 import { nodeDelta } from "@/features/files/tree-ops";
 import { useFileActions } from "@/features/files/use-file-actions";
 import { useCanWrite } from "@/features/files/use-teams";
+import { rowTime } from "@/lib/time";
 import { parseColorsMd, tokensFromColors, tokensJson } from "./colors";
 import {
   useDocumentStyle,
@@ -48,21 +46,24 @@ import { colorLabel, fontLabel, isDarkColor, isLightColor, radiusLabel, sampleRa
 import type { BrandVoice } from "./voice";
 
 /*
- * A brand kit folder in Files (W107): the Kit view of its colors, type, logos, radii and voice,
- * a sample of the canvas's brand checks, and Edit. ⇧⌘M switches between the Kit view and the
- * folder's files. A kit with only onboarding's colors.md offers to make its tokens.json.
+ * A brand kit: its colors, type, logos, radii and voice, a sample of the canvas's brand checks, and
+ * Edit. ⇧⌘M switches between that and the folder's files. A kit with only onboarding's colors.md
+ * offers to make its tokens.json.
  */
 
 export const KIT_VIEW_SHORTCUT = "shift+mod+m";
 
 const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
 
-/** The folder tab of a brand kit: its bar, then the Kit view or its files. */
-export function KitFolderView({ node }: { node: TreeNode }) {
-  const state = useTreeState();
-  const path = pathOf(state, node.id) ?? node.path;
-  const [kitView, setKitView] = useStoredState<boolean>(`otterflo.design.kit-view.${node.id}`, true, isBoolean);
+type KitShows = "kit" | "files";
+const VIEWS: { value: KitShows; label: string }[] = [
+  { value: "kit", label: "Kit" },
+  { value: "files", label: "Files" },
+];
 
+/** What a kit's page shows, kept on this device for each kit. ⇧⌘M switches while the page is open. */
+export function useKitView(nodeId: string): [KitShows, (shows: KitShows) => void] {
+  const [kitView, setKitView] = useStoredState<boolean>(`otterflo.design.kit-view.${nodeId}`, true, isBoolean);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !matchesShortcut(event, KIT_VIEW_SHORTCUT)) return;
@@ -72,22 +73,31 @@ export function KitFolderView({ node }: { node: TreeNode }) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [setKitView]);
+  return [kitView ? "kit" : "files", (shows) => setKitView(shows === "kit")];
+}
 
+/** Kit or Files, in the page's header. */
+export function KitViewChoice({ value, onChange }: { value: KitShows; onChange: (shows: KitShows) => void }) {
+  return (
+    <KeyTooltip keys={KIT_VIEW_SHORTCUT}>
+      <Segmented label="View" value={value} onChange={onChange} items={VIEWS} />
+    </KeyTooltip>
+  );
+}
+
+/** The kit, or the files it is made of. */
+export function KitContent({ node, shows }: { node: TreeNode; shows: KitShows }) {
+  const state = useTreeState();
+  return shows === "kit" ? <KitView kitPath={pathOf(state, node.id) ?? node.path} /> : <FolderFiles folder={node} />;
+}
+
+/** A brand kit's folder among the files on Home. In Designs it has a page of its own (../designs/kit-page.tsx). */
+export function KitFolderView({ node }: { node: TreeNode }) {
+  const [shows, setShows] = useKitView(node.id);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <Breadcrumb
-        node={node}
-        className="border-b border-border pr-2 pl-4"
-        trailing={
-          <KeyTooltip keys={KIT_VIEW_SHORTCUT}>
-            <label className="flex h-6 cursor-pointer items-center gap-1.5 rounded-sm pr-1.5 pl-1.5 hover:bg-accent">
-              <Switch checked={kitView} onCheckedChange={(checked) => setKitView(Boolean(checked))} aria-label="Kit view" />
-              <span className="text-xs font-medium text-foreground">Kit view</span>
-            </label>
-          </KeyTooltip>
-        }
-      />
-      {kitView ? <KitView kitPath={path} /> : <FolderFiles folder={node} />}
+      <Breadcrumb node={node} className="border-b border-border pr-2 pl-4" trailing={<KitViewChoice value={shows} onChange={setShows} />} />
+      <KitContent node={node} shows={shows} />
     </div>
   );
 }
@@ -97,6 +107,7 @@ function FolderFiles({ folder }: { folder: TreeNode }) {
   const state = useTreeState();
   const { workspace } = useActiveWorkspace();
   const actions = useFileActions();
+  const now = new Date(useNow(60_000));
   const children = childrenOf(state, folder.id);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-2">
@@ -123,7 +134,7 @@ function FolderFiles({ folder }: { folder: TreeNode }) {
           {child.kind === "folder" ? <FolderIcon className="size-4 text-muted-foreground" /> : <NodeIcon name={child.name} mediaType={child.mediaType} role="file" className="size-4 text-muted-foreground" />}
           <span className="min-w-0 flex-1 truncate text-foreground">{child.name}</span>
           <span className="w-56 truncate text-xs text-muted-foreground">
-            {authorLabel(child.updatedBy)} · {shortTimeAgo(child.updatedAt)}
+            {authorLabel(child.updatedBy)} · {rowTime(child.updatedAt, now)}
           </span>
         </button>
       ))}
@@ -141,7 +152,7 @@ export function KitView({ kitPath }: { kitPath: string }) {
   useDocumentStyle(css.fontFaces);
   const canWrite = useCanWrite();
   const { workspace } = useActiveWorkspace();
-  const writable = folder.folder ? canWrite(folder.folder.rootId) : false;
+  const writable = folder.folder ? canWrite(folder.folder.rootId, folder.folder.id) : false;
 
   if (!folder.folder) {
     return <p className="px-8 py-6 text-sm text-muted-foreground">This brand kit's folder is gone.</p>;
@@ -178,11 +189,11 @@ function KitHeader({ folder, kit, name }: { folder: KitFolder; kit: BrandKit | n
   const logos = useKitLogoPaths(folder, kit);
   const urls = useKitFileUrls(folder, logos.slice(0, 1));
   const logo = logos[0] ? urls.get(logos[0]) : undefined;
-  const primary = kit?.colors.find((color) => color.role === "primary")?.value ?? "var(--color-primary)";
+  const primary = kit?.colors.find((color) => color.role === "primary")?.value ?? "var(--design-mark)";
   const edit = folder.tokens ?? folder.voice;
   const sources: Array<{ label: string; icon: ReactNode; node: TreeNode | null; folderName?: string }> = [
-    { label: VOICE_FILE, icon: <HugeiconsIcon icon={File02Icon} strokeWidth={1.75} aria-hidden className="size-3" />, node: folder.voice },
-    { label: TOKENS_FILE, icon: <HugeiconsIcon icon={CodeIcon} strokeWidth={1.75} aria-hidden className="size-3" />, node: folder.tokens },
+    { label: VOICE_FILE, icon: <FileIcon name={VOICE_FILE} className="size-3" />, node: folder.voice },
+    { label: TOKENS_FILE, icon: <FileIcon name={TOKENS_FILE} className="size-3" />, node: folder.tokens },
   ];
   const subfolders = ["logos", "fonts"].filter((sub) => folder.files.some((file) => file.path.toLowerCase().startsWith(`${sub}/`)));
 
@@ -201,14 +212,14 @@ function KitHeader({ folder, kit, name }: { folder: KitFolder; kit: BrandKit | n
               <SourceChip key={source.label} icon={source.icon} label={source.label} onClick={() => source.node && actions.open(source.node.id)} />
             ))}
           {subfolders.map((sub) => (
-            <SourceChip key={sub} icon={<HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} aria-hidden className="size-3" />} label={sub} />
+            <SourceChip key={sub} icon={<FolderIcon className="size-3" />} label={sub} />
           ))}
         </div>
       </div>
       <Tooltip>
         <TooltipTrigger
           render={
-            <span className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-full border border-success/30 bg-success/10 px-2.5 text-xs font-medium text-success" />
+            <span className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-full border border-success/30 bg-tag-green px-2.5 text-xs font-medium text-success" />
           }
         >
           <KitMark className="size-3.5" strokeWidth={1.75} />
@@ -227,7 +238,7 @@ function KitHeader({ folder, kit, name }: { folder: KitFolder; kit: BrandKit | n
 }
 
 function SourceChip({ icon, label, onClick }: { icon: ReactNode; label: string; onClick?: () => void }) {
-  const className = "flex h-5 items-center gap-[5px] rounded-sm border border-border px-1.5 text-xs text-foreground [&_svg]:text-muted-foreground";
+  const className = "flex h-5 items-center gap-[5px] rounded-sm border border-border px-1.5 text-xs text-foreground";
   if (!onClick) return <span className={className}>{icon}{label}</span>;
   return (
     <button type="button" onClick={onClick} className={cn(className, "outline-none hover:bg-accent focus-visible:border-border-focus")}>
@@ -295,7 +306,7 @@ function MakeTokens({
 }
 
 function Callout({ children }: { children: ReactNode }) {
-  return <div className="flex items-center gap-2.5 rounded-lg border border-border bg-muted px-3.5 py-2.5">{children}</div>;
+  return <div className="flex items-center gap-2.5 rounded-lg border border-line-raised bg-card px-3.5 py-2.5">{children}</div>;
 }
 
 function SectionTitle({ title, source }: { title: string; source?: string }) {
@@ -308,7 +319,7 @@ function SectionTitle({ title, source }: { title: string; source?: string }) {
 }
 
 function Card({ children, className }: { children: ReactNode; className?: string }) {
-  return <section className={cn("flex min-w-0 flex-col gap-2.5 rounded-lg border border-border px-4 py-3.5", className)}>{children}</section>;
+  return <section className={cn("flex min-w-0 flex-col gap-2.5 rounded-lg border border-line-raised px-4 py-3.5", className)}>{children}</section>;
 }
 
 function Colors({ kit }: { kit: BrandKit }) {
@@ -318,7 +329,7 @@ function Colors({ kit }: { kit: BrandKit }) {
       <SectionTitle title="Colors" source={TOKENS_FILE} />
       <div className="grid gap-2.5" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${kit.colors.length > 7 ? 120 : 132}px, 1fr))` }}>
         {kit.colors.map((color) => (
-          <div key={color.id} className="flex flex-col overflow-hidden rounded-lg border border-border">
+          <div key={color.id} className="flex flex-col overflow-hidden rounded-lg border border-line-raised">
             <div
               className={cn("h-[52px] shrink-0", isLightColor(color.value) && "border-b border-border", isDarkColor(color.value) && "dark:border-b dark:border-border")}
               style={{ background: color.value }}
@@ -395,7 +406,7 @@ function LogosCard({ folder, kit, name }: { folder: KitFolder; kit: BrandKit; na
             {name}
           </span>
         </div>
-        <div className="flex h-10 flex-1 items-center justify-center gap-[5px] rounded-md dark:shadow-[inset_0_0_0_1px_var(--color-border)]" style={{ background: ink }}>
+        <div className="flex h-10 flex-1 items-center justify-center gap-[5px] rounded-md dark:shadow-[inset_0_0_0_1px_var(--border)]" style={{ background: ink }}>
           <span style={{ color: accent }}>
             <KitMark className="size-3.5" strokeWidth={2.5} />
           </span>
@@ -539,7 +550,7 @@ function Words({ label, words, tone }: { label: string; words: string[]; tone: "
           key={word}
           className={cn(
             "flex h-[22px] items-center rounded-full border px-2 text-xs text-foreground",
-            tone === "success" ? "border-success/30 bg-success/10" : "border-destructive/25 bg-destructive/8 line-through decoration-1",
+            tone === "success" ? "border-success/30 bg-tag-green" : "border-destructive/25 bg-tag-red line-through decoration-1",
           )}
         >
           {word}

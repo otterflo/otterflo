@@ -3,11 +3,11 @@ import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@otterflo/ui/components/alert-dialog";
 import { Button } from "@otterflo/ui/components/button";
+import { Segmented } from "@otterflo/ui/components/segmented";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
-import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Switch } from "@otterflo/ui/components/switch";
-import { Clock01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { Clock01Icon, HugeiconsIcon, InformationCircleIcon } from "@otterflo/ui/lib/icons";
 import { teamsQuery } from "@/lib/api/queries";
 import type { Team } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -15,8 +15,7 @@ import { isApiError } from "@/lib/http/errors";
 import { at } from "@/lib/links";
 import { TeamFolderSquare } from "@/features/files/file-icon";
 import { canManageWorkspace } from "@/features/settings/permissions";
-import { Segmented } from "@/features/settings/segmented";
-import { SettingsCard, SettingsPage, SettingsRow, SettingsSection } from "@/features/settings/settings-page";
+import { LoadError, PageNote, SettingsCard, SettingsPage, SettingsRow, SettingsSection, SkeletonRows } from "@/features/settings/settings-page";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
 import { memoryPartsQuery, memorySettingsQuery, memorySuggestionsQuery, useMemoryMutation } from "./api";
 import { forgetAllText, partTarget } from "./model";
@@ -58,14 +57,9 @@ export function MemorySettingsPage() {
   return (
     <SettingsPage title="Memory" description="Otterflo saves memories automatically. You can always undo or edit them on the Guide, and each one lives in a MEMORY.md file.">
       {settings.isError ? (
-        <p className="text-sm text-muted-foreground">
-          Can't load the memory settings.{" "}
-          <Button variant="link" className="h-auto px-0" onClick={() => void settings.refetch()}>
-            Try again
-          </Button>
-        </p>
+        <LoadError error={new Error("Can't load the memory settings.")} onRetry={() => void settings.refetch()} />
       ) : !data ? (
-        <Skeleton className="h-40 rounded-xl" />
+        <SkeletonRows height="h-14" />
       ) : (
         <>
           <SettingsSection title="Learning">
@@ -122,10 +116,10 @@ export function MemorySettingsPage() {
                 />
               ))}
             </SettingsCard>
-            <p className="px-1 text-xs text-muted-foreground">
-              New facts save right away and show in the Guide's Recently remembered, where anyone who can edit them can undo or edit them. Ask first holds them in the Guide and the
+            <PageNote icon={InformationCircleIcon}>
+              New facts save right away and show in the Guide under What agents remember, where anyone who can edit them can undo or edit them. Ask first holds them in the Guide and the
               Inbox for an Add or Not now. A team folder's projects follow it, and what Otterflo learns about each person always saves.
-            </p>
+            </PageNote>
           </SettingsSection>
 
           <ForgetEverything workspaceName={workspace.name} admin={admin} parts={parts.data?.parts} teams={memberTeams} />
@@ -146,7 +140,7 @@ function modeToast(name: string, mode: MemoryMode): string {
 function ModeRow({ mark, name, line, mode, disabled, onChange }: { mark: ReactNode; name: string; line: string; mode: MemoryMode; disabled: boolean; onChange: (mode: MemoryMode) => void }) {
   return (
     <SettingsRow label={name} description={line} icon={mark} controlWidth="auto">
-      <Segmented label={`When Otterflo learns something for ${name}`} value={mode} options={MODES} disabled={disabled} onChange={onChange} />
+      <Segmented label={`When Otterflo learns something for ${name}`} value={mode} items={MODES.map((item) => ({ ...item, disabled }))} onChange={onChange} />
     </SettingsRow>
   );
 }
@@ -186,7 +180,7 @@ function ForgetEverything({ workspaceName, admin, parts, teams }: { workspaceNam
       <SettingsCard>
         {admin && choices.length > 0 ? (
           <SettingsRow label="Forget everything in a team folder" description="Clears its MEMORY.md, Past included. Its notes in AGENTS.md stay." controlWidth="auto">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Select value={chosen?.key ?? null} onValueChange={(key) => setPicked(String(key))} items={Object.fromEntries(choices.map((choice) => [choice.key, choice.where]))}>
                 <SelectTrigger aria-label="Which team folder or project" className="w-52">
                   <SelectValue />

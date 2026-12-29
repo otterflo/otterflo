@@ -229,6 +229,18 @@ describe("a chat run's events with data sources", () => {
     }
   });
 
+  it('hides what follows a message about a table from a stricter audience, and never sends what it recorded', () => {
+    // `recall.used` with looks (contracts/agent-runs.md, "What a message is about").
+    const told = event('recall.used', { roots: [DATA], chats: [], sourceUses: [stored(finance)] });
+    const after = event('message.completed', { messageId: 'm1', text: 'a•••@' });
+    const strict = new RunEventsView(folders, [GENERAL, DATA], context(null));
+    expect(strict.view(told).data).toEqual({});
+    expect(strict.view(after).data).toEqual({ messageId: 'm1', hidden: true, sources: [], dataSources: ['Larkspur'] });
+    const same = new RunEventsView(folders, [GENERAL, DATA], context('finance'));
+    same.view(told);
+    expect(same.view(after).data).toEqual(after.data);
+  });
+
   it('names the folder first when a folder hides the step too', () => {
     const member = readerFor(teams, { all: false, roots: new Set([GENERAL]) });
     const view = new RunEventsView(member, [GENERAL], context(null));

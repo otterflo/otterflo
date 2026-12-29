@@ -8,8 +8,8 @@ import { gaps as gapsOf, type DiffAnchor, type DiffFile, type DiffHunk, type Dif
 
 /** A file with more changed lines than this starts collapsed. */
 export const BIG_FILE_LINES = 2_000;
-/** Past this many lines in all, nothing is highlighted. */
-export const HIGHLIGHT_LIMIT = 20_000;
+/** A longer line is cut, with how much more there is. Files that were squeezed into one line have millions. */
+export const LONG_LINE = 2_000;
 /** "Show N more lines" loads this many at a time… */
 export const CONTEXT_STEP = 20;
 /** …or all of them under this many. */
@@ -21,12 +21,6 @@ export const SPLIT_MIN_WIDTH = 900;
 export function lineCount(file: Pick<DiffFile, "hunks">): number {
   let count = 0;
   for (const hunk of file.hunks) count += hunk.lines.length;
-  return count;
-}
-
-export function totalLines(files: readonly Pick<DiffFile, "hunks">[]): number {
-  let count = 0;
-  for (const file of files) count += lineCount(file);
   return count;
 }
 
@@ -194,6 +188,31 @@ export function unifiedRows(file: DiffFile, loaded: LoadedLines = [], end: FileE
   return rows;
 }
 
+/** A line that only brings other code in. It says little about what a change does. */
+const IMPORT = /^\s*(import\b|export\s+(\*|\{[^}]*\})\s+from\b|from\s+\S+\s+import\b|#include\b|using\s+[\w.]+;|(pub\s+)?use\s+[\w:]+|require\b|(const|let|var)\s+.+=\s*require\()/;
+
+const isChanged = (row: Row) => row.kind === "line" && row.line.kind !== "context";
+
+/**
+ * The part of a file to show first, `lines` long: from the line before its first change that is more than
+ * an import, and how many changed lines that leaves out. The whole file when it is hardly longer.
+ */
+export function shortView(rows: readonly Row[], lines: number): { from: number; to: number; left: number } {
+  const all = { from: 0, to: rows.length, left: 0 };
+  if (rows.filter((row) => row.kind === "line").length <= lines + 3) return all;
+  const first = rows.findIndex((row) => row.kind === "line" && row.line.kind !== "context" && row.line.text.trim() !== "" && !IMPORT.test(row.line.text));
+  const start = first < 0 ? rows.findIndex(isChanged) : first;
+  if (start < 0) return all;
+  const before = rows[start - 1];
+  const from = before?.kind === "line" && before.line.kind === "context" ? start - 1 : start;
+  let to = from;
+  for (let shown = 0; to < rows.length && shown < lines; to++) if (rows[to]!.kind === "line") shown++;
+  // It never ends on what is between two changes.
+  while (to > from + 1 && rows[to - 1]!.kind !== "line") to--;
+  const left = rows.filter((row, index) => (index < from || index >= to) && isChanged(row)).length;
+  return { from, to, left };
+}
+
 /** Unified rows side by side: context on both sides, a run of deletions facing the additions that replaced it. */
 export function splitRows(rows: readonly Row[]): SplitRow[] {
   const out: SplitRow[] = [];
@@ -305,4 +324,30 @@ export function commentAnchor(path: string, start: LinePoint, end: LinePoint): D
 /** Prose and data read better plain: their words aren't a language's keywords. */
 export function isProse(path: string): boolean {
   return /\.(md|mdx|markdown|txt|rst|adoc|csv|tsv|lock|log)$/i.test(path) || !/\.[^./]+$/.test(path);
+}
+
+/** Why a file has no lines to show, and whether asking for them can help. Null when it has some. */
+export function withoutLines(file: DiffFile): { text: string; loads: boolean } | null {
+  if (file.hunks.length > 0) return null;
+  if (file.binary || file.omitted === "binary") return { text: "This isn't text, so there are no lines to show", loads: false };
+  const changed = file.additions + file.deletions;
+  const lines = `${count(changed)} ${changed === 1 ? "line" : "lines"} changed`;
+  if (file.omitted === "not_kept") return { text: "Its lines aren't kept anymore", loads: true };
+  if (file.omitted === "lock") return { text: `Lock file, ${lines}`, loads: true };
+  if (file.omitted === "generated" || file.generated) return { text: `Made by a tool, ${lines}`, loads: true };
+  if (file.omitted) return { text: `A big change, ${lines}`, loads: true };
+  const { mode } = file;
+  if (mode?.old && mode.new && mode.old !== mode.new) return { text: `Only its permissions changed, from ${mode.old} to ${mode.new}`, loads: false };
+  if (file.status === "renamed") return { text: "Renamed, and nothing in it changed", loads: false };
+  if (file.status === "added") return { text: "An empty file", loads: false };
+  return { text: "Nothing to show", loads: false };
+}
+
+/** Why a file that has lines starts closed, or null: a lock file, one made by a tool, or a very long one. */
+export function closedText(file: DiffFile): string | null {
+  const changed = file.additions + file.deletions;
+  const lines = `${count(changed)} ${changed === 1 ? "line" : "lines"} changed`;
+  if (file.omitted === "lock") return `Lock file, ${lines}`;
+  if (file.generated) return `Made by a tool, ${lines}`;
+  return lineCount(file) > BIG_FILE_LINES ? `A long file, ${lines}` : null;
 }

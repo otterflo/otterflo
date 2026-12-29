@@ -150,22 +150,28 @@ export function afterBaseline(event: ChangeEvent, baseline: VisitMark | null, no
 
 /**
  * "Since you were here": the visible events after the baseline, newest first, at most `limit`,
- * without the reader's own direct changes and share roots. `more` says older ones were left out:
- * past the limit, or because the scan ended (`complete` false) while still after the baseline.
+ * without the reader's own direct changes and share roots. With `own` theirs are in it too, at most
+ * `limit` of them, counted apart: an editor saves at every pause, so a morning of writing would push
+ * out everything the others did. `more` says older ones were left out: past a limit, or because the
+ * scan ended (`complete` false) while still after the baseline.
  */
 export function sinceVisit(
   visible: readonly ChangeEvent[],
-  input: { userId: string; baseline: VisitMark | null; now: Date; limit: number; scanned: readonly ChangeEvent[]; complete: boolean },
+  input: { userId: string; baseline: VisitMark | null; now: Date; limit: number; scanned: readonly ChangeEvent[]; complete: boolean; own?: boolean },
 ): { events: ChangeEvent[]; more: boolean } {
   const events: ChangeEvent[] = [];
+  const counts = { own: 0, others: 0 };
   let more = false;
   for (const event of visible) {
     if (!afterBaseline(event, input.baseline, input.now)) break;
-    if (isOwnChange(event, input.userId) || isShareRoot(event)) continue;
-    if (events.length === input.limit) {
+    if (isShareRoot(event)) continue;
+    const whose = isOwnChange(event, input.userId) ? 'own' : 'others';
+    if (whose === 'own' && !input.own) continue;
+    if (counts[whose] === input.limit) {
       more = true;
-      break;
+      continue;
     }
+    counts[whose] += 1;
     events.push(event);
   }
   // The scan stopped at its limit: anything older than its last event may still be after the baseline.

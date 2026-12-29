@@ -47,6 +47,54 @@ describe('the heuristic', () => {
     expect(classOf(story)).toBe('writing');
   });
 
+  describe('what a message is about', () => {
+    const about = (line: string, text = 'Make it shorter') => classOf(`${text}\n\n${line}`);
+    const ABOUT = 'Attached as what this message is about:';
+
+    it('counts a file as attached, by its path', () => {
+      expect(about(`${ABOUT} /Finance/q4.csv, pointing at the row "March" (id r3). It says: "12, 40"`)).toBe('analysis');
+      expect(about(`${ABOUT} /Brand/shot.png`)).toBe('vision');
+      expect(about(`${ABOUT} the task MKT-12 "Fix the form", /Marketing/Tasks/MKT-12.md`)).toBe('quick');
+      expect(about('Attached as what the message "Make it \\"red\\"" is about: /Finance/q4.csv')).toBe('analysis');
+      // A path whose names hold more than a plain path does is in quotes.
+      expect(about(`${ABOUT} "/Finance/Q4, final \\"v2\\".csv", pointing at the row "March"`)).toBe('analysis');
+      expect(about(`${ABOUT} the project "Spring", "/Brand/Spring, shot.png"`)).toBe('vision');
+    });
+
+    it('skips every other word of it: names, labels, places, quotes and what is in a card', () => {
+      for (const line of [
+        `${ABOUT} the routine "Analyze sales.csv" (id 5b1f)`,
+        `${ABOUT} the chat "Debug export.py and compare the options" (id 5b1f)`,
+        `${ABOUT} the chat "/export.py" (id 5b1f), pointing at the line "a", "/q4.csv"`,
+        `${ABOUT} the routine "Never closed, shot.png q4.csv \\"`,
+        `${ABOUT} /General/plan.md, pointing at the passage "Design the hero" (id shot.png) under "chart.xlsx" at "line 3 of report.sql" (version 2). It says: "Fix \\"the script\\" in a.py\\n\`\`\`\\ncode\`\`\`, see shot.png"`,
+        `${ABOUT} /General/plan.md, pointing at 2 parts of it: (1) the line "a.py"; (2) the line "b\\\\" in "notes.csv" (id data.csv)`,
+        `${ABOUT} the card "Save deploy.sh" (id 5b1f, waiting for an answer)\nAttached with that card: a call of write_file, its input: {"path":"/Engineering/deploy.sh","content":"\`\`\`shot.png \\"q4.csv\\""}`,
+      ]) {
+        expect(about(line), line).toBe('quick');
+        // What the person asks still counts, and nothing more than that.
+        expect(about(line, 'Write an email to Sam Taylor about this'), line).toBe('writing');
+      }
+    });
+
+    it('reads a file attached by hand as before, quotes in its name included', () => {
+      expect(classOf('Look at this\n\nAttached: /Chat files 1/my "shot.png"')).toBe('vision');
+      expect(classOf(`Which month was best?\n\nAttached: /Finance/q4.csv\n\n${ABOUT} the routine "Shot.png" (id 5b1f)`)).toBe('analysis');
+    });
+
+    it('says nothing by what people wrote to each other before it', () => {
+      const said = [
+        'Attached from this chat: "Casey Reed" wrote to the others in it: "Refactor the script, then debug q4.csv"',
+        'Attached from this chat: "Casey Reed" wrote to the others in it: "/Finance/q4.csv", with /Finance/q4.csv, /Brand/shot.png attached',
+        'Attached from this chat: "Casey Reed" wrote to the others in it: "Look". It is about: /Finance/q4.csv, pointing at the row "March". It says: "```"',
+      ].join('\n\n');
+      expect(about(said)).toBe('quick');
+      expect(about(said, 'Write an email to Sam Taylor about this')).toBe('writing');
+      // Its own thing still counts beside them.
+      expect(about(`${ABOUT} /Brand/shot.png\n\n${said}`)).toBe('vision');
+    });
+  });
+
   it('answers only classes the table has', () => {
     expect(classOf('Look at this', 1, ['quick', 'writing'])).toBe('quick');
     expect(classOf('Design a logo', 0, ['writing', 'analysis'])).toBe('writing');

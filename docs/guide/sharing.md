@@ -6,7 +6,9 @@ Everything in **Private** (your own files, which only you can open) stays yours.
 
 1. In Private, open the item's **···** menu (or right-click it) and choose **Share…**
 2. Pick a person from the workspace and what they can do: **Can view** or **Can edit**, then **Share**.
-3. Add more people the same way. Change someone's level with the menu beside their name, or take them off with **×**. **Stop sharing** takes everyone off at once.
+3. Add more people the same way. Change someone's level with the menu beside their name, or take them off with **×**. **Stop sharing** takes everyone off at once. **Done** closes the window.
+
+What is inside a folder you shared is shared with the same people. In such an item's **Share…** window they stand with **Through the folder** and its name: change what they can do where the folder is shared. You can also give one of them more on the item alone.
 
 A small people icon on the item's row in Private shows it is shared. Hover it to see with whom: "Shared with Sam Taylor and 2 others".
 
@@ -31,14 +33,14 @@ If two people share items with the same name with you, the later one shows with 
 - You stop sharing it, or take someone off.
 - They remove it from their Shared with you.
 - You move it into a team folder: from then on it follows that team folder's access, like everything there.
-- You delete it.
+- You delete it. The question before says who else loses it: "It goes away from Private, also for Sam Taylor and 2 others."
 - You or they leave the workspace, or are removed.
 
 It disappears from their Shared with you within a couple of minutes, and they can no longer open it.
 
 ## Agents
 
-When you let an agent use your files in a chat (attach one of them, or switch on **Use Private files** in the message box's Tools menu), it can also read what others shared with you, at `/Shared with you`, and never change it there. Others in that chat don't see what it read there. Tasks' agents never reach shared items: the whole team sees what a task's agents do.
+When you let an agent use your files in a chat (attach one of them, or switch on **Use Private files** in the message box's **+** menu), it can also read what others shared with you, at `/Shared with you`, and never change it there. Others in that chat don't see what it read there. Tasks' agents never reach shared items: the whole team sees what a task's agents do.
 
 In the comments of an item that is shared, you can't ask an agent: everyone who has the item reads its comments, and the agent would use your Private to answer. Ask it in a chat, with the item attached. On a design in your Private that only you have, you can ask one in a comment as anywhere else.
 

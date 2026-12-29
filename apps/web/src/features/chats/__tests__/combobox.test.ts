@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { node } from "@/test/fixtures";
 import { comboboxFieldProps, comboboxOptionId } from "../combobox";
-import { MentionList } from "../composer";
+import { fileOption, MentionList } from "../mention-list";
 
 describe("picker accessibility", () => {
   it("points the field at its list and at the highlighted option while open", () => {
@@ -26,15 +26,12 @@ describe("picker accessibility", () => {
     const html = renderToStaticMarkup(
       createElement(MentionList, {
         listId: "files",
-        matches: [
-          { node: plan, path: plan.path },
-          { node: brief, path: brief.path },
-        ],
+        options: [fileOption({ node: plan, path: plan.path }), fileOption({ node: brief, path: brief.path })],
         query: "",
         activeIndex: 1,
         loaded: true,
         onPick: () => {},
-        folderOf: () => "Marketing",
+        detailOf: () => "Marketing",
       }),
     );
     expect(html).toContain('id="files" role="listbox"');

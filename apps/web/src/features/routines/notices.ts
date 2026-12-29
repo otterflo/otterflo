@@ -1,9 +1,9 @@
-import type { InboxRow } from "@/features/inbox/rows";
+import type { InboxCrumb, InboxLine, InboxLineContext, InboxPlace, InboxRow } from "@/features/inbox/rows";
 import type { RoutineNotice } from "./types";
 
 /*
  * The Inbox's `routine_paused` notices (contracts/routines.md, "Pausing") as rows: open ones need
- * the person, done ones are handled. Plain functions; ./inbox-rows.tsx draws them.
+ * the person, done ones are handled. Plain functions; ./inbox-view.tsx draws the open one.
  */
 
 export interface RoutineNoticeRow extends InboxRow {
@@ -43,3 +43,24 @@ export function noticeTitle(notice: Pick<RoutineNotice, "reason" | "routine">): 
   }
 }
 
+/** A notice as a line in the side panel. */
+export function noticeLine({ notice }: RoutineNoticeRow, { handled, teamOf }: InboxLineContext): InboxLine {
+  return {
+    face: { icon: "routines" },
+    title: noticeTitle(notice),
+    from: "Routines",
+    note: handled ? "Done" : notice.message,
+    teamId: teamOf({ routineId: notice.routine.id }),
+  };
+}
+
+const routineOf = ({ notice: { routine } }: RoutineNoticeRow) => ({ item: { kind: "routine" as const, routine: { id: routine.id, name: routine.name } } });
+
+/** The routine it is about. */
+export const noticePlace = (row: RoutineNoticeRow): InboxPlace => ({ label: "Open the routine", ...routineOf(row) });
+
+/** "Morning brief › Paused". */
+export function noticeCrumbs(row: RoutineNoticeRow): InboxCrumb[] {
+  const { reason, routine } = row.notice;
+  return [{ label: routine.name, icon: "routines", leads: routineOf(row) }, { label: reason === "taken_over" ? "Taken over" : reason === "combined" ? "Combined" : "Paused" }];
+}

@@ -6,9 +6,10 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { Alert02Icon } from "@hugeicons/core-free-icons"
 
 /*
- * Badges (Paper board 02): 18 high, radius 6, 11px medium text. Status badges are for
- * exceptions, not every row. Success and agent badges lead with a 6px dot; warnings lead with
- * a warning triangle, so they never read as an agent mark.
+ * Badges: 18 high, radius 6, 11px medium text, in the colors of `Tag`, which is what a page says a
+ * status with. Status badges are for exceptions, not every row. Success and agent badges lead with a
+ * 6px dot; warnings lead with a warning triangle, so they never read as an agent mark. The heights
+ * are the least a badge has: larger text makes it taller instead of being cut.
  */
 const badgeVariants = cva(
   "group/badge inline-flex w-fit shrink-0 items-center justify-center gap-[5px] overflow-hidden border border-transparent font-medium whitespace-nowrap transition-colors [&>svg]:pointer-events-none [&>svg]:size-3!",
@@ -16,18 +17,18 @@ const badgeVariants = cva(
     variants: {
       variant: {
         default: "bg-primary text-primary-foreground [a]:hover:bg-primary-hover",
-        secondary: "border-border bg-secondary text-secondary-foreground [a]:hover:bg-secondary-hover",
+        secondary: "bg-chip text-chip-foreground [a]:hover:bg-secondary-hover",
         outline: "border-border text-foreground [a]:hover:bg-accent",
-        tint: "bg-tint text-tint-foreground",
-        destructive: "bg-destructive/10 text-destructive dark:bg-destructive/12",
-        success: "bg-success/6 text-success dark:bg-success/12",
-        warning: "bg-warning/6 text-warning dark:bg-warning/12",
+        tint: "bg-tag-blue text-tag-blue-foreground",
+        destructive: "bg-tag-red text-tag-red-foreground",
+        success: "bg-tag-green text-tag-green-foreground",
+        warning: "bg-tag-amber text-tag-amber-foreground",
         agent: "bg-agent-tint text-agent-foreground",
       },
       size: {
-        default: "h-[18px] rounded-sm px-1.5 text-2xs has-data-[slot=badge-indicator]:pl-[5px]",
+        default: "min-h-[18px] rounded-sm px-1.5 text-2xs has-data-[slot=badge-indicator]:pl-[5px]",
         /** A count: 16 high, at least square, semibold. */
-        count: "h-4 min-w-4 rounded-sm px-[5px] text-2xs font-semibold tabular-nums",
+        count: "min-h-4 min-w-4 rounded-sm px-[5px] text-2xs font-semibold tabular-nums",
       },
     },
     defaultVariants: {

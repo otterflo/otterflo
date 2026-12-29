@@ -3,7 +3,9 @@ import { Kbd } from "@otterflo/ui/components/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { HugeiconsIcon, ViewIcon } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
 import { AGENT_COLOR } from "@/lib/live/colors";
+import { pageInk } from "@/lib/page-ink";
 import { FaceStack, MoreFace, type FaceSubject } from "./faces";
 import { followLabel, type FollowTarget } from "./follow";
 import { useFollow, useLiveSession, useLiveStatus, useNodePresence } from "./hooks";
@@ -59,17 +61,20 @@ export function DocPresence({ nodeId, room }: { nodeId: string; room?: PageRoom 
   );
 }
 
-/** "Following Sam · Esc", filled with their color (agents: blue); a click or Esc stops. */
+/** "Following Sam · Esc", filled with their color (agents: the main color); a click or Esc stops. */
 export function FollowChip({ target, onStop }: { target: FollowTarget; onStop: () => void }) {
-  const color = target.kind === "person" ? target.color : AGENT_COLOR;
+  const person = target.kind === "person" ? target : null;
   return (
     <button
       type="button"
       onClick={onStop}
       aria-label={`Following ${target.name} · Esc to stop`}
       title="Stop following"
-      className="flex h-6 shrink-0 cursor-default items-center gap-1.5 rounded-sm px-1 text-sm leading-5 font-medium whitespace-pre text-white outline-none hover:opacity-90 focus-visible:opacity-90"
-      style={{ backgroundColor: color }}
+      className={cn(
+        "flex h-6 shrink-0 cursor-default items-center gap-1.5 rounded-sm px-1 text-sm leading-5 font-medium whitespace-pre outline-none hover:opacity-90 focus-visible:opacity-90",
+        person ? "text-white" : "bg-primary text-primary-foreground",
+      )}
+      style={person ? { backgroundColor: person.color } : undefined}
     >
       <HugeiconsIcon icon={ViewIcon} strokeWidth={1.8} aria-hidden className="size-3.5" />
       {followLabel(target)}
@@ -84,11 +89,11 @@ export function FollowChip({ target, onStop }: { target: FollowTarget; onStop: (
 export function FollowFrame() {
   const follow = useFollow();
   if (follow.status !== "following") return null;
-  const color = follow.target.kind === "person" ? follow.target.color : AGENT_COLOR;
+  const color = follow.target.kind === "person" ? pageInk(follow.target.color) : AGENT_COLOR;
   return (
     <div aria-hidden className="pointer-events-none fixed inset-0 z-40 border-2" style={{ borderColor: color }}>
       {follow.notice ? (
-        <div className="absolute top-12 left-1/2 -translate-x-1/2 rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs text-foreground shadow-popover">{follow.notice}</div>
+        <div className="absolute top-12 left-1/2 -translate-x-1/2 rounded-md border border-line-raised bg-popover px-2.5 py-1.5 text-xs text-foreground shadow-popover">{follow.notice}</div>
       ) : null}
     </div>
   );

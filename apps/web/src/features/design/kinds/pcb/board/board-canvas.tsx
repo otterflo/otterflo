@@ -387,7 +387,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
       aria-label="Board"
       role="application"
       className={cn(
-        "relative h-full min-h-0 w-full min-w-0 overflow-hidden bg-muted outline-none select-none [--pcb-dot:rgba(14,15,18,0.13)] dark:bg-sidebar dark:[--pcb-dot:rgba(255,255,255,0.09)]",
+        "relative h-full min-h-0 w-full min-w-0 overflow-hidden bg-canvas outline-none select-none [--pcb-dot:rgba(14,15,18,0.13)] dark:[--pcb-dot:rgba(255,255,255,0.09)]",
         gesture?.kind === "pan" && gesture.moved ? "cursor-grabbing" : dragging ? "cursor-grabbing" : tool === "route" ? "cursor-crosshair" : hover === "part" ? "cursor-grab" : hover === "copper" ? "cursor-pointer" : "cursor-default",
       )}
       style={
@@ -451,7 +451,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
           {props.leading}
           <DesignToolbar label="Board tools" className="gap-0.5 rounded-lg p-0.5 [&>span:first-child]:sr-only">
             <KeyTooltip keys="escape" label="Select">
-              <DesignToolButton size="icon" aria-label="Select" aria-pressed={tool === "select"} onClick={() => props.onTool("select")} className="aria-pressed:bg-tint aria-pressed:text-tint-foreground">
+              <DesignToolButton size="icon" aria-label="Select" aria-pressed={tool === "select"} onClick={() => props.onTool("select")} className="aria-pressed:bg-selected aria-pressed:text-foreground">
                 <HugeiconsIcon icon={Cursor01Icon} strokeWidth={1.5} aria-hidden />
               </DesignToolButton>
             </KeyTooltip>
@@ -463,7 +463,7 @@ export function BoardCanvas(props: BoardCanvasProps) {
                 aria-pressed={tool === "route"}
                 disabled={!canEdit}
                 onClick={() => props.onTool("route")}
-                className="aria-pressed:bg-tint aria-pressed:text-tint-foreground"
+                className="aria-pressed:bg-selected aria-pressed:text-foreground"
               >
                 <HugeiconsIcon icon={Route01Icon} strokeWidth={1.5} aria-hidden />
               </DesignToolButton>

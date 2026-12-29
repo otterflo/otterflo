@@ -19,7 +19,7 @@ export function includedSpentMessage(error: unknown): string | null {
 export function ModelProvidersLink({ className }: { className?: string }) {
   return (
     <Link {...at.settings("models")} className={className ?? "font-medium text-link outline-none hover:underline focus-visible:underline"}>
-      Settings › Model providers
+      Settings › Models
     </Link>
   );
 }
@@ -28,7 +28,7 @@ export function ModelProvidersLink({ className }: { className?: string }) {
 export function toastIncludedSpent(error: unknown, openModels: () => void): boolean {
   const message = includedSpentMessage(error);
   if (!message) return false;
-  toast.error(message, { duration: 15_000, action: { label: "Model providers", onClick: openModels } });
+  toast.error(message, { duration: 15_000, action: { label: "Models", onClick: openModels } });
   return true;
 }
 

@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -13,25 +14,21 @@ import {
 import { FieldError } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@otterflo/ui/components/input-group";
+import { Segmented } from "@otterflo/ui/components/segmented";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import {
   CancelCircleIcon,
-  Folder01Icon,
-  FolderGitIcon,
   HugeiconsIcon,
-  KanbanIcon,
-  MessageCircleIcon,
-  RepeatIcon,
-  VaultIcon,
   ViewIcon,
   ViewOffSlashIcon,
-  type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import type { WorkspaceSummary } from "@/lib/api/types";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
-import { TeamFolderSquare } from "@/features/files/file-icon";
+import { TeamFolderSquare, FolderIcon } from "@/features/files/file-icon";
+import { RepoFolderIcon } from "@/features/github/github-bits";
+import { AnyIcon, type AnyIconValue } from "@/features/icons/any-icon";
 import { routinesQuery } from "@/features/routines/api";
 import { projectsQuery } from "@/features/tasks/queries";
 import { reposQuery, useCreateSecret, useUpdateSecret } from "./api";
@@ -52,7 +49,7 @@ import {
   type SecretForm,
 } from "./format";
 import { PathText, type ScopeTeam } from "./secret-bits";
-import { SECRET_USES, type RepoMount, type ScopeKind, type Secret, type SecretUse } from "./types";
+import { SECRET_USES, type RepoMount, type Secret, type SecretUse } from "./types";
 
 /*
  * Add a secret (W117b): its name, its value (shown only while typed), where it works and which
@@ -108,6 +105,7 @@ function SecretDialogContent({
   const update = useUpdateSecret(workspace.id);
   const [form, setForm] = useState<SecretForm>(() => (editing ? formFor(editing) : emptyForm()));
   const [errors, setErrors] = useState<FormErrors>({});
+  const firstUse = useRef<HTMLButtonElement>(null);
   const teams = useQuery(teamsQuery(workspace.id));
   const projects = useQuery(projectsQuery(workspace.id));
   const repos = useQuery(reposQuery(workspace.id));
@@ -148,22 +146,16 @@ function SecretDialogContent({
   const repoList = repos.data ?? [];
 
   return (
-    <DialogContent className="gap-0 p-0 sm:max-w-[600px]">
-      <div className="flex items-start gap-3 px-5 pt-5 pb-1 pr-12">
-        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-tint">
-          <HugeiconsIcon icon={VaultIcon} strokeWidth={1.5} className="size-[18px] text-primary" />
-        </span>
-        <div className="flex min-w-0 flex-col gap-1">
-          <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">
-            {editing ? `Change ${editing.name}` : "Add a secret"}
-          </DialogTitle>
-          <DialogDescription className="text-sm text-muted-foreground">
-            {editing
-              ? "Where it works and which runs get it. Its value stays as it is."
-              : "Runs get it when they start. Nobody sees the value after you save, you included."}
-          </DialogDescription>
-        </div>
-      </div>
+    // Change where it works starts at the first choice by itself.
+    <DialogContent initialFocus={state.mode === "edit" && state.focus === "uses" ? firstUse : undefined} className="sm:max-w-[600px]">
+      <DialogHeader>
+        <DialogTitle className="wrap-anywhere">{editing ? `Change ${editing.name}` : "Add a secret"}</DialogTitle>
+        <DialogDescription>
+          {editing
+            ? "Where it works and which runs get it. Its value stays as it is."
+            : "Runs get it when they start. Nobody sees the value after you save, you included."}
+        </DialogDescription>
+      </DialogHeader>
       <form
         id="secret-form"
         noValidate
@@ -171,10 +163,10 @@ function SecretDialogContent({
           event.preventDefault();
           void submit();
         }}
-        className="flex flex-col"
+        className="flex flex-col gap-4"
       >
         {editing ? null : (
-          <div className="flex gap-3 px-5 pt-4 pb-1">
+          <div className="flex gap-3">
             <NameField value={form.name} error={errors.name} onChange={(name) => change({ name }, ["name"])} />
             <ValueField value={form.value} error={errors.value} onChange={(value) => change({ value }, ["value"])} />
           </div>
@@ -187,28 +179,27 @@ function SecretDialogContent({
           repos={repoList}
           reposUnavailable={repos.isError}
           error={errors.scope}
-          autoFocus={state.mode === "edit" && state.focus === "scope"}
           onChange={(next) => change(next, ["scope"])}
         />
         <UsesField
           form={form}
           routines={routines.data ?? []}
           error={errors.uses}
-          autoFocus={state.mode === "edit" && state.focus === "uses"}
+          firstRef={firstUse}
           onChange={(next) => change(next, ["uses"])}
         />
-        {errors.form ? <p className="px-5 pt-3 text-xs text-destructive">{errors.form}</p> : null}
+        {errors.form ? <FieldError>{errors.form}</FieldError> : null}
       </form>
-      <div className="mt-4 flex items-center gap-2 rounded-b-xl border-t border-border bg-sidebar px-5 py-3">
-        <HugeiconsIcon icon={ViewOffSlashIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+      <DialogFooter>
+        <span className="mr-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+          <HugeiconsIcon icon={ViewOffSlashIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
           {editing ? "The value stays hidden for good." : "After saving, the value is hidden for good."}
         </span>
         <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
         <Button type="submit" form="secret-form" shortcut="mod+enter" loading={busy}>
           {editing ? "Save" : "Save secret"}
         </Button>
-      </div>
+      </DialogFooter>
     </DialogContent>
   );
 }
@@ -224,6 +215,7 @@ function NameField({ value, error, onChange }: { value: string; error?: string; 
       </label>
       <Input
         id={id}
+        size="lg"
         autoFocus
         autoComplete="off"
         spellCheck={false}
@@ -305,12 +297,6 @@ export function ValueField({
 
 // Works in ----------------------------------------------------------------------------------
 
-const SCOPE_OPTIONS: ReadonlyArray<{ value: ScopeKind; label: string }> = [
-  { value: "workspace", label: "Whole workspace" },
-  { value: "folder", label: "A folder" },
-  { value: "repo", label: "A repo" },
-];
-
 export function ScopeField({
   form,
   workspace,
@@ -319,7 +305,6 @@ export function ScopeField({
   repos,
   reposUnavailable,
   error,
-  autoFocus,
   onChange,
 }: {
   form: SecretForm;
@@ -329,53 +314,27 @@ export function ScopeField({
   repos: readonly RepoMount[];
   reposUnavailable: boolean;
   error?: string;
-  autoFocus: boolean;
   onChange: (next: Partial<SecretForm>) => void;
 }) {
-  const labelId = useId();
-  const name = useId();
   const teamOf = (teamId: string) => teams.find((team) => team.id === teamId) ?? null;
   return (
-    <div className="flex flex-col gap-2 px-5 pt-4 pb-1">
-      <span id={labelId} className="text-sm font-medium text-foreground">
-        Works in
-      </span>
+    <div className="flex flex-col gap-2">
+      <span className="text-sm font-medium text-foreground">Works in</span>
       <div className="flex flex-wrap items-center gap-2.5">
-        <div role="radiogroup" aria-labelledby={labelId} className="flex gap-0.5 rounded-md bg-muted p-[3px]">
-          {SCOPE_OPTIONS.map((option) => {
-            const checked = form.scope === option.value;
-            return (
-              <label
-                key={option.value}
-                className={cn(
-                  "flex h-7 cursor-default items-center gap-1.5 rounded-sm border border-transparent px-2.5 text-sm whitespace-nowrap text-muted-foreground transition-colors select-none hover:text-foreground has-[:focus-visible]:border-border-focus",
-                  checked && "bg-background font-medium text-foreground shadow-xs dark:bg-accent",
-                )}
-              >
-                <input
-                  type="radio"
-                  name={name}
-                  value={option.value}
-                  checked={checked}
-                  autoFocus={autoFocus && checked}
-                  onChange={() => onChange({ scope: option.value })}
-                  className="sr-only"
-                />
-                {option.value === "workspace" ? (
-                  <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={16} className="size-3.5 rounded-[3px]" />
-                ) : (
-                  <HugeiconsIcon
-                    icon={option.value === "repo" ? FolderGitIcon : Folder01Icon}
-                    strokeWidth={1.75}
-                    aria-hidden
-                    className={cn("size-3.5 shrink-0", checked ? "text-foreground" : "text-muted-foreground")}
-                  />
-                )}
-                {option.label}
-              </label>
-            );
-          })}
-        </div>
+        <Segmented
+          label="Works in"
+          value={form.scope}
+          onChange={(scope) => onChange({ scope })}
+          items={[
+            {
+              value: "workspace",
+              label: "Whole workspace",
+              icon: <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={16} className="size-3.5 rounded-[3px]" />,
+            },
+            { value: "folder", label: "A folder", icon: <FolderIcon className="size-3.5" /> },
+            { value: "repo", label: "A repo", icon: <RepoFolderIcon className="size-3.5" /> },
+          ]}
+        />
         {form.scope === "folder" ? (
           <PathSelect
             label="Folder"
@@ -401,7 +360,7 @@ export function ScopeField({
   );
 }
 
-/** The picker beside the segments: a team's square, the path's lead in gray and its last name. */
+/** The picker beside the segments: a team's icon, the path's lead in gray and its last name. */
 function PathSelect({
   label,
   value,
@@ -452,24 +411,25 @@ function PathSelect({
 
 // Runs that may use it ----------------------------------------------------------------------
 
-const USE_ICONS: Record<SecretUse, IconSvgElement> = {
-  tasks_that_change_it: KanbanIcon,
+const USE_ICONS: Record<SecretUse, AnyIconValue> = {
+  tasks_that_change_it: "tasks",
   fixing_failed_checks: CancelCircleIcon,
-  routines: RepeatIcon,
-  chats: MessageCircleIcon,
+  routines: "routines",
+  chats: "chats",
 };
 
 export function UsesField({
   form,
   routines,
   error,
-  autoFocus,
+  firstRef,
   onChange,
 }: {
   form: SecretForm;
   routines: ReadonlyArray<{ id: string; name: string }>;
   error?: string;
-  autoFocus: boolean;
+  /** The first checkbox. */
+  firstRef?: Ref<HTMLButtonElement>;
   onChange: (next: Partial<SecretForm>) => void;
 }) {
   const labelId = useId();
@@ -487,28 +447,23 @@ export function UsesField({
     chats: "would ask a person each time",
   };
   return (
-    <div className="flex flex-col gap-2 px-5 pt-4 pb-1">
+    <div className="flex flex-col gap-2">
       <span id={labelId} className="text-sm font-medium text-foreground">
         Runs that may use it
       </span>
-      <div role="group" aria-labelledby={labelId} className="flex flex-col rounded-md border border-border">
+      <div role="group" aria-labelledby={labelId} className="flex flex-col rounded-lg border border-line-raised">
         {SECRET_USES.map((use, index) => {
           const id = `secret-use-${use}`;
           return (
             <div key={use} className="flex items-center gap-2.5 border-b border-border px-3 py-2.5 last:border-b-0">
               <Checkbox
                 id={id}
-                autoFocus={autoFocus && index === 0}
+                ref={index === 0 ? firstRef : undefined}
                 checked={form.uses.includes(use)}
                 onCheckedChange={(checked) => toggle(use, checked === true)}
                 aria-invalid={error ? true : undefined}
               />
-              <HugeiconsIcon
-                icon={USE_ICONS[use]}
-                strokeWidth={1.5}
-                aria-hidden
-                className={cn("size-4 shrink-0", form.uses.includes(use) ? "text-foreground" : "text-muted-foreground")}
-              />
+              <AnyIcon icon={USE_ICONS[use]} className={cn("size-4", form.uses.includes(use) ? "text-foreground" : "text-muted-foreground")} />
               <label htmlFor={id} className="min-w-0 flex-1 text-sm text-foreground">
                 {labels[use]}
               </label>
@@ -545,12 +500,12 @@ function RoutinePicker({
   const withRoutines = (uses: SecretUse[]) => (uses.includes("routines") ? uses : [...uses, "routines" as const]);
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="max-w-[180px] truncate rounded-sm text-xs font-medium text-primary outline-none hover:underline focus-visible:underline">
+      <DropdownMenuTrigger className="max-w-[180px] truncate rounded-sm text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
         {label}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60">
         <DropdownMenuCheckboxItem checked={picked === null} onCheckedChange={(checked) => checked && onChange({ routineIds: null, uses: withRoutines(form.uses) })}>
-          <HugeiconsIcon icon={RepeatIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+          <ColorIcon name="routines" size={14} />
           Every routine
         </DropdownMenuCheckboxItem>
         {routines.length ? <DropdownMenuSeparator /> : null}

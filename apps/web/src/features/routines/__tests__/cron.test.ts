@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  findZones,
   checkCron,
   daysField,
   defaultSchedule,
@@ -98,23 +99,59 @@ describe("the editor's presets", () => {
 
 describe("schedules in words", () => {
   it("say the presets", () => {
-    expect(describeCron("0 8 * * 1-5")).toBe("Weekdays at 8:00");
-    expect(describeCron("30 9 * * *")).toBe("Every day at 9:30");
-    expect(describeCron("0 9 * * 1")).toBe("Mondays at 9:00");
-    expect(describeCron("0 9 * * 1,3,5")).toBe("Mon, Wed and Fri at 9:00");
-    expect(describeCron("0 10 * * 0,6")).toBe("Weekends at 10:00");
+    expect(describeCron("0 8 * * 1-5")).toBe("Every weekday, 8:00 AM");
+    expect(describeCron("0 7 * * *")).toBe("Daily, 7:00 AM");
+    expect(describeCron("38 8 * * 1")).toBe("Mondays, 8:38 AM");
+    expect(describeCron("0 17 * * 1,3,5")).toBe("Mon, Wed and Fri, 5:00 PM");
+    expect(describeCron("0 10 * * 0,6")).toBe("Weekends, 10:00 AM");
     expect(describeCron("0 */2 * * *")).toBe("Every 2 hours");
     expect(describeCron("15 * * * *")).toBe("Every hour at :15");
-    expect(describeCron("0 6 1 * *")).toBeNull();
   });
 
-  it("add the place", () => {
-    expect(describeSchedule("0 8 * * 1-5", "Europe/London")).toBe("Weekdays at 8:00, London");
-    expect(shortSchedule("0 8 * * 1-5", "Europe/London")).toBe("Weekdays 8:00, London");
+  it("say midnight and noon the way a clock does", () => {
+    expect(describeCron("0 0 * * *")).toBe("Daily, 12:00 AM");
+    expect(describeCron("5 12 * * *")).toBe("Daily, 12:05 PM");
+  });
+
+  it("say what the presets don't have, as long as it takes a few words", () => {
+    expect(describeCron("*/15 * * * *")).toBe("Every 15 minutes");
+    expect(describeCron("0 6 1 * *")).toBe("The 1st of the month, 6:00 AM");
+    expect(describeCron("0 6 2,13,23 * *")).toBe("The 2nd, 13th and 23rd of the month, 6:00 AM");
+    expect(describeCron("0 9,17 * * *")).toBe("Daily, 9:00 AM and 5:00 PM");
+    expect(describeCron("0 9-17 * * 1-5")).toBe("Every weekday, hourly from 9:00 AM to 5:00 PM");
+    expect(describeCron("0 */2 * * 1")).toBe("Mondays, every 2 hours");
+  });
+
+  it("say nothing rather than something that isn't so", () => {
+    // A month, a day of the month or a weekday, steps that don't divide the hour: more than a few words.
+    for (const cron of ["0 9 * 1 *", "0 9 1 * 1", "*/7 * * * *", "0 */5 * * *", "5,35 * * * *", "*/15 9-17 * * *", "nonsense"]) expect(describeCron(cron), cron).toBeNull();
+  });
+
+  it("add the time zone as people there say it", () => {
+    expect(describeSchedule("38 8 * * 1", "America/New_York")).toBe("Mondays, 8:38 AM Eastern");
+    expect(describeSchedule("0 8 * * 1-5", "Europe/London")).toBe("Every weekday, 8:00 AM London");
+    // Arizona keeps its clocks: "Mountain" would be an hour off all summer.
+    expect(describeSchedule("0 8 * * *", "America/Phoenix")).toBe("Daily, 8:00 AM Phoenix");
     expect(describeSchedule("0 */2 * * *", "Europe/London")).toBe("Every 2 hours");
-    expect(describeSchedule("0 6 1 * *", "America/New_York")).toBe("0 6 1 * * (New York)");
+    // Which day it is depends on where.
+    expect(describeSchedule("0 * * * 1", "Asia/Tokyo")).toBe("Mondays, every hour Tokyo");
+    expect(describeSchedule("0 9 * 1 *", "America/New_York")).toBe("0 9 * 1 * (Eastern)");
+  });
+
+  it("leave it out of a list when it is the reader's own", () => {
+    expect(shortSchedule("38 8 * * 1", "America/New_York", "America/New_York")).toBe("Mondays, 8:38 AM");
+    expect(shortSchedule("38 8 * * 1", "America/New_York", "America/Detroit")).toBe("Mondays, 8:38 AM");
+    expect(shortSchedule("38 8 * * 1", "America/New_York", "Europe/London")).toBe("Mondays, 8:38 AM Eastern");
+    expect(shortSchedule("0 9 * 1 *", "America/New_York", "America/New_York")).toBe("0 9 * 1 * (Eastern)");
+  });
+
+  it("name a zone by its city", () => {
     expect(zoneCity("UTC")).toBe("UTC");
     expect(zoneCity("America/Argentina/Buenos_Aires")).toBe("Buenos Aires");
+    const zones = ["UTC", "America/New_York", "Antarctica/Vostok", "Asia/Tokyo"];
+    expect(findZones(zones, " Tok")).toEqual(["Asia/Tokyo", "Antarctica/Vostok"]);
+    expect(findZones(zones, "new y")).toEqual(["America/New_York"]);
+    expect(findZones(zones, "")).toEqual(zones);
   });
 });
 
@@ -127,7 +164,14 @@ describe("next times", () => {
     expect(times.map((time) => time.toISOString())).toEqual(["2026-11-24T08:00:00.000Z", "2026-11-25T08:00:00.000Z", "2026-11-26T08:00:00.000Z"]);
     const newYork = nextTimes("0 8 * * 1-5", "America/New_York", monday, 1);
     expect(newYork[0]!.toISOString()).toBe("2026-11-23T13:00:00.000Z");
-    expect(nextLabels(times, "Europe/London")).toEqual(["Tue 24, 8:00", "Wed 25", "Thu 26"]);
+    expect(nextLabels(times, "Europe/London", monday)).toEqual(["Tue 24, 8:00 AM", "Wed 25", "Thu 26"]);
+  });
+
+  it("list each without what the one before it said", () => {
+    const labels = (cron: string) => nextLabels(nextTimes(cron, "UTC", monday, 3), "UTC", monday);
+    expect(labels("30 */6 * * *")).toEqual(["Mon 23, 12:30 PM", "6:30 PM", "Tue 24, 12:30 AM"]);
+    // Another month says which.
+    expect(labels("0 9 1,15 * *")).toEqual(["Dec 1, 9:00 AM", "Dec 15", "Jan 1"]);
   });
 
   it("read both day fields as either when both are set", () => {

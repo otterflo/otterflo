@@ -2,31 +2,36 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams, useSearch } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { buttonVariants } from "@otterflo/ui/components/button";
+import { Card } from "@otterflo/ui/components/card";
+import { PageBody, ThingHead } from "@otterflo/ui/components/page-body";
+import { SectionTitle } from "@otterflo/ui/components/page-title";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import { cn } from "@otterflo/ui/lib/utils";
+import { Tag } from "@otterflo/ui/components/tag";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
+import { useView } from "@/lib/theme/view";
+import { MissingPage } from "@/features/empty/missing-page";
 import { canManageWorkspace } from "@/features/settings/permissions";
-import { LoadError } from "@/features/settings/settings-page";
+import { DidNotLoad, ToolPage } from "@/features/tools/tool-page";
+import { AnsweredBy } from "./answered-by";
 import { lookupCategoryQuery, lookupsQuery, useLookupSettings, useSetCategory, useSetLookup, useSetTeamCategory } from "./api";
-import { AnsweredByMenu } from "./answered-by-menu";
-import { CategoryTile } from "./category-icons";
-import { countLabel, moneyLabel, offLine, onLine } from "./format";
-import { LOOKUPS_CRUMB, LookupsFrame, LookupSwitch, PLUGINS_CRUMB, SectionHeading, StatusBadge } from "./lookup-bits";
-import { LookupRow, LookupTableHeader } from "./lookup-row";
-import { lookupsOn } from "./model";
-import { PlatformChips } from "./platform-logos";
+import { CategoryIcon, CategoryTile } from "./category-icons";
+import { BackendNotice } from "./empty-states";
+import { lookupsCount, moneyLabel, offLine, usableLine } from "./format";
+import { OnOff, TO_LOOKUPS } from "./lookup-bits";
+import { LookupRow } from "./lookup-row";
+import { answerChange, lookupsOn, OTTERFLO, type AnswerPick } from "./model";
+import { PlatformLogos, PlatformNames } from "./platform-logos";
 import { lookupsAt, type LookupCategorySearch } from "./routes";
-import { TeamFoldersCard } from "./team-folders-card";
-import type { Answerer, LookupCategoryPage as CategoryPageData } from "./types";
+import { TeamFoldersChoice } from "./team-folders";
+import type { LookupBackend, LookupCategoryPage as CategoryPageData } from "./types";
 
 const couldnt = (what: string) => () => toast.error(`Couldn't ${what}. Try again.`);
 
 /**
- * A category opened (P10, P11; contracts/lookups.md, "category-page.tsx"): its switch, its
- * platforms, which team folders use it, and each lookup with its price and switch. A lookup that
- * is off can name a connected plugin that answers instead (P11's menu).
+ * A category of lookups: its switch, the team folders that use it, and each lookup with its price, who answers
+ * it and its own switch.
  */
 export function LookupCategoryPage() {
   const { workspace, me } = useActiveWorkspace();
@@ -39,8 +44,8 @@ export function LookupCategoryPage() {
   const setLookup = useSetLookup(workspace.id, categoryId);
   const setTeam = useSetTeamCategory(workspace.id, categoryId);
   const settings = useLookupSettings(workspace.id);
-  const canManage = page.data?.canManage ?? overview.data?.canManage ?? canManageWorkspace(workspace.role);
-  const title = page.data?.category.title ?? overview.data?.categories.find((one) => one.id === categoryId)?.title ?? "Category";
+  // The list of all of them knows its name already.
+  const title = page.data?.category.title ?? overview.data?.categories.find((one) => one.id === categoryId)?.title ?? null;
 
   const turnCategory = (on: boolean) =>
     setCategory.mutate(
@@ -57,171 +62,168 @@ export function LookupCategoryPage() {
       },
     );
 
+  const pick = (lookup: string, answer: AnswerPick) =>
+    setLookup.mutate({ lookup, ...answerChange(answer, actor) }, { onError: couldnt(answer === OTTERFLO ? "turn it on" : "change who answers it") });
+
+  if (isApiError(page.error, "not_found")) return <NoSuchCategory />;
   return (
-    <LookupsFrame crumbs={[PLUGINS_CRUMB, LOOKUPS_CRUMB, { label: title }]} narrow>
-      {page.isPending ? (
-        <CategorySkeleton />
+    <ToolPage places={[TO_LOOKUPS, { icon: <CategoryIcon category={categoryId} size={16} strokeWidth={1.8} />, label: title ?? "Category" }]}>
+      {page.data ? (
+        <PageBody>
+          <LookupCategoryView
+            workspaceId={workspace.id}
+            page={page.data}
+            backend={overview.data?.backend ?? null}
+            canManage={page.data.canManage ?? overview.data?.canManage ?? canManageWorkspace(workspace.role)}
+            highlight={search.lookup ?? null}
+            onCategory={turnCategory}
+            onLookup={(lookup, on) => setLookup.mutate({ lookup, patch: { on } }, { onError: couldnt(on ? "turn it on" : "turn it off") })}
+            onAnswer={pick}
+            onTeam={(teamId, on) => setTeam.mutate({ teamId, on }, { onError: couldnt("change that folder") })}
+            onNewFolders={(on) => settings.mutate({ newTeamFoldersOn: on }, { onError: couldnt("change what new team folders start with") })}
+          />
+        </PageBody>
       ) : page.isError ? (
-        isApiError(page.error, "not_found") ? (
-          <NoSuchCategory />
-        ) : (
-          <LoadError error={page.error} onRetry={() => void page.refetch()} />
-        )
+        <DidNotLoad icon={<CategoryTile category={categoryId} size={56} />} title="These lookups didn’t load" error={page.error} onRetry={() => void page.refetch()} />
       ) : (
-        <LookupCategoryView
-          workspaceId={workspace.id}
-          page={page.data}
-          canManage={canManage}
-          highlight={search.lookup ?? null}
-          onCategory={turnCategory}
-          onLookup={(lookup, on) => setLookup.mutate({ lookup, patch: { on } }, { onError: couldnt(on ? "turn it on" : "turn it off") })}
-          onAnswer={(lookup, answerer) =>
-            setLookup.mutate(
-              { lookup, patch: { answeredBy: answerer ? { accountId: answerer.accountId } : null }, answeredBy: answerer ? { ...answerer, setBy: actor } : null },
-              { onError: couldnt("change what answers it") },
-            )
-          }
-          onTeam={(teamId, on) => setTeam.mutate({ teamId, on }, { onError: couldnt("change that folder") })}
-          onNewFolders={(on) => settings.mutate({ newTeamFoldersOn: on }, { onError: couldnt("change new team folders") })}
-        />
+        <Loading category={categoryId} title={title} />
       )}
-    </LookupsFrame>
+    </ToolPage>
   );
 }
 
 export interface LookupCategoryViewProps {
   workspaceId: string;
   page: CategoryPageData;
+  /** Which lookup service the server has. Null while that isn't known. */
+  backend?: LookupBackend | null;
   canManage: boolean;
-  /** `?lookup=`: scrolled to and highlighted. */
+  /** `?lookup=`: scrolled to, and lit for a moment. */
   highlight?: string | null;
-  /** The dev gallery opens P11's menu on one lookup. */
+  /** The dev gallery shows the menu of one lookup. */
   menuOpenFor?: string | null;
   onCategory: (on: boolean) => void;
   onLookup: (lookup: string, on: boolean) => void;
-  onAnswer: (lookup: string, answerer: Answerer | null) => void;
+  onAnswer: (lookup: string, answer: AnswerPick) => void;
   onTeam: (teamId: string, on: boolean) => void;
   onNewFolders: (on: boolean) => void;
 }
 
-/** P10 and P11 on data: the part tests and the dev gallery render. */
-export function LookupCategoryView({ workspaceId, page, canManage, highlight = null, menuOpenFor = null, onCategory, onLookup, onAnswer, onTeam, onNewFolders }: LookupCategoryViewProps) {
-  const { category } = page;
+/** What scrolls, on data: tests and the dev gallery render it without a server. */
+export function LookupCategoryView({ workspaceId, page, backend = null, canManage, highlight = null, menuOpenFor = null, onCategory, onLookup, onAnswer, onTeam, onNewFolders }: LookupCategoryViewProps) {
+  const { category, teams, lookups } = page;
+  const detailed = useView() === "detailed";
+  const available = lookups.filter((lookup) => lookup.available).length;
   const off = !category.on;
-  const on = lookupsOn(page.lookups);
-  const [menuFor, setMenuFor] = useState<string | null>(menuOpenFor);
-  const highlighted = useRef<HTMLLIElement | null>(null);
-  const [flash, setFlash] = useState(highlight);
-
-  useEffect(() => {
-    if (!highlight) return;
-    highlighted.current?.scrollIntoView({ block: "center" });
-    setFlash(highlight);
-    const timer = setTimeout(() => setFlash(null), 2400);
-    return () => clearTimeout(timer);
-  }, [highlight]);
+  const soon = available === 0;
+  const lit = useLit(highlight);
+  const facts = soon
+    ? [`${lookupsCount(lookups.length)} to come`]
+    : off
+      ? [offLine({ offBy: category.offBy ?? null, offAt: category.offAt ?? null }), "Agents don’t see its lookups"]
+      : [usableLine({ lookupsOn: lookupsOn(lookups), available }), `${moneyLabel(category.monthCents)} this month`];
 
   return (
     <>
-      <header className="flex flex-col gap-4">
-        <div className="flex items-center gap-3.5">
-          <CategoryTile category={category.id} off={off || category.status === "coming_soon"} size="lg" />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <h1 className={cn("truncate text-2xl leading-[30px] font-semibold tracking-[-0.02em]", off ? "text-muted-foreground" : "text-foreground")}>{category.title}</h1>
-              <StatusBadge status={category.status} />
-            </div>
-            <p className="text-[13px] leading-[18px] text-muted-foreground">
-              {off
-                ? `${offLine({ offBy: category.offBy ?? null, offAt: category.offAt ?? null })} · agents don't see its lookups`
-                : `${countLabel(on)} of ${countLabel(category.lookups)} lookups on · ${moneyLabel(category.monthCents)} this month`}
-            </p>
-          </div>
-          <LookupSwitch label={`${category.title} on`} checked={category.on} canManage={canManage} onCheckedChange={onCategory} />
-        </div>
-        {category.platforms.length ? <PlatformChips platforms={category.platforms} /> : null}
-      </header>
-
-      <TeamFoldersCard
-        category={category.title}
-        teams={page.teams}
-        newTeamFoldersOn={page.newTeamFoldersOn}
-        categoryOff={off}
-        canManage={canManage}
-        onTeam={onTeam}
-        onNewFolders={onNewFolders}
-      />
-
-      <section className="flex flex-col gap-2.5" aria-labelledby="lookup-list">
-        <SectionHeading id="lookup-list" title="Lookups" note={onLine(on, page.lookups.length)} />
-        <div className="@container flex flex-col overflow-clip rounded-[10px] border border-border bg-card">
-          <LookupTableHeader />
-          <ul className={cn(off && "[&>li]:opacity-70")}>
-            {page.lookups.map((row) => (
-              <LookupRow
-                key={row.id}
-                ref={row.id === highlight ? highlighted : undefined}
-                row={row}
+      <ThingHead
+        picture={<CategoryTile category={category.id} off={off || soon} size={56} />}
+        name={category.title}
+        tags={soon ? <Tag tone="gray">Coming soon</Tag> : null}
+        action={
+          soon ? null : (
+            <>
+              <TeamFoldersChoice
+                workspaceId={workspaceId}
+                category={category.title}
+                teams={teams}
+                newTeamFoldersOn={page.newTeamFoldersOn}
                 categoryOff={off}
                 canManage={canManage}
-                highlighted={row.id === flash}
-                onToggle={(next) => onLookup(row.id, next)}
-                menu={(trigger) => (
-                  <AnsweredByMenu
-                    workspaceId={workspaceId}
-                    lookup={row.id}
-                    title={row.title}
-                    current={row.answeredBy?.accountId ?? null}
-                    open={menuFor === row.id}
-                    onOpenChange={(open) => setMenuFor(open ? row.id : null)}
-                    onPick={(answerer) => onAnswer(row.id, answerer)}
-                    trigger={trigger}
-                  />
-                )}
+                onTeam={onTeam}
+                onNewFolders={onNewFolders}
               />
-            ))}
-          </ul>
-        </div>
+              {canManage ? <OnOff label={category.title} on={category.on} canManage onChange={onCategory} /> : null}
+            </>
+          )
+        }
+      >
+        {facts.map((fact) => (
+          <span key={fact} className="tabular-nums">
+            {fact}
+          </span>
+        ))}
+      </ThingHead>
+      {backend ? <BackendNotice backend={backend} className="mt-5" /> : null}
+
+      <section aria-labelledby="lookup-list" className="pt-6">
+        <SectionTitle id="lookup-list" action={category.platforms.length && !detailed ? <PlatformLogos platforms={category.platforms} max={8} /> : null}>
+          What agents can look up
+        </SectionTitle>
+        {category.platforms.length && detailed ? <PlatformNames platforms={category.platforms} className="pt-1 pb-2" /> : null}
+        <Card role="list" aria-labelledby="lookup-list" className="mt-1.5 bg-transparent">
+          {lookups.map((row) => (
+            <LookupRow
+              key={row.id}
+              ref={row.id === highlight ? lit.row : undefined}
+              row={row}
+              categoryOff={off}
+              canManage={canManage}
+              highlighted={row.id === lit.id}
+              onToggle={(next) => onLookup(row.id, next)}
+              answer={<AnsweredBy workspaceId={workspaceId} row={row} canManage={canManage} defaultOpen={menuOpenFor === row.id} onPick={(answer) => onAnswer(row.id, answer)} />}
+            />
+          ))}
+        </Card>
+        {canManage ? null : <p className="pt-2.5 text-xs text-muted-foreground">Only owners and admins change lookups.</p>}
       </section>
     </>
   );
 }
 
+/** Brings the lookup an address names into view, and lights it until the reader has found it. */
+function useLit(id: string | null) {
+  const row = useRef<HTMLLIElement | null>(null);
+  const [lit, setLit] = useState(id);
+  useEffect(() => {
+    if (!id) return;
+    row.current?.scrollIntoView({ block: "center" });
+    setLit(id);
+    const timer = setTimeout(() => setLit(null), 2400);
+    return () => clearTimeout(timer);
+  }, [id]);
+  return { row, id: lit };
+}
+
 function NoSuchCategory() {
   return (
-    <div className="flex flex-col items-start gap-3">
-      <h1 className="text-2xl leading-[30px] font-semibold tracking-[-0.02em] text-foreground">No such category</h1>
-      <p className="text-sm text-muted-foreground">This server has no lookups by that name. It may have been renamed.</p>
-      <Link {...lookupsAt.page()} className={buttonVariants({ variant: "outline" })}>
-        All lookups
-      </Link>
-    </div>
+    <MissingPage
+      action={
+        <Link {...lookupsAt.page()} className={buttonVariants({ size: "page" })}>
+          All lookups
+        </Link>
+      }
+    />
   );
 }
 
-function CategorySkeleton() {
+function Loading({ category, title }: { category: string; title: string | null }) {
   return (
-    <div className="flex flex-col gap-7" aria-busy>
-      <div className="flex items-center gap-3.5">
-        <Skeleton className="size-12 rounded-xl" />
-        <div className="flex flex-col gap-2">
-          <Skeleton className="h-6 w-48" />
-          <Skeleton className="h-3.5 w-64" />
-        </div>
+    <PageBody aria-busy="true" aria-label="Loading these lookups">
+      <div className="flex min-h-14 items-center gap-4">
+        <CategoryTile category={category} size={56} />
+        {title ? <h1 className="text-[26px] leading-8 font-semibold tracking-[-0.02em] text-foreground">{title}</h1> : <Skeleton className="h-4 w-48" />}
       </div>
-      <Skeleton className="h-[176px] rounded-[10px]" />
-      <div className="flex flex-col overflow-clip rounded-[10px] border border-border">
+      <Card className="mt-16 bg-transparent">
         {Array.from({ length: 6 }, (_, index) => (
-          <div key={index} className="flex h-14 items-center gap-3 border-b border-border px-3.5 last:border-b-0">
+          <div key={index} className="flex h-14 items-center gap-3 border-t border-line-subtle px-3.5 first:border-t-0">
             <Skeleton className="size-7 rounded-[7px]" />
-            <div className="flex flex-1 flex-col gap-1.5">
-              <Skeleton className="h-3.5 w-40" />
-              <Skeleton className="h-3 w-64" />
-            </div>
-            <Skeleton className="h-4 w-8 rounded-full" />
+            <span className="flex flex-1 flex-col gap-2">
+              <Skeleton className="h-2.5 w-40" />
+              <Skeleton className="h-2 w-64 max-w-full" />
+            </span>
           </div>
         ))}
-      </div>
-    </div>
+      </Card>
+    </PageBody>
   );
 }

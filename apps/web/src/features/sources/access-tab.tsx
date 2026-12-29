@@ -1,303 +1,182 @@
-import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { useMemo, useState, type ReactNode } from "react";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@otterflo/ui/components/alert-dialog";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { FieldError } from "@otterflo/ui/components/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
+import { SectionTitle } from "@otterflo/ui/components/page-title";
 import { RadioGroup, RadioGroupItem } from "@otterflo/ui/components/radio-group";
 import { toast } from "@otterflo/ui/components/sonner";
-import { AgentSparkleIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
-import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
-import { InlineTextField } from "@/features/settings/settings-page";
-import { useDeleteSource, useTestSource, useUpdateSource, type NewColumnsPolicy, type Source, type SourceCheck } from "./api";
+import { usePageKey } from "@/lib/page-keys";
+import { useTestSource, useUpdateSource, type NewColumnsPolicy, type Source, type SourceCheck } from "./api";
 import { checkRows, checksSummary, connectionInput, formatConnection, parseConnectionString } from "./connect";
-import { ConnectionField, FolderPicker } from "./connection-form";
-import { CheckList } from "./source-bits";
+import { ConnectionField } from "./connection-form";
 import { queryErrorText, savedCheck } from "./errors";
 import { runnerCheckRows } from "./runner-source";
 import { ServedByRunner } from "./runner-source-bits";
+import { CheckList } from "./source-bits";
 
 /**
- * Access (W38's third tab), for owners and admins: where the database is and how it connects,
- * its checks, the team folder it is mounted in, and removing it. A settings column, 896 wide.
+ * How Otterflo gets to a database, for owners and admins: its connection or the runner that has it, the checks
+ * of that, and what new columns get. Its team folder is at the page's title, its name and removing it in ···.
  */
 export function AccessTab({ source }: { source: Source }) {
-  const { workspace } = useActiveWorkspace();
-  const navigate = useNavigate();
-  const teams = useQuery(teamsQuery(workspace.id));
-  const update = useUpdateSource(workspace.id);
-  const test = useTestSource(workspace.id);
-  const remove = useDeleteSource(workspace.id);
-  const saved = source.connection ? formatConnection(source.connection) : "";
-  const [text, setText] = useState(saved);
-  const [schemas, setSchemas] = useState(source.schemas.join(", "));
-  const [problem, setProblem] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const [lastCheck, setLastCheck] = useState<SourceCheck | null>(null);
-  const sortedTeams = useMemo(() => [...(teams.data ?? [])].sort((a, b) => Number(b.isGeneral) - Number(a.isGeneral)), [teams.data]);
-
-  const schemaList = schemas
-    .split(",")
-    .map((schema) => schema.trim())
-    .filter(Boolean);
-  const changed = text !== saved || schemaList.join(",") !== source.schemas.join(",");
-  const check = lastCheck && lastCheck.status !== "untested" && source.status !== "untested" ? lastCheck : savedCheck(source);
-  // A runner's source: its login and address are in the runner's sources file, not here (W104).
-  const rows = source.runner
-    ? runnerCheckRows(check, {
-        runnerName: source.runner.name,
-        sourceId: source.id,
-        user: "Its login",
-        schemas: source.schemas,
-        enforcement: source.enforcement,
-        running: test.isPending,
-      })
-    : checkRows(check, { user: source.connection?.user ?? "the login", schemas: source.schemas, enforcement: source.enforcement, running: test.isPending });
-
-  async function saveConnection() {
-    if (source.runner) {
-      // Only the schemas are Otterflo's to change: the rest is in the runner's sources file.
-      if (schemaList.length === 0 || schemaList.length > 10) {
-        setProblem("List one to ten schemas, separated by commas.");
-        return;
-      }
-      setProblem(null);
-      try {
-        await update.mutateAsync({ sourceId: source.id, schemas: schemaList });
-        setLastCheck(null);
-        toast.success("Saved. Check the connection before anyone queries it.");
-      } catch (error) {
-        setProblem(queryErrorText(error));
-      }
-      return;
-    }
-    const parsed = parseConnectionString(text);
-    if ("problem" in parsed) {
-      setProblem(parsed.problem);
-      return;
-    }
-    if (schemaList.length === 0 || schemaList.length > 10) {
-      setProblem("List one to ten schemas, separated by commas.");
-      return;
-    }
-    setProblem(null);
-    try {
-      const next = await update.mutateAsync({ sourceId: source.id, connection: connectionInput(parsed), schemas: schemaList });
-      setText(next.connection ? formatConnection(next.connection) : text);
-      setLastCheck(null);
-      toast.success("Saved. Check the connection before anyone queries it.");
-    } catch (error) {
-      setProblem(queryErrorText(error));
-    }
-  }
-
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pt-6 pb-16">
-      <div className="flex w-full max-w-[896px] min-w-0 flex-col gap-8">
-        <Section
-          title="Connection"
-          aside={source.runner ? `Its settings live in ${source.runner.name}’s sources file` : "Changing it stops queries until the next check passes"}
-        >
-          {source.runner ? (
-            <ServedByRunner source={source} />
-          ) : (
-            <ConnectionField id="access-connection" value={text} onChange={setText} invalid={Boolean(problem)} />
-          )}
-          <div className="flex items-center gap-2">
-            <label htmlFor="access-schemas" className="w-25 shrink-0 text-xs text-muted-foreground">
-              Schemas
-            </label>
-            <div className="w-65 shrink-0">
-              <Input id="access-schemas" value={schemas} spellCheck={false} onChange={(event) => setSchemas(event.target.value)} placeholder="public" />
-            </div>
-            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-              {source.enforcement === "database" ? "One schema under database roles: the views are made from it." : "In search order."}
-            </span>
-            <Button variant="outline" size="sm" disabled={!changed} loading={update.isPending} shortcut="mod+s" onClick={() => void saveConnection()}>
-              Save
-            </Button>
-          </div>
-          {problem ? <FieldError>{problem}</FieldError> : null}
-        </Section>
-
-        <Section
-          title="Checks"
-          aside={checksSummary(rows)}
-          action={
-            <Button
-              variant="ghost"
-              size="sm"
-              shortcut="mod+r"
-              loading={test.isPending}
-              onClick={() =>
-                test.mutate(source.id, {
-                  onSuccess: ({ check: result }) => setLastCheck(result),
-                  onError: (error) => toast.error(queryErrorText(error)),
-                })
-              }
-            >
-              Check again
-            </Button>
-          }
-        >
-          <CheckList rows={rows} />
-        </Section>
-
-        <Section title="Team folder" aside="Who can read the folder can query it, as their audience">
-          <FolderPicker
-            label="Team folder"
-            teams={sortedTeams}
-            value={source.teamId}
-            onChange={(teamId) =>
-              update.mutate(
-                { sourceId: source.id, teamId },
-                {
-                  onSuccess: (next) => toast.success(`Moved to ${next.folder.name}`),
-                  onError: (error) => toast.error(queryErrorText(error)),
-                },
-              )
-            }
-          />
-        </Section>
-
-        <Section title="New columns" aside="Columns that appear when the database changes. Owners and admins get an Inbox item either way">
-          <NewColumnsChoice source={source} />
-        </Section>
-
-        <Section title="Name in the tree">
-          <div className="w-[300px]">
-            <InlineTextField
-              id="access-name"
-              label="Name in the tree"
-              value={source.name}
-              maxLength={80}
-              validate={(next) => (next ? null : "Name it, as it shows in the tree.")}
-              onSave={(next) => update.mutateAsync({ sourceId: source.id, name: next })}
-            />
-          </div>
-        </Section>
-
-        <Section title="Agents">
-          <p className="flex items-start gap-2 text-xs text-muted-foreground">
-            <span className="flex size-[18px] shrink-0 items-center justify-center rounded-[5px] bg-agent text-primary-foreground">
-              <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} className="size-3" />
-            </span>
-            <span>
-              Agents query as the person they work for, with the same masks. Their queries run without asking, and the rows go to the agent's model
-              provider.{" "}
-              <Link {...at.settings("agent-rules")} className="text-link outline-none hover:underline focus-visible:underline">
-                Agent rules
-              </Link>{" "}
-              can set Query data sources to Ask or Off.
-            </span>
-          </p>
-        </Section>
-
-        <Section title="Remove">
-          <div className="flex items-center gap-3 rounded-xl border border-border px-3.5 py-2.5">
-            <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-              Removes {source.name} from {source.folder.name}, with its audiences and rules. The database itself is not touched.
-            </p>
-            <Button variant="destructive" size="sm" onClick={() => setConfirming(true)}>
-              Remove database
-            </Button>
-          </div>
-        </Section>
-      </div>
-      <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove {source.name}?</AlertDialogTitle>
-            <AlertDialogDescription>People and agents stop seeing it at once. Its audiences and column rules are deleted.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <Button
-              variant="destructive"
-              loading={remove.isPending}
-              onClick={() =>
-                remove.mutate(source.id, {
-                  onSuccess: () => {
-                    setConfirming(false);
-                    toast.success(`Removed ${source.name}`);
-                    void navigate(at.plugins());
-                  },
-                  onError: (error) => toast.error(queryErrorText(error)),
-                })
-              }
-            >
-              Remove
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+    <div className="flex min-w-0 flex-col gap-8">
+      <Connection source={source} />
+      <Checks source={source} />
+      <NewColumns source={source} />
     </div>
   );
 }
 
-const NEW_COLUMNS: ReadonlyArray<{ value: NewColumnsPolicy; label: string; detail: string }> = [
-  {
-    value: "recommended",
-    label: "Follow the recommended rules",
-    detail: "Secrets are hidden from everyone, personal data is masked for your audiences and hidden from everyone else, and the rest is visible.",
-  },
-  { value: "hidden", label: "Hidden until reviewed", detail: "Nobody sees a new column until you set it." },
-];
-
-/** What columns found later get (contracts/data-sources.md, "New columns"). Rules already set never change. */
-function NewColumnsChoice({ source }: { source: Source }) {
+function Connection({ source }: { source: Source }) {
   const { workspace } = useActiveWorkspace();
+  const title = useId();
+  const form = useRef<HTMLFormElement>(null);
+  const save = usePageKey("mod+s", form);
   const update = useUpdateSource(workspace.id);
-  const value = source.newColumns ?? "hidden";
+  const saved = { connection: source.connection ? formatConnection(source.connection) : "", schemas: source.schemas.join(", ") };
+  // Only what was typed: a field nobody has touched follows what someone else saves.
+  const [typed, setTyped] = useState<{ connection?: string; schemas?: string }>({});
+  const [problem, setProblem] = useState<{ field: "connection" | "schemas" | null; words: string } | null>(null);
+  const { connection, schemas } = { ...saved, ...typed };
+  const schemaList = schemas
+    .split(",")
+    .map((schema) => schema.trim())
+    .filter(Boolean);
+  const changed = connection !== saved.connection || schemaList.join(", ") !== saved.schemas;
+  const type = (part: typeof typed) => {
+    setTyped((previous) => ({ ...previous, ...part }));
+    setProblem(null);
+  };
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!changed || update.isPending) return;
+    // With a runner only the schemas are Otterflo's to change: the rest is in the runner's sources file.
+    const parsed = source.runner ? null : parseConnectionString(connection);
+    if (parsed && "problem" in parsed) return setProblem({ field: "connection", words: parsed.problem });
+    if (schemaList.length === 0 || schemaList.length > 10) return setProblem({ field: "schemas", words: "List one to ten schemas, separated by commas." });
+    try {
+      await update.mutateAsync({ sourceId: source.id, schemas: schemaList, ...(parsed ? { connection: connectionInput(parsed) } : {}) });
+      setTyped({});
+      toast.success("Saved. Check the connection before anyone uses it.");
+    } catch (error) {
+      setProblem({ field: null, words: queryErrorText(error) });
+    }
+  }
+
   return (
-    <RadioGroup
-      aria-label="New columns"
-      value={value}
-      disabled={update.isPending}
-      onValueChange={(next) =>
-        update.mutate(
-          { sourceId: source.id, newColumns: next as NewColumnsPolicy },
-          {
-            onSuccess: () => toast.success(next === "recommended" ? "New columns follow the recommended rules" : "New columns stay hidden until reviewed"),
-            onError: (error) => toast.error(queryErrorText(error)),
-          },
-        )
-      }
-      className="gap-0 overflow-hidden rounded-xl border border-border"
-    >
-      {NEW_COLUMNS.map((option) => (
-        <label key={option.value} className="flex cursor-default items-start gap-2.5 border-b border-border px-3.5 py-2.5 last:border-b-0 has-[:focus-visible]:bg-accent">
-          <RadioGroupItem value={option.value} className="mt-0.5" />
-          <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-sm font-medium">{option.label}</span>
-            <span className="text-xs text-muted-foreground">{option.detail}</span>
-          </span>
-        </label>
-      ))}
-    </RadioGroup>
+    <section aria-labelledby={title}>
+      <SectionTitle id={title}>Connection</SectionTitle>
+      <form ref={form} noValidate className="flex flex-col gap-4 pt-1.5" onSubmit={(event) => void submit(event)}>
+        {source.runner ? (
+          <ServedByRunner source={source} />
+        ) : (
+          <Field>
+            <FieldLabel htmlFor="access-connection">Connection string</FieldLabel>
+            <ConnectionField id="access-connection" value={connection} onChange={(next) => type({ connection: next })} invalid={problem?.field === "connection"} />
+            {problem?.field === "connection" ? <FieldError className="wrap-anywhere">{problem.words}</FieldError> : null}
+          </Field>
+        )}
+        <Field>
+          <FieldLabel htmlFor="access-schemas">Schemas</FieldLabel>
+          <Input id="access-schemas" value={schemas} spellCheck={false} autoComplete="off" placeholder="public" aria-invalid={problem?.field === "schemas" || undefined} onChange={(event) => type({ schemas: event.target.value })} />
+          <FieldDescription>
+            {source.enforcement === "database" ? "One, while the database enforces the rules itself: its views are made from it." : "Up to ten, separated by commas, in the order they are searched."}
+          </FieldDescription>
+          {problem?.field === "schemas" ? <FieldError className="wrap-anywhere">{problem.words}</FieldError> : null}
+        </Field>
+        {problem && !problem.field ? <FieldError className="wrap-anywhere">{problem.words}</FieldError> : null}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Button type="submit" variant="outline" disabled={!changed} loading={update.isPending} shortcut={save}>
+            Save
+          </Button>
+          {changed ? <span className="text-xs text-muted-foreground">Nobody can use it then until it is checked again.</span> : null}
+        </div>
+      </form>
+    </section>
   );
 }
 
-function Section({ title, aside, action, children }: { title: string; aside?: ReactNode; action?: ReactNode; children: ReactNode }) {
+function Checks({ source }: { source: Source }) {
+  const { workspace } = useActiveWorkspace();
+  const title = useId();
+  const test = useTestSource(workspace.id);
+  const checkKey = usePageKey("mod+r");
+  const [last, setLast] = useState<SourceCheck | null>(null);
+  const check = last && last.status !== "untested" && last.status === source.status ? last : savedCheck(source);
+  const context = { schemas: source.schemas, enforcement: source.enforcement, running: test.isPending };
+  // Behind a runner its login and its address are in the runner's sources file, not here.
+  const rows = source.runner
+    ? runnerCheckRows(check, { ...context, runnerName: source.runner.name, sourceId: source.id, user: "Its login" })
+    : checkRows(check, { ...context, user: source.connection?.user ?? "the login" });
   return (
-    <section aria-label={title} className="flex min-w-0 flex-col gap-2">
-      <div className="flex min-h-6 items-center gap-2 pl-1">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        {aside ? <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{aside}</span> : <span className="flex-1" />}
-        {action}
+    <section aria-labelledby={title}>
+      <SectionTitle
+        id={title}
+        note={checksSummary(rows)}
+        action={
+          <Button
+            variant="outline"
+            size="sm"
+            shortcut={checkKey}
+            loading={test.isPending}
+            onClick={() =>
+              test.mutate(source.id, {
+                onSuccess: (answer) => setLast(answer.check),
+                onError: (error) => toast.error("The check didn’t run", { description: queryErrorText(error) }),
+              })
+            }
+          >
+            {source.status === "untested" ? "Check" : "Check again"}
+          </Button>
+        }
+      >
+        Checks
+      </SectionTitle>
+      <div className="pt-1.5">
+        <CheckList rows={rows} />
       </div>
-      {children}
+    </section>
+  );
+}
+
+const POLICIES: ReadonlyArray<{ value: NewColumnsPolicy; label: string; note: string }> = [
+  { value: "recommended", label: "Follow the recommended rules", note: "Secrets are hidden from everyone. Personal data is masked for your audiences and hidden from everyone else. The rest is visible." },
+  { value: "hidden", label: "Hidden until someone sets them", note: "Nobody sees a new column until it has a rule." },
+];
+
+/** What columns get that appear in the database later. Those with a rule keep theirs. */
+function NewColumns({ source }: { source: Source }) {
+  const { workspace } = useActiveWorkspace();
+  const id = useId();
+  const update = useUpdateSource(workspace.id);
+  const pick = (next: NewColumnsPolicy) =>
+    update.mutate(
+      { sourceId: source.id, newColumns: next },
+      {
+        onSuccess: () => toast.success(next === "recommended" ? "New columns follow the recommended rules" : "New columns stay hidden until someone sets them"),
+        onError: (error) => toast.error("Couldn’t change it", { description: queryErrorText(error) }),
+      },
+    );
+  return (
+    <section aria-labelledby={`${id}-title`}>
+      <SectionTitle id={`${id}-title`}>New columns</SectionTitle>
+      <p id={`${id}-note`} className="text-sm text-muted-foreground">
+        For columns that appear in the database later. Owners and admins get them in their Inbox either way.
+      </p>
+      <RadioGroup aria-labelledby={`${id}-title`} aria-describedby={`${id}-note`} value={source.newColumns ?? "hidden"} disabled={update.isPending} onValueChange={(next) => pick(next as NewColumnsPolicy)} className="gap-3 pt-3">
+        {POLICIES.map(({ value, label, note }) => (
+          <label key={value} className="flex cursor-default items-start gap-3">
+            <RadioGroupItem value={value} className="mt-0.5" />
+            <span className="flex min-w-0 flex-col">
+              <span className="text-sm text-foreground">{label}</span>
+              <span className="text-xs text-muted-foreground">{note}</span>
+            </span>
+          </label>
+        ))}
+      </RadioGroup>
     </section>
   );
 }

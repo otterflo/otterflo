@@ -17,8 +17,8 @@ use futures::StreamExt;
 use otterflo_chunk::{Manifest, ManifestChunk};
 use serde::Deserialize;
 use serde_json::json;
-use sqlx::Postgres;
 use sqlx::pool::PoolConnection;
+use sqlx::{PgConnection, Postgres};
 use uuid::Uuid;
 
 use super::{ApiJson, ApiPath, ApiQuery, pick_media_type};
@@ -296,6 +296,18 @@ pub struct WriteQuery {
     base_version: i32,
 }
 
+/// `409` with the newest version when that isn't the one the client last saw. Asked early, so a
+/// change that can't be made costs little; `ops::save_version` asks again as it writes.
+async fn refuse_stale(conn: &mut PgConnection, node: &NodeRow, base_version: i32) -> ApiResult<()> {
+    if node.version == Some(base_version) {
+        return Ok(());
+    }
+    let latest = db::version(conn, node.id, node.version.unwrap_or(1))
+        .await?
+        .ok_or_else(ApiError::internal)?;
+    Err(ApiError::conflict(latest.to_version()))
+}
+
 /// Saves new content for a file; the server chunks the body.
 pub async fn write(
     State(state): State<AppState>,
@@ -313,13 +325,7 @@ pub async fn write(
     let node = {
         let mut conn = state.db.acquire().await?;
         let node = ops::file_for(&mut conn, &caller, node_id, Action::Write).await?;
-        if node.version != Some(query.base_version) {
-            let current = node.version.unwrap_or(1);
-            let latest = db::version(&mut conn, node.id, current)
-                .await?
-                .ok_or_else(ApiError::internal)?;
-            return Err(ApiError::conflict(latest.to_version()));
-        }
+        refuse_stale(&mut conn, &node, query.base_version).await?;
         node
     };
     let media_type = pick_media_type(
@@ -405,11 +411,15 @@ pub async fn versions(
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RestoreBody {
     version: i32,
+    /// The version the client last saw, as on a save. Without it nothing is checked.
+    base_version: Option<i32>,
 }
 
-/// Rewind: adds a new version with an earlier version's content.
+/// Rewind: adds a new version with an earlier version's content. With `baseVersion`, only while
+/// that is still the newest one.
 pub async fn restore(
     State(state): State<AppState>,
     access: Access,
@@ -419,10 +429,16 @@ pub async fn restore(
     if body.version < 1 {
         return Err(ApiError::invalid("Versions count from 1"));
     }
+    if body.base_version.is_some_and(|base| base < 1) {
+        return Err(ApiError::invalid("baseVersion counts from 1"));
+    }
     let caller = Caller::token(&access);
     let (old, content) = {
         let mut conn = state.db.acquire().await?;
         let node = ops::file_for(&mut conn, &caller, node_id, Action::Write).await?;
+        if let Some(base) = body.base_version {
+            refuse_stale(&mut conn, &node, base).await?;
+        }
         let old = db::version(&mut conn, node.id, body.version)
             .await?
             .ok_or_else(|| ApiError::not_found("Version not found"))?;
@@ -434,7 +450,7 @@ pub async fn restore(
         &caller,
         SaveVersion {
             node_id,
-            base_version: None,
+            base_version: body.base_version,
             content: &content,
             media_type: old.media_type.as_deref(),
             restored_from: Some(old.version),

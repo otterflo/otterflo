@@ -1,20 +1,24 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  agoShort,
   currentCount,
+  factDay,
   forgottenOf,
   inboxChip,
+  isFresh,
   memoryInboxRows,
+  newestFirst,
   pendingSuggestions,
   problemLine,
   samePlace,
+  sourceStory,
   suggestionFrom,
   suggestionHeading,
   suggestionPlace,
   teamMemoryLine,
+  whoSaid,
   withInstruction,
 } from "../rows";
-import type { ForgottenMemory, MemorySuggestion } from "../types";
+import type { ForgottenMemory, Memory, MemorySuggestion } from "../types";
 
 const NOW = new Date("2026-12-08T15:00:00.000Z");
 const hearth = { id: "t-hearth", name: "Hearth & Co." };
@@ -43,14 +47,47 @@ function suggestion(overrides: Partial<MemorySuggestion> = {}): MemorySuggestion
   };
 }
 
-describe("times", () => {
-  it("says how long ago, short", () => {
-    expect(agoShort("2026-12-08T14:59:40.000Z", NOW)).toBe("now");
-    expect(agoShort("2026-12-08T14:40:00.000Z", NOW)).toBe("20m ago");
-    expect(agoShort("2026-12-08T13:00:00.000Z", NOW)).toBe("2h ago");
-    expect(agoShort("2026-12-05T15:00:00.000Z", NOW)).toBe("3d ago");
-    expect(agoShort("2026-11-03T15:00:00.000Z", NOW)).toBe("Nov 3");
-    expect(agoShort(null, NOW)).toBe("");
+describe("whom a fact is from, and when", () => {
+  // A day says its year once that is over.
+  beforeEach(() => void vi.useFakeTimers({ now: NOW }));
+  afterEach(() => void vi.useRealTimers());
+
+  const otterflo = { id: "otterflo", name: "Otterflo" };
+  const sam = { userId: "u_sam", name: "Sam Taylor" };
+  const dana = { userId: "u_dana", name: "Dana Brooks" };
+  const fact = (over: Partial<Memory>): Memory => ({ id: "m", text: "", confirmedBy: [], addedBy: null, savedAt: null, since: "2026-11-20", source: null, ...over }) as Memory;
+
+  it("goes by when it was saved, else by the day its line says", () => {
+    expect(factDay({ savedAt: new Date(2026, 11, 8, 0, 5).toISOString(), since: "2026-11-20" })).toBe("2026-12-08");
+    expect(factDay({ savedAt: null, since: "2026-11-20" })).toBe("2026-11-20");
+  });
+
+  it("puts the newest first, and of one day the later line of the file", () => {
+    const facts = [fact({ id: "a" }), fact({ id: "b" }), fact({ id: "c", savedAt: "2026-12-08T09:00:00.000Z" }), fact({ id: "d", since: "2026-10-01" })];
+    expect(newestFirst(facts).map(({ id }) => id)).toEqual(["c", "b", "a", "d"]);
+  });
+
+  it("names who confirmed it, else who it was saved for", () => {
+    expect(whoSaid(fact({ addedBy: { ...sam, agent: otterflo } }))).toBe("Sam");
+    expect(whoSaid(fact({ addedBy: { ...sam, agent: otterflo }, confirmedBy: [dana] }))).toBe("Dana");
+    expect(whoSaid(fact({}))).toBe("");
+  });
+
+  it("offers Undo for what an agent saved in the last 7 days", () => {
+    const saved = { addedBy: { ...sam, agent: otterflo }, savedAt: "2026-12-02T15:00:00.000Z" };
+    expect(isFresh(fact(saved), NOW)).toBe(true);
+    expect(isFresh(fact({ ...saved, savedAt: "2026-12-01T14:00:00.000Z" }), NOW)).toBe(false);
+    expect(isFresh(fact({ ...saved, addedBy: { ...sam, agent: null } }), NOW)).toBe(false);
+    expect(isFresh(fact({ addedBy: saved.addedBy }), NOW)).toBe(false);
+  });
+
+  it("tells its story: who saved it, for whom, and who said yes", () => {
+    const savedAt = new Date(2026, 11, 8, 9).toISOString();
+    expect(sourceStory(fact({ addedBy: { ...sam, agent: otterflo }, savedAt }))).toBe("Otterflo saved it for Sam Taylor on Dec 8.");
+    expect(sourceStory(fact({ addedBy: { ...sam, agent: null }, savedAt, confirmedBy: [sam] }))).toBe("Sam Taylor added it on Dec 8.");
+    expect(sourceStory(fact({ addedBy: { ...sam, agent: otterflo }, savedAt, confirmedBy: [dana, sam] }))).toBe("Otterflo saved it for Sam Taylor on Dec 8. Confirmed by Dana Brooks and 1 more.");
+    expect(sourceStory(fact({}))).toBe("In the file since Nov 20.");
+    expect(sourceStory(fact({ hidden: true }))).toBe("Only you can see where this came from.");
   });
 });
 

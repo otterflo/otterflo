@@ -1,8 +1,12 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { Command } from "@otterflo/ui/components/command";
 import type { Team } from "@/lib/api/types";
 import { ApiError } from "@/lib/http/errors";
-import { chatFocusOf, focusOptions, knowsChatFocus, noSuchRoute, type ChatFocus } from "../focus-api";
-import { focusGroups } from "../focus-chip";
+import { chatFocusOf, focusOptions, noSuchRoute, takesChatFocus, type ChatFocus } from "../focus-api";
+import { ALL_FOLDERS, focusGroups, FolderRows } from "../focus-chip";
 
 /*
  * A chat's focus (contracts/product-api.md, "A chat's focus"): what the chat carries, how the
@@ -21,11 +25,12 @@ describe("a chat's focus", () => {
     expect(chatFocusOf({ focus: { ...launch, kind: "folder" as never } })).toBeNull();
   });
 
-  it("shows the chip once any chat from the server carries `focus`", () => {
-    expect(knowsChatFocus([{}, { focus: null }])).toBe(true);
-    expect(knowsChatFocus([{}, {}])).toBe(false);
-    expect(knowsChatFocus([])).toBe(false);
-    expect(knowsChatFocus(undefined)).toBe(false);
+  it("shows the chip for a new chat, except where the server's chats say it doesn't know them", () => {
+    expect(takesChatFocus([{}, { focus: null }])).toBe(true);
+    expect(takesChatFocus([{}, {}])).toBe(false);
+    // Someone's first chat, or a list that isn't here yet.
+    expect(takesChatFocus([])).toBe(true);
+    expect(takesChatFocus(undefined)).toBe(true);
   });
 
   it("hides the chip where the server has no projects list", () => {
@@ -76,5 +81,27 @@ describe("the Focus chip's options", () => {
       ["Projects", ["n3", "n1"]],
     ]);
     expect(focusGroups(options, teams, "nothing like it")).toEqual([]);
+  });
+
+  /** The menu's rows as they are drawn: each one's name, whether it is the chat's, and whether it waits for ↑. */
+  const drawn = (current: ChatFocus | null, query = "") => {
+    const rows = createElement(FolderRows, { groups: focusGroups(options, teams as Team[], query), teams: teams as Team[], current, query, loading: false, onPick: () => {} });
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(Command, null, rows)));
+    return [...html.matchAll(/<div[^>]*data-slot="command-item"[^>]*>/g)].map(([row]) => {
+      const value = /data-value="([^"]*)"/.exec(row)![1]!;
+      const name = value === "all" ? ALL_FOLDERS : [...options.teams, ...options.projects].find((option) => `${option.kind}:${option.id}` === value)!.name;
+      return `${name}${/aria-current="true"/.test(row) ? ", picked" : ""}${/data-passive/.test(row) ? ", waits" : ""}`;
+    });
+  };
+
+  it("starts its mark on the chat's own folder, so ↵ straight after opening changes nothing", () => {
+    expect(drawn(options.projects[1]!)).toEqual(["All folders, waits", "General, waits", "Marketing, waits", "Design, waits", "Acme onboarding, waits", "Spring launch, picked", "Website refresh"]);
+    expect(drawn(options.teams[0]!)).toEqual(["All folders, waits", "General, picked", "Marketing", "Design", "Acme onboarding", "Spring launch", "Website refresh"]);
+    expect(drawn(null)).toEqual(["All folders, picked", "General", "Marketing", "Design", "Acme onboarding", "Spring launch", "Website refresh"]);
+  });
+
+  it("starts it on the first match once something is typed", () => {
+    expect(drawn(options.projects[1]!, "design")).toEqual(["Design", "Website refresh"]);
+    expect(drawn(options.projects[1]!, "all")).toEqual(["All folders"]);
   });
 });

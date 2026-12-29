@@ -1,4 +1,5 @@
-import { sanitizeArtboard } from "@otterflo/design";
+import { sanitizeArtboard, serializeNode, type ParsedArtboard, type ParsedNode } from "@otterflo/design";
+import { elementChildren } from "../layers/layer-tree";
 
 /*
  * Copy as HTML (⌥⌘C, W110): the artboards' sanitized HTML, as the files hold it (bound elements
@@ -9,9 +10,23 @@ import { sanitizeArtboard } from "@otterflo/design";
 
 /** The HTML Copy as HTML puts on the clipboard. */
 export function htmlForCopy(artboards: ReadonlyArray<{ html: string }>, kitCss: string): string {
-  const boards = artboards.map((artboard) => sanitizeArtboard(artboard.html).html.trim()).filter(Boolean);
+  return withKit(artboards.map((artboard) => sanitizeArtboard(artboard.html).html.trim()).filter(Boolean), kitCss);
+}
+
+/** The same for some of an artboard's layers, in the order they stand in it. */
+export function layersForCopy(tree: ParsedArtboard, oids: readonly string[], kitCss: string): string {
+  const pieces: string[] = [];
+  const visit = (node: ParsedNode) => {
+    if (oids.includes(node.oid)) pieces.push(serializeNode(node));
+    else elementChildren(node).forEach(visit);
+  };
+  visit(tree.root);
+  return withKit(pieces, kitCss);
+}
+
+function withKit(pieces: readonly string[], kitCss: string): string {
   const style = kitCss.trim() ? `<style>\n${kitCss.trim().replace(/<\/style/gi, "<\\/style")}\n</style>\n` : "";
-  return `${style}${boards.join("\n\n")}\n`;
+  return `${style}${pieces.join("\n\n")}\n`;
 }
 
 /** Puts HTML on the clipboard as HTML and as text. */

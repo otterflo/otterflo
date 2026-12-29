@@ -63,4 +63,21 @@ describe('triggers', () => {
     // And an event trigger doesn't take GitHub's events.
     expect(() => normalizeTriggers([{ kind: 'event', on: ['file.created', 'check.failed'] }], [], now)).toThrow(/an event trigger needs on/);
   });
+
+  it('keeps a GitHub trigger sent with only its id, as an agent sends the ones it leaves alone', () => {
+    const existing: Trigger[] = [
+      { id: 'gh', kind: 'github', on: ['check.failed'] },
+      { id: 'mon', kind: 'schedule', cron: '0 9 * * 1', timeZone: 'UTC', nextAt: null },
+    ];
+    const [kept, moved] = normalizeTriggers([{ id: 'gh', kind: 'github' }, { id: 'mon', kind: 'schedule', cron: '0 9 * * 2' }], existing, now);
+    expect(kept).toEqual(existing[0]);
+    expect(moved).toMatchObject({ id: 'mon', cron: '0 9 * * 2' });
+    // With on it changes; without an id it has, on is needed as for a new one.
+    expect(normalizeTriggers([{ id: 'gh', kind: 'github', on: ['pull_request.comment'] }], existing, now)[0]).toEqual({ id: 'gh', kind: 'github', on: ['pull_request.comment'] });
+    for (const input of [{ kind: 'github' as const }, { id: 'mon', kind: 'github' as const }, { id: 'made-up', kind: 'github' as const }, { id: 'gh', kind: 'github' as const, on: [] }]) {
+      expect(() => normalizeTriggers([input], existing, now)).toThrow(/a GitHub trigger needs on/);
+    }
+    // What isn't a GitHub trigger's still isn't.
+    expect(() => normalizeTriggers([{ id: 'gh', kind: 'github', path: 'x' }], existing, now)).toThrow(/path isn't for github triggers/);
+  });
 });

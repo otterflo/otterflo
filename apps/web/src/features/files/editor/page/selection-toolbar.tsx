@@ -81,7 +81,7 @@ function MarkButton({
             aria-label={label}
             aria-pressed={active}
             onClick={onClick}
-            className="size-6.5 rounded-sm text-foreground aria-pressed:bg-accent"
+            className="size-6.5 rounded-sm text-foreground aria-pressed:bg-selected"
           />
         }
       >
@@ -140,7 +140,7 @@ export function SelectionToolbar({ editor, links }: { editor: Editor; links: Lin
       <div
         role="toolbar"
         aria-label="Format"
-        className="flex h-8 items-center gap-px rounded-md bg-background p-0.75 text-foreground shadow-[0_8px_24px_#0e0f121a,0_0_0_1px_#0e0f1214] dark:bg-popover dark:shadow-[0_8px_24px_#0000004d,0_0_0_1px_#ffffff1a]"
+        className="flex h-8 items-center gap-px rounded-md bg-popover p-0.75 text-popover-foreground shadow-toast"
       >
         {linking ? (
           <LinkField

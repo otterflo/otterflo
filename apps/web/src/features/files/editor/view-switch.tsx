@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { Button } from "@otterflo/ui/components/button";
 import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
 import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { useShortcut } from "@otterflo/ui/hooks/use-shortcut";
@@ -7,9 +8,9 @@ import type { FileKind } from "../file-kinds";
 import type { BodyMode } from "./file-body";
 
 /*
- * The view switch in the bar above a file (First Light, "File header (unified)"): two views of
- * the same file, named for its kind. The first is how the file opens; the second is its text.
- * Images, PDFs and files with no preview have none.
+ * The two views of a file, named for its kind. The first is how the file opens; the second is its text.
+ * Images, PDFs and files with no preview have none. A file has the other view in its ··· and a small
+ * button while it is edited as text; a design has a switch in its row.
  */
 
 export interface ViewOption {
@@ -74,10 +75,37 @@ export function viewKindOf(kind: FileKind, { task = false }: { task?: boolean } 
   return null;
 }
 
+/** What the ··· calls the view that isn't shown: "Show as Markdown", "Show as a page". */
+export function otherViewLabel(spec: ViewSwitchSpec, value: BodyMode): string {
+  const [rich, source] = spec.options;
+  return value === rich.value ? `Show as ${source.label}` : `Show as a ${rich.label.toLowerCase()}`;
+}
+
+/** Turns the text editor on, and off again. */
+export function EditButton({ editing, onChange }: { editing: boolean; onChange: (value: BodyMode) => void }) {
+  return (
+    <Button size="sm" variant="outline" onClick={() => onChange(editing ? "rich" : "source")}>
+      {editing ? "Done" : "Edit"}
+    </Button>
+  );
+}
+
 /** What the tooltip says the key does from where the switch is: "Show the Markdown", "Back to the page". */
 export function switchHint(spec: ViewSwitchSpec, value: BodyMode): string {
   const [rich, source] = spec.options;
   return value === rich.value ? `Show the ${source.label}` : `Back to the ${rich.label.toLowerCase()}`;
+}
+
+/**
+ * Flips a view with its key. The text that had the cursor goes with its view, and a key answers only from
+ * inside its scope, so the scope takes the cursor: the same key brings the first view back.
+ */
+export function flipByKey(inside: Element | null, flip: () => void): void {
+  const scope = inside?.closest<HTMLElement>("[data-shortcut-scope]");
+  flip();
+  if (!scope) return;
+  if (!scope.hasAttribute("tabindex")) scope.tabIndex = -1;
+  scope.focus({ preventScroll: true });
 }
 
 /**
@@ -98,7 +126,7 @@ export function ViewSwitch({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const flip = () => onChange(value === "rich" ? "source" : "rich");
-  useShortcut(ref, bindShortcut ? spec.shortcut : undefined, flip);
+  useShortcut(ref, bindShortcut ? spec.shortcut : undefined, () => flipByKey(ref.current, flip));
   const tabs = (
     <Tabs ref={ref} value={value} onValueChange={(next) => onChange(next as BodyMode)} className="gap-0">
       <TabsList size="sm" aria-label={spec.label}>

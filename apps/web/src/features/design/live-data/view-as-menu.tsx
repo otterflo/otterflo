@@ -1,18 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
-import { useMemo, type ReactElement } from "react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@otterflo/ui/components/dropdown-menu";
-import { membersQuery } from "@/lib/api/queries";
+import type { ReactElement } from "react";
+import { Face } from "@otterflo/ui/components/face";
+import { PersonMenu } from "@/features/people/person-menu";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { PersonMark } from "@/features/tasks/task-bits";
 import { setViewAs, useViewAs } from "./api";
 
 const MYSELF = "me";
@@ -28,41 +17,18 @@ export function useCanPreviewAs(): boolean {
  * than the person picking can see. The inspector and the bar open the same menu.
  */
 export function ViewAsMenu({ nodeId, trigger, align = "start" }: { nodeId: string; trigger: ReactElement; align?: "start" | "center" | "end" }) {
-  const { me, workspace } = useActiveWorkspace();
+  const { me } = useActiveWorkspace();
   const viewAs = useViewAs(nodeId);
-  const members = useQuery(membersQuery(workspace.id));
-  const people = useMemo(
-    () => (members.data ?? []).filter((member) => member.userId !== me.user.id).sort((a, b) => a.name.localeCompare(b.name)),
-    [members.data, me.user.id],
-  );
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={trigger} />
-      <DropdownMenuContent align={align} className="max-h-72 w-56">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Preview the values as</DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={viewAs?.userId ?? MYSELF}
-            onValueChange={(value) => {
-              if (value === MYSELF) return setViewAs(nodeId, null);
-              const member = people.find((person) => person.userId === value);
-              if (member) setViewAs(nodeId, { userId: member.userId, name: member.name });
-            }}
-          >
-            <DropdownMenuRadioItem value={MYSELF}>
-              <PersonMark name={me.user.name} />
-              Yourself
-            </DropdownMenuRadioItem>
-            {people.length > 0 ? <DropdownMenuSeparator /> : null}
-            {people.map((member) => (
-              <DropdownMenuRadioItem key={member.userId} value={member.userId}>
-                <PersonMark name={member.name} />
-                <span className="truncate">{member.name}</span>
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <PersonMenu
+      label="Preview the values as"
+      value={viewAs ? { type: "user", id: viewAs.userId, name: viewAs.name } : MYSELF}
+      first={[{ value: MYSELF, label: "Yourself", icon: <Face name={me.user.name} picture={me.user.image} size={20} aria-hidden /> }]}
+      exclude={me.user.id}
+      noOne={false}
+      onPick={(who) => setViewAs(nodeId, who && typeof who === "object" ? { userId: who.id, name: who.name } : null)}
+      trigger={trigger}
+      align={align}
+    />
   );
 }

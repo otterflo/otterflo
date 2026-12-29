@@ -23,10 +23,10 @@ import {
   FromChatsTokenDto,
   ChatMembersDto,
   CreateChatDto,
-  CreateMessageDto,
   ListChatsQueryDto,
   ListMessagesQueryDto,
   MessageDto,
+  PostMessageDto,
   PutChatMembersDto,
   ShareCheckDto,
   ShareCheckResultDto,
@@ -204,18 +204,19 @@ export class ChatsController {
     description:
       "Saved as a `user` message from the caller: the chat's creator, or a member it is shared with to reply. When the message names an agent, " +
       "or the chat or workspace has one, it also starts a run that acts for the caller, and the message's `runId` names it; follow it with " +
-      'GET /v1/runs/{runId}/events. A chat runs one agent run at a time (409 while one is going: send to it with POST /v1/runs/{runId}/messages). Each attachment must be a file or ' +
-      'folder the caller can open.',
+      'GET /v1/runs/{runId}/events. A chat runs one agent run at a time (409 while one is going: send to it with POST /v1/runs/{runId}/messages). ' +
+      'With `answer: false` it is for the people in the chat: nothing starts, and nothing is in its way. Each attachment, and what the message is about, must be ' +
+      'something the caller can open.',
   })
   @ApiCreatedResponse({ type: MessageDto })
-  @ApiBadRequestResponse({ type: ErrorResponse, description: "An attachment the caller can't open, or an agent that can't start." })
+  @ApiBadRequestResponse({ type: ErrorResponse, description: "An attachment, or a thing the message is about, that the caller can't open, or an agent that can't start." })
   @ApiForbiddenResponse({ type: ErrorResponse, description: `A member with view access, or: ${NOT_SHARED}` })
   @ApiNotFoundResponse({ type: ErrorResponse })
   @ApiConflictResponse({ type: ErrorResponse, description: 'An agent run is still going in this chat.' })
   post(
     @CurrentActor() actor: Actor,
     @Param('chatId') chatId: string,
-    @Body() body: CreateMessageDto,
+    @Body() body: PostMessageDto,
   ): Promise<MessageDto> {
     return this.chats.postMessage(actor, chatId, body);
   }

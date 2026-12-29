@@ -24,9 +24,7 @@ describe("the First Light split preview", () => {
       "chats", "favorites", "teamspaces", "shared", "private",
     ]);
     expect(html).toContain("Team Folders");
-    expect(html).toContain('data-kind="project"');
-    expect(html).toContain('data-kind="csv"');
-    expect(html).toContain('data-slot="first-light-team-icon"');
+    for (const name of ["project", "sheets", "rocket"]) expect(html).toContain(`data-slot="color-icon" data-name="${name}"`);
     expect(html).toContain('data-slot="chat-thread"');
     expect(html).toContain('data-slot="agent-reply"');
     expect(html).toContain('data-slot="agent-review"');

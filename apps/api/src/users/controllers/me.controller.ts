@@ -31,7 +31,7 @@ export class MeController {
   }
 
   @Patch('settings')
-  @ApiOperation({ summary: 'Change account settings', description: '`suggestToColleagues`: "Suggest me to colleagues on my domain".' })
+  @ApiOperation({ summary: 'Change account settings', description: 'Only what is sent changes. `suggestToColleagues`: "Suggest me to colleagues on my domain". `view`: "More detail" in the web app.' })
   @ApiOkResponse({ type: AccountSettingsDto })
   @ApiForbiddenResponse({ type: ErrorResponse, description: 'Called with an API key.' })
   updateSettings(@CurrentActor() actor: Actor, @Body() body: UpdateAccountSettingsDto): Promise<AccountSettingsDto> {

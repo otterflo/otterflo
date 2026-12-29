@@ -1,5 +1,6 @@
 import type { FC } from "react";
 import type { DesignManifest } from "@otterflo/design";
+import type { MessageAboutPart } from "@/lib/api/types";
 import type { KindRunner } from "./sandbox";
 import { ChipIcon, CubeIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 
@@ -41,14 +42,23 @@ export interface DesignKind {
   starter(name: string): Record<string, string>;
   /** Every view but Code. */
   View: FC<KindViewProps>;
-  /** "Export": the header's one action. */
-  exportLabel: string;
+  /** The files Share makes of it ("STL", "3MF", "GLB"). The one picked is `context.format`. */
+  exportFormats: readonly KindExportFormat[];
   onExport?(context: KindExportContext): Promise<void>;
-  /**
-   * Optional: the formats Export offers, as a menu under the button ("STL", "3MF", "GLB"). The
-   * one picked is `context.format`. Without them Export is a plain button and `format` is null.
-   */
-  exportFormats?: { id: string; label: string }[];
+}
+
+export interface KindExportFormat {
+  id: string;
+  label: string;
+  /** What it is for, in a few words. */
+  note?: string;
+}
+
+/** What is picked in a View, for the message box beside it: bodies, components, a net. */
+export interface KindPicked {
+  parts: MessageAboutPart[];
+  /** Nothing is picked anymore. */
+  clear: () => void;
 }
 
 export interface KindViewProps {
@@ -66,6 +76,8 @@ export interface KindViewProps {
    * file with the cursor on its line.
    */
   openView?(view: string, at?: { file: string; line?: number; column?: number }): void;
+  /** Says what is picked in it, null for nothing. The same function on every render. */
+  onPicked?(picked: KindPicked | null): void;
 }
 
 export interface KindDesign {

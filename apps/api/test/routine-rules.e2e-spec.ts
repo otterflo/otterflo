@@ -6,7 +6,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { allowKeyWrites, startTestApp, type TestApp } from './setup/test-app.js';
+import { allowKeyWrites, eventually, startTestApp, type TestApp } from './setup/test-app.js';
 import { savedMeanwhile } from './setup/two-saves.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
@@ -117,7 +117,11 @@ describe("how far a routine's runs may go (e2e)", () => {
       const { runId } = (await alex.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'Let the report run in Auto.', agent: { id: 'otterflo' } }).expect(201)).body;
       const context = (await (await fetch(`${t.url}/internal/runs/${runId}/context`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).json()) as Json;
       expect(await updateAs(context.mcp.token, '/internal/mcp', { mode: 'full_access' })).toMatch(/^This routine runs in Full access, more than Auto/);
-      expect(JSON.parse(await updateAs(context.mcp.token, '/internal/mcp', { mode: 'auto' })).routine).toMatchObject({ mode: 'auto' });
+      // Its person is asked first (contracts/routines.md, "A routine's own rules").
+      const raised = updateAs(context.mcp.token, '/internal/mcp', { mode: 'auto' });
+      const card = await eventually(async () => (await t.db.query(`SELECT id FROM approvals WHERE run_id = $1 AND status = 'pending'`, [runId])).rows[0]?.id as string | undefined);
+      await alex.agent.post(`/v1/approvals/${card}`).send({ decision: 'allow_once' }).expect(200);
+      expect(JSON.parse(await raised).routine).toMatchObject({ mode: 'auto' });
 
       await save(START);
       const { RoutinesService } = await import('../src/routines/services/routines.service.js');
@@ -137,7 +141,7 @@ describe("how far a routine's runs may go (e2e)", () => {
 
   describe('with another save at the same time', () => {
     const meanwhile = async <T>(fields: Json, send: () => PromiseLike<T>): Promise<T> => {
-      const { ROUTINE_LOCK } = await import('../src/routines/services/routines.service.js');
+      const { ROUTINE_LOCK } = await import('../src/routines/lib/routine-lock.js');
       return savedMeanwhile(t, `SELECT pg_advisory_xact_lock(${ROUTINE_LOCK}, hashtext('${routine}'))`, (db) => db.query(`UPDATE routines SET mode = $2, budget = $3 WHERE id = $1`, [routine, fields.mode, fields.budget]), send);
     };
 

@@ -204,7 +204,7 @@ export function TableControls({ editor, page }: { editor: Editor; page: RefObjec
                 size="icon-sm"
                 aria-label="Cell options"
                 onMouseDown={(event) => event.preventDefault()}
-                className="absolute z-10 size-5 rounded-[4px] text-muted-foreground hover:bg-sidebar-border hover:text-foreground"
+                className="absolute z-10 size-5 rounded-[4px] text-muted-foreground hover:bg-selected-hover hover:text-foreground"
                 style={{ top: cell.top + 4, left: cell.right - 24 }}
               />
             }

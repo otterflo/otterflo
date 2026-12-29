@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { endTitle, notifiesSystem, RunEndWatcher, toastsHere, type RunEndNotice, type WatchedRun } from "../run-end";
+import { endTitle, notifiesSystem, RunEndWatcher, seeItAt, toastsHere, type RunEndNotice, type WatchedRun } from "../run-end";
 import { RunEndToastView } from "../run-end-toast";
 import { AD_PATH, ALEX, run, SAM, storeWithStreams } from "./helpers";
 
@@ -88,32 +88,38 @@ describe("when a run the person started ends", () => {
 });
 
 describe("the end-of-run toast", () => {
-  const [fixed] = endThroughStore({ status: "finished", summary: "Recolored 110 layers.", changedFiles: [AD_PATH] });
-  const toast = (waiting: Array<{ name: string }>, notice = fixed!) =>
-    renderToStaticMarkup(createElement(RunEndToastView, { notice, waiting, onOpen: () => {}, onKeepAll: () => {}, onRewindAll: () => {} }));
+  const TASK: WatchedRun = { runId: "run-task", kind: "task", title: "Draft launch emails", taskId: "MKT-12", agentName: "Claude Code", startedBy: ALEX.userId };
+  const ended = { status: "finished" as const, ended: true, summary: "Wrote them.", error: null, stoppedBy: null, run: null };
+  const endOf = (run: WatchedRun, changedFiles: string[]) => {
+    const watcher = new RunEndWatcher(ALEX.userId);
+    watcher.watch([run]);
+    return watcher.ended(run.runId, { ...ended, changedFiles })!;
+  };
+  const toast = (notice: RunEndNotice) => renderToStaticMarkup(createElement(RunEndToastView, { notice, onOpen: () => {} }));
 
-  it("says what happened, with Keep and Rewind for the file that waits, and Open", () => {
-    const markup = toast([{ name: "Instagram feed ad 4:5.html" }]);
-    expect(markup).toContain("Otterflo fixed Instagram feed ad 4:5");
-    expect(markup).toContain("Instagram feed ad 4:5.html waits for your Keep");
-    expect(markup).toContain(">Keep<");
-    expect(markup).toContain(">Rewind<");
-    expect(markup).toContain(">Open<");
+  it("says what changed and where, with one button", () => {
+    const three = endOf(TASK, ["/Marketing/emails.md", "/Marketing/subject lines.md", "/Marketing/plan.md"]);
+    expect(three).toMatchObject({ title: "Claude Code changed 3 files", where: "MKT-12 Draft launch emails" });
+    expect(endOf(TASK, ["/Marketing/emails.md"]).title).toBe("Claude Code changed emails.md");
+    expect(endOf(TASK, [])).toMatchObject({ title: "Claude Code finished MKT-12 Draft launch emails", where: null });
+    const markup = toast(three);
+    expect(markup).toContain("MKT-12 Draft launch emails");
+    expect(markup.match(/<button/g)).toHaveLength(1);
+    expect(markup).toContain(">See it<");
   });
 
-  it("offers Keep all and Rewind all when several files wait", () => {
-    const markup = toast([{ name: "emails.md" }, { name: "subject lines.md" }]);
-    expect(markup).toContain("2 files wait for your Keep");
-    expect(markup).toContain("Keep all");
-    expect(markup).toContain("Rewind all");
-  });
-
-  it("offers Open alone when nothing waits", () => {
+  it("says why it couldn't, in the run's own words", () => {
     const [unfixed] = endThroughStore({ status: "finished", summary: "I left the file as it is.", changedFiles: [] });
-    const markup = toast([], unfixed!);
+    const markup = toast(unfixed!);
     expect(markup).toContain("Otterflo couldn&#x27;t fix Instagram feed ad 4:5");
     expect(markup).toContain("I left the file as it is.");
-    expect(markup).not.toContain("Keep");
-    expect(markup).toContain(">Open<");
+  });
+
+  it("leads to the chat, the task or the file it fixed, and to the run itself when there is nothing else", () => {
+    expect(seeItAt(endOf(TASK, []))).toMatchObject({ to: "task", taskId: "MKT-12" });
+    expect(seeItAt(endOf({ ...TASK, kind: "chat", taskId: null, chatId: "chat-1" }, ["/a.md"]))).toMatchObject({ to: "chat", chatId: "chat-1" });
+    expect(seeItAt(endOf(FIX, [AD_PATH]))).toEqual({ to: "file", path: AD_PATH });
+    expect(seeItAt(endOf(FIX, []))).toMatchObject({ to: "sheet", runId: "run-fix" });
+    expect(seeItAt(endOf({ ...TASK, kind: "routine", taskId: null }, []))).toMatchObject({ to: "sheet" });
   });
 });

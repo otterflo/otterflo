@@ -6,7 +6,7 @@ Only you can use your account, in every workspace you belong to on this server. 
 
 ## Connect it
 
-Open **Settings › Connected accounts** and choose **Connect GitHub** on the GitHub card. A pull request you haven't connected for shows the same button under its header: **Comment and review as yourself**.
+Open **Settings › Connected accounts** and choose **Connect GitHub** on the GitHub card. The page where you read a change's code offers the same in a line above it: **Comment and review as yourself**.
 
 GitHub asks you to authorize the workspace's app the first time. On hosted Otterflo, and on a server linked to Otterflo Cloud, a page first names the server and you, such as "Acme's Otterflo asks for Alex Morgan": choose **Continue to GitHub**. You come back to the page you started from, and a message says **GitHub connected as alexmorgan**.
 
@@ -14,7 +14,7 @@ The card then shows **Connected**, your GitHub account, the day you connected it
 
 One GitHub account goes with one Otterflo account on a server. A GitHub account someone else here has connected can't be connected to yours until they disconnect it.
 
-## What changes on a pull request
+## What changes in Code
 
 | Action | Connected | Not connected |
 |---|---|---|
@@ -22,17 +22,17 @@ One GitHub account goes with one Otterflo account on a server. A GitHub account 
 | Comments and replies | As you | Through the app, signed "Alex Morgan via Otterflo" |
 | Merge, update the branch, close, edit, reviewers, resolve threads | As you | Through the app, for the person whose chat or task made the pull request, and for owners and admins |
 
-Otterflo never switches who you are on its own. When GitHub refuses you, say because your account can't merge in that repo, the page says so, and offers to do it through the workspace's app where that is allowed.
+Otterflo never switches who you are on its own. When GitHub refuses you, say because your account can't merge in that repo, the page says so, and offers to do it through the workspace's app where that is allowed. See [Code](code.md) for all you can do with a change.
 
 Agents never use your account. Their pull requests stay the app's, such as "Otterflo for Alex Morgan", so you can approve them.
 
 ## Needs attention
 
-Your sign-in ends when you remove the app from your authorized apps on GitHub, or when it goes unused for six months. The card then shows **Needs attention**, and pull requests say **Your GitHub sign-in ended**. Choose **Connect again**. Until you do, Otterflo doesn't act as you, and never quietly uses the workspace's app in your place.
+Your sign-in ends when you remove the app from your authorized apps on GitHub, or when it goes unused for six months. The card then shows **Needs attention**, and Code says **Your GitHub sign-in ended**. Choose **Connect again**. Until you do, Otterflo doesn't act as you, and never quietly uses the workspace's app in your place.
 
-## Hide the bar on pull requests
+## Hide the line above the code
 
-**×** on the bar hides it on this device for 30 days. A sign-in that ended shows its bar anyway, with no **×**.
+**×** at its end hides it on this device for 30 days. When your sign-in has ended, the line is there anyway, with no **×**.
 
 ## Disconnect
 

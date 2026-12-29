@@ -6,8 +6,8 @@ import { explorerRows } from "../explorer-rows";
 
 /*
  * Skills and memory files in Files (contracts/skills.md, "In Files"; contracts/memory.md, "Scopes"):
- * a folder holding SKILL.md is one item with the wand; MEMORY.md is a memory file at the top of a
- * team folder, at the top of Private, or beside a project's project.md, and an ordinary file
+ * a folder holding SKILL.md is one item with the open book; MEMORY.md is a memory file at the top of
+ * a team folder, at the top of Private, or beside a project's project.md, and an ordinary file
  * anywhere else.
  */
 

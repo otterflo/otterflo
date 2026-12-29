@@ -1,9 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { pageAt } from "@/features/auth/__tests__/page-at";
 import { api } from "@/lib/api";
 import { ApiError } from "@/lib/http/errors";
-import { loadInvite, ReadyCard } from "../invite-page";
+import { InvitePage, loadInvite, ReadyCard } from "../invite-page";
 import type { InvitePreview } from "../invite";
 
 vi.mock("@/lib/api", () => ({ api: { request: vi.fn() } }));
@@ -15,23 +16,47 @@ function buttonTag(html: string, label: string): string {
   return match.slice(0, match.indexOf(">") + 1);
 }
 
+const preview: InvitePreview = {
+  id: "inv_1",
+  status: "pending",
+  expiresAt: null,
+  role: "member",
+  workspace: { id: "ws_1", name: "Acme" },
+  invitedBy: { name: "Alex Morgan" },
+  forYou: true,
+  alreadyMember: false,
+};
+
 describe("ReadyCard", () => {
   it("gives Decline the ⌘⌫ chip and Accept the ⌘↵ one", () => {
-    const preview: InvitePreview = {
-      id: "inv_1",
-      status: "pending",
-      expiresAt: null,
-      role: "member",
-      workspace: { id: "ws_1", name: "Acme" },
-      invitedBy: { name: "Alex Morgan" },
-      forYou: true,
-      alreadyMember: false,
-    };
     const html = renderToStaticMarkup(
       createElement(ReadyCard, { preview, accepting: false, declining: false, onAccept: () => {}, onDecline: () => {} }),
     );
     expect(buttonTag(html, "Decline")).toMatch(/aria-keyshortcuts="[^"]*Backspace"/);
     expect(buttonTag(html, "Accept and join")).toMatch(/aria-keyshortcuts="[^"]*Enter"/);
+  });
+
+  it("keeps a long team name on one line, and says it whole in a tooltip", () => {
+    const name = "Partnerships, Sponsorships and Community Outreach for the Region";
+    const teams = [{ id: "t1", name, color: "magenta" as const, icon: "megaphone" }];
+    const html = renderToStaticMarkup(
+      createElement(ReadyCard, { preview: { ...preview, teams }, accepting: false, declining: false, onAccept: () => {}, onDecline: () => {} }),
+    );
+    expect(html).toMatch(new RegExp(`<span title="${name}" class="[^"]*max-w-full[^"]*">.*?<span class="truncate">${name}</span>`));
+  });
+});
+
+describe("the invitation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows names with an emoji whole, in the workspace's square and in the line under the title", async () => {
+    const me = { user: { id: "u1", name: "Sam Taylor", email: "sam@acme.example" }, workspaces: [] };
+    const invite = { preview: { ...preview, workspace: { id: "ws_1", name: "🦦" }, invitedBy: { name: "🌊 Alex" } }, problem: null };
+    const { text } = await pageAt("/invite/inv_1", InvitePage, [
+      [["me"], me],
+      [["invitations", undefined, "preview", "u1"], invite],
+    ]);
+    expect(text).toContain("🦦 Join 🦦 🌊 Alex invited you");
   });
 });
 

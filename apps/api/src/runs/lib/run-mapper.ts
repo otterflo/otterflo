@@ -106,6 +106,7 @@ export function rowToRun(row: Record<string, unknown>): Run {
     updatedAt: row.updated_at,
     routineId: row.routine_id ?? null,
     firingId: row.firing_id ?? null,
+    fixesCheck: row.fixes_check ?? null,
     posts: row.posts === true,
     postCount: Number(row.post_count ?? 0),
     sessionId: row.session_id ?? null,

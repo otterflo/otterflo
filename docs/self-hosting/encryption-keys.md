@@ -16,7 +16,7 @@ Sealed in the database (AES-256-GCM, each value bound to its row):
 - custom plugins' sign-ins (their tokens or keys), sign-ins in progress, and a server's client secret when it handed one out
 - the private keys of the storage tokens' signing keys
 
-Signed (HMAC): run tokens (`ofr_…`), the GitHub install link's state, and the MCP server's approval cards. The design data cache in Redis is sealed with it too.
+Signed (HMAC): run tokens (`ofr_…`), the GitHub install link's state, and the MCP server's approval cards. The design data cache in Redis is sealed with it too, and so are the cursors History's pages end with.
 
 Better Auth's own keys stay on `BETTER_AUTH_SECRET`: sessions, Google's and Microsoft's stored sign-in tokens and the agent connections' signing keys. Better Auth rotates those itself with `BETTER_AUTH_SECRETS`, a list of `<version>:<secret>` entries, newest first.
 

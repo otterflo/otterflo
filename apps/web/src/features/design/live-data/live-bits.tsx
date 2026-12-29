@@ -1,25 +1,12 @@
 import { useMemo } from "react";
 import type { DesignApi } from "../extensions";
 import type { ParsedNode } from "@otterflo/design";
-import { DatabaseIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 
 /*
- * Small pieces live data shares (W108): the source's tile, the masked icon, and finding the
- * selected layer.
+ * Small pieces live data shares (W108): a source's kind in words, the masked icon, and finding
+ * the selected layer.
  */
-
-/** A source's kind as a tile: Postgres is its blue with a white cylinder. */
-export function SourceTile({ kind, className }: { kind: string; className?: string }) {
-  return (
-    <span
-      aria-hidden
-      className={cn("flex size-4 shrink-0 items-center justify-center rounded-[4px] text-white", kind === "postgres" ? "bg-[#336791]" : "bg-muted-foreground", className)}
-    >
-      <HugeiconsIcon icon={DatabaseIcon} strokeWidth={2.25} className="size-2.5" />
-    </span>
-  );
-}
 
 /** "Postgres". */
 export function sourceKindLabel(kind: string): string {

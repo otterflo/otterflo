@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { AgentLogo } from "@/lib/agents";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
@@ -17,6 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components
 import {
   ArrowTurnBackwardIcon,
   ArrowUpRight01Icon,
+  Cancel01Icon,
   Delete02Icon,
   FilterHorizontalIcon,
   HugeiconsIcon,
@@ -26,7 +27,9 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { OpenLink } from "@/shell/open-link";
-import { PersonMark, useNow } from "@/features/tasks/task-bits";
+import { PersonMark } from "@/features/tasks/task-bits";
+import { useNow } from "@/lib/use-now";
+import { giveKeyboardBack } from "../canvas/keyboard";
 import type { DesignApi } from "../extensions";
 import { findNode } from "../live-data/live-bits";
 import { commentsQuery, useDeleteComment, usePostComment, useUpdateComment } from "./api";
@@ -49,7 +52,7 @@ import {
   type Thread,
   type ThreadFilter,
 } from "./threads";
-import { updateCommentsUi, useCommentsUi } from "./ui-state";
+import { hideComments, updateCommentsUi, useCommentsUi } from "./ui-state";
 import { readLead } from "@/features/swarms/activity";
 
 const FILTER_LABELS: Record<ThreadFilter, string> = { all: "Open and resolved", open: "Open", resolved: "Resolved" };
@@ -81,6 +84,7 @@ export function CommentsPanel({ api }: { api: DesignApi }) {
   const post = usePostComment(workspace.id, nodeId);
   const names = useAnchorNames(api);
   const now = useNow(30_000);
+  const box = useRef<HTMLDivElement>(null);
 
   const threads = list.data?.threads ?? [];
   const numbers = useMemo(() => numberThreads(threads), [threads]);
@@ -88,7 +92,7 @@ export function CommentsPanel({ api }: { api: DesignApi }) {
   const counts = list.data?.counts ?? { open: 0, resolved: 0 };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={box} className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border pr-2 pl-3">
         <span className="text-sm font-semibold text-foreground">Comments</span>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{list.isSuccess ? countsLabel(counts) : ""}</span>
@@ -112,6 +116,9 @@ export function CommentsPanel({ api }: { api: DesignApi }) {
             </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
+        <Button variant="ghost" size="icon-sm" aria-label="Close the comments" onClick={() => hideComments(api)} className="-ml-1">
+          <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
+        </Button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -131,6 +138,8 @@ export function CommentsPanel({ api }: { api: DesignApi }) {
                 try {
                   const comment = await post.mutateAsync({ body, anchor: { artboard: anchor.artboard, x: anchor.x, y: anchor.y, ...(anchor.oid ? { oid: anchor.oid } : {}) } });
                   updateCommentsUi(nodeId, { draft: null, active: comment.id });
+                  // Its field goes: the canvas has the keyboard, where R replies.
+                  if (box.current?.contains(document.activeElement)) giveKeyboardBack(box.current);
                   return true;
                 } catch {
                   return false;
@@ -147,7 +156,12 @@ export function CommentsPanel({ api }: { api: DesignApi }) {
             <Skeleton className="h-3 w-32" />
           </div>
         ) : list.isError ? (
-          <p className="p-3 text-xs text-muted-foreground">Couldn't load the comments. They'll show when the connection is back.</p>
+          <p role="alert" className="p-3 text-xs text-muted-foreground">
+            Can't load the comments.{" "}
+            <button type="button" onClick={() => void list.refetch()} className="rounded-xs text-link outline-none hover:underline focus-visible:underline pointer-coarse:py-3">
+              Try again
+            </button>
+          </p>
         ) : shown.length === 0 && !ui.draft ? (
           <p className="p-3 text-xs text-muted-foreground">
             {threads.length === 0 ? "No comments yet. Press C and click anywhere on the canvas to pin one." : ui.filter === "open" ? "Nothing open." : "Nothing resolved yet."}
@@ -202,11 +216,12 @@ function ThreadCard({
   const focusAnchor = () => {
     updateCommentsUi(nodeId, { active: thread.root.id });
     if (anchor?.oid) api.select({ artboard: anchor.artboard, oids: [anchor.oid] });
+    if (anchor) api.reveal(anchor.artboard, anchor.oid);
   };
 
   return (
     <div
-      className={cn("group/thread flex flex-col gap-2 border-b border-border p-3", active && "bg-tint")}
+      className={cn("group/thread flex flex-col gap-2 border-b border-border p-3", active && "bg-selected")}
       onMouseDown={(event) => {
         if (!(event.target as HTMLElement).closest("button, a, [role='menuitem']")) updateCommentsUi(nodeId, { active: thread.root.id });
       }}
@@ -357,8 +372,8 @@ function PinMark({ label, active, muted }: { label: ReactNode; active?: boolean;
       aria-hidden
       className={cn(
         "flex size-[18px] shrink-0 items-center justify-center rounded-[9px] rounded-bl-[2px] text-[10px] leading-3 font-bold",
-        muted ? "bg-accent text-muted-foreground" : "bg-primary text-primary-foreground",
-        active && "ring-2 ring-primary/25",
+        muted ? "bg-accent text-muted-foreground" : "bg-design-mark text-white",
+        active && "ring-2 ring-design-mark/25",
       )}
     >
       {label}

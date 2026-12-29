@@ -1,6 +1,8 @@
 import * as React from "react"
 
+import { composing } from "@otterflo/ui/lib/composing"
 import {
+  answersKeys,
   detectPlatform,
   isEditableTarget,
   matchesShortcut,
@@ -43,7 +45,7 @@ function isPageTarget(target: EventTarget | null, document: Document): boolean {
  * panel, bar or form opts in with `ShortcutScope`.
  *
  * - The key works only while focus is inside that surface, so ⌘↵ in an approval card and ⌘↵ in
- *   the Keep / Rewind bar never collide.
+ *   a form never collide.
  * - Shortcuts never bind page-wide implicitly: a button with no scope around it gets no key.
  *   A page opts in by wrapping its content in `<ShortcutScope page>`, which also takes keys
  *   while nothing has focus.
@@ -86,16 +88,14 @@ export function useShortcut(
 
     function onKeyDown(event: Event) {
       if (!(event instanceof KeyboardEvent)) return
-      if (event.defaultPrevented || event.repeat || event.isComposing) return
+      if (event.defaultPrevented || event.repeat || composing(event)) return
       if (!matchesShortcut(event, parsed, platform)) return
       const target = event.target instanceof Element ? event.target : null
       // A dialog or sheet keeps the keys of everything behind it.
       const targetModal = target?.closest(MODAL_SCOPE) ?? null
       if (targetModal !== ownModal) return
       if (isEditableTarget(target) && !worksWhileTyping(parsed)) return
-      const current = ref.current
-      if (!current || !current.isConnected) return
-      if (current.matches(':disabled, [aria-disabled="true"], [data-disabled]')) return
+      if (!ref.current || !answersKeys(ref.current)) return
       event.preventDefault()
       event.stopPropagation()
       handler.current(event)

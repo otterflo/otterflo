@@ -46,5 +46,5 @@ export function cloudRowLine(cloud: CloudModels, workspaceName: string, now = ne
 
 /** A model's provider as W133's small dot: Anthropic's clay, OpenAI's ink. */
 export function modelDotClass(provider: string): string {
-  return provider === "anthropic" ? "bg-[#D97757]" : provider === "openai" ? "bg-foreground" : "bg-border-focus";
+  return provider === "anthropic" ? "bg-[#D97757]" : provider === "openai" ? "bg-foreground" : "bg-line-number";
 }

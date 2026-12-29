@@ -1,32 +1,31 @@
 import { columnLetter } from "@/features/files/delimited";
-import { changedLines, diffSheet, diffTextHunks } from "@/features/files/diff";
+import { changedLines, diffTextHunks } from "@/features/files/diff";
 
 /*
- * The review card's second line (First Light, "File review" and the split views): what an agent
- * changed, in a few words, from the file's version before its changes and its newest one.
+ * What an agent or a person changed in a file, in a few words, from its text before and after: how many
+ * changes, and where the first one is. For History and the cards in a chat.
  *
  * - A page: its changed passages, then the heading above the first ("1 change · Shipping deadline").
- * - A sheet: its changed cells, then their column, by its header when it has one ("3 changes ·
- *   Column E", "3 changes · Reorder", "4 changes · Columns D and E"), or their rows when they
- *   span more columns than that ("10 changes · Rows 19 and 20").
+ * - A sheet: where its changed cells are, by their column's header when it has one ("Column E",
+ *   "Reorder", "Columns D and E"), or by their rows when they span more columns than that ("Rows 19
+ *   and 20").
  * - A design's artboard: its changed layers, then the first one's name ("1 change · Headline").
  * - Any other text: its changed passages, then the first one's line ("2 changes · Line 14").
- * - A file the agent made: "New page", "New sheet", "New task · HC-32".
+ * - A file that is new: "New page", "New sheet", "New task · HC-32".
  *
- * The counts are the Keep bar's (features/files/editor/use-review.ts), so the card and the file
- * agree. Plain functions: ./use-change-line.ts reads the versions.
+ * Plain functions over texts.
  */
 
 export interface ChangeSummary {
-  /** The agent made the file: there was no version before its changes. */
+  /** The file is new: there was no version before. */
   created: boolean;
-  /** How many changes, at least 1; 0 for a file the agent made. */
+  /** How many changes, at least 1; 0 for a new file. */
   count: number;
   /** Where the first one is, in the file's own words; null when nothing cheap says it. */
   where: string | null;
 }
 
-/** What the line calls the file when the agent made it. */
+/** What the line calls a new file. */
 export type ChangeSubject = "page" | "text" | "sheet" | "artboard" | "task";
 
 const NEW: Record<ChangeSubject, string> = { page: "New page", text: "New file", sheet: "New sheet", artboard: "New artboard", task: "New task" };
@@ -35,7 +34,7 @@ const created = (where: string | null = null): ChangeSummary => ({ created: true
 
 /** "1 change", "3 changes". */
 export function changesText(count: number): string {
-  return `${count} ${count === 1 ? "change" : "changes"}`;
+  return `${count.toLocaleString("en-US")} ${count === 1 ? "change" : "changes"}`;
 }
 
 /** "D and E", "B, D and E". */
@@ -45,7 +44,7 @@ export function listText(parts: readonly string[]): string {
 }
 
 /**
- * The line: "1 change · Shipping deadline", "3 changes", "New page · Hearth & Co. / Holiday drop".
+ * The line: "1 change · Shipping deadline", "3 changes", "New page · Marketing / Holiday drop".
  * `place` says where a new file is (its folder; a task's key, an artboard's name), and stands in
  * for `where` on a task, whose key is what people know it by.
  */
@@ -68,6 +67,8 @@ export function headingText(markdown: string): string {
     .replace(/<[^>]+>/g, "")
     .replace(/(\*\*|__|~~|`)/g, "")
     .replace(/(^|\W)[*_](\S(?:.*?\S)?)[*_](?=\W|$)/g, "$1$2")
+    // A character Markdown was told to keep: "\[Draft\] Plan".
+    .replace(/\\([!-/:-@[-`{-~])/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -147,13 +148,6 @@ export function sheetPlace(cells: ReadonlySet<string>, after: Rows): string | nu
   if (!rows.length) return "Header row";
   if (rows.length > MAX_NAMED) return `Rows ${rows[0]} to ${rows.at(-1)}`;
   return `${rows.length === 1 ? "Row" : "Rows"} ${listText(rows.map(String))}`;
-}
-
-/** A sheet's changes: its changed cells (and rows taken out), and where they are. */
-export function sheetChange(before: Rows | null, after: Rows): ChangeSummary {
-  if (before === null) return created();
-  const changes = diffSheet(before, after);
-  return { created: false, count: Math.max(changes.count, 1), where: sheetPlace(changes.cells, after) };
 }
 
 // Designs ---------------------------------------------------------------------------------

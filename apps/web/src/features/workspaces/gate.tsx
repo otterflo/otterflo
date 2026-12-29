@@ -1,4 +1,5 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { lazyPart } from "@/lib/lazy-part";
 import { AppFrame } from "@/shell/app-frame";
 import type { WorkspaceAddress } from "./api";
 
@@ -8,7 +9,7 @@ export type WorkspaceGate =
   | { kind: "outsider"; address: WorkspaceAddress }
   | { kind: "missing"; slug: string };
 
-const AddressPage = lazy(() => import("./address-page").then((module) => ({ default: module.WorkspaceAddressPage })));
+const AddressPage = lazyPart(() => import("./address-page").then((module) => ({ default: module.WorkspaceAddressPage })));
 
 /** The workspace's frame for its members; for anyone else, W89 (or W89c, no workspace here). */
 export function WorkspaceGateView({ gate }: { gate: WorkspaceGate }) {

@@ -1,12 +1,16 @@
 import { Module, type OnModuleInit } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AboutKindsModule } from '../chats/about-kinds.module.js';
 import { GitChangesModule } from '../git-changes/git-changes.module.js';
 import { GithubAccountsModule } from '../github-accounts/github-accounts.module.js';
 import { GithubModule } from '../github/github.module.js';
 import { GithubToolsService } from '../github/services/github-tools.service.js';
 import { PullOpenerService } from '../github/services/pull-opener.service.js';
 import { SearchAnswersModule } from '../search-answers/search-answers.module.js';
+import { SharingModule } from '../sharing/sharing.module.js';
 import { SpendModule } from '../spend/spend.module.js';
+import { WorkspacesModule } from '../workspaces/workspaces.module.js';
+import { CodeChangesController } from './controllers/code-changes.controller.js';
 import { PullListController } from './controllers/pull-list.controller.js';
 import { PullRequestsController } from './controllers/pull-requests.controller.js';
 import { GithubPostedComment } from './entities/github-posted-comment.entity.js';
@@ -15,7 +19,10 @@ import { GithubReviewDraft } from './entities/github-review-draft.entity.js';
 import { PullRequestRewrite } from './entities/pull-request-rewrite.entity.js';
 import { PULL_ACTORS, PULL_VIEWS } from './lib/seams.js';
 import { AccountActors } from './services/account-actors.service.js';
+import { CodeChangesService } from './services/code-changes.service.js';
 import { GitChangesPullViews } from './services/git-changes-views.service.js';
+import { PullAboutsService } from './services/pull-abouts.service.js';
+import { OpenPullsService } from './services/open-pulls.service.js';
 import { PullDescriptionService } from './services/pull-description.service.js';
 import { PullEventsService } from './services/pull-events.service.js';
 import { PullGithubService } from './services/pull-github.service.js';
@@ -42,18 +49,28 @@ import { PullWritesService } from './services/pull-writes.service.js';
     GithubAccountsModule,
     SearchAnswersModule,
     SpendModule,
+    AboutKindsModule,
+    WorkspacesModule,
+    // Which folders a reader can open: whether the task a pull request is for is theirs to see.
+    SharingModule,
   ],
-  // The pull request page's routes, and the repo page's list (contracts/github.md, "The repo page").
-  controllers: [PullRequestsController, PullListController],
+  // The pull request page's routes, the repo page's list (contracts/github.md, "The repo page"), and
+  // the changes across repos ("Changes across repos").
+  controllers: [PullRequestsController, PullListController, CodeChangesController],
   providers: [
     PullGithubService,
     PullListService,
+    // Each repo's open pull requests, kept, and the changes made of them.
+    OpenPullsService,
+    CodeChangesService,
     PullRecordsService,
     PullReadsService,
     PullWritesService,
     PullEventsService,
     PullDescriptionService,
     PullReviewToolsService,
+    // A message about a pull request (contracts/product-api.md, "What a message is about").
+    PullAboutsService,
     AccountActors,
     GitChangesPullViews,
     { provide: PULL_ACTORS, useExisting: AccountActors },

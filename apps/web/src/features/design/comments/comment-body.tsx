@@ -3,7 +3,7 @@ import { parseBody, type MentionRef } from "./mentions";
 import { commentMentions, type DesignComment } from "./threads";
 
 /**
- * A comment's text with its mentions: people in the link color, agents in the text color (their mark carries the blue).
+ * A comment's text with its mentions: people in the link color, agents in the text color (their mark carries the main color).
  * Names come from the comment's own list first, then the workspace's.
  */
 export function CommentBody({ comment, nameOf }: { comment: Pick<DesignComment, "body" | "mentions">; nameOf: (ref: MentionRef) => string | null }) {

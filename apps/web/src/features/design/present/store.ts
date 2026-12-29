@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 
 /*
- * Whether Present is on, for which design, and from which artboard. The toolbar's Present
- * button (⌥P) and Export's "Present artboards" both start it; the Present button draws it.
+ * Whether Present is on, for which design, and from which artboard. Its key, the design's ··· and
+ * Share all start it; `PresentHost` on the design's page draws it (presenter.tsx).
  */
 
 export interface PresentState {

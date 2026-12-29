@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { CloudError, notLinked } from '../../../cloud/lib/cloud-wire.js';
 import { conflict } from '../../../common/lib/errors.js';
 import { ToolError } from '../../../mcp/lib/paths.js';
-import { changeErrorCode, codeMayBeDone, isOwnAnswer, mayBeDone, nextCall, NO_ANSWER_YET, unanswered } from '../lost-answers.js';
+import { CustomPluginError } from '../custom-plugin-error.js';
+import { codeMayBeDone, errorCode, isOwnAnswer, mayBeDone, nextCall, NO_ANSWER_YET, unanswered } from '../lost-answers.js';
 import { MailError } from '../mail/mail-client.js';
 
 const cloud = (status: number, code: string, notSent = false) => new CloudError(status, code, 'No.', null, null, null, notSent);
@@ -11,8 +12,10 @@ const cloud = (status: number, code: string, notSent = false) => new CloudError(
 const CASES: Array<[string, unknown, boolean, string]> = [
   ['a refusal of ours', new ToolError('No.'), false, 'failed'],
   ['the server isn’t linked', conflict('Not linked.'), false, 'conflict'],
+  ['plugins this server can’t use now', conflict('Off.', { reason: 'service_off' }), false, 'service_off'],
   // The mail server
   ['a mail server that was never reached', new MailError('unreachable', 'No.'), false, 'mail_unreachable'],
+  ['a mail server that turns sign-ins away for now', new MailError('unreachable', 'No.', false, true), false, 'mail_busy'],
   ['a refused sign-in to the mailbox', new MailError('auth_failed', 'No.'), false, 'auth_failed'],
   ['an input the mailbox can’t take', new MailError('bad_input', 'No.'), false, 'bad_input'],
   ['a mail server that failed before it had the email', new MailError('failed', 'No.'), false, 'failed'],
@@ -39,6 +42,10 @@ const CASES: Array<[string, unknown, boolean, string]> = [
   ['it failed itself', cloud(500, 'internal'), true, 'unsure'],
   ['a proxy before it failed', cloud(502, 'unavailable'), true, 'unavailable'],
   ['the provider failed or took too long', cloud(503, 'unavailable'), true, 'unavailable'],
+  // A custom plugin's server
+  ['a plugin whose server was never reached', new CustomPluginError('plugin_unreachable', 'No.'), false, 'plugin_unreachable'],
+  ['a plugin that asks for a new sign-in', new CustomPluginError('account_needs_reconnect', 'No.'), false, 'account_needs_reconnect'],
+  ['a plugin whose server went quiet', new CustomPluginError('server_error', 'No.'), true, 'server_error'],
   // Anything nobody thought of
   ['any other error', new Error('odd'), true, 'unsure'],
 ];
@@ -46,7 +53,7 @@ const CASES: Array<[string, unknown, boolean, string]> = [
 describe('mayBeDone', () => {
   it.each(CASES)('%s', (_what, error, lost, code) => {
     expect(mayBeDone(error)).toBe(lost);
-    expect(changeErrorCode(error, lost)).toBe(code);
+    expect(errorCode(error, lost)).toBe(code);
     // What is told of it later goes by the code alone.
     expect(codeMayBeDone(code)).toBe(lost);
   });
@@ -71,6 +78,10 @@ describe('unanswered', () => {
     expect(unanswered(nextCall(0, 1))).toBe("No answer came back, so nobody can tell whether it was done. Tell the person you work for, and don't call it again unless they ask.");
     expect(unanswered(nextCall(1, 3))).toBe(
       "No answer came back for call 2 of 3, so nobody can tell whether it was done; any after it did not run. Tell the person you work for, and don't make that call again unless they ask.",
+    );
+    // A slow one's answer can be asked for again, which makes nothing twice.
+    expect(NO_ANSWER_YET).toBe(
+      "This call has no answer right now, so nobody can tell yet whether it was done. Ask for its answer again in a minute. If none comes, tell the person you work for, and don't run the API again unless they ask.",
     );
     for (const words of [unanswered(), unanswered('call 1 of 2'), NO_ANSWER_YET]) expect(words).not.toMatch(/try again/i);
   });

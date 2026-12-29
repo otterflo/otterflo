@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { createInput, draftProblems } from "../form";
 import { isRoutineMessage, splitRoutineMessage } from "../messages";
 import { noticeRows, noticeTitle } from "../notices";
-import { draftFromProposal, findTeam, proposalTriggerWords, readProposal } from "../proposal";
+import { draftFromProposal, findTeam, readProposal } from "../proposal";
+import { describeTrigger } from "../triggers";
 import type { RoutineNotice } from "../types";
 
 const TEAM = "11111111-1111-4111-8111-111111111111";
@@ -25,15 +26,15 @@ describe("an agent's proposed routine", () => {
       name: "Morning brief",
       team: "Development",
       agent: "claude-code",
-      mode: "auto",
+      mode: null,
       action: { kind: "chat" },
       budget: { maxCostCents: 200, maxMinutes: null },
       maxRunsPerDay: 24,
     });
-    expect(proposalTriggerWords(proposal!.triggers[0]!)).toBe("Weekdays at 8:00, London");
+    expect(describeTrigger(proposal!.triggers[0]!)).toBe("Every weekday, 8:00 AM London");
     expect(readProposal({ ...input, triggers: [{ kind: "nope" }] })).toBeNull();
     expect(readProposal({ ...input, name: "" })).toBeNull();
-    expect(readProposal({ ...input, mode: "root" })).toMatchObject({ mode: "auto" });
+    expect(readProposal({ ...input, mode: "root" })).toMatchObject({ mode: null });
     expect(readProposal({ ...input, mode: "auto" })).toMatchObject({ mode: "auto" });
     expect(readProposal({ ...input, maxRunsPerDay: 10_000 })).toMatchObject({ maxRunsPerDay: 24 });
     expect(readProposal("not an object")).toBeNull();
@@ -57,6 +58,7 @@ describe("an agent's proposed routine", () => {
       name: "Morning brief",
       folder: { teamId: TEAM },
       agent: { id: "claude-code", model: { provider: "anthropic", id: "claude-haiku-5-5" } },
+      mode: "auto",
       budget: { maxCostCents: 200, maxMinutes: null },
       triggers: [{ kind: "schedule", cron: "0 8 * * 1-5", timeZone: "Europe/London" }, { kind: "webhook" }],
     });

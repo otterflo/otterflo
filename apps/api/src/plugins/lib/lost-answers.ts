@@ -6,6 +6,7 @@
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
 import { AppError } from '../../common/lib/errors.js';
 import { ToolError } from '../../mcp/lib/paths.js';
+import { CustomPluginError } from './custom-plugin-error.js';
 import { MailError } from './mail/mail-client.js';
 
 /**
@@ -15,12 +16,13 @@ import { MailError } from './mail/mail-client.js';
  * | a refusal of ours            | always: it comes before anything goes out                                |
  * | the mail server              | it didn't have the whole message or change yet, or it answered no        |
  * | the connect service          | the request never left, or it was turned down (4xx, but no 408 or 409)   |
- * | a custom plugin's server     | never reached, or it turned the request down (they come as a ToolError)  |
+ * | a custom plugin's server     | never reached, or it turned the request down (`CustomPluginError.code`)   |
  * When in doubt, it may have been.
  */
 export function mayBeDone(error: unknown): boolean {
   if (error instanceof ToolError || error instanceof AppError) return false;
   if (error instanceof MailError) return error.mayBeDone;
+  if (error instanceof CustomPluginError) return codeMayBeDone(error.code);
   if (error instanceof CloudError) {
     if (error.notSent || error.code === 'not_linked') return false;
     // 408 gave up on it, and 409 says that this very call was made before.
@@ -34,12 +36,15 @@ const LOST_CODES = new Set(['unreachable', 'unavailable', 'server_error', 'unsur
 
 export const codeMayBeDone = (code: string | null): boolean => code !== null && LOST_CODES.has(code);
 
-/** The code a failed change is kept with: one of LOST_CODES exactly when its answer was `lost`. */
-export function changeErrorCode(error: unknown, lost: boolean): string {
+/** What an action keeps of a call that failed: a code, never words. One of LOST_CODES exactly when its answer was `lost`. */
+export function errorCode(error: unknown, lost: boolean): string {
+  // Ours, from before anything went out: why the connect service can't be used now.
+  if (error instanceof AppError && typeof error.details?.reason === 'string') return error.details.reason;
   const code = (error as { code?: string }).code ?? 'failed';
   if (lost) return LOST_CODES.has(code) ? code : 'unsure';
   if (!LOST_CODES.has(code)) return code;
-  return error instanceof MailError ? 'mail_unreachable' : 'cloud_unreachable';
+  if (error instanceof MailError) return error.busy ? 'mail_busy' : 'mail_unreachable';
+  return 'cloud_unreachable';
 }
 
 /** What an agent hears of a change without an answer; `which` call of several it was. */

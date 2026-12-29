@@ -1,6 +1,6 @@
 /*
- * Made-up Discover data for the component tests and the dev gallery (`/dev/discover`): the
- * catalog's answer with Discover's fields, an app's page, the Connected tab. Sample names only.
+ * Made-up apps for the component tests: the catalog's answer, an app's page, what is connected. Sample
+ * names only.
  */
 import type { Team } from "@/lib/api/types";
 import type { AppPage, CatalogEntry, ConnectedRow, PluginCatalog, PluginRequest } from "../types";

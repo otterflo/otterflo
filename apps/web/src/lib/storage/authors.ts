@@ -27,3 +27,10 @@ export function authorLabel(author: Pick<Author, "name" | "agent" | "device">): 
   if (author.agent) return device ? `${author.agent.name} on ${device}` : `${author.agent.name} for ${firstName(author.name)}`;
   return device ? `${author.name} on ${device}` : author.name;
 }
+
+/** Who made a change, inside a sentence, for the person reading it: "you", "Riley Moore", "Otterflo", "Otterflo for Riley". */
+export function authorInWords(author: Pick<Author, "userId" | "name" | "agent">, meId: string): string {
+  if (!author.agent) return author.userId === meId ? "you" : author.name;
+  // What Otterflo did by itself is under its own name.
+  return author.userId === meId || author.name === author.agent.name ? author.agent.name : `${author.agent.name} for ${firstName(author.name)}`;
+}

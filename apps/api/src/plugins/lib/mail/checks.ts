@@ -276,14 +276,16 @@ const AUTH_PROBLEMS = new Set<MailProblem>(['imap_auth_failed', 'smtp_auth_faile
 
 /**
  * A call's failure as run() throws it: a refused login is 'auth_failed' (the account needs a
- * new password), a server out of reach or busy 'unreachable', anything else 'failed'.
+ * new password), a server out of reach or busy 'unreachable', anything else 'failed'. Whether it
+ * may have been done all the same is the call's to say, not the error's.
  */
 export function mailErrorOf(error: unknown, server: MailServer, login: MailLogin): MailError {
   if (error instanceof MailError) return error;
   const failure = classifyMailError(error, server);
   const sentence = failureSentence(failure, server, login);
   if (failure.problem && AUTH_PROBLEMS.has(failure.problem)) return new MailError('auth_failed', sentence);
-  if (failure.problem === 'unreachable' || failure.problem === 'too_many_attempts') return new MailError('unreachable', sentence);
+  if (failure.problem === 'unreachable') return new MailError('unreachable', sentence);
+  if (failure.problem === 'too_many_attempts') return new MailError('unreachable', sentence, false, true);
   if (failure.problem) return new MailError('failed', sentence);
   return new MailError('failed', `${serverOf(login, server).host} couldn't finish the call.`);
 }

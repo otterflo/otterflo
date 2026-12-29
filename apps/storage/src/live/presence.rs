@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -38,6 +39,9 @@ const TAKEOVER_AFTER: Duration = Duration::from_secs(30);
 
 /// Journal entries read at a time when the hub's notices don't line up.
 const JOURNAL_PAGE: i64 = 500;
+
+/// Longest someone who joins a room waits for the workspace's changes to be followed.
+const FOLLOW_WAIT: Duration = Duration::from_secs(5);
 
 /// The file a session has open, with the root it's in (for the cut) and its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,6 +222,8 @@ pub struct Workspace {
     pub id: Uuid,
     inner: Mutex<Inner>,
     rooms: Mutex<HashMap<Uuid, RoomHandle>>,
+    /// Whether the workspace's changes are followed yet ([`Self::followed`]).
+    following: watch::Sender<bool>,
     stopped: CancellationToken,
     /// Memory the workspace's pages take, as estimated (`Limits::workspace_page_memory`).
     pub(crate) state_held: AtomicUsize,
@@ -240,6 +246,7 @@ impl Workspace {
             id,
             inner: Mutex::default(),
             rooms: Mutex::default(),
+            following: watch::Sender::new(false),
             stopped: state.shutdown.child_token(),
             state_held: AtomicUsize::new(0),
             page_rooms: AtomicUsize::new(0),
@@ -262,6 +269,17 @@ impl Workspace {
 
     pub(crate) fn stop(&self) {
         self.stopped.cancel();
+    }
+
+    /// Waits until the workspace's changes are followed, which begins with its first session. A
+    /// room looks its file up after that: a version saved between the two would reach nobody.
+    pub(crate) async fn followed(&self) {
+        let mut following = self.following.subscribe();
+        tokio::select! {
+            _ = following.wait_for(|on| *on) => {}
+            _ = self.stopped.cancelled() => {}
+            _ = tokio::time::sleep(FOLLOW_WAIT) => {}
+        }
     }
 
     pub(crate) fn is_idle(&self) -> bool {
@@ -712,6 +730,7 @@ async fn follow_changes(state: AppState, workspace: Arc<Workspace>) {
             }
         }
     };
+    workspace.following.send_replace(true);
     loop {
         let notice = tokio::select! {
             _ = workspace.stopped.cancelled() => return,

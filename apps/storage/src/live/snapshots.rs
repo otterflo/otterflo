@@ -136,7 +136,7 @@ pub async fn release(
     Ok(())
 }
 
-/// Deletes the room's row: its file was deleted, or it grew past its limits.
+/// Deletes the room's row: its file was deleted with nothing unsaved, or it grew past its limits.
 pub async fn forget(pool: &PgPool, node_id: Uuid) -> sqlx::Result<()> {
     sqlx::query("DELETE FROM storage.live_rooms WHERE node_id = $1")
         .bind(node_id)
@@ -146,8 +146,9 @@ pub async fn forget(pool: &PgPool, node_id: Uuid) -> sqlx::Result<()> {
 }
 
 /// Deletes snapshots no room holds that are past keeping: clean ones 24 hours after their room
-/// closed, dirty ones after 30 days, rows that never got a seed, and rows of deleted files. A
-/// room whose instance stopped without closing it counts as closed when it was last written.
+/// closed (at once when their file is deleted), dirty ones after 30 days, and rows that never got
+/// a seed. A room whose instance stopped without closing it counts as closed when it was last
+/// written.
 pub async fn sweep(pool: &PgPool) -> sqlx::Result<u64> {
     let done = sqlx::query(
         "DELETE FROM storage.live_rooms r \
@@ -155,7 +156,8 @@ pub async fn sweep(pool: &PgPool) -> sqlx::Result<u64> {
              r.state IS NULL \
              OR COALESCE(r.closed_at, r.updated_at) < now() - \
                  CASE WHEN r.dirty THEN interval '30 days' ELSE interval '24 hours' END \
-             OR NOT EXISTS (SELECT 1 FROM storage.nodes n WHERE n.id = r.node_id AND n.deleted_at IS NULL))",
+             OR (NOT r.dirty AND NOT EXISTS ( \
+                 SELECT 1 FROM storage.nodes n WHERE n.id = r.node_id AND n.deleted_at IS NULL)))",
     )
     .execute(pool)
     .await?;

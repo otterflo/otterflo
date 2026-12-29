@@ -15,11 +15,12 @@ import { RoutineFiring } from '../entities/routine-firing.entity.js';
 import { RoutineResult } from '../entities/routine-result.entity.js';
 import { Routine } from '../entities/routine.entity.js';
 import { dueAt, freeSlots, laneInstruction, pickToStart, planLanes, renderLane } from '../lib/lanes.js';
+import { lockRoutine } from '../lib/routine-lock.js';
 import { GOING_RUN_SQL, LIMITS, ROUTINE_AGENT_ID, type ResultStatus, type SkipReason } from '../lib/routine-types.js';
 import { firingContext, renderTemplate, taskTitle, whatFiredIt } from '../lib/trigger-text.js';
 import { type Reach, RoutineFoldersService } from './routine-folders.service.js';
 import { RoutineLanesService } from './routine-lanes.service.js';
-import { actorFor, lockRoutine } from './routines.service.js';
+import { actorFor } from './routines.service.js';
 
 /**
  * A run that is still going: queued, running, waiting for an approval, or waiting for the agents

@@ -1,18 +1,24 @@
 "use client"
 
-import type { ReactNode } from "react"
+import type * as React from "react"
 import { mergeProps } from "@base-ui/react/merge-props"
 import { useRender } from "@base-ui/react/use-render"
 import { cn } from "cn"
+import { HugeiconsIcon } from "@hugeicons/react"
+import { Tick02Icon } from "@hugeicons/core-free-icons"
 
-import { AgentTile } from "@otterflo/ui/components/agent-tile"
+import { AgentAvatar } from "@otterflo/ui/components/agent-avatar"
 import { Avatar, AvatarFallback, AvatarImage } from "@otterflo/ui/components/avatar"
-import { Badge } from "@otterflo/ui/components/badge"
-import { HalftoneSea } from "@otterflo/ui/components/halftone-sea"
-import { TaskPriorityIcon, TaskStatusIcon } from "@otterflo/ui/components/task-icons"
-import { initials, type TaskAssignee, type TaskPriority, type TaskStatus } from "@otterflo/ui/lib/tasks"
+import { IconSlot, type PartIcon } from "@otterflo/ui/components/icon-slot"
+import { pointedRing } from "@otterflo/ui/components/pointed"
+import { Tag, type TagTone } from "@otterflo/ui/components/tag"
+import { TaskPriorityIcon } from "@otterflo/ui/components/task-icons"
+import { WorkingDots } from "@otterflo/ui/components/working-dots"
+import { CUT, showCutText } from "@otterflo/ui/lib/cut-text"
+import { initials, type TaskAssignee } from "@otterflo/ui/lib/tasks"
+import { thingName } from "@otterflo/ui/lib/thing-name"
 
-/** The assignee at the right of a card or row: an avatar for a person, a sparkle tile for an agent. */
+/** Whoever has a task, in a table's cell: a person's picture or an agent's mark. */
 function TaskAssigneeMark({
   assignee,
   avatarUrl,
@@ -24,7 +30,7 @@ function TaskAssigneeMark({
 }) {
   if (!assignee) return null
   if (assignee.type === "agent") {
-    return <AgentTile size="sm" label={assignee.name} className={className} />
+    return <AgentAvatar agent={assignee} size={20} label={assignee.name} className={className} />
   }
   return (
     <Avatar size="xs" className={className} aria-label={assignee.name}>
@@ -34,139 +40,139 @@ function TaskAssigneeMark({
   )
 }
 
-/** A running agent, as the tasks API reports it (`running`), with its time already formatted. */
-interface TaskCardRun {
-  agentName: string
-  /** The person the run acts for. */
-  startedFor: string
-  /** How long it has run, such as `4m`. */
-  elapsed?: string
-  /** The run waits for a person's answer: it keeps its sea, and its words turn amber. */
-  waiting?: boolean
+/** On a card or a row that is picked with others, in its face's place. Its ground is gray too. */
+function PickedMark() {
+  return (
+    <span role="img" aria-label="Selected" className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
+      <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.5} className="size-3" aria-hidden />
+    </span>
+  )
 }
 
-/** Waiting for a person to keep or rewind the agent's work. */
-interface TaskCardReview {
-  /** Who reviews, such as `Alex`. */
-  reviewer: string
-  /** What changed, such as `3 files`. */
-  changes?: string
-}
+/** When something is due, in words. `today` stands out a little, `late` is red. */
+type TaskDue = { text: string; tone: "today" | "late" | "plain" }
 
-type TaskCardProps = useRender.ComponentProps<"div"> & {
+const DUE_TONES: Record<TaskDue["tone"], string> = { today: "text-foreground", late: "text-destructive", plain: "" }
+
+type TaskCardProps = Omit<useRender.ComponentProps<"a">, "title" | "children"> & {
   title: string
-  /** The task's own icon, before the title: contracts/icons-and-design-links.md. */
-  icon?: ReactNode
-  /** The readable ID, such as `MKT-12`. */
-  taskId: string
-  status?: TaskStatus
-  /** Cards show only urgent; other priorities stay off the card. */
-  priority?: TaskPriority
-  /** Already formatted, such as `Dec 4`. */
-  due?: string | null
-  labels?: readonly string[]
-  assignee?: TaskAssignee | null
-  avatarUrl?: string
-  /** An agent working on it: the tinted strip with the halftone sea and "<agent> for <person>". */
-  running?: TaskCardRun | null
-  /** In review: the tinted strip with who reviews and what changed. */
-  review?: TaskCardReview | null
+  /** The task's own icon, before the title. */
+  icon?: PartIcon
+  /** An agent is at work on it now, not waiting for anyone. */
+  working?: boolean
+  urgent?: boolean
+  /** The one thing to know about it: "Waiting for you", "Riley reviews". `title` says it whole. */
+  tag?: { tone: TagTone; text: string; title?: string } | null
+  /** What it looks like so far: small pictures, 72 high, beside each other. */
+  picture?: React.ReactNode
+  /** Who it is with, in one short name, or null for no one. */
+  who: { face: React.ReactNode; name: string } | null
+  due?: TaskDue | null
+  /** At the right: the icon of the team folder or the project it is in. */
+  place?: PartIcon
+  /** Finished: the title steps back. */
+  done?: boolean
+  /** Picked with others. */
+  selected?: boolean
+  /** The ring round the task you asked about. */
+  pointed?: boolean
+  /** The rest of it, for the tooltip: its ID, priority and labels, whole names. */
+  tip?: string
 }
 
-/*
- * Task card (Paper board 07): radius 12, a 10% ink line, no shadow. Title first, then the ID
- * and date. The column carries the status, so cards don't repeat it. A running agent adds a strip
- * with the halftone sea, blue (amber words while the run waits for a person); a task waiting
- * for review adds a blue one with the review mark. Done titles step back.
+/**
+ * A task on a board: its title, what it waits for, who has it and when it is due. Everything else is in
+ * the tooltip and on the task's page. The column says its status. It is one link with `render`, so nothing
+ * in it can be pressed by itself: "Ask about this" lies beside it, in the box around the two.
  */
 function TaskCard({
-  className,
   title,
   icon,
-  taskId,
-  status,
-  priority,
+  working = false,
+  urgent = false,
+  tag,
+  picture,
+  who,
   due,
-  labels = [],
-  assignee,
-  avatarUrl,
-  running,
-  review,
+  place,
+  done = false,
+  selected = false,
+  pointed = false,
+  tip,
+  className,
   render,
   ...props
 }: TaskCardProps) {
-  const strip = running ? "running" : review ? "review" : null
-  const meta = [taskId, due].filter(Boolean).join(" · ")
   return useRender({
     defaultTagName: "div",
-    props: mergeProps<"div">(
+    render,
+    props: mergeProps<"a">(
       {
+        title: tip,
         className: cn(
-          "group/task-card flex flex-col overflow-hidden rounded-xl border border-foreground/10 bg-card text-left text-card-foreground outline-none focus-visible:border-border-focus",
+          "flex min-w-0 flex-col gap-2 rounded-xl border border-line-raised bg-card px-3 pt-3 pb-[11px] text-left text-card-foreground outline-none hover:border-border-focus focus-visible:border-border-focus focus-visible:bg-accent",
+          // It stays a card, so its gray is the one of what is raised. The page's own is hardly lighter than a card in dark.
+          selected && "[--card:var(--selected)] focus-visible:bg-card focus-visible:[--card:var(--selected-hover)]",
+          pointed && pointedRing,
           className
         ),
+        // Without a tooltip of its own it says what is cut.
+        onPointerEnter: tip ? undefined : showCutText,
         children: (
           <>
-            <div className={cn("flex flex-col gap-1 px-3 pt-2.5", strip ? "pb-2.5" : "pb-3")}>
-              <div className="flex items-start gap-2">
-                {icon ? <span className="flex h-5 w-4 shrink-0 items-center justify-center">{icon}</span> : null}
-                <div
-                  className={cn(
-                    "min-w-0 flex-1 text-sm font-medium",
-                    status === "done" ? "text-muted-foreground" : "text-foreground"
-                  )}
-                >
-                  {title}
-                </div>
-                <div className="flex h-[18px] w-5 shrink-0 items-center justify-center">
-                  <TaskAssigneeMark assignee={assignee} avatarUrl={avatarUrl} />
-                </div>
-              </div>
-              <div className="flex min-h-[18px] flex-wrap items-center gap-1.5">
-                {priority === "urgent" ? <TaskPriorityIcon priority="urgent" label className="size-3.5" /> : null}
-                <span className="text-xs whitespace-nowrap text-muted-foreground">{meta}</span>
-                {labels.map((label) => (
-                  <Badge key={label} variant="outline">
-                    {label}
-                  </Badge>
-                ))}
-              </div>
-            </div>
-            {running ? (
-              <div
-                data-slot="task-card-run"
-                data-waiting={running.waiting ? "" : undefined}
-                className={cn(
-                  "flex h-7 items-center gap-2 px-3 text-xs",
-                  running.waiting ? "bg-warning/10 text-warning" : "bg-tint text-foreground"
-                )}
-              >
-                <HalftoneSea state="working" size="row" />
-                <span className="min-w-0 flex-1 truncate font-medium">
-                  {running.agentName} for {running.startedFor}
+            <span className="flex min-w-0 items-start gap-2">
+              {icon ? <IconSlot icon={icon} size={14} className="mt-[3px]" /> : null}
+              <span {...CUT} className={cn("line-clamp-2 min-w-0 flex-1 text-sm font-medium wrap-anywhere", done ? "text-muted-foreground" : "text-foreground")}>
+                {thingName(title)}
+              </span>
+              {working ? (
+                <span className="flex h-5 shrink-0 items-center">
+                  <WorkingDots />
                 </span>
-                {running.elapsed ? <span className="shrink-0">{running.elapsed}</span> : null}
-              </div>
-            ) : review ? (
-              <div className="flex h-7 items-center gap-1.5 bg-tint px-3 text-xs text-tint-foreground">
-                <TaskStatusIcon status="in_review" className="size-3" />
-                <span className="min-w-0 flex-1 truncate font-medium">{review.reviewer} to review</span>
-                {review.changes ? <span className="shrink-0">{review.changes}</span> : null}
-              </div>
+              ) : null}
+            </span>
+            {tag ? (
+              <span className="flex min-w-0">
+                <Tag tone={tag.tone} title={tag.title} className="max-w-full min-w-0 shrink [&>span]:min-w-0 [&>span]:truncate">
+                  {tag.text}
+                </Tag>
+              </span>
             ) : null}
+            {picture}
+            <span className="flex min-h-5 min-w-0 items-center gap-1.5 text-[12px] leading-4 text-muted-foreground">
+              {/* In the face's place, so a card keeps its size as it is picked. */}
+              {selected ? <PickedMark /> : null}
+              {who ? (
+                <>
+                  {selected ? null : who.face}
+                  <span {...CUT} className="min-w-0 truncate">
+                    {who.name}
+                  </span>
+                </>
+              ) : (
+                <span className="shrink-0">No one</span>
+              )}
+              {due ? (
+                <>
+                  <span aria-hidden className="shrink-0">
+                    ·
+                  </span>
+                  <span className="sr-only">{due.tone === "late" ? ", " : ", due "}</span>
+                  <span className={cn("shrink-0 whitespace-nowrap", DUE_TONES[due.tone])}>{due.text}</span>
+                </>
+              ) : null}
+              <span className="flex-1" />
+              {urgent ? <TaskPriorityIcon priority="urgent" label className="size-3.5" /> : null}
+              {place ? <IconSlot icon={place} size={14} /> : null}
+            </span>
           </>
         ),
       },
       props
     ),
-    render,
-    state: {
-      slot: "task-card",
-      status,
-      running: Boolean(running),
-    },
+    state: { slot: "task-card", working, selected, pointed },
   })
 }
 
-export { TaskAssigneeMark, TaskCard }
-export type { TaskCardProps, TaskCardReview, TaskCardRun }
+export { DUE_TONES, PickedMark, TaskAssigneeMark, TaskCard }
+export type { TaskCardProps, TaskDue }

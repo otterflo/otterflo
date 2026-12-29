@@ -7,7 +7,8 @@ import { designFiles } from "@/features/design/model/design-files";
 import { describeTrigger } from "@/features/routines/triggers";
 import type { Routine } from "@/features/routines/types";
 import type { Project, Task } from "@/features/tasks/types";
-import { formatDay, timeAgo } from "@/features/tasks/format";
+import { formatDay } from "@/features/tasks/format";
+import { pageTime } from "@/lib/time";
 
 /*
  * What a mention says about each kind of item (./item-card.tsx draws it), and a record row's
@@ -69,11 +70,10 @@ export function nodeFacts(node: TreeNode, tree: TreeState): ItemFacts {
   return { kind, title: node.name, meta: [pathOf(tree, node.id) ?? currentPath(node, tree)] };
 }
 
-/** "Active 4 min ago", "Active yesterday", "Active Nov 28". */
+/** "Active 8:12 AM", "Active Sun 4:40 PM", "Active Nov 28". */
 export function activityLabel(iso: string | null | undefined, now: Date = new Date()): string | null {
-  const ago = timeAgo(iso, now);
-  if (!ago) return null;
-  return `Active ${/^[A-Z][a-z]+day$/.test(ago) ? ago.toLowerCase() : ago}`;
+  const when = pageTime(iso, now);
+  return when ? `Active ${when}` : null;
 }
 
 /** A chat: its title, and when it last moved. */

@@ -55,3 +55,14 @@ export function moveRovingFocus(
   items[next]?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
   return true
 }
+
+/**
+ * The row whose place a row takes with ⌥ and an arrow, or null: at the ends, and for any other key.
+ * For lists people put in an order of their own.
+ */
+export function rowOver(ids: readonly string[], id: string, event: Pick<KeyboardEvent, "key" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey">): string | null {
+  const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0
+  if (!step || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
+  const from = ids.indexOf(id)
+  return from < 0 ? null : (ids[from + step] ?? null)
+}

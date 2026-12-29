@@ -5,6 +5,7 @@ import { LOG_METRICS } from '../../common/lib/log-metrics.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { replyTo } from '../lib/addresses.js';
+import { EMAIL_LINK_COLOR, emailHtml, escapeHtml, nameLine } from '../lib/email-html.js';
 import { MailCapsService } from './mail-caps.service.js';
 
 export interface MailAttachment {
@@ -23,20 +24,8 @@ export interface MailMessage {
   attachments?: MailAttachment[];
 }
 
-const escapeHtml = (value: string) =>
-  value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-
-function render(lines: string[], action: { label: string; url: string }): Pick<MailMessage, 'text' | 'html'> {
-  const text = [...lines, '', `${action.label}: ${action.url}`, '', 'Otterflo'].join('\n');
-  const html = [
-    '<div style="font-family: Inter, system-ui, sans-serif; font-size: 15px; line-height: 1.5; color: #1d1d1f">',
-    ...lines.map((line) => `<p>${escapeHtml(line)}</p>`),
-    `<p><a href="${escapeHtml(action.url)}" style="color: #4f46e5">${escapeHtml(action.label)}</a></p>`,
-    '<p style="color: #6e6e73">Otterflo</p>',
-    '</div>',
-  ].join('\n');
-  return { text, html };
-}
+/** The last line of an email: who it is from. */
+const FROM_LINE = '<p style="color: #6e6e73">Otterflo</p>';
 
 /**
  * Sends email over SMTP_URL (Mailpit in development). Without SMTP_URL, emails are written
@@ -48,6 +37,7 @@ function render(lines: string[], action: { label: string; url: string }): Pick<M
 export class MailService implements AuthMailer, OnApplicationShutdown {
   private readonly logger = new Logger(MailService.name);
   private readonly from: string;
+  private readonly webUrl: string;
   private readonly replyTo: string | null;
   private readonly transporter: Transporter | null;
   readonly outbox: MailMessage[] = [];
@@ -57,6 +47,7 @@ export class MailService implements AuthMailer, OnApplicationShutdown {
     private readonly caps: MailCapsService,
   ) {
     this.from = env.MAIL_FROM;
+    this.webUrl = env.WEB_URL;
     this.replyTo = replyTo(env);
     this.transporter = env.SMTP_URL ? nodemailer.createTransport(env.SMTP_URL) : null;
   }
@@ -85,11 +76,23 @@ export class MailService implements AuthMailer, OnApplicationShutdown {
     }
   }
 
+  /** An email's two parts from its lines and the one thing it asks for. Names in them are `nameLine`s. */
+  private render(lines: string[], action: { label: string; url: string }): Pick<MailMessage, 'text' | 'html'> {
+    return {
+      text: [...lines, '', `${action.label}: ${action.url}`, '', 'Otterflo'].join('\n'),
+      html: emailHtml(this.webUrl, [
+        ...lines.map((line) => `<p>${escapeHtml(line)}</p>`),
+        `<p><a href="${escapeHtml(action.url)}" style="color: ${EMAIL_LINK_COLOR}">${escapeHtml(action.label)}</a></p>`,
+        FROM_LINE,
+      ]),
+    };
+  }
+
   sendVerifyEmail(to: string, { name, url }: { name: string; url: string }) {
     return this.sendQuietly({
       to,
       subject: 'Confirm your email for Otterflo',
-      ...render([`Hi ${name || 'there'},`, 'Confirm your email address to finish setting up your account.'], {
+      ...this.render([`Hi ${nameLine(name, 'there')},`, 'Confirm your email address to finish setting up your account.'], {
         label: 'Confirm email',
         url,
       }),
@@ -100,8 +103,8 @@ export class MailService implements AuthMailer, OnApplicationShutdown {
     return this.sendQuietly({
       to,
       subject: 'Reset your Otterflo password',
-      ...render(
-        [`Hi ${name || 'there'},`, 'Someone asked to reset your password. If it was you, choose a new one below.'],
+      ...this.render(
+        [`Hi ${nameLine(name, 'there')},`, 'Someone asked to reset your password. If it was you, choose a new one below.'],
         { label: 'Reset password', url },
       ),
     });
@@ -112,10 +115,11 @@ export class MailService implements AuthMailer, OnApplicationShutdown {
     to: string,
     { inviterName, workspaceName, role, url }: { inviterName: string; workspaceName: string; role: string; url: string },
   ) {
+    const [inviter, workspace] = [nameLine(inviterName, 'Someone'), nameLine(workspaceName, 'a workspace')];
     await this.send({
       to,
-      subject: `${inviterName} invited you to ${workspaceName} on Otterflo`,
-      ...render([`${inviterName} invited you to join ${workspaceName} as ${role === 'admin' ? 'an admin' : `a ${role}`}.`], {
+      subject: `${inviter} invited you to ${workspace} on Otterflo`,
+      ...this.render([`${inviter} invited you to join ${workspace} as ${role === 'admin' ? 'an admin' : `a ${role}`}.`], {
         label: 'Accept the invitation',
         url,
       }),
@@ -130,11 +134,12 @@ export class MailService implements AuthMailer, OnApplicationShutdown {
     to: string,
     { personName, personEmail, workspaceName, url }: { personName: string; personEmail: string; workspaceName: string; url: string },
   ) {
-    const who = personName && personName !== personEmail ? `${personName} (${personEmail})` : personEmail;
+    const [person, workspace] = [nameLine(personName), nameLine(workspaceName, 'your workspace')];
+    const who = person && person !== personEmail ? `${person} (${personEmail})` : personEmail;
     return this.sendQuietly({
       to,
-      subject: `${personName || personEmail} asked to join ${workspaceName} on Otterflo`,
-      ...render([`${who} asked to join ${workspaceName}.`, 'Approve or deny the request in your Inbox. Only approve people you know.'], {
+      subject: `${person || personEmail} asked to join ${workspace} on Otterflo`,
+      ...this.render([`${who} asked to join ${workspace}.`, 'Approve or deny the request in your Inbox. Only approve people you know.'], {
         label: 'Open the Inbox',
         url,
       }),
@@ -143,10 +148,11 @@ export class MailService implements AuthMailer, OnApplicationShutdown {
 
   /** A request to join was approved: to the person, with a link to the workspace. Never throws. */
   sendJoinApproved(to: string, { name, workspaceName, url }: { name: string; workspaceName: string; url: string }) {
+    const workspace = nameLine(workspaceName, 'the workspace');
     return this.sendQuietly({
       to,
-      subject: `You're in ${workspaceName} on Otterflo`,
-      ...render([`Hi ${name || 'there'},`, `Your request to join ${workspaceName} was approved.`], { label: `Open ${workspaceName}`, url }),
+      subject: `You're in ${workspace} on Otterflo`,
+      ...this.render([`Hi ${nameLine(name, 'there')},`, `Your request to join ${workspace} was approved.`], { label: `Open ${workspace}`, url }),
     });
   }
 
@@ -157,13 +163,11 @@ export class MailService implements AuthMailer, OnApplicationShutdown {
       to,
       subject: `${code} is your Otterflo code`,
       text: [...lines, '', 'Otterflo'].join('\n'),
-      html: [
-        '<div style="font-family: Inter, system-ui, sans-serif; font-size: 15px; line-height: 1.5; color: #1d1d1f">',
+      html: emailHtml(this.webUrl, [
         `<p>Your Otterflo code is</p><p style="font-size: 28px; font-weight: 600; letter-spacing: 0.2em">${escapeHtml(code)}</p>`,
         ...lines.slice(1).map((line) => `<p>${escapeHtml(line)}</p>`),
-        '<p style="color: #6e6e73">Otterflo</p>',
-        '</div>',
-      ].join('\n'),
+        FROM_LINE,
+      ]),
     });
   }
 

@@ -6,10 +6,12 @@ import { type MeEvent, MeEventsHub } from '../me-events.hub.js';
 
 const ALEX = '11111111-1111-4111-8111-111111111111';
 const SAM = '22222222-2222-4222-8222-222222222222';
+const DANA = '33333333-3333-4333-8333-333333333333';
 
 /** One Redis in memory: counters, and pub/sub to every subscriber made with duplicate(). */
 function fakeRedis() {
   const counters = new Map<string, number>();
+  const published: string[] = [];
   const subscribers: EventEmitter[] = [];
   const client = {
     pipeline() {
@@ -36,6 +38,7 @@ function fakeRedis() {
       return counters.has(key) ? String(counters.get(key)) : null;
     },
     async publish(channel: string, message: string) {
+      published.push(message);
       for (const subscriber of subscribers) subscriber.emit('message', channel, message);
       return subscribers.length;
     },
@@ -45,7 +48,7 @@ function fakeRedis() {
       return subscriber;
     },
   };
-  return { redis: { client } as unknown as RedisService, counters };
+  return { redis: { client } as unknown as RedisService, counters, published };
 }
 
 describe('MeEventsHub', () => {
@@ -81,6 +84,39 @@ describe('MeEventsHub', () => {
     expect(alexOnTwo).toHaveLength(2);
   });
 
+  it("tells people's open streams something without a number, so a reconnect that missed it isn't behind", async () => {
+    const { redis, counters, published } = fakeRedis();
+    const one = new MeEventsHub(redis);
+    const two = new MeEventsHub(redis);
+    await one.onApplicationBootstrap();
+    await two.onApplicationBootstrap();
+    const alexOnTwo: MeEvent[] = [];
+    const samOnOne: MeEvent[] = [];
+    const danaOnOne: MeEvent[] = [];
+    two.subscribe(ALEX, (event) => alexOnTwo.push(event));
+    one.subscribe(SAM.toUpperCase(), (event) => samOnOne.push(event));
+    one.subscribe(DANA, (event) => danaOnOne.push(event));
+
+    const data = { workspaceId: 'ws1', chatId: 'c1' };
+    await one.tell('chat.messages.updated', [ALEX, SAM], data);
+    expect(alexOnTwo).toEqual([{ id: null, type: 'chat.messages.updated', data }]);
+    expect(samOnOne).toEqual(alexOnTwo);
+    expect(danaOnOne).toEqual([]);
+    expect(counters.size).toBe(0);
+    expect(await two.lastId(ALEX)).toBe(0);
+    // An API from before these events reads `to` alone, and hands on nothing.
+    expect(JSON.parse(published[0]!)).not.toHaveProperty('to');
+
+    // Nobody to tell: nothing goes out. Redis is away: the event is lost, and nothing throws.
+    await one.tell('chat.messages.updated', [], data);
+    expect(published).toHaveLength(1);
+    redis.client.publish = async () => {
+      throw new Error('Redis is down');
+    };
+    await one.tell('chat.messages.updated', [ALEX], data);
+    expect(alexOnTwo).toHaveLength(1);
+  });
+
   it('ends the streams still open when the server stops, and forgets the ones that ended', async () => {
     const { redis } = fakeRedis();
     const hub = new MeEventsHub(redis);
@@ -101,6 +137,7 @@ describe('MeEventsHub', () => {
     hub.subscribe(ALEX, (event) => seen.push(event));
     await redis.client.publish(ME_EVENTS_CHANNEL, 'not json');
     await redis.client.publish(ME_EVENTS_CHANNEL, JSON.stringify({ type: 'agent-files' }));
+    await redis.client.publish(ME_EVENTS_CHANNEL, 'null');
     await hub.publish('agent-files', []);
     expect(seen).toEqual([]);
   });

@@ -31,17 +31,18 @@ describe("item links in chat text", () => {
       ),
     );
     expect(row).not.toMatch(/focus-visible:ring|focus:ring/);
-    expect(row).toContain("has-[[data-record-toggle]:focus-visible]:bg-accent/60");
-    expect(row).toContain("focus-visible:opacity-100");
+    expect(row).toContain("has-[:focus-visible]:[--row:var(--accent)]");
+    // Its arrow shows for the keyboard too.
+    expect(row).toContain("group-has-[[data-record-go]:focus-visible]/record:opacity-100");
     const panel = classesOf(
       renderToStaticMarkup(createElement(RecordPanel, { primary: { label: "Open task", href: props.href, onOpen: () => undefined }, secondary: { label: "Open project", href: "/w/acme/projects/x", onOpen: () => undefined } })),
     );
     expect(panel).not.toMatch(/focus-visible:ring|focus:ring/);
   });
 
-  it("never changes a row's weight when it opens: its title stays medium, the row is only tinted", () => {
+  it("never changes a row's weight when it opens: its title stays medium", () => {
     const row = renderToStaticMarkup(createElement(RecordRow, { id: "row", kind: "task", href: props.href, onGo: () => undefined, icon: null, title: "Draft launch emails" }));
-    expect(row).toContain('<span class="font-medium text-foreground">Draft launch emails</span>');
+    expect(row).toMatch(/<span dir="auto" class="[^"]*\bfont-medium\b[^"]*">Draft launch emails<\/span>/);
     expect(row).toContain('aria-expanded="false"');
   });
 });

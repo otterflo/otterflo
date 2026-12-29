@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -11,8 +11,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@otterflo/ui/components/alert-dialog";
-import { Button } from "@otterflo/ui/components/button";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@otterflo/ui/components/context-menu";
+import { DropRow } from "@otterflo/ui/components/drop-row";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -21,21 +22,23 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
-import { SidebarMenuSkeleton } from "@otterflo/ui/components/sidebar";
+import { RowButton } from "@otterflo/ui/components/panel-row";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
   Tree,
-  TreeAgentDot,
   TreeAgentWorking,
   TreeReadOnly,
   TreeRow,
   TreeRowInput,
   TreeSyncing,
 } from "@otterflo/ui/components/tree";
-import { Add01Icon, ArrowReloadHorizontalIcon, Delete02Icon, Download04Icon, FileAddIcon, File02Icon, FolderAddIcon, HistoryIcon, HugeiconsIcon, Link01Icon, MoreHorizontalIcon, StarIcon, SmileIcon, StarOffIcon, PencilEdit02Icon, Upload01Icon, UserMultipleIcon, ArrowUpRight01Icon } from "@otterflo/ui/lib/icons";
+import { CUT } from "@otterflo/ui/lib/cut-text";
+import { Add01Icon, ArrowReloadHorizontalIcon, Delete02Icon, Download04Icon, FileAddIcon, File02Icon, FolderAddIcon, FolderCheckIcon, HistoryIcon, HugeiconsIcon, Link01Icon, PaintBoardIcon, StarIcon, SmileIcon, StarOffIcon, PencilEdit02Icon, Upload01Icon, UserMultipleIcon, ArrowUpRight01Icon } from "@otterflo/ui/lib/icons";
 import { formatShortcut, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
+import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { composing } from "@/lib/composing";
 import { at, urlIn, type FileRef } from "@/lib/links";
 import { useTreeState, useTreeSyncStatus, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { childrenOf, findChild, getNode, pathOf, type TreeNode } from "@/lib/tree/tree-state";
@@ -53,21 +56,23 @@ import { RepoTreeRows } from "@/features/github/repo-view";
 import { NodeFaces } from "@/features/live/node-faces";
 import { openNewDesign } from "@/features/design/new-design/store";
 import { currentPath, displayName, fileRole, isDesignNode, isOneItemFolder, isProjectsFolderPath, isSkillNode, NEW_PAGE_NAME, PROJECTS_FOLDER_LABEL, renamedName, renameParts } from "./display-name";
+import { moveAmongRows, pressTreeRow } from "@/features/side-panel/panel-keys";
+import { PanelError, PanelNote, TeamBoxesLoading } from "@/features/side-panel/panel-state";
 import { TreeHeading } from "@/features/side-panel/panel-tree";
+import { TeamRowsBox } from "@/features/side-panel/team-box";
 import { NOT_IN_A_PROJECT } from "@/features/side-panel/teamspace-tree";
+import { useFirstFilesFor } from "@/features/onboarding/use-first-day";
 import { tasksUi } from "@/features/tasks/tasks-ui";
-import { ProjectIcon } from "@/features/tasks/work-icons";
-import { explorerRows, isHiddenName, orderedRoots, type ExplorerRow } from "./explorer-rows";
-import { PluginsActivityIcon } from "@otterflo/ui/lib/activity-icons";
+import { answerDrag, dropFolderOfNode, explorerRows, HIDDEN_ROW, isHiddenName, nodeIdAt, orderedRoots, rowsByTeam, type ExplorerRow } from "./explorer-rows";
 import { compactId, readableSlug } from "@/lib/links";
 import { useFavoriteActions, useFavorites } from "@/features/side-panel/favorites";
 import { openRowMenu } from "@/features/side-panel/row-menu";
 import { favoriteTarget } from "@/features/side-panel/favorite-target";
-import { DesignIcon, FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
+import { FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
 import { filesStore, useFilesState } from "./files-store";
 import { NodeIcon } from "./node-icon";
 import { FolderIconDialog, ItemIcon, iconNodeId } from "@/features/icons";
-import { showsAgentEdit } from "./review";
+import { ROLE_DRAWINGS } from "@/features/icons/drawings";
 import { DOWNLOAD_URL_TYPE, downloadUrlValue, HOVER_DELAY_MS, pageDownloadsBase, useDownloadLinks, type DownloadLinks } from "./drag-out";
 import { checkMove, freeName, targetFolderId } from "./tree-ops";
 import { useFileActions } from "./use-file-actions";
@@ -84,16 +89,16 @@ import { useShowHiddenFiles } from "./hidden-files";
 
 const NODE_DRAG_TYPE = "application/x-otterflo-node";
 
-/**
- * A link that opens a node in Files, where it was copied (contracts/web-addresses.md): a file, or
- * a design in its editor, `/w/{ws}/files/{name}-{id}`.
- */
 /** Whether `nodeId` is inside the folder `folderId` (at any depth). */
 function isInside(state: Parameters<typeof getNode>[0], nodeId: string, folderId: string): boolean {
   for (let node = getNode(state, nodeId); node?.parentId; node = getNode(state, node.parentId)) if (node.parentId === folderId) return true;
   return false;
 }
 
+/**
+ * A link that opens a node in Files, where it was copied (contracts/web-addresses.md): a file, or
+ * a design in its editor, `/w/{ws}/files/{name}-{id}`.
+ */
 export function fileLink(workspaceSlug: string, node: FileRef): string {
   return urlIn(workspaceSlug, at.file(node));
 }
@@ -103,14 +108,15 @@ export type FilesTreeScope = "teams" | "private";
 
 /**
  * A file tree in the Home side panel (W04; contracts/side-panel.md): the team folders, for the
- * Teamspaces section, or the person's Private files, for Private. The rows are the folders and
- * files as they are on disk; a teamspace draws its Projects folder as the "Projects" label (its
- * projects right under it, drops and ··· its folder's), then "Not in a project" over the rest, its
- * Tasks folder first, and ends with its Plugins row. A project's Tasks folder comes first in it. Click a file or a design to open it
- * (⌘↵ on a design opens it full width in Design), a folder to open or close it. Drag to move,
- * drop files from the computer to upload, drag a file out of the browser to save a copy on the
- * computer (Chromium, ./drag-out), right-click or ··· for more. Keys: arrows move, Enter opens,
- * F2 renames, ⌫ deletes, the menu key (or ⇧F10) opens the row's menu.
+ * Team Folders section, each with its rows in a box of its own color, or the person's Private files,
+ * for Private. The rows are the folders and files as they are on disk; a teamspace draws its
+ * Projects folder as the "Projects" label (its projects right under it, drops and ··· its folder's),
+ * then "Not in a project" over the rest, its Tasks folder first, and ends with its Plugins row. A
+ * project's Tasks folder comes first in it. Click a file or a design to open it (⌘↵ on a design opens
+ * it full width in Design), a folder to open or close it. Drag to move, drop files from the computer
+ * to upload, drag a file out of the browser to save a copy on the computer (Chromium, ./drag-out),
+ * right-click or ··· for more. Keys: arrows move, over the last row into the section after it, Enter
+ * opens, F2 renames, ⌫ deletes, the menu key (or ⇧F10) opens the row's menu.
  */
 export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   const { workspace } = useActiveWorkspace();
@@ -125,6 +131,9 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   const [previewTabs] = usePreviewTabs();
   const navigate = useNavigate();
   const { byRoot, order } = useTeamsByRoot();
+  // The boxes' colors come from the teams: until they are read, the rows are still loading. When they can't be read, the files still show.
+  const teams = useQuery(teamsQuery(workspace.id));
+  const teamsLoading = teams.isLoading;
   const canWrite = useCanWrite();
   const agents = useAgentActivity();
   const syncing = useSyncActivity();
@@ -140,6 +149,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   const roots = useMemo(() => allRoots.filter((root) => isMyFilesRoot(root) === (scope === "private")), [allRoots, scope]);
   // The side panel's ··· › Show hidden files: dot-named files and folders show, dimmed.
   const showHidden = useShowHiddenFiles();
+  const firstFiles = useFirstFilesFor(state);
   const rows = useMemo(
     () =>
       explorerRows(state, roots, files.expanded, files.edit, {
@@ -148,9 +158,11 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
         sourcesFor: (root) => !isMyFilesRoot(root),
         // A teamspace draws its Projects folder as the "Projects" label, as every activity's panel does.
         projectLabelsFor: (root) => scope === "teams" && !isMyFilesRoot(root),
+        dropsFor: (root) => scope === "teams" && canWrite(root.id, root.id),
+        firstFilesFor: (root) => scope === "teams" && root.id === firstFiles && canWrite(root.id, root.id),
         showHidden,
       }),
-    [state, roots, files.expanded, files.edit, scope, byRoot, showHidden],
+    [state, roots, files.expanded, files.edit, scope, byRoot, canWrite, firstFiles, showHidden],
   );
   const general = allRoots.find((root) => byRoot.get(root.id)?.isGeneral) ?? allRoots.find((root) => !isMyFilesRoot(root)) ?? null;
   /** Where a new item or a drop with no folder goes: General for teamspaces, Private itself for Private. */
@@ -171,6 +183,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   const uploadTarget = useRef<string | null>(null);
   const expandTimer = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
+  const wentOnFrom = useRef<HTMLElement | null>(null);
 
   // A first visit opens General in the tree, as on the first-run board (W03); Files Home shows beside it (W139).
   useEffect(() => {
@@ -250,7 +263,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
     store.startEdit({ mode: "rename", nodeId: node.id });
   }
 
-  /** Open in Design: the design full width in Design. Files keeps it open in its tab, selected. */
+  /** Open in Designs: the design full width in Designs. Files keeps it open in its tab, selected. */
   function openInDesign(node: TreeNode) {
     actions.show(node.id);
     void navigate(at.design(node));
@@ -306,6 +319,31 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
     });
   }
 
+  /**
+   * After a name was typed: the keyboard goes on from the row that has it, or from its folder's while
+   * something new is being saved, unless something else has the focus by then.
+   */
+  function goOnFrom(id: string) {
+    requestAnimationFrame(() => {
+      const focused = document.activeElement;
+      if (focused !== document.body && focused !== wentOnFrom.current) return;
+      const tree = treeRef.current;
+      // Private itself has no row: the one Tab comes to stands in for it.
+      const row =
+        tree?.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(id)}"]`) ??
+        tree?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]') ??
+        null;
+      wentOnFrom.current = row;
+      row?.focus();
+    });
+  }
+
+  /** The row that has the focus by a click, by Tab or by the arrow keys is the one Tab comes back to. */
+  function onTreeFocus(event: FocusEvent<HTMLDivElement>) {
+    const key = (event.target as HTMLElement).closest<HTMLElement>("[data-row-key]")?.dataset.rowKey;
+    if (key) setFocusId(key);
+  }
+
   /** The row ← goes to: the nearest folder above that has a row (a project's is its teamspace's, past the Projects label). */
   function nearestRowAbove(node: TreeNode): string | null {
     for (let id = node.parentId; id; id = getNode(state, id)?.parentId ?? null) if (keyedRows.some((entry) => entry.key === id)) return id;
@@ -323,27 +361,16 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
 
   function onTreeKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.target instanceof HTMLInputElement) return;
+    // ↑ and ↓ through every row, those of From chats, a repo and a database too. At the ends the panel goes on.
+    if (moveAmongRows(event)) return;
     const target = (event.target as HTMLElement).closest<HTMLElement>("[data-row-key]");
     const index = keyedRows.findIndex((entry) => entry.key === target?.dataset.rowKey);
     const entry = keyedRows[index];
-    if (!entry || !target) return;
+    if (!entry || !target) {
+      pressTreeRow(event);
+      return;
+    }
     switch (event.key) {
-      case "ArrowDown":
-        event.preventDefault();
-        focusRow(keyedRows[index + 1]?.key);
-        return;
-      case "ArrowUp":
-        event.preventDefault();
-        focusRow(keyedRows[index - 1]?.key);
-        return;
-      case "Home":
-        event.preventDefault();
-        focusRow(keyedRows[0]?.key);
-        return;
-      case "End":
-        event.preventDefault();
-        focusRow(keyedRows[keyedRows.length - 1]?.key);
-        return;
       case "ContextMenu":
         event.preventDefault();
         openRowMenu(target);
@@ -412,28 +439,31 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
     return null;
   }
 
-  /** Where a drop on a row lands: the folder itself, else the row's folder (a design counts as a file). */
-  const dropFolderId = (node: TreeNode) => (node.kind === "folder" && !isOneItemFolder(node, state) ? node.id : node.parentId);
-
+  /** Over a row, a label or a team folder's box, which is that folder: its edges, and lines in it that are no folder or file. */
   function onRowDragOver(event: DragEvent, node: TreeNode) {
     const kind = dragKind(event);
-    if (!kind) return;
-    const folderId = dropFolderId(node);
-    if (!folderId || !writable(folderId)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.dataTransfer.dropEffect = kind === "node" ? "move" : "copy";
+    const folderId = kind ? dropFolderOfNode(state, node) : null;
+    if (!folderId) return;
+    // A closed folder opens for a drag that rests on it, not for one that has gone on.
+    if (expandTimer.current?.id !== node.id) stopExpanding();
+    if (!answerDrag(event, kind === "node" ? "move" : "copy", writable(folderId))) {
+      setDropTargetId(null);
+      return;
+    }
     setDropTargetId(folderId);
-    if (folderId === node.id && !files.expanded.has(node.id) && expandTimer.current?.id !== node.id) {
-      if (expandTimer.current) clearTimeout(expandTimer.current.timer);
+    if (folderId === node.id && !files.expanded.has(node.id) && !expandTimer.current) {
       expandTimer.current = { id: node.id, timer: setTimeout(() => store.setExpanded(node.id, true), 600) };
     }
   }
 
-  function endDrag() {
-    setDropTargetId(null);
+  function stopExpanding() {
     if (expandTimer.current) clearTimeout(expandTimer.current.timer);
     expandTimer.current = null;
+  }
+
+  function endDrag() {
+    setDropTargetId(null);
+    stopExpanding();
   }
 
   /** A From chats file dropped on a folder: a copy goes there (" 2" when the name is taken); the chat keeps its own. */
@@ -456,11 +486,12 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   }
 
   function onRowDrop(event: DragEvent, node: TreeNode) {
-    const folderId = dropFolderId(node);
+    const folderId = dropFolderOfNode(state, node);
     endDrag();
     if (!folderId) return;
     event.preventDefault();
     event.stopPropagation();
+    if (!writable(folderId)) return;
     const chatFile = decodeDraggedChatFile(event.dataTransfer.getData(CHAT_FILE_DRAG_TYPE));
     if (chatFile) {
       void copyChatFile(chatFile, folderId);
@@ -468,13 +499,12 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
     }
     const dragged = event.dataTransfer.getData(NODE_DRAG_TYPE);
     const dropped = Array.from(event.dataTransfer.files);
-    // Git owns a repo folder: ask first, beside the repo or into it (W114c, features/github).
+    // Git owns a repo folder: ask first, beside the repo or into it (features/github).
     const repo = repos.containing(folderId);
     if (repo && (dragged || dropped.length > 0)) {
       const beside = repo.folder.parentId;
       const besideNode = beside ? getNode(state, beside) : undefined;
       if (!beside || !besideNode) return;
-      const row = (event.currentTarget as HTMLElement).getBoundingClientRect();
       const draggedNode = dragged ? getNode(state, dragged) : undefined;
       askRepoDrop({
         workspaceId: workspace.id,
@@ -482,7 +512,6 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
         folderName: repo.folder.name,
         besideName: besideNode.name,
         label: dropLabel(draggedNode ? [displayName(draggedNode, state)] : dropped.map((file) => file.name)),
-        at: { x: row.right + 14, y: Math.max(8, row.top - 22) },
         putBeside: async () => {
           if (!dragged) return (await actions.upload(beside, dropped)).length > 0;
           const problem = checkMove(state, dragged, beside);
@@ -519,8 +548,13 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
     if (dropped.length > 0) void actions.upload(folderId, dropped);
   }
 
+  const groups = useMemo(() => rowsByTeam(rows), [rows]);
+
   const menuNode = menuNodeId ? getNode(state, menuNodeId) ?? null : null;
-  const loading = !state.loaded && (sync.status === "loading" || sync.status === "idle");
+  const menuTeam = menuNode?.parentId === null ? byRoot.get(menuNode.id) : undefined;
+  const loading = (!state.loaded && (sync.status === "loading" || sync.status === "idle")) || (scope === "teams" && teamsLoading);
+  /** Where a file from the computer lands beside the rows. Nowhere while they load: nobody sees yet which folder is which. */
+  const ground = home && !loading && writable(home.id) ? home : null;
 
   const menuFavorite = favoriteTarget(menuNode, state);
   const favoriteOfMenu = menuFavorite
@@ -530,43 +564,160 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
       }
     : null;
 
+  const drawRow = (row: ExplorerRow): ReactNode =>
+    row.type === "create" ? (
+      <TreeRow
+        key={`create-${row.parentId}`}
+        depth={row.depth}
+        icon={row.kind === "folder" ? <FolderIcon /> : <FileIcon name="new.txt" />}
+      >
+        <NameField
+          initial={row.kind === "folder" ? "New folder" : "Untitled.txt"}
+          label={row.kind === "folder" ? "Folder name" : "File name"}
+          onCommit={async (name) => {
+            store.startEdit(null);
+            const made = name ? await actions.create(row.parentId, name, row.kind) : null;
+            if (made) goOnFrom(made.id);
+          }}
+          onCancel={() => store.startEdit(null)}
+          onSettled={() => goOnFrom(row.parentId)}
+        />
+      </TreeRow>
+    ) : row.type === "sources" ? (
+      // Databases mounted in an open team folder come first in it (W39, features/sources).
+      <TeamSourceRows key={`sources-${row.root.id}`} rootId={row.root.id} depth={row.depth} />
+    ) : row.type === "heading" ? (
+      row.heading === "projects" ? (
+        // The teamspace's real Projects folder, drawn as a label: drops land in it, and its ··· has its actions.
+        <TreeHeading
+          key={`heading-projects-${row.root.id}`}
+          depth={row.depth}
+          data-node-id={row.folder.id}
+          dropTarget={dropTargetId === row.folder.id}
+          onDragOver={(event) => onRowDragOver(event, row.folder)}
+          onDrop={(event) => onRowDrop(event, row.folder)}
+          onDragEnd={endDrag}
+          actions={<LabelMoreButton label="Projects" />}
+        >
+          {PROJECTS_FOLDER_LABEL}
+        </TreeHeading>
+      ) : (
+        <TreeHeading key={`heading-rest-${row.root.id}`} depth={row.depth}>
+          {NOT_IN_A_PROJECT}
+        </TreeHeading>
+      )
+    ) : row.type === "drop" ? (
+      // Where the first files go. What is dragged from the tree lands there by the folder's box.
+      <DropRow
+        key={`drop-${row.root.id}`}
+        label="Drop files here"
+        level={row.depth}
+        onFiles={(files) => void actions.upload(row.root.id, files)}
+        onDragEnter={() => setDropTargetId(null)}
+      />
+    ) : row.type === "plugins" ? (
+      <PluginsRow
+        key={pluginsRowKey(row.root.id)}
+        rowKey={pluginsRowKey(row.root.id)}
+        depth={row.depth}
+        focusable={currentFocus === pluginsRowKey(row.root.id)}
+        onOpen={() => {
+          setFocusId(pluginsRowKey(row.root.id));
+          openPlugins(row.root);
+        }}
+      />
+    ) : (
+      <Fragment key={row.node.id}>
+        <ExplorerNodeRow
+          node={row.node}
+          label={displayName(row.node, state)}
+          role={fileRole(row.node, state)}
+          taskStatus={row.node.kind === "file" ? (taskFiles.taskOf(row.node)?.status ?? null) : null}
+          depth={row.depth}
+          team={row.node.parentId === null ? byRoot.get(row.node.id) : undefined}
+          expanded={row.node.kind === "folder" && !isOneItemFolder(row.node, state) ? files.expanded.has(row.node.id) : undefined}
+          selected={files.selectedId === row.node.id}
+          focusable={currentFocus === row.node.id}
+          renaming={files.edit?.mode === "rename" && files.edit.nodeId === row.node.id}
+          dropTarget={dropTargetId === row.node.id}
+          menuOpen={menuNodeId === row.node.id}
+          repo={repos.mountOf(row.node)}
+          repoBranch={repos.mountOf(row.node) ? (viewedRef(files.tabs.active, repos.mountOf(row.node)!) ?? null) : null}
+          presence={
+            // Who else has the file open (the live view, features/live).
+            row.node.kind === "file" || isDesignNode(row.node, state) ? (
+              <NodeFaces nodeId={row.node.id} edgeClassName="border-(--row)" />
+            ) : null
+          }
+          trailing={
+            agents.nodes.has(row.node.id) ? (
+              <TreeAgentWorking />
+            ) : syncing.busyNodes.has(row.node.id) || busyFolders.has(row.node.id) ? (
+              <TreeSyncing />
+            ) : sharedPeople.get(row.node.id)?.length ? (
+              <TreeShared people={sharedPeople.get(row.node.id)!} />
+            ) : row.node.parentId === null && !canWrite(row.node.id) ? (
+              <TreeReadOnly />
+            ) : fileRole(row.node, state) === "project" ? (
+              <ProjectProgress progress={progressOf(row.node.parentId)} />
+            ) : fileRole(row.node, state) === "projectFolder" && !files.expanded.has(row.node.id) ? (
+              <ProjectProgress progress={progressOf(row.node.id)} />
+            ) : null
+          }
+          onActivate={() => activate(row.node)}
+          onKeep={() => store.keepTab(row.node.id)}
+          onToggle={() => store.setExpanded(row.node.id, !files.expanded.has(row.node.id))}
+          onRename={async (name) => {
+            store.startEdit(null);
+            // A project.md row is the project: renaming it renames the project's folder.
+            if (fileRole(row.node, state) === "project" && row.node.parentId) await actions.rename(row.node.parentId, name);
+            else await actions.rename(row.node.id, name);
+          }}
+          onCancelRename={() => store.startEdit(null)}
+          onNamed={() => goOnFrom(row.node.id)}
+          onDragOver={(event) => onRowDragOver(event, row.node)}
+          onDrop={(event) => onRowDrop(event, row.node)}
+          onDragEnd={endDrag}
+          downloadLinks={downloadLinks}
+        />
+        {/* An open repo folder lists the repo's files at its branch (W114a, features/github). */}
+        {repos.mountOf(row.node) && files.expanded.has(row.node.id) ? (
+          <RepoTreeRows mount={repos.mountOf(row.node)!} depth={row.depth + 1} refName={viewedRef(files.tabs.active, repos.mountOf(row.node)!)} />
+        ) : null}
+      </Fragment>
+    );
+
   if (scope === "private" && state.loaded && !home) return null;
   return (
     <>
       <div
         className="px-2"
         onDragOver={(event) => {
-          if (dragKind(event) !== "files" || !home) return;
-          event.preventDefault();
-          setDropTargetId(home.id);
+          if (dragKind(event) !== "files") return;
+          answerDrag(event, "copy", ground !== null);
+          setDropTargetId(ground?.id ?? null);
         }}
         onDragLeave={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) endDrag();
         }}
         onDrop={(event) => {
           endDrag();
-          if (!home || event.dataTransfer.files.length === 0) return;
+          if (!ground || event.dataTransfer.files.length === 0) return;
           event.preventDefault();
-          void actions.upload(home.id, Array.from(event.dataTransfer.files));
+          void actions.upload(ground.id, Array.from(event.dataTransfer.files));
         }}
       >
+        {scope === "teams" && teams.isLoadingError && state.loaded ? <PanelError what="everything about the team folders" onRetry={() => void teams.refetch()} /> : null}
         {loading ? (
           scope === "teams" ? (
-            <div className="flex flex-col" aria-busy="true" aria-label="Loading files">
-              {Array.from({ length: 6 }, (_, index) => (
-                <SidebarMenuSkeleton key={index} showIcon />
-              ))}
-            </div>
+            <TeamBoxesLoading label="Loading files" />
           ) : null
         ) : sync.status === "error" && !state.loaded ? (
           scope === "teams" ? (
-            <div className="flex flex-col items-start gap-2 px-1.5 pt-2 text-xs text-muted-foreground">
-              Can't load the files.
-              <Button size="sm" variant="outline" onClick={() => session?.sync.reconnectNow()}>
-                Try again
-              </Button>
-            </div>
+            <PanelError what="the files" onRetry={() => session?.sync.reconnectNow()} />
           ) : null
+        ) : scope === "teams" && roots.length === 0 ? (
+          <PanelNote>No team folders yet</PanelNote>
         ) : (
           <ContextMenu
             onOpenChange={(open) => {
@@ -578,127 +729,30 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
                 <Tree
                   ref={treeRef}
                   aria-label={scope === "private" ? "Private" : "Team Folders"}
+                  // Private has no box: its icons stand under those in the boxes, on the panel's own ground.
+                  className={scope === "private" ? "[--row-rest:var(--sidebar)] [--tree-start:7px]" : "gap-1"}
+                  onFocus={onTreeFocus}
                   onKeyDown={onTreeKeyDown}
-                  onContextMenu={(event) => {
-                    const id = (event.target as HTMLElement).closest<HTMLElement>("[data-node-id]")?.dataset.nodeId;
-                    setMenuNodeId(id ?? (scope === "private" ? (home?.id ?? null) : null));
-                  }}
+                  onContextMenu={(event) => setMenuNodeId(nodeIdAt(event.target as HTMLElement) ?? (scope === "private" ? (home?.id ?? null) : null))}
                 />
               }
             >
               {/* Private opens with From chats first in it (contracts/product-api.md, "From chats"). */}
-              {scope === "private" && home ? <FromChatsRows workspaceId={workspace.id} depth={0} /> : null}
-              {rows.map((row) =>
-                row.type === "create" ? (
-                  <TreeRow
-                    key={`create-${row.parentId}`}
-                    depth={row.depth}
-                    icon={row.kind === "folder" ? <FolderIcon /> : <FileIcon name="new.txt" />}
+              {scope === "private" && home ? <FromChatsRows workspaceId={workspace.id} depth={0} focusable={currentFocus === null} /> : null}
+              {groups.map(({ root, rows }) =>
+                root ? (
+                  <TeamRowsBox
+                    key={root.id}
+                    rootId={root.id}
+                    team={byRoot.get(root.id)}
+                    selected={rows.length === 1 && files.selectedId === root.id && dropTargetId !== root.id}
+                    onDragOver={(event) => onRowDragOver(event, root)}
+                    onDrop={(event) => onRowDrop(event, root)}
                   >
-                    <NameField
-                      initial={row.kind === "folder" ? "New folder" : "Untitled.txt"}
-                      label={row.kind === "folder" ? "Folder name" : "File name"}
-                      onCommit={async (name) => {
-                        store.startEdit(null);
-                        if (name) await actions.create(row.parentId, name, row.kind);
-                      }}
-                      onCancel={() => store.startEdit(null)}
-                    />
-                  </TreeRow>
-                ) : row.type === "sources" ? (
-                  // Databases mounted in an open team folder come first in it (W39, features/sources).
-                  <TeamSourceRows key={`sources-${row.root.id}`} rootId={row.root.id} depth={row.depth} />
-                ) : row.type === "heading" ? (
-                  row.heading === "projects" ? (
-                    // The teamspace's real Projects folder, drawn as a label: drops land in it, and its ··· has its actions.
-                    <TreeHeading
-                      key={`heading-projects-${row.root.id}`}
-                      depth={row.depth}
-                      data-node-id={row.folder.id}
-                      dropTarget={dropTargetId === row.folder.id}
-                      onDragOver={(event) => onRowDragOver(event, row.folder)}
-                      onDrop={(event) => onRowDrop(event, row.folder)}
-                      onDragEnd={endDrag}
-                      actions={<LabelMoreButton label="Projects" />}
-                    >
-                      {PROJECTS_FOLDER_LABEL}
-                    </TreeHeading>
-                  ) : (
-                    <TreeHeading key={`heading-rest-${row.root.id}`} depth={row.depth}>
-                      {NOT_IN_A_PROJECT}
-                    </TreeHeading>
-                  )
-                ) : row.type === "plugins" ? (
-                  <PluginsRow
-                    key={pluginsRowKey(row.root.id)}
-                    rowKey={pluginsRowKey(row.root.id)}
-                    depth={row.depth}
-                    focusable={currentFocus === pluginsRowKey(row.root.id)}
-                    onOpen={() => {
-                      setFocusId(pluginsRowKey(row.root.id));
-                      openPlugins(row.root);
-                    }}
-                  />
+                    {rows.map(drawRow)}
+                  </TeamRowsBox>
                 ) : (
-                  <Fragment key={row.node.id}>
-                    <ExplorerNodeRow
-                      node={row.node}
-                      label={displayName(row.node, state)}
-                      role={fileRole(row.node, state)}
-                      taskStatus={row.node.kind === "file" ? (taskFiles.taskOf(row.node)?.status ?? null) : null}
-                      depth={row.depth}
-                      team={row.node.parentId === null ? byRoot.get(row.node.id) : undefined}
-                      expanded={row.node.kind === "folder" && !isOneItemFolder(row.node, state) ? files.expanded.has(row.node.id) : undefined}
-                      selected={files.selectedId === row.node.id}
-                      focusable={currentFocus === row.node.id}
-                      renaming={files.edit?.mode === "rename" && files.edit.nodeId === row.node.id}
-                      dropTarget={dropTargetId === row.node.id}
-                      repo={repos.mountOf(row.node)}
-                      repoBranch={repos.mountOf(row.node) ? (viewedRef(files.tabs.active, repos.mountOf(row.node)!) ?? null) : null}
-                      presence={
-                        // Who else has the file open (the live view, features/live).
-                        row.node.kind === "file" || isDesignNode(row.node, state) ? (
-                          <NodeFaces nodeId={row.node.id} edgeClassName={files.selectedId === row.node.id ? "border-tint" : "border-sidebar"} />
-                        ) : null
-                      }
-                      trailing={
-                        agents.nodes.has(row.node.id) ? (
-                          <TreeAgentWorking />
-                        ) : syncing.busyNodes.has(row.node.id) || busyFolders.has(row.node.id) ? (
-                          <TreeSyncing />
-                        ) : showsAgentEdit(row.node, files.kept[row.node.id] ?? null) ? (
-                          <TreeAgentDot />
-                        ) : sharedPeople.get(row.node.id)?.length ? (
-                          <TreeShared people={sharedPeople.get(row.node.id)!} />
-                        ) : row.node.parentId === null && !canWrite(row.node.id) ? (
-                          <TreeReadOnly />
-                        ) : fileRole(row.node, state) === "project" ? (
-                          <ProjectProgress progress={progressOf(row.node.parentId)} />
-                        ) : fileRole(row.node, state) === "projectFolder" && !files.expanded.has(row.node.id) ? (
-                          <ProjectProgress progress={progressOf(row.node.id)} />
-                        ) : null
-                      }
-                      onActivate={() => activate(row.node)}
-                      onKeep={() => store.keepTab(row.node.id)}
-                      onToggle={() => store.setExpanded(row.node.id, !files.expanded.has(row.node.id))}
-                      onRename={async (name) => {
-                        store.startEdit(null);
-                        // A project.md row is the project: renaming it renames the project's folder.
-                        if (fileRole(row.node, state) === "project" && row.node.parentId) await actions.rename(row.node.parentId, name);
-                        else await actions.rename(row.node.id, name);
-                      }}
-                      onCancelRename={() => store.startEdit(null)}
-                      onDragOver={(event) => onRowDragOver(event, row.node)}
-                      onDrop={(event) => onRowDrop(event, row.node)}
-                      onDragEnd={endDrag}
-                      downloadLinks={downloadLinks}
-                    />
-                    {/* An open repo folder lists the repo's files at its branch (W114a, features/github). */}
-                    {repos.mountOf(row.node) && files.expanded.has(row.node.id) ? (
-                      <RepoTreeRows mount={repos.mountOf(row.node)!} depth={row.depth + 1} refName={viewedRef(files.tabs.active, repos.mountOf(row.node)!)} />
-                    ) : null}
-                    {/* Databases mounted in an open team folder come first in it (W39, features/sources). */}
-                  </Fragment>
+                  rows.map(drawRow)
                 ),
               )}
             </ContextMenuTrigger>
@@ -716,7 +770,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
                 onRename={startRename}
                 onHistory={(node) => {
                   actions.open(node.id);
-                  store.setHistoryOpen(true);
+                  store.openHistory(node.id);
                 }}
                 onDownload={(node) => void actions.download(node.id)}
                 onCopyLink={(node) => {
@@ -728,6 +782,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
                 onDelete={(node) => setConfirmDelete(node)}
                 onChangeIcon={(node) => setIconFolder({ id: node.id, name: displayName(node, state) })}
                 onNewProject={(node) => tasksUi.openCreateProject({ teamId: byRoot.get(node.rootId)?.id })}
+                onOpenTeamPage={menuTeam ? () => void navigate(at.teamspace(menuTeam)) : undefined}
                 onShare={myFilesRootId ? (node) => (node.rootId === myFilesRootId && node.id !== myFilesRootId ? () => setSharing(node) : null) : undefined}
               />
             </ContextMenuContent>
@@ -801,7 +856,7 @@ function PluginsRow({ rowKey, depth, focusable, onOpen }: { rowKey: string; dept
       tabIndex={focusable ? 0 : -1}
       depth={depth}
       className="mt-1"
-      icon={<HugeiconsIcon icon={PluginsActivityIcon} strokeWidth={1.5} aria-hidden />}
+      icon={<ColorIcon name={ROLE_DRAWINGS.plugins} />}
       onClick={onOpen}
     >
       Plugins
@@ -821,6 +876,7 @@ function ExplorerNodeRow({
   focusable,
   renaming,
   dropTarget,
+  menuOpen,
   repo,
   repoBranch,
   trailing,
@@ -830,13 +886,14 @@ function ExplorerNodeRow({
   onToggle,
   onRename,
   onCancelRename,
+  onNamed,
   onDragOver,
   onDrop,
   onDragEnd,
   downloadLinks,
 }: {
   node: TreeNode;
-  /** The name shown (W74): pages without ".md", a project.md as its project. */
+  /** The name shown (./display-name): a file's whole name, a project.md as its project. */
   label: string;
   role: ReturnType<typeof fileRole>;
   taskStatus: TaskStatus | null;
@@ -847,6 +904,8 @@ function ExplorerNodeRow({
   focusable: boolean;
   renaming: boolean;
   dropTarget: boolean;
+  /** The row's menu is open: the row stays lit while the pointer is in the menu. */
+  menuOpen: boolean;
   /** The GitHub repo mounted at this folder (features/github): its mark, branch and pull requests. */
   repo?: RepoMount | null;
   /** The branch its open code tab shows, else its default. */
@@ -860,6 +919,8 @@ function ExplorerNodeRow({
   onToggle: () => void;
   onRename: (name: string) => Promise<void>;
   onCancelRename: () => void;
+  /** Its name was typed, and ↵ or Esc ended that. */
+  onNamed: () => void;
   onDragOver: (event: DragEvent) => void;
   onDrop: (event: DragEvent) => void;
   onDragEnd: () => void;
@@ -889,15 +950,17 @@ function ExplorerNodeRow({
   ) : (
     <ItemIcon nodeId={iconNodeId(node, role)} fallback={<NodeIcon nodeId={node.id} name={node.name} mediaType={node.mediaType} role={role} status={taskStatus} />} />
   );
-  // Renaming a page edits its name before ".md" (W74); a project.md row renames its project.
+  // A project.md row renames its project.
   const rename = role === "project" ? { value: label, suffix: null } : renameParts(node.name);
 
   return (
     <TreeRow
       data-node-id={node.id}
       data-row-key={node.id}
+      data-box-head={isRoot ? "" : undefined}
+      data-menu-open={menuOpen ? "" : undefined}
       // A hidden file (a dot name), shown from the side panel's ···: dimmed.
-      className={isHiddenName(node.name) ? "opacity-60" : undefined}
+      className={isHiddenName(node.name) ? HIDDEN_ROW : undefined}
       tabIndex={focusable ? 0 : -1}
       depth={depth}
       expanded={expanded}
@@ -950,61 +1013,57 @@ function ExplorerNodeRow({
             return name ? onRename(name) : Promise.resolve(onCancelRename());
           }}
           onCancel={onCancelRename}
+          onSettled={onNamed}
         />
       ) : (
         <>
-          <span className="truncate">{label}</span>
-          {repo ? <RepoBadge branch={repoBranch ? (taskIdFromBranch(repoBranch) ?? repoBranch) : (repo.defaultBranch ?? null)} pulls={repo.openPullRequests} /> : null}
+          <span {...CUT} className="truncate">
+            {label}
+          </span>
+          {repo && repoBranch && repoBranch !== repo.defaultBranch ? <RepoBadge branch={taskIdFromBranch(repoBranch) ?? repoBranch} /> : null}
         </>
       )}
     </TreeRow>
   );
 }
 
-/** A row's ··· on hover: the row's menu, the one a right click opens (Add to Favorites and the rest). */
+/** A row's ··· on hover: the row's menu, the one a right click opens (Add to Favorites and the rest). The keyboard has the menu key for it. */
 function RowMoreButton() {
   return (
-    <button
-      type="button"
+    <RowButton
+      label="More"
       tabIndex={-1}
-      aria-label="More"
-      className="flex size-5 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground outline-none hover:bg-sidebar-border hover:text-foreground"
       onClick={(event) => {
         event.stopPropagation();
         openRowMenu(event.currentTarget);
       }}
       onPointerDown={(event) => event.stopPropagation()}
-    >
-      <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} className="size-3.5" aria-hidden />
-    </button>
+    />
   );
 }
 
 /**
  * The Projects label's ···: the Projects folder's menu (the one a right click on the label opens).
- * Tab reaches it, though arrow keys pass the label by.
+ * Tab reaches it, though arrow keys pass the label by. On the label's hairline, so it has the ground
+ * of what is around it.
  */
 function LabelMoreButton({ label }: { label: string }) {
   return (
-    <button
-      type="button"
-      aria-label={`${label} options`}
-      className="flex size-5 shrink-0 items-center justify-center rounded-[4px] bg-sidebar text-muted-foreground outline-none hover:bg-sidebar-border hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground"
-      onClick={(event) => {
-        event.stopPropagation();
-        openRowMenu(event.currentTarget);
-      }}
-      onKeyDown={(event) => event.stopPropagation()}
-    >
-      <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} className="size-3.5" aria-hidden />
-    </button>
+    <span className="flex bg-(--team-box,var(--sidebar)) pl-1">
+      <RowButton
+        label={`${label} options`}
+        onClick={(event) => {
+          event.stopPropagation();
+          openRowMenu(event.currentTarget);
+        }}
+      />
+    </span>
   );
 }
 
 /**
  * Naming in place: Enter or leaving the field saves, Esc cancels. The name before the extension
- * starts selected. A page's field holds its name without ".md", shown small and gray after it
- * (W74): the extension stays on commit.
+ * starts selected. An ending that stays (`suffix`, an old design's) stands after the field, small and gray.
  */
 function NameField({
   initial,
@@ -1012,19 +1071,23 @@ function NameField({
   label,
   onCommit,
   onCancel,
+  onSettled,
 }: {
   initial: string;
   suffix?: string | null;
   label: string;
   onCommit: (name: string) => Promise<void> | void;
   onCancel: () => void;
+  /** After either, when it was a key and not a click elsewhere. */
+  onSettled: () => void;
 }) {
   const done = useRef(false);
-  const finish = (value: string | null) => {
+  const finish = (value: string | null, byKey = false) => {
     if (done.current) return;
     done.current = true;
     if (value === null) onCancel();
     else void onCommit(value.trim());
+    if (byKey) onSettled();
   };
   const input = (
     <TreeRowInput
@@ -1039,12 +1102,13 @@ function NameField({
       }}
       onKeyDown={(event) => {
         event.stopPropagation();
+        if (composing(event.nativeEvent)) return;
         if (event.key === "Enter") {
           event.preventDefault();
-          finish(event.currentTarget.value);
+          finish(event.currentTarget.value, true);
         } else if (event.key === "Escape") {
           event.preventDefault();
-          finish(null);
+          finish(null, true);
         }
       }}
       onBlur={(event) => finish(event.currentTarget.value === "" ? null : event.currentTarget.value)}
@@ -1052,9 +1116,9 @@ function NameField({
   );
   if (!suffix) return input;
   return (
-    <span className="-ml-1 flex h-5 w-full min-w-0 items-center rounded-[4px] border border-border-focus bg-background pr-1.5">
+    <span className="-ml-1 flex h-5 w-full min-w-0 items-center rounded-[4px] border border-border-focus bg-field pr-1.5">
       {input}
-      <span aria-hidden className="shrink-0 pl-1 text-2xs text-muted-foreground/70">
+      <span aria-hidden className="shrink-0 pl-1 text-2xs text-muted-foreground">
         {suffix.toLowerCase()}
       </span>
     </span>
@@ -1089,6 +1153,7 @@ function ExplorerMenu({
   onShare,
   onChangeIcon,
   onNewProject,
+  onOpenTeamPage,
 }: {
   node: TreeNode | null;
   writable: boolean;
@@ -1111,6 +1176,8 @@ function ExplorerMenu({
   onChangeIcon?: (node: TreeNode) => void;
   /** New project, in a teamspace's Projects folder (its label's ··· and its row). */
   onNewProject?: (node: TreeNode) => void;
+  /** The team's page, in a team folder's own menu. */
+  onOpenTeamPage?: () => void;
 }) {
   // A design opens like a file, here, or full width in Design; its files are downloaded and dated one by one, inside it.
   const state = useTreeState();
@@ -1125,8 +1192,8 @@ function ExplorerMenu({
         </DropdownMenuItem>
         {design ? (
           <DropdownMenuItem onClick={() => onOpenInDesign(node)}>
-            <DesignIcon tone="plain" />
-            Open in Design
+            <HugeiconsIcon icon={PaintBoardIcon} strokeWidth={1.5} />
+            Open in Designs
             <DropdownMenuShortcut>⌘↵</DropdownMenuShortcut>
           </DropdownMenuItem>
         ) : null}
@@ -1168,10 +1235,19 @@ function ExplorerMenu({
   const projectsFolder = node && node.kind === "folder" && isProjectsFolderPath(currentPath(node, state)) ? node : null;
   return (
     <>
+      {onOpenTeamPage ? (
+        <>
+          <DropdownMenuItem onClick={onOpenTeamPage}>
+            <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={1.5} />
+            Open team page
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+        </>
+      ) : null}
       {projectsFolder && onNewProject ? (
         <>
           <DropdownMenuItem disabled={!writable} onClick={() => onNewProject(projectsFolder)}>
-            <ProjectIcon />
+            <HugeiconsIcon icon={FolderCheckIcon} strokeWidth={1.5} />
             New project
           </DropdownMenuItem>
           <DropdownMenuSeparator />

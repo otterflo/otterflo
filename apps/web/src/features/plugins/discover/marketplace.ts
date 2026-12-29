@@ -1,13 +1,16 @@
 /*
- * Discover (P12 to P15; contracts/lookups.md, "5. Discover"): the marketplace's categories with
- * their icons, which apps a category and a search show, and the words on cards, the app page and
- * the Connected tab. Plain functions, tested on their own.
+ * The apps there are (contracts/lookups.md, "5. Discover"): the marketplace's categories, which apps a
+ * category and a search show, and the words on their cards and their pages. Plain functions, tested on
+ * their own.
  */
-import { matchesQuery } from "../home";
+import type { TagTone } from "@otterflo/ui/components/tag";
+import { ruleWords } from "@otterflo/ui/lib/rule-words";
+import type { EntryOffer } from "../home";
+import { doesWords, matchesQuery } from "../home";
 import type { CatalogEntry, ConnectedRow, MarketplaceCategory, PluginCatalog, PluginRequest, Rule } from "../types";
 
-/** A Discover category: every app, the built-in lookups, or one marketplace category. */
-export type DiscoverCategory = "all" | "lookups" | MarketplaceCategory;
+/** Every app, or those of one marketplace category. */
+export type DiscoverCategory = "all" | MarketplaceCategory;
 
 export const MARKETPLACE: ReadonlyArray<{ id: MarketplaceCategory; title: string }> = [
   { id: "communication", title: "Communication" },
@@ -25,13 +28,7 @@ export const MARKETPLACE: ReadonlyArray<{ id: MarketplaceCategory; title: string
   { id: "other", title: "Other" },
 ];
 
-export const ALL_APPS = { id: "all" as const, title: "All apps" };
-export const BUILT_IN_LOOKUPS = { id: "lookups" as const, title: "Built-in Lookups" };
-
-/** How many built-in lookups there are, until the catalog says (contracts/lookups.md, "The lookups"). */
-export const LOOKUP_COUNT = 64;
-
-/** The lookups' categories by id (contracts/lookups.md, "Categories"): P13's "Pick it in Lookups › Lead gen". */
+/** The lookups' categories by id (contracts/lookups.md, "Categories"), for "Pick it in Built-in Lookups › Lead gen". */
 export const LOOKUP_CATEGORY_TITLES: Record<string, string> = {
   search_seo: "Search & SEO",
   social: "Social media",
@@ -45,42 +42,34 @@ export const LOOKUP_CATEGORY_TITLES: Record<string, string> = {
 };
 
 export function isDiscoverCategory(value: unknown): value is DiscoverCategory {
-  return value === "all" || value === "lookups" || MARKETPLACE.some((category) => category.id === value);
+  return value === "all" || MARKETPLACE.some((category) => category.id === value);
 }
 
 export function categoryInfo(id: DiscoverCategory): { id: DiscoverCategory; title: string } {
-  if (id === "all") return ALL_APPS;
-  if (id === "lookups") return BUILT_IN_LOOKUPS;
+  if (id === "all") return { id, title: "All categories" };
   return MARKETPLACE.find((category) => category.id === id) ?? { id, title: "Other" };
 }
 
-/** An entry's category: the API's, else Other (a server older than Discover). */
+/** An entry's category: the API's, else Other. */
 export const entryCategory = (entry: Pick<CatalogEntry, "category">): MarketplaceCategory => entry.category ?? "other";
 
-/**
- * The category list (P12): All apps, Built-in Lookups, then each category in the marketplace's
- * order with its count. Other shows only when something is in it.
- */
-export function categoryRows(catalog: Pick<PluginCatalog, "entries" | "categories"> | undefined): Array<{ id: DiscoverCategory; title: string; count: number }> {
-  const entries = catalog?.entries ?? [];
-  const lookups = catalog?.categories?.find((category) => category.id === "lookups")?.count ?? LOOKUP_COUNT;
-  const rows = MARKETPLACE.map((category) => ({ ...category, count: entries.filter((entry) => entryCategory(entry) === category.id).length })).filter(
-    (category) => category.id !== "other" || category.count > 0,
-  );
-  return [{ ...ALL_APPS, count: entries.length }, { ...BUILT_IN_LOOKUPS, count: lookups }, ...rows];
+/** The categories to pick from, with how many of these apps each has. One without any is left out, unless it is the one that shows. */
+export function categoryRows(apps: readonly CatalogEntry[], shown: DiscoverCategory = "all"): Array<{ id: DiscoverCategory; title: string; count: number }> {
+  const rows = MARKETPLACE.map((category) => ({ ...category, count: apps.filter((entry) => entryCategory(entry) === category.id).length }));
+  return [{ ...categoryInfo("all"), count: apps.length }, ...rows.filter((row) => row.count > 0 || row.id === shown)];
 }
 
 export type DiscoverSort = "popular" | "name";
 
-/** What "All apps" shows: one category's, the search's, by Popular (popular first, then connected, then name) or by name. */
+/** The apps of a category that a search finds, by its name, what it is or what it does: popular ones first, then connected ones, or by name. */
 export function discoverApps(
   entries: readonly CatalogEntry[],
   options: { category: DiscoverCategory; query: string; sort: DiscoverSort; popular?: readonly string[] },
 ): CatalogEntry[] {
   const shown = entries.filter(
     (entry) =>
-      (options.category === "all" || options.category === "lookups" || entryCategory(entry) === options.category) &&
-      matchesQuery([entry.name, entry.provider, categoryInfo(entryCategory(entry)).title, appSummary(entry)], options.query),
+      (options.category === "all" || entryCategory(entry) === options.category) &&
+      matchesQuery([entry.name, entry.provider, categoryInfo(entryCategory(entry)).title, appSummary(entry), doesWords(entry)], options.query),
   );
   const rank = (entry: CatalogEntry) => {
     const at = options.popular?.indexOf(entry.provider) ?? -1;
@@ -99,7 +88,7 @@ export function popularApps(catalog: Pick<PluginCatalog, "entries" | "popular"> 
   return (catalog?.popular ?? []).flatMap((provider) => entries.filter((entry) => entry.provider === provider));
 }
 
-/** The card's line under the name: what it is, then how many tools. "CRM · 355 tools". */
+/** What an app is, in a word or two, as its page says it. */
 const SUMMARY: Record<string, string> = {
   gmail: "Email",
   imap: "Email",
@@ -107,22 +96,40 @@ const SUMMARY: Record<string, string> = {
   slack: "Messaging",
   discord: "Messaging",
   "google-calendar": "Calendar",
-  hubspot: "CRM",
+  hubspot: "CRM and marketing",
   salesforce: "CRM",
+  "google-contacts": "Contacts",
+  linkedin: "Social",
+  x: "Social",
+  instagram: "Social",
+  facebook: "Social",
+  tiktok: "Social video",
+  "tiktok-business": "Ads",
+  youtube: "Video",
+  reddit: "Communities",
+  "meta-ads": "Ads",
+  "google-ads": "Ads",
+  hootsuite: "Social scheduling",
+  "google-business": "Local listings",
   notion: "Docs and wikis",
   "google-drive": "Files",
   dropbox: "Files",
   linear: "Issues",
   jira: "Issues",
   asana: "Projects",
-  github: "Code",
-  postgres: "Database",
+  zendesk: "Support",
+  intercom: "Support",
   stripe: "Payments",
   shopify: "Store",
   quickbooks: "Accounting",
   xero: "Accounting",
-  zendesk: "Support",
-  intercom: "Support",
+  github: "Code",
+  cloudflare: "DNS and hosting",
+  postgres: "Database",
+  "google-analytics": "Analytics",
+  "search-console": "Search",
+  "google-tag-manager": "Tags",
+  bing: "Search",
   figma: "Design",
   greenhouse: "Recruiting",
 };
@@ -131,6 +138,7 @@ export function appSummary(entry: Pick<CatalogEntry, "provider" | "category">): 
   return SUMMARY[entry.provider] ?? categoryInfo(entryCategory(entry)).title;
 }
 
+/** "CRM and marketing · 6 tools", with More detail. */
 export function toolsLine(entry: Pick<CatalogEntry, "provider" | "category" | "toolCount" | "counts">): string {
   const count = entry.toolCount ?? (entry.counts ? entry.counts.reads + entry.counts.changes : null);
   return count === null ? appSummary(entry) : `${appSummary(entry)} · ${count.toLocaleString("en-US")} ${count === 1 ? "tool" : "tools"}`;
@@ -145,30 +153,36 @@ export function andList(names: readonly string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
-export type CardStatus = { tone: "success" | "warning" | "muted"; label: string; detail: string | null } | null;
+/** What stands at the right of an app's card. */
+export interface CardState {
+  /** How it is: "Connected", "Sign in again". */
+  tag: { tone: TagTone; label: string } | null;
+  /** The same in plain words, where nobody has to act on it: "Sam asked", "In review". */
+  words: string | null;
+  /** What this person can do about it right here. */
+  action: "connect" | "ask" | null;
+}
 
-/**
- * A card's status (P12): Connected with how people sign in, a request with who asked and for which
- * folder, or nothing.
- */
-export function cardStatus(entry: Pick<CatalogEntry, "connected" | "requested" | "available" | "allowed">, row: ConnectedRow | undefined): CardStatus {
-  // The workspace doesn't allow it (contracts/plugins.md, "Workspace policy"): its accounts are paused.
-  if (entry.allowed === false && (row || entry.connected > 0)) return { tone: "muted", label: "Paused", detail: "not allowed in this workspace" };
-  if (entry.allowed === false && !entry.requested?.open) return { tone: "muted", label: "Not allowed", detail: null };
-  if (row || entry.connected > 0) {
-    if (!row) return { tone: "success", label: "Connected", detail: null };
-    if (row.status === "needs_attention") return { tone: "warning", label: "Needs attention", detail: connectedHow(row, entry.connected) };
-    return { tone: "success", label: "Connected", detail: connectedHow(row, entry.connected) };
-  }
-  const requested = entry.requested;
-  if (requested && requested.open > 0) {
-    const requester = requested.by?.[0]?.name;
-    const who = requested.mine ? "you" : requester ? firstName(requester) : null;
-    const label = who ? `Requested by ${who}` : requested.open === 1 ? "Requested" : `Requested ${requested.open}×`;
-    const teams = requested.teams.map((team) => team.name);
-    return { tone: "warning", label, detail: teams.length ? `for ${andList(teams)}` : null };
-  }
-  return null;
+/** How an app stands in this workspace, and what this person can do about it. */
+export function cardState(entry: Pick<CatalogEntry, "connected" | "requested" | "allowed">, row: Pick<ConnectedRow, "status"> | undefined, offer: EntryOffer): CardState {
+  const tag = (tone: TagTone, label: string): CardState => ({ tag: { tone, label }, words: null, action: null });
+  const isConnected = Boolean(row) || entry.connected > 0;
+  const mine = Boolean(entry.requested?.mine);
+  // The workspace's policy (contracts/plugins.md, "Workspace policy"): its accounts are paused, and nobody connects one.
+  if (entry.allowed === false) return isConnected ? tag("gray", "Paused") : mine ? tag("gray", "Asked") : { tag: null, words: "Not allowed", action: offer.kind === "ask" ? "ask" : null };
+  if (row?.status === "needs_attention") return tag("red", "Sign in again");
+  if (isConnected) return tag("green", "Connected");
+  if (mine) return tag("gray", "Asked");
+  if (offer.kind === "connect" || offer.kind === "ask") return { tag: null, words: askedWords(entry.requested), action: offer.kind };
+  return { tag: null, words: offer.kind === "none" ? offer.why : null, action: null };
+}
+
+/** "Sam asked", "3 people asked". */
+function askedWords(requested: CatalogEntry["requested"]): string | null {
+  if (!requested?.open) return null;
+  const by = requested.by ?? [];
+  if (requested.open === 1 && by[0]?.name) return `${firstName(by[0].name)} asked`;
+  return requested.open === 1 ? "Asked for" : `${requested.open} people asked`;
 }
 
 /** "one shared account", "2 accounts", "9 people signed in". `accounts`: how many of the app's accounts are connected. */
@@ -178,42 +192,9 @@ export function connectedHow(row: ConnectedRow, accounts = 1): string {
   return `${n} ${n === 1 ? "person" : "people"} signed in`;
 }
 
-// The Connected tab (P15) ------------------------------------------------------------------------------
+// What is connected -----------------------------------------------------------------------------------
 
-/** "Each person · 6 signed in", "Shared · Dana's account". */
-export function whoSignsIn(row: ConnectedRow): { mode: string; detail: string } {
-  if (row.who.mode === "each_person") return { mode: "Each person", detail: `${row.who.signedIn} signed in` };
-  const owner = row.who.account.ownerName;
-  return { mode: "Shared", detail: owner ? `${firstName(owner)}'s account` : row.who.account.name };
-}
-
-/** "All folders", "Engineering, Studio", or "None yet". */
-export function teamFoldersLine(row: Pick<ConnectedRow, "teams" | "allTeams">): string {
-  if (row.allTeams) return "All folders";
-  return row.teams.length ? row.teams.map((team) => team.name).join(", ") : "None yet";
-}
-
-/** "41 calls", "1 call", "None". */
-export function weekCallsLine(calls: number): string {
-  return calls === 0 ? "None" : `${calls.toLocaleString("en-US")} ${calls === 1 ? "call" : "calls"}`;
-}
-
-export type RowAction = "remind" | "remove" | "reconnect" | null;
-
-/** The status column's words and its inline action: Remind people, Remove an unused shared account, Reconnect a shared one. */
-export function rowStatus(row: ConnectedRow, canManage: boolean): { tone: "success" | "warning" | "muted"; text: string; action: RowAction } {
-  if (row.status === "needs_attention") {
-    if (row.who.mode === "each_person") {
-      const n = row.who.needSignIn;
-      return { tone: "warning", text: `${n} ${n === 1 ? "needs" : "need"} to sign in again`, action: canManage && n > 0 ? "remind" : null };
-    }
-    return { tone: "warning", text: row.kind === "database" ? "Can't reach it" : row.kind === "github" ? "Suspended on GitHub" : "Needs to sign in again", action: row.kind === "account" || !row.kind ? "reconnect" : null };
-  }
-  if (row.status === "unused") return { tone: "muted", text: "Unused for 30 days", action: canManage && row.who.mode === "shared" && (row.kind ?? "account") === "account" ? "remove" : null };
-  return { tone: "success", text: "Connected", action: null };
-}
-
-/** The row's sub-line under the app: "Answers Search social posts". */
+/** "Answers Search social posts": the built-in lookups this app answers from. */
 export function answersLine(row: Pick<ConnectedRow, "answers">): string | null {
   return row.answers.length ? `Answers ${andList(row.answers.map((answer) => answer.title))}` : null;
 }
@@ -222,35 +203,9 @@ export function connectedMatches(row: ConnectedRow, query: string): boolean {
   return matchesQuery([row.providerName, row.provider, ...row.teams.map((team) => team.name), row.who.mode === "shared" ? row.who.account.name : null], query);
 }
 
-// An app's page (P13) ------------------------------------------------------------------------------------
+// An app's page ----------------------------------------------------------------------------------------------
 
-export function ruleChip(rule: Rule): { label: string; tone: "success" | "warning" | "muted" } {
-  if (rule === "allowed") return { label: "Allowed", tone: "success" };
-  if (rule === "needs_approval") return { label: "Needs approval", tone: "warning" };
-  if (rule === "ask") return { label: "Ask first", tone: "warning" };
-  return { label: "Off", tone: "muted" };
-}
-
-/** "184 tools · run on their own by default", "171 tools · ask a person first by default". */
-export function groupLine(total: number, rule: Rule): string {
-  const tools = `${total.toLocaleString("en-US")} ${total === 1 ? "tool" : "tools"}`;
-  const how =
-    rule === "allowed"
-      ? "run on their own by default"
-      : rule === "needs_approval"
-        ? "need approval outside Auto by default"
-        : rule === "ask"
-          ? "ask a person first by default"
-          : "off by default";
-  return `${tools} · ${how}`;
-}
-
-/** P13's header line: "CRM and marketing · 355 tools · works in chats, agents and routines". */
-export function appHeaderLine(summary: string, toolCount: number | null | undefined): string {
-  return [summary, toolCount == null ? null : `${toolCount.toLocaleString("en-US")} ${toolCount === 1 ? "tool" : "tools"}`, "works in chats, agents and routines"].filter(Boolean).join(" · ");
-}
-
-/** P13's How people connect, in two lines. */
+/** How people connect it, in two lines. */
 export function connectLines(page: { connect: { modes: readonly string[]; signIn: string } }, name: string): { who: string; signIn: string } {
   const who = page.connect.modes.includes("each_person") ? "One shared account, or each person signs in" : "One for the workspace";
   const signIn =
@@ -269,15 +224,12 @@ export function requestLine(request: Pick<PluginRequest, "requestedBy" | "provid
   return `${request.requestedBy.name || "Someone"} asked for ${request.providerName}${request.team ? ` in ${request.team.name}` : ""}`;
 }
 
-/** The connect dialog's rule chips (P14): reads, changes, and each change off by default. */
-export function ruleChips(apis: { reads: { total: number; rule: Rule }; changes: { total: number; rule: Rule; items: ReadonlyArray<{ title: string; rule: Rule }> } } | undefined): Array<{ label: string; tone: "success" | "warning" | "muted" }> {
-  if (!apis) return [];
-  const chips: Array<{ label: string; tone: "success" | "warning" | "muted" }> = [];
-  const words: Record<Rule, string> = { allowed: "allowed", needs_approval: "need approval", ask: "ask first", off: "off" };
-  if (apis.reads.total) chips.push({ label: `Reads ${words[apis.reads.rule]}`, tone: ruleChip(apis.reads.rule).tone });
-  if (apis.changes.total) chips.push({ label: `Changes ${words[apis.changes.rule]}`, tone: ruleChip(apis.changes.rule).tone });
-  if (apis.changes.rule !== "off") {
-    for (const item of apis.changes.items.filter((candidate) => candidate.rule === "off").slice(0, 2)) chips.push({ label: `${item.title} off`, tone: "muted" });
-  }
-  return chips;
+/**
+ * The rules a new account starts with, in a line: "Reads: Always allow. Changes: Ask first." A change that needs
+ * nobody's yes still asks in the stricter modes until somebody picks its rule, so it says "Allow in Auto".
+ */
+export function startingRules(apis: { reads: { total: number; rule: Rule }; changes: { total: number; rule: Rule } } | undefined): string {
+  if (!apis) return "Reads: Always allow. Changes: Ask first.";
+  const says = (what: string, rule: Rule) => `${what}: ${ruleWords(rule).label}.`;
+  return [apis.reads.total ? says("Reads", apis.reads.rule) : null, apis.changes.total ? says("Changes", apis.changes.rule === "allowed" ? "needs_approval" : apis.changes.rule) : null].filter(Boolean).join(" ");
 }

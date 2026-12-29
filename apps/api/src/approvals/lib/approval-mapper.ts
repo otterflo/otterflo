@@ -46,6 +46,8 @@ export function toApprovalDto(
             answer: approval.card.answer ?? null,
           }
         : null,
+    // What a routine would get more of (contracts/routines.md, "A routine's own rules").
+    routine: approval.card?.kind === 'routine' ? { id: approval.card.routineId, raises: approval.card.raises } : null,
   };
 }
 

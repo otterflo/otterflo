@@ -44,7 +44,7 @@ describe("a side panel section", () => {
   });
 
   it("shows where a dragged section lands", () => {
-    expect(frame({ dropLine: true })).toContain("bg-primary");
-    expect(frame({ dropLine: false })).not.toContain("h-0.5 flex-1 bg-primary");
+    expect(frame({ dropLine: true })).toContain("h-0.5 flex-1 bg-link");
+    expect(frame({ dropLine: false })).not.toContain("h-0.5 flex-1 bg-link");
   });
 });

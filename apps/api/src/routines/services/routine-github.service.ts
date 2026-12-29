@@ -4,10 +4,10 @@ import type { DataSource } from 'typeorm';
 import { isAtOrInside } from '../../github/lib/mount-paths.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { Routine } from '../entities/routine.entity.js';
+import { lockRoutine } from '../lib/routine-lock.js';
 import type { GithubFiring, GithubTrigger } from '../lib/routine-types.js';
 import { RoutineFiringService } from './routine-firing.service.js';
 import { RoutineFoldersService } from './routine-folders.service.js';
-import { lockRoutine } from './routines.service.js';
 
 /** A comment's text kept with its firing, as a webhook's body is: at most this many characters. */
 const COMMENT_CHARS = 20_000;

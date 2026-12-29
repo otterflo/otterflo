@@ -169,7 +169,7 @@ export const chatMemoryNotesQuery = (chatId: string) =>
 export const taskMemoryNotesQuery = (taskId: string, workspaceId: string) =>
   queryOptions({ queryKey: memoryKeys.taskNotes(taskId, workspaceId), queryFn: () => memoryClient().taskNotes(taskId, workspaceId), staleTime: 10_000 });
 
-/** After any change: every list that shows memories reads again (the Guide, Recently remembered, the chat lines). */
+/** After any change: every list that shows memories reads again (the Guide, its history, the chat lines). */
 export function useMemorySettle(workspaceId: string) {
   const queryClient = useQueryClient();
   return () => {
@@ -178,8 +178,11 @@ export function useMemorySettle(workspaceId: string) {
   };
 }
 
-/** A mutation on the memory client that refreshes every memory list after it. */
-export function useMemoryMutation<TInput, TResult>(workspaceId: string, run: (client: MemoryClient, input: TInput) => Promise<TResult>) {
+/**
+ * A mutation on the memory client that refreshes every memory list after it. What `says` tells the person
+ * comes also when they have left the page meanwhile, which callbacks given to `mutate` don't.
+ */
+export function useMemoryMutation<TInput, TResult>(workspaceId: string, run: (client: MemoryClient, input: TInput) => Promise<TResult>, says: { onSuccess?: () => void; onError?: (error: Error) => void } = {}) {
   const settle = useMemorySettle(workspaceId);
-  return useMutation({ mutationFn: (input: TInput) => run(memoryClient(), input), onSettled: settle });
+  return useMutation({ mutationFn: (input: TInput) => run(memoryClient(), input), ...says, onSettled: settle });
 }

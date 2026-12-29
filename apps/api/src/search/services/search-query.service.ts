@@ -193,16 +193,16 @@ export class SearchQueryService {
              OR (cm.role = 'assistant' AND ${OPENS_ITS_FOLDERS} AND (
                (cm.source_uses IS NOT NULL AND cm.source_uses <@ $13::text[])
                OR (cm.source_uses IS NULL AND cm.author_user_id = $8::uuid)
-             ) AND cm.plugin_uses <@ $14::uuid[]
-               -- An answer opened as a chat: only for readers of every chat it quoted (contracts/chat-sharing.md).
-               AND NOT EXISTS (
-                 SELECT 1 FROM unnest(cm.source_chats) AS q("chat_id")
-                 WHERE NOT EXISTS (
-                   SELECT 1 FROM chats qc WHERE qc.id = q."chat_id" AND qc.workspace_id = $1::uuid AND qc.deleted_at IS NULL
-                     AND (qc.created_by = $8::uuid OR EXISTS (SELECT 1 FROM chat_members qm WHERE qm.chat_id = qc.id AND qm.user_id = $8::uuid))
-                 )
-               ))
-           )))
+             ) AND cm.plugin_uses <@ $14::uuid[])
+           )
+             -- One that tells of other chats: only for their readers (contracts/chat-sharing.md).
+             AND NOT EXISTS (
+               SELECT 1 FROM unnest(cm.source_chats) AS q("chat_id")
+               WHERE NOT EXISTS (
+                 SELECT 1 FROM chats qc WHERE qc.id = q."chat_id" AND qc.workspace_id = $1::uuid AND qc.deleted_at IS NULL
+                   AND (qc.created_by = $8::uuid OR EXISTS (SELECT 1 FROM chat_members qm WHERE qm.chat_id = qc.id AND qm.user_id = $8::uuid))
+               )
+             )))
        ),
        best AS (
          SELECT DISTINCT ON (key) key, id, rank, updated_at FROM visible ORDER BY key, rank DESC, updated_at DESC, id

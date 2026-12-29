@@ -48,6 +48,8 @@ const row = (over: Partial<TaskRow> = {}): TaskRow =>
     running_created_at: null,
     last_run_status: null,
     last_run_changed_files: null,
+    last_run_agent_id: null,
+    last_run_agent_name: null,
     parent_title: null,
     parent_root_id: null,
     helper_run_id: null,
@@ -92,6 +94,29 @@ describe('a task summary', () => {
     expect(toTaskSummary(row({ ...helper, helper_person_name: ' ' }), refs).helperOf).toMatchObject({ leadTaskId: null, startedFor: 'alex@acme.example' });
     // Only the file that owns the ID has runs.
     expect(toTaskSummary(row({ ...helper, owns_id: false }), refs).helperOf).toBeNull();
+  });
+});
+
+describe('who started the last run', () => {
+  it('is on the summary, as a single task has it', () => {
+    const casey = { type: 'user' as const, id: 'casey', name: 'Casey Reed' };
+    const named = (ref: string | null | undefined) => (ref === 'user:casey' ? casey : null);
+    expect(toTaskSummary(row({ started_by: 'user:casey' }), named).startedBy).toEqual(casey);
+    expect(toTaskSummary(row(), named).startedBy).toBeNull();
+  });
+});
+
+describe("a task's last run", () => {
+  const ran = { last_run_status: 'finished', last_run_changed_files: 2, last_run_agent_id: 'claude-code', last_run_agent_name: 'Claude Code' };
+
+  it('names its agent, whoever the task is assigned to', () => {
+    expect(toTaskSummary(row(ran), refs).lastRun).toEqual({ status: 'finished', changedFiles: 2, agent: { id: 'claude-code', name: 'Claude Code' } });
+  });
+
+  it('has no agent when the run says none, and there is none for a file that only copies the ID', () => {
+    expect(toTaskSummary(row({ ...ran, last_run_agent_name: null }), refs).lastRun).toEqual({ status: 'finished', changedFiles: 2, agent: null });
+    expect(toTaskSummary(row({ ...ran, owns_id: false }), refs).lastRun).toBeNull();
+    expect(toTaskSummary(row(), refs).lastRun).toBeNull();
   });
 });
 

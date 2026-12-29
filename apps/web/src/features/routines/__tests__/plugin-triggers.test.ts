@@ -6,8 +6,6 @@ import {
   eventLine,
   eventPhrase,
   fieldsFor,
-  firedByLine,
-  listeningLine,
   newCondition,
   newPluginTrigger,
   pluginDraft,
@@ -19,6 +17,7 @@ import {
   startedByTitle,
   triggerFact,
   withField,
+  withTyped,
 } from "../plugin-triggers";
 import { describeTrigger, triggerDraft, triggerInput } from "../triggers";
 import type { FiringPluginEvent, PluginTrigger } from "../types";
@@ -47,16 +46,16 @@ const event = (patch: Partial<FiringPluginEvent> = {}): FiringPluginEvent => ({
   ...patch,
 });
 
-describe("plugin triggers: the draft (W152–W153)", () => {
-  it("starts from the picker open, and saves what the API takes", () => {
+describe("plugin triggers: the draft", () => {
+  it("starts from the picker, and saves what the API takes", () => {
     const draft = newPluginTrigger(sales, "email.received");
-    expect(draft).toMatchObject({ kind: "plugin", accountId: "acc-1", event: "email.received", conditions: [], open: true });
+    expect(draft).toMatchObject({ kind: "plugin", accountId: "acc-1", event: "email.received", conditions: [] });
     expect(pluginInput(draft)).toEqual({ kind: "plugin", accountId: "acc-1", event: "email.received", conditions: [] });
   });
 
-  it("goes back and forth with a saved trigger, collapsed, keeping its id", () => {
+  it("goes back and forth with a saved trigger, keeping its id", () => {
     const draft = triggerDraft(saved);
-    expect(draft).toMatchObject({ kind: "plugin", id: "t1", open: false, account: { handle: "sales@acme.example", provider: "imap" } });
+    expect(draft).toMatchObject({ kind: "plugin", id: "t1", account: { handle: "sales@acme.example", provider: "imap" } });
     expect(triggerInput(draft)).toEqual({ id: "t1", kind: "plugin", accountId: "acc-1", event: "email.received", conditions: saved.conditions });
   });
 
@@ -74,6 +73,15 @@ describe("plugin triggers: the draft (W152–W153)", () => {
     const words = newCondition("email.received", "subject");
     expect(addValues(words, " pricing, quote ,Pricing").values).toEqual(["pricing", "quote"]);
     expect(addValues({ ...newCondition("email.received", "from"), op: "not_at" }, "@Acme.example").values).toEqual(["acme.example"]);
+  });
+
+  it("counts a value that is still being typed, so that saving right then keeps it", () => {
+    const typing = { ...newCondition("email.received", "subject"), values: ["pricing"], typing: "quote, " };
+    const draft = { ...newPluginTrigger(sales, "email.received"), conditions: [typing] };
+    expect(pluginInput(draft).conditions).toEqual([{ field: "subject", op: "has_any", values: ["pricing", "quote"] }]);
+    expect(withTyped(typing)).toMatchObject({ values: ["pricing", "quote"], typing: "" });
+    expect(pluginProblem({ ...draft, conditions: [{ ...typing, values: [] }] })).toBeNull();
+    expect(pluginProblem({ ...draft, conditions: [{ ...typing, values: [], typing: " ," }] })).toMatch(/at least one value/);
   });
 
   it("says what can't be saved", () => {
@@ -96,36 +104,30 @@ describe("plugin triggers: the draft (W152–W153)", () => {
 });
 
 describe("plugin triggers: in words", () => {
-  it("collapses a trigger to W153's line", () => {
-    expect(describePlugin(saved, "sales@acme.example")).toBe("Email to sales@ from outside acme.example, about pricing");
-    expect(describePlugin({ ...saved, event: "email.reply", conditions: [{ field: "has_file", op: "yes", values: [] }] }, "hello@acme.example")).toBe("Reply to hello@, with a file");
-    expect(describeTrigger(saved)).toBe("Email to sales@ from outside acme.example, about pricing");
-    expect(triggerFact(saved)).toBe("Email to sales@");
-    expect(triggerFact({ ...saved, event: "email.reply" })).toBe("Replies to sales@");
+  it("says a trigger in one line", () => {
+    expect(describePlugin(saved, "sales@acme.example")).toBe("When an email arrives at sales@ from outside acme.example, about pricing");
+    expect(describePlugin({ ...saved, event: "email.reply", conditions: [{ field: "has_file", op: "yes", values: [] }] }, "hello@acme.example")).toBe("When a reply arrives at hello@, with a file");
+    expect(describeTrigger(saved)).toBe("When an email arrives at sales@ from outside acme.example, about pricing");
+    expect(triggerFact(saved)).toBe("When an email arrives");
+    expect(triggerFact({ ...saved, event: "email.reply" })).toBe("When a reply arrives");
     expect(shortHandle("Acme")).toBe("Acme");
-    expect(listeningLine([saved, { ...saved, id: "t2", event: "email.reply" }])).toBe("Next email or reply");
-    // A trigger on an event no longer offered never fires: words for it, and nothing to wait for.
+    // A trigger on an event no longer offered never fires, and still has words.
     const gone = { ...saved, id: "t3", event: "chat.message.created", conditions: [] } as unknown as PluginTrigger;
     expect(describePlugin(gone, "acme.example")).toBe("An event no longer offered at acme.example");
-    expect(triggerFact(gone)).toBe("An event no longer offered at sales@acme.example");
-    expect(listeningLine([gone])).toBeNull();
-    expect(listeningLine([saved, gone])).toBe("Next email");
+    expect(triggerFact(gone)).toBe("An event no longer offered");
   });
 
-  it("says what started a firing, to the owner and to others (W154)", () => {
+  it("says what started a firing, to the owner and to others", () => {
     expect(eventLine(event())).toEqual({ text: "Email from riley@globex.example", subject: "Pricing for 40 seats" });
     expect(eventLine(event({ item: null, matched: null, hidden: true }))).toEqual({ text: "Email at sales@acme.example", subject: null });
     expect(eventLine(event({ event: "email.reply" })).text).toBe("Reply from riley@globex.example");
     // A firing recorded on an event no longer offered still reads.
     const gone = event({ event: "chat.message.created" as FiringPluginEvent["event"], item: null, matched: null });
     expect(eventLine(gone).text).toBe("Event at sales@acme.example");
-    expect(firedByLine({ summary: "", plugin: { events: [event()], total: 1, problem: null } })).toBe("Email · riley@globex");
-    expect(firedByLine({ summary: "", plugin: { events: [gone], total: 1, problem: null } })).toBe("Event · sales@");
-    expect(firedByLine({ summary: "", plugin: { events: [event(), event({ at: "2026-11-28T09:41:40Z" })], total: 2, problem: null } })).toBe("2 emails · a minute apart");
-    expect(problemWords({ plugin: { events: [event()], total: 1, problem: { code: "reconnect", account: "sales@acme.example" } } })).toBe("reconnect");
+    expect(problemWords({ plugin: { events: [event()], total: 1, problem: { code: "reconnect", account: "sales@acme.example" } } })).toBe("sales@acme.example has to be connected again");
   });
 
-  it("titles W155's card, and the line a shared chat's reader sees", () => {
+  it("titles the card of what started a run, and the line a shared chat's reader sees", () => {
     expect(startedByTitle(event())).toBe("An email arrived at sales@acme.example");
     expect(startedByTitle(event({ event: "email.reply" }))).toBe("A reply arrived at sales@acme.example");
     expect(startedByTitle(event({ event: "chat.message.created" as FiringPluginEvent["event"] }))).toBe("An event at sales@acme.example");

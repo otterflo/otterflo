@@ -338,7 +338,7 @@ pub fn approval_details(tool: &ToolRef, input: &Value) -> String {
             ),
             "restore_version" => {
                 format!(
-                    "It rewinds {} in the workspace to an earlier version.",
+                    "It puts {} in the workspace back to an earlier version.",
                     path.unwrap_or_else(|| "the file".into())
                 )
             }

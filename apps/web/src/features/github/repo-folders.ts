@@ -7,9 +7,9 @@ import { parseCodeTab } from "./format";
 import type { RepoMount } from "./types";
 
 /*
- * Repo folders in Files (W113d, W114a–c): the tree's folders where a repo is mounted, found by
- * path from `GET …/plugins/repos`. Storage keeps the folder (empty: git owns what is in it), so the tree
- * has a node for it.
+ * Repo folders in Files: the tree's folders where a repo is mounted, found by path from
+ * `GET …/plugins/repos`. Storage keeps the folder (empty: git owns what is in it), so the tree has a node
+ * for it.
  */
 
 export interface RepoFolders {
@@ -92,7 +92,7 @@ function useOpenPending(workspaceId: string, state: TreeState, mounts: readonly 
   }, [want, workspaceId, state, mounts]);
 }
 
-/** The branch a repo's open code tab shows, for the tree's badge (W114b: `ENG-12`). */
+/** The branch a repo's open code tab shows. */
 export function viewedRef(activeTab: string | null | undefined, mount: RepoMount): string | null {
   const tab = parseCodeTab(activeTab);
   return tab && tab.mountId === mount.id ? tab.ref : null;

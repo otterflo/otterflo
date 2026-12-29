@@ -3,7 +3,7 @@ import { Button } from "@otterflo/ui/components/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { AlertCircleIcon, CubeIcon, FitToScreenIcon, HugeiconsIcon, PanelLeftIcon, PanelRightIcon, RulerIcon, SourceCodeIcon } from "@otterflo/ui/lib/icons";
+import { AlertCircleIcon, FitToScreenIcon, HugeiconsIcon, PanelLeftIcon, PanelRightIcon, RulerIcon, SourceCodeIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChecksStrip } from "./checks-strip";
@@ -15,6 +15,8 @@ import { LatestRun } from "./lib/latest-run";
 import { estimatedMass, manifestText, partVolumes, readManifest, selectionMaterial, withMaterial, type MaterialChoice } from "./lib/materials";
 import { applyParamEdit, ParamsWriter, readParams, type ParamValue } from "./lib/params-edit";
 import { PRESET_LABELS, VIEW_PRESETS, type ViewPreset } from "./lib/view-presets";
+import { KindMark } from "../kind-icon";
+import { useFold } from "../use-fold";
 import type { KindViewProps } from "../registry";
 import type { DisplayMode, SectionAxis } from "./viewport/scene";
 import { CadViewport, type MeasurePoints, type ViewportHandle } from "./viewport/viewport";
@@ -58,21 +60,8 @@ export function CadModelView(props: CadModelViewProps) {
 const FLOATING_LEFT = "absolute top-13 bottom-2 left-2 z-20 rounded-lg border shadow-popover";
 const FLOATING_RIGHT = "absolute top-13 right-2 bottom-2 z-20 rounded-lg border shadow-popover";
 
-/** Under this width the panels fold, as beside a chat: the canvas needs the room. */
-const FOLD_WIDTH = 860;
-
-function ModelView({ design, runner, write, canEdit, narrow: besideChat, onOpenCode }: CadModelViewProps) {
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    const observer = new ResizeObserver(() => setWidth(root.clientWidth));
-    observer.observe(root);
-    setWidth(root.clientWidth);
-    return () => observer.disconnect();
-  }, []);
-  const narrow = besideChat || (width > 0 && width < FOLD_WIDTH);
+function ModelView({ design, runner, write, canEdit, narrow: besideChat, onOpenCode, onPicked }: CadModelViewProps) {
+  const [rootRef, narrow] = useFold(besideChat);
   const modelText = design.files["model.js"]?.text ?? "";
   const fileParams = design.files["params.json"]?.text ?? "";
   const [localParams, setLocalParams] = useState<string | null>(null);
@@ -160,6 +149,12 @@ function ModelView({ design, runner, write, canEdit, narrow: besideChat, onOpenC
     setSelected((current) => (current.every((name) => names.includes(name)) ? current : current.filter((name) => names.includes(name))));
     setHidden((current) => (current.every((name) => names.includes(name)) ? current : current.filter((name) => names.includes(name))));
   }, [names]);
+
+  // The message box beside it is about the bodies that are picked.
+  useEffect(() => {
+    onPicked?.(selected.length ? { parts: selected.map((name) => ({ kind: "body", id: name, label: name })), clear: () => setSelected([]) } : null);
+  }, [selected, onPicked]);
+  useEffect(() => () => onPicked?.(null), [onPicked]);
 
   const [display, setDisplay] = useState<DisplayMode>("shaded-edges");
   const [preset, setPreset] = useState<ViewPreset | null>("isometric");
@@ -254,7 +249,7 @@ function ModelView({ design, runner, write, canEdit, narrow: besideChat, onOpenC
     <div ref={rootRef} className="flex h-full min-h-0 w-full min-w-0 flex-1 bg-background text-foreground" data-cad-view data-narrow={narrow || undefined}>
       {!narrow ? panelLeft : null}
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <div className="relative flex min-h-0 flex-1 flex-col bg-muted dark:bg-sidebar">
+        <div className="relative flex min-h-0 flex-1 flex-col bg-canvas">
           <CadViewport
             handle={viewport}
             parts={parts}
@@ -292,7 +287,7 @@ function ModelView({ design, runner, write, canEdit, narrow: besideChat, onOpenC
                 viewport.current?.setView(next as ViewPreset);
               }}
             >
-              <SelectTrigger className="pointer-events-auto w-[124px]" aria-label="View">
+              <SelectTrigger className="pointer-events-auto w-[124px] min-w-0" aria-label="View">
                 <SelectValue>{preset ? PRESET_LABELS[preset] : "Custom view"}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -304,7 +299,7 @@ function ModelView({ design, runner, write, canEdit, narrow: besideChat, onOpenC
               </SelectContent>
             </Select>
             <Select value={display} onValueChange={(next) => next && setDisplay(next as DisplayMode)}>
-              <SelectTrigger className="pointer-events-auto border-transparent bg-transparent text-muted-foreground hover:text-foreground" aria-label="Display">
+              <SelectTrigger className="pointer-events-auto min-w-0 border-transparent bg-transparent text-muted-foreground hover:text-foreground" aria-label="Display">
                 <SelectValue>{DISPLAY_MODES.find((mode) => mode.id === display)?.label}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -325,7 +320,7 @@ function ModelView({ design, runner, write, canEdit, narrow: besideChat, onOpenC
                     aria-label="Measure"
                     aria-pressed={measuring}
                     disabled={!parts.length}
-                    className="pointer-events-auto aria-pressed:border-(--cad-select) aria-pressed:bg-tint aria-pressed:text-tint-foreground [--cad-select:var(--primary)] dark:[--cad-select:var(--link)]"
+                    className="pointer-events-auto aria-pressed:border-(--cad-select) aria-pressed:bg-selected aria-pressed:text-foreground aria-pressed:focus-visible:bg-selected-hover [--cad-select:var(--link)]"
                     onClick={() => {
                       setMeasuring((on) => !on);
                       setMeasure({ a: null, b: null });
@@ -360,7 +355,7 @@ function ModelView({ design, runner, write, canEdit, narrow: besideChat, onOpenC
           ) : null}
           {isEmpty && !error ? (
             <CanvasNote>
-              <HugeiconsIcon icon={CubeIcon} strokeWidth={1.5} aria-hidden className="size-8 text-muted-foreground" />
+              <KindMark kind={{ id: "cad" }} className="size-8" />
               <span className="text-sm font-semibold text-foreground">Nothing to show yet</span>
               <span className="max-w-[300px] text-center text-xs text-muted-foreground">model.js doesn't make a solid yet. Ask an agent to model something, or write it yourself.</span>
               {onOpenCode ? (
@@ -409,7 +404,7 @@ function PanelToggle({ side, open, onClick }: { side: "left" | "right"; open: bo
   const label = side === "left" ? "Components" : "Inspector";
   return (
     <Tooltip>
-      <TooltipTrigger render={<Button variant="outline" size="icon" aria-label={label} aria-pressed={open} className="pointer-events-auto aria-pressed:bg-accent" onClick={onClick} />}>
+      <TooltipTrigger render={<Button variant="outline" size="icon" aria-label={label} aria-pressed={open} className="pointer-events-auto aria-pressed:bg-selected" onClick={onClick} />}>
         <HugeiconsIcon icon={side === "left" ? PanelLeftIcon : PanelRightIcon} strokeWidth={1.5} />
       </TooltipTrigger>
       <TooltipContent>{open ? `Hide ${label.toLowerCase()}` : label}</TooltipContent>
@@ -433,7 +428,7 @@ function BuildErrorCard({
   const where = error.file ? `${error.file}${error.line ? `, line ${error.line}` : ""}` : null;
   return (
     <div className={cn("pointer-events-none absolute inset-x-0 flex justify-center p-4", floating ? "top-12" : "inset-y-0 items-center")}>
-      <div role="alert" className="pointer-events-auto flex w-full max-w-[420px] flex-col gap-2 rounded-lg border border-border bg-popover p-3.5 text-popover-foreground shadow-popover">
+      <div role="alert" className="pointer-events-auto flex w-full max-w-[420px] flex-col gap-2 rounded-lg border border-line-raised bg-popover p-3.5 text-popover-foreground shadow-popover">
         <div className="flex items-center gap-2">
           <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-destructive" />
           <span className="text-sm font-semibold">{floating ? "The last change didn't build" : "The model didn't build"}</span>

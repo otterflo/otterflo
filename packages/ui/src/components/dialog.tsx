@@ -7,12 +7,14 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { Cancel01Icon } from "@hugeicons/core-free-icons"
 
 import { Button } from "@otterflo/ui/components/button"
+import { ButtonSizeContext } from "@otterflo/ui/lib/control-size"
 import { usePortalContainer } from "@otterflo/ui/lib/portal-container"
+import { WINDOW, WINDOW_FOOT, WINDOW_LINE, WINDOW_TITLE, WINDOW_VEIL } from "@otterflo/ui/lib/window-look"
 
 /*
- * Dialog (Paper board 04): radius 12 on a 10% scrim, 440 wide. Title 15 semibold, one blue
- * action at the bottom right, Esc to cancel. The dialog owns the shortcuts of its buttons
- * while it is open.
+ * A window over the app, 440 wide unless it says more: its title and what it is about, what a person
+ * does in it, and at the end its buttons over a thin line, at most one of them filled. Esc closes it. It
+ * owns the shortcuts of its buttons while it is open. The look is ../lib/window-look.ts.
  */
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
@@ -39,14 +41,27 @@ function DialogOverlay({
   return (
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
-      className={cn(
-        "fixed inset-0 isolate z-50 bg-scrim duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
-        className
-      )}
+      className={cn(WINDOW_VEIL, className)}
       {...props}
     />
   )
 }
+
+/**
+ * Remembers what had the keyboard when a window opened. A field with `autoFocus` takes it before the
+ * library looks, so it is read while the window is drawn for the first time.
+ */
+export function KeepOpener({ opener, openedOn }: { opener: React.RefObject<Element | null>; /** The page's address then. */ openedOn?: React.RefObject<string> }) {
+  React.useState(() => {
+    if (openedOn && typeof window !== "undefined") openedOn.current = window.location.href
+    opener.current = typeof document === "undefined" ? null : document.activeElement
+  })
+  return null
+}
+
+/** Where the keyboard goes when a window closes: what had it, or as the library does. */
+export const backTo = (opener: Element | null): HTMLElement | true =>
+  opener instanceof HTMLElement && opener !== document.body && opener.isConnected ? opener : true
 
 function DialogContent({
   className,
@@ -56,18 +71,19 @@ function DialogContent({
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
 }) {
+  const opener = React.useRef<Element | null>(null)
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         data-shortcut-scope="modal"
-        className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-hidden rounded-xl bg-popover px-4 pt-3.5 pb-4 text-sm text-popover-foreground shadow-dialog duration-100 outline-none sm:max-w-[440px] has-[>[data-slot=dialog-close]]:*:data-[slot=dialog-header]:pr-9 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
-          className
-        )}
+        // Closed, the keyboard goes back to where it was, unless that is gone (a menu's row): then as the library does.
+        finalFocus={() => backTo(opener.current)}
+        className={cn(WINDOW, "sm:max-w-[440px] has-[>[data-slot=dialog-close]]:*:data-[slot=dialog-header]:pr-9", className)}
         {...props}
       >
+        <KeepOpener opener={opener} />
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close
@@ -75,7 +91,7 @@ function DialogContent({
             render={
               <Button
                 variant="ghost"
-                className="absolute top-3.5 right-3"
+                className="absolute top-[21px] right-[18px]"
                 size="icon"
               />
             }
@@ -93,16 +109,13 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex min-w-0 flex-col gap-0.5", className)}
+      className={cn("flex min-w-0 flex-col gap-1", className)}
       {...props}
     />
   )
 }
 
-/**
- * The footer: a gray band with a hairline on top. Buttons sit at the right; give a secondary
- * action `mr-auto` to put it on the left.
- */
+/** The buttons at the end, 36 high. They stand at the right; `mr-auto` puts one at the left. */
 function DialogFooter({
   className,
   showCloseButton = false,
@@ -112,21 +125,17 @@ function DialogFooter({
   showCloseButton?: boolean
 }) {
   return (
-    <div
-      data-slot="dialog-footer"
-      className={cn(
-        "-mx-4 -mb-4 flex flex-col-reverse gap-2 border-t border-border bg-muted/50 px-4 py-3 sm:flex-row sm:items-center sm:justify-end",
-        className
-      )}
-      {...props}
-    >
-      {children}
-      {showCloseButton && (
-        <DialogPrimitive.Close render={<Button variant="outline" shortcut="escape" />}>
-          Close
-        </DialogPrimitive.Close>
-      )}
-    </div>
+    <ButtonSizeContext.Provider value="page">
+      <div data-slot="dialog-footer" className={cn(WINDOW_FOOT, className)} {...props}>
+        <span aria-hidden data-slot="dialog-line" className={WINDOW_LINE} />
+        {children}
+        {showCloseButton && (
+          <DialogPrimitive.Close render={<Button variant="outline" shortcut="escape" />}>
+            Close
+          </DialogPrimitive.Close>
+        )}
+      </div>
+    </ButtonSizeContext.Provider>
   )
 }
 
@@ -134,10 +143,7 @@ function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn(
-        "font-heading text-md font-semibold tracking-[-0.01em] text-foreground",
-        className
-      )}
+      className={cn(WINDOW_TITLE, className)}
       {...props}
     />
   )
@@ -151,7 +157,7 @@ function DialogDescription({
     <DialogPrimitive.Description
       data-slot="dialog-description"
       className={cn(
-        "text-xs text-muted-foreground *:[a]:text-link *:[a]:underline-offset-4 *:[a]:hover:underline",
+        "text-sm text-muted-foreground *:[a]:text-link *:[a]:underline-offset-4 *:[a]:hover:underline",
         className
       )}
       {...props}

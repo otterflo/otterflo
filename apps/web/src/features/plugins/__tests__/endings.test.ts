@@ -9,7 +9,7 @@ import type { ConnectFlow } from "../types";
 const CONTEXT = { viewerId: "user-alex", workspaceName: "Acme" };
 const failed = (error: ConnectFlow["error"], status: ConnectFlow["status"] = "failed") => ({ status, error });
 
-describe("the sign-in tab that stays open (W150)", () => {
+describe("the sign-in tab that stays open", () => {
   it("names the provider and the ending, and goes back to the workspace's Settings › Plugins", () => {
     expect(returnPage("?flow=f1&status=connected&provider=notion&name=Notion&workspace=acme")).toEqual({
       kind: "connected",
@@ -23,7 +23,9 @@ describe("the sign-in tab that stays open (W150)", () => {
       title: "Notion didn’t connect",
       line: "Nothing was saved. Try again in Otterflo.",
     });
-    for (const status of ["expired", "canceled"]) expect(returnPage(`?status=${status}&provider=imap&name=Email`).kind).toBe("failed");
+    expect(returnPage("?status=expired&provider=imap&name=Email").kind).toBe("failed");
+    expect(returnPage("?status=canceled&provider=notion&name=Notion")).toMatchObject({ kind: "canceled", title: "You canceled at Notion", line: "Nothing was saved." });
+    expect(returnPage("?status=canceled").title).toBe("You canceled at the sign-in");
   });
 
   it("shows only words from the address it can trust as words, and goes home without a workspace", () => {
@@ -41,17 +43,17 @@ describe("the sign-in tab that stays open (W150)", () => {
     expect(connected).toContain('data-provider="notion"');
     expect(connected).toContain("bg-success");
     expect(connected).toContain('href="/w/acme/plugins"');
-    expect(connected).toContain("⌘W closes it");
+    expect(connected).toContain("⌘W closes this tab");
     expect(connected).toContain('aria-label="Otterflo"');
     const error = html("?status=failed&provider=notion&name=Notion&workspace=acme");
     expect(error).toContain("Notion didn’t connect");
     expect(error).toContain("border-destructive");
     const windows = renderToStaticMarkup(createElement(KbdPlatformProvider, { platform: "other" }, createElement(ReturnView, { page: returnPage("?status=connected&provider=imap&name=Email") })));
-    expect(windows).toContain("Ctrl W closes it");
+    expect(windows).toContain("Ctrl W closes this tab");
   });
 });
 
-describe("the connect dialog's endings (W151, suggested)", () => {
+describe("the connect dialog's endings", () => {
   it("names a cancel at the provider, with Try again", () => {
     expect(connectEnding(failed({ code: "access_denied", message: "You said no at the provider." }), "Notion", CONTEXT)).toEqual({
       badge: "canceled",
@@ -103,7 +105,7 @@ describe("the connect dialog's endings (W151, suggested)", () => {
     ).toEqual({
       badge: "different",
       title: "That’s a different account",
-      line: "You signed in as sam@acme.example. Reconnect needs hello@acme.example.",
+      line: "You signed in as sam@acme.example. Sign in as hello@acme.example to connect it again.",
       tryAgain: true,
       seeAccount: null,
     });

@@ -1,7 +1,8 @@
 // Talking to a custom plugin's MCP server (Streamable HTTP) with the MCP SDK's client, through the
 // guarded fetch: connect, list its tools, call one. Each use opens a session and closes it, so no
 // connection outlives a request. A 401 or 403 from the server is told apart from a server that
-// can't be reached, so the caller can offer a sign-in or a reconnect. Framework-free.
+// can't be reached, so the caller can offer a sign-in or a reconnect; and a tool that was called
+// and never answered from both, because it may have done its work. Framework-free.
 import { Client, type CallToolResult, ProtocolError, SdkHttpError, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { neverConnected } from '../../common/lib/never-connected.js';
 import { AddressRefusedError, type FetchLike } from './guarded-fetch.js';
@@ -119,7 +120,7 @@ export async function callRemoteTool(target: RemoteTarget, name: string, args: R
       if (error instanceof ProtocolError) return { isError: true, content: [{ type: 'text', text: error.message.slice(0, 2000) }] } as CallToolResult;
       if (neverRan(error)) throw error;
       // Not a refused sign-in either, whatever the session's other requests met: that would call the tool again.
-      throw new RemoteError('unanswered', remoteErrorOf(error, null, new URL(target.url).host).message);
+      throw new RemoteError('unanswered', `${new URL(target.url).host} was asked, but no answer came back.`);
     }
   });
 }

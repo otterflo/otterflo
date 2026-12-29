@@ -4,7 +4,7 @@
  * - A webhook secret is shown once (contracts/routines.md, "Webhook"): on the create, a rotation
  *   or a take-over. The page that made it puts it here and opens the routine's page, which takes
  *   it and shows it until the person leaves. A reload loses it, as it should.
- * - A routine an agent proposed in a chat (W53), for "Edit in full" to open in the form.
+ * - A routine an agent proposed in a chat, for its settings to open with before it is made.
  */
 
 const secrets = new Map<string, string>();

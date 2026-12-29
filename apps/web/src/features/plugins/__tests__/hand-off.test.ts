@@ -4,7 +4,7 @@ import { isReturnMessage, openBlankTab, sendTabTo } from "../hand-off";
 import { parseApproval } from "@/features/chats/run-types";
 import { EMAIL_CARD } from "./fixtures";
 
-describe("the hand-off to the provider (W121b)", () => {
+describe("the hand-off to the provider", () => {
   it("opens a blank tab on the click and cuts it off from Otterflo's", () => {
     const tab = { opener: {} as unknown, closed: false, location: { href: "" } } as unknown as Window;
     const open = vi.fn(() => tab);
@@ -31,7 +31,7 @@ describe("the hand-off to the provider (W121b)", () => {
   });
 });
 
-describe("a write card's plugin (W125)", () => {
+describe("a write card's plugin", () => {
   it("reads a card's plugin and fills in what the API left out", () => {
     const read = readPluginApproval({ ...EMAIL_CARD, notes: undefined, items: undefined, preview: { kind: "email", to: ["riley@globex.example"], subject: "Hi" } });
     expect(read).toMatchObject({ items: 1, notes: [], preview: { kind: "email", to: ["riley@globex.example"], cc: [], bcc: [], body: "", attachments: [] } });

@@ -38,8 +38,8 @@ export function LiveOverlay({ api, artboard }: { api: DesignApi; artboard: strin
           >
             <span
               className={
-                "absolute -top-[6px] -left-[10px] flex size-4 items-center justify-center rounded-full border-[1.5px] border-white bg-primary text-primary-foreground shadow-sm " +
-                (selected.has(layer.oid) ? "ring-2 ring-primary/30" : "")
+                "absolute -top-[6px] -left-[10px] flex size-4 items-center justify-center rounded-full border-[1.5px] border-white bg-design-mark text-white " +
+                (selected.has(layer.oid) ? "ring-2 ring-design-mark/30" : "")
               }
             >
               <HugeiconsIcon icon={DatabaseIcon} strokeWidth={2.5} className="size-[9px]" />

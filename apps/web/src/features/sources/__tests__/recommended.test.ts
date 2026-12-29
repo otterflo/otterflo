@@ -3,7 +3,6 @@ import type { RecommendedColumn } from "../api";
 import {
   bulkInput,
   bulkText,
-  countedLevel,
   countsText,
   groupByTable,
   listedColumns,
@@ -79,16 +78,6 @@ describe("the dry run's summary", () => {
   it("names a table without its schema when it is public", () => {
     expect(tableLabel("public", "contacts")).toBe("contacts");
     expect(tableLabel("billing", "invoices")).toBe("billing.invoices");
-  });
-
-  it("counts a column once: visible to all, hidden from all, or masked in between", () => {
-    const ids = [SUPPORT, FINANCE];
-    expect(countedLevel({ default: "visible", audiences: { [SUPPORT]: "visible", [FINANCE]: "visible" } }, ids)).toBe("visible");
-    expect(countedLevel({ default: "hidden", audiences: { [SUPPORT]: "hidden", [FINANCE]: "hidden" } }, ids)).toBe("hidden");
-    expect(countedLevel({ default: "hidden", audiences: { [SUPPORT]: "visible", [FINANCE]: "masked" } }, ids)).toBe("masked");
-    // An audience with no level is hidden; with no audiences, the default audience decides.
-    expect(countedLevel({ default: "visible", audiences: { [SUPPORT]: "visible" } }, ids)).toBe("masked");
-    expect(countedLevel({ default: "hidden", audiences: {} }, [])).toBe("hidden");
   });
 });
 

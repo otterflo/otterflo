@@ -118,6 +118,11 @@ export function withAssetUrls(html: string, assetUrl: (name: string) => string |
   return html.replace(ASSET_REF, (match, name: string) => assetUrl(decode(name.trim())) ?? match);
 }
 
+/** A drawn button is a picture of one: Tab goes past it, to what the app itself has. */
+export function keepOutOfTabs(root: { querySelectorAll(selector: string): Iterable<{ tabIndex: number }> }): void {
+  for (const button of root.querySelectorAll("button")) button.tabIndex = -1;
+}
+
 /** The whole shadow root: styles, then the artboard. */
 export function shadowContent(html: string, css: string): string {
   return `<style>${RESET_CSS}\n${BUILD_CSS}\n${css}</style>${html}`;

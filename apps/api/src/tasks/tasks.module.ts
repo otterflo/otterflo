@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AboutKindsModule } from '../chats/about-kinds.module.js';
 import { SearchIndexModule } from '../search/search-index.module.js';
 import { User } from '../users/entities/user.entity.js';
+import { MyFilesModule } from '../my-files/my-files.module.js';
 import { MyFilesDesignRename } from './entities/my-files-design-rename.entity.js';
 import { ProjectFolderMove } from './entities/project-folder-move.entity.js';
 import { ProjectIndexRow } from './entities/project-index-row.entity.js';
@@ -18,6 +20,7 @@ import { TokensModule } from '../tokens/tokens.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { TaskComment } from './entities/task-comment.entity.js';
 import { TaskIndexRow } from './entities/task-index-row.entity.js';
+import { TaskAboutsService } from './services/task-abouts.service.js';
 import { TaskAccessService } from './services/task-access.service.js';
 import { TaskChangeHooks } from './services/task-change-hooks.js';
 import { TaskIndexCleanupService } from './services/task-index-cleanup.service.js';
@@ -40,7 +43,7 @@ import { RunLocationsModule } from '../run-locations/run-locations.module.js';
  * `Tasks` and `Projects` folders to `Tasks` and `Projects` (FolderCaseRenameService).
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([TaskIndexRow, ProjectIndexRow, ProjectFolderMove, FolderCaseRename, MyFilesDesignRename, TaskComment, User]), WorkspacesModule, TeamsModule, TokensModule, SearchIndexModule, RunLocationsModule],
+  imports: [TypeOrmModule.forFeature([TaskIndexRow, ProjectIndexRow, ProjectFolderMove, FolderCaseRename, MyFilesDesignRename, TaskComment, User]), WorkspacesModule, TeamsModule, TokensModule, MyFilesModule, SearchIndexModule, RunLocationsModule, AboutKindsModule],
   controllers: [ProjectsController, TasksController],
   providers: [
     TaskStorageService,
@@ -59,6 +62,8 @@ import { RunLocationsModule } from '../run-locations/run-locations.module.js';
     TaskRemovals,
     TaskDesignLinks,
     ChatFocusService,
+    // A message about a task or a project (contracts/product-api.md, "What a message is about").
+    TaskAboutsService,
   ],
   // TaskChangeHooks: the index's writes, for routines' task triggers (contracts/routines.md).
   // TaskAccessService, ProjectsService: the swarms module puts a lead's helper tasks in a team and project it names (contracts/agent-swarms.md).

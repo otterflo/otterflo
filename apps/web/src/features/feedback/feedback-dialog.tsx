@@ -1,13 +1,15 @@
 import { useContext, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
 import { FieldError } from "@otterflo/ui/components/field";
 import { Label } from "@otterflo/ui/components/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { Textarea } from "@otterflo/ui/components/textarea";
-import { Cancel01Icon, CheckmarkCircle02Icon, HugeiconsIcon, Image01Icon, ImageAdd01Icon, TextIcon } from "@otterflo/ui/lib/icons";
+import { Cancel01Icon, CheckmarkCircle02Icon, HugeiconsIcon, ImageAdd01Icon, TextIcon } from "@otterflo/ui/lib/icons";
 import { ActiveWorkspaceContext } from "@/lib/api/use-workspace";
+import { failureText } from "@/lib/http/failure-text";
 import { feedbackInput, feedbackVersion, useSendFeedback, withAttachment, type FeedbackAttachment, type FeedbackKind } from "./api";
 import { recentErrors } from "./console-note";
 import { prepareScreenshot, type Screenshot } from "./screenshot";
@@ -40,7 +42,10 @@ export function FeedbackDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[520px]">{open ? <FeedbackForm initialKind={kind} initialAttachment={attachment} /> : null}</DialogContent>
+      <DialogContent className="sm:max-w-[520px]">
+        {/* It goes with the window, so the next one starts empty and this one keeps its height while it closes. */}
+        <FeedbackForm initialKind={kind} initialAttachment={attachment} />
+      </DialogContent>
     </Dialog>
   );
 }
@@ -92,7 +97,7 @@ function FeedbackForm({ initialKind, initialAttachment }: { initialKind: Feedbac
       );
       setSent(true);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "It didn't go out. Try again.");
+      setError(failureText(failure, "It didn't go out. Try again."));
     }
   }
 
@@ -132,7 +137,7 @@ function FeedbackForm({ initialKind, initialAttachment }: { initialKind: Feedbac
           <div className="flex items-center justify-between gap-3">
             <Label htmlFor="feedback-message">Message</Label>
             <Select value={kind} onValueChange={(value) => setKind(value as FeedbackKind)} items={KINDS}>
-              <SelectTrigger aria-label="What it is" className="w-40">
+              <SelectTrigger size="page" aria-label="What it is" className="w-44">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -164,7 +169,7 @@ function FeedbackForm({ initialKind, initialAttachment }: { initialKind: Feedbac
         </div>
         <div className="flex flex-col gap-2">
           {attached ? (
-            <span className="flex h-7 w-fit max-w-full items-center gap-1.5 rounded-md border border-border bg-muted pr-1 pl-2 text-xs">
+            <span className="flex h-7 w-fit max-w-full items-center gap-1.5 rounded-sm bg-chip pr-1 pl-2 text-xs">
               <HugeiconsIcon icon={TextIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="truncate">
                 {attached.label} · {kilobytes(new Blob([attached.text]).size)}
@@ -180,8 +185,8 @@ function FeedbackForm({ initialKind, initialAttachment }: { initialKind: Feedbac
             </span>
           ) : null}
           {screenshot ? (
-            <span className="flex h-7 w-fit items-center gap-1.5 rounded-md border border-border bg-muted pr-1 pl-2 text-xs">
-              <HugeiconsIcon icon={Image01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
+            <span className="flex h-7 w-fit items-center gap-1.5 rounded-sm bg-chip pr-1 pl-2 text-xs">
+              <ColorIcon name="image" size={14} />
               <span>Screenshot · {kilobytes(screenshot.bytes)}</span>
               <button
                 type="button"
@@ -214,7 +219,7 @@ function FeedbackForm({ initialKind, initialAttachment }: { initialKind: Feedbac
             {note.count === 0 ? "No recent errors in this tab" : `Include this tab's recent errors (${note.count})`}
           </label>
           {withErrors ? (
-            <pre className="max-h-32 overflow-auto rounded-md border border-border bg-muted p-2 font-mono text-[11px] leading-[14px] whitespace-pre-wrap text-muted-foreground">
+            <pre className="max-h-32 overflow-auto rounded-lg border border-line-raised bg-card p-2 font-mono text-[11px] leading-[14px] whitespace-pre-wrap text-muted-foreground">
               {note.text}
             </pre>
           ) : null}

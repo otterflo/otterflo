@@ -88,6 +88,36 @@ const newId = (): string =>
   globalThis.crypto?.randomUUID?.() ?? "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (Number(c) ^ (Math.random() * 16) >> (Number(c) / 4)).toString(16));
 
 /**
+ * Saves what is typed: each draft `ms` after its last change, and those that wait at once with `now`
+ * (before a review goes out, and as the page is left).
+ */
+export function saveLater(ms: number, save: (id: string) => Promise<void>): { again: (id: string) => void; drop: (id: string) => void; now: () => Promise<void> } {
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const drop = (id: string) => {
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+  };
+  return {
+    again: (id) => {
+      drop(id);
+      timers.set(
+        id,
+        setTimeout(() => {
+          timers.delete(id);
+          void save(id);
+        }, ms),
+      );
+    },
+    drop,
+    now: async () => {
+      const waiting = [...timers.keys()];
+      waiting.forEach(drop);
+      await Promise.all(waiting.map(save));
+    },
+  };
+}
+
+/**
  * Whether discarding a draft deletes it from the API too: a saved one, or one whose save is still
  * on its way. Posting a line comment drops the person's drafts on that line in the API, so after a
  * post only a save that was still on its way (and may have made the draft again) needs a delete;
@@ -107,17 +137,8 @@ export function useDraftStore(api: PullApi, where: PullWhere, server: readonly R
   const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
   const latest = useRef(local);
   latest.current = local;
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const pending = useRef(new Map<string, Promise<void>>());
   const threadsKey = useMemo(() => pullKeys.threads(where.workspaceId, where.mountId, where.number), [where.workspaceId, where.mountId, where.number]);
-
-  useEffect(() => {
-    const all = timers.current;
-    return () => {
-      for (const timer of all.values()) clearTimeout(timer);
-      all.clear();
-    };
-  }, []);
 
   const putInCache = useCallback(
     (draft: ReviewDraft | null, removeId?: string) => {
@@ -147,6 +168,9 @@ export function useDraftStore(api: PullApi, where: PullWhere, server: readonly R
     },
     [api, where.mountId, where.number, putInCache],
   );
+  const later = useMemo(() => saveLater(DRAFT_SAVE_MS, save), [save]);
+  // What was typed in the last second goes out as they leave.
+  useEffect(() => () => void later.now(), [later]);
 
   const list = useMemo(() => {
     const fromServer = (server ?? []).filter((draft) => !gone.has(draft.id)).map((draft) => local[draft.id] ?? { ...draft, saved: true });
@@ -168,20 +192,10 @@ export function useDraftStore(api: PullApi, where: PullWhere, server: readonly R
         const draft = before[id] ?? list.find((one) => one.id === id);
         return draft ? { ...before, [id]: { ...draft, body } } : before;
       });
-      const timer = timers.current.get(id);
-      if (timer) clearTimeout(timer);
-      timers.current.set(
-        id,
-        setTimeout(() => {
-          timers.current.delete(id);
-          void save(id);
-        }, DRAFT_SAVE_MS),
-      );
+      later.again(id);
     },
     discard: async (id, options) => {
-      const timer = timers.current.get(id);
-      if (timer) clearTimeout(timer);
-      timers.current.delete(id);
+      later.drop(id);
       const draft = list.find((one) => one.id === id);
       setGone((before) => new Set([...before, id]));
       // A save on its way still reaches the API: delete after it.
@@ -194,12 +208,7 @@ export function useDraftStore(api: PullApi, where: PullWhere, server: readonly R
       }
     },
     flush: async () => {
-      const waiting = [...timers.current.keys()];
-      for (const id of waiting) {
-        clearTimeout(timers.current.get(id));
-        timers.current.delete(id);
-      }
-      await Promise.all([...waiting.map((id) => save(id)), ...pending.current.values()]);
+      await Promise.all([later.now(), ...pending.current.values()]);
     },
     submitted: () => {
       setGone((before) => new Set([...before, ...list.map((draft) => draft.id)]));

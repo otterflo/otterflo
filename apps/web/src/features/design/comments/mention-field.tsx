@@ -1,9 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { AgentTile } from "@otterflo/ui/components/agent-tile";
+import { AgentAvatar } from "@otterflo/ui/components/agent-avatar";
 import { Kbd } from "@otterflo/ui/components/kbd";
+import { Spinner } from "@otterflo/ui/components/spinner";
+import { composing } from "@otterflo/ui/lib/composing";
 import { cn } from "@otterflo/ui/lib/utils";
 import { mentionAt, type Mention } from "@/features/chats/mention";
 import { PersonMark } from "@/features/tasks/task-bits";
+import { wordsAfter } from "@/lib/tab-words";
+import { giveKeyboardBack } from "../canvas/keyboard";
 import { encodeMentions, mentionCandidates, type MentionCandidate, type PickedMention } from "./mentions";
 import { useMentionables } from "./people";
 
@@ -89,8 +93,8 @@ export function MentionField({
     setSending(true);
     try {
       if (await onSubmit(body)) {
-        setText("");
-        setPicked([]);
+        // Whoever was picked is still among them, for what was typed behind it meanwhile.
+        setText((now) => wordsAfter(now, text));
         setMention(null);
       }
     } finally {
@@ -99,6 +103,7 @@ export function MentionField({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (composing(event.nativeEvent)) return;
     if (menuOpen) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
@@ -118,7 +123,7 @@ export function MentionField({
         return;
       }
     }
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void submit();
       return;
@@ -128,7 +133,7 @@ export function MentionField({
       event.stopPropagation();
       if (text) setText("");
       else onCancel?.();
-      ref.current?.blur();
+      giveKeyboardBack(ref.current?.parentElement);
     }
   }
 
@@ -146,6 +151,9 @@ export function MentionField({
           rows={1}
           autoFocus={autoFocus}
           disabled={disabled}
+          // On its way: what is typed now would go with it.
+          readOnly={sending}
+          aria-busy={sending || undefined}
           maxLength={MAX_BODY}
           placeholder={placeholder}
           aria-label={placeholder}
@@ -164,8 +172,9 @@ export function MentionField({
           }}
           onSelect={(event) => readMention(event.currentTarget.value, event.currentTarget.selectionStart)}
           onKeyDown={onKeyDown}
-          className="min-h-4 flex-1 resize-none bg-transparent text-xs leading-4 text-foreground outline-none placeholder:text-muted-foreground"
+          className="min-h-4 flex-1 resize-none bg-transparent text-xs leading-4 text-foreground outline-none placeholder:text-muted-foreground read-only:text-muted-foreground"
         />
+        {sending ? <Spinner variant="current" aria-label="Posting" className="mt-0.5 size-3 text-muted-foreground" /> : null}
         {shortcutHint && !text && !focused ? (
           <Kbd variant="quiet" size="sm" className="mt-px">
             {shortcutHint}
@@ -176,7 +185,7 @@ export function MentionField({
         <div
           id={listId}
           role="listbox"
-          className="absolute top-full right-0 left-0 z-50 mt-1 rounded-lg border border-foreground/10 bg-popover p-1 text-popover-foreground shadow-popover"
+          className="absolute top-full right-0 left-0 z-50 mt-1 rounded-lg border border-line-raised bg-popover p-1 text-popover-foreground shadow-popover"
         >
           {options.map((option, index) => (
             <div
@@ -191,7 +200,7 @@ export function MentionField({
               onMouseEnter={() => setHighlight(index)}
               className={cn("flex h-[30px] cursor-default items-center gap-2 rounded-sm px-1.5 text-sm", index === highlight && "bg-accent")}
             >
-              {option.kind === "agent" ? <AgentTile size="xs" /> : <PersonMark name={option.name} />}
+              {option.kind === "agent" ? <AgentAvatar agent={option} size={16} /> : <PersonMark name={option.name} />}
               <span className="min-w-0 flex-1 truncate">{option.name}</span>
               {option.kind === "agent" ? <span className="shrink-0 text-xs text-agent-foreground">Agent</span> : null}
             </div>

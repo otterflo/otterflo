@@ -2,33 +2,35 @@ import type { ReactNode } from "react";
 import { FileTab, FileTabDot, FileTabs } from "@otterflo/ui/components/file-tabs";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { RunList, RunRow } from "@otterflo/ui/components/run-row";
+import { Face } from "@otterflo/ui/components/face";
+import { ListRow } from "@otterflo/ui/components/list-row";
+import { Tag } from "@otterflo/ui/components/tag";
 import { TaskCard } from "@otterflo/ui/components/task-card";
-import { TaskList, TaskListRow } from "@otterflo/ui/components/task-list";
 import { Tree, TreeAgentDot, TreeAgentWorking, TreeRow } from "@otterflo/ui/components/tree";
-import { File02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
 import type { Chat } from "@/lib/api/types";
 import { applyRunEvents, emptyRunState, type RunState } from "@/features/chats/run-state";
 import { parseRunEvent, type Run as ChatRun, type RunEvent } from "@/features/chats/run-types";
 import { RunView } from "@/features/chats/run-view";
-import { runSteps } from "@/features/chats/session/posts";
-import { PostsRunBody } from "@/features/chats/session/posts-run";
 import { SessionPanelBody } from "@/features/chats/session/session-panel";
-import { ToolSteps } from "@/features/chats/tool-steps";
+import { WorkRows } from "@/features/chats/work-line";
+import { runPieces, turnSteps } from "@/features/chats/work-lines";
+import { FileIcon } from "@/features/files/file-icon";
 import { ChatRow as FilesChatRow } from "@/features/side-panel/chat-row";
 import { runningSummary } from "@/features/runs/running";
-import { RunningItemView } from "@/features/runs/running-popover";
-import { RunCard } from "@/features/tasks/run-card";
+import { AgentsAtWorkView } from "@/features/runs/running-popover";
 import { emptyRunView, type RunView as TaskRunView } from "@/features/tasks/run-events";
-import type { Run as TaskRun } from "@/features/tasks/types";
+import { cardsOf } from "@/features/tasks/run-facts";
+import { TaskRun } from "@/features/tasks/task-run";
+import type { Run as RunOnTask } from "@/features/tasks/types";
 import { BoardPair, Specimen } from "./gallery-kit";
 
 /*
  * Development only (`/dev/halftone`, registered only in dev builds): every place the halftone sea
  * says an agent is working, swapped in for the agent spinner, each working and waiting for the
  * person (the sea stays, its words turn amber), light and dark, with made-up runs. The design
- * canvas's frame loader and build are at `/dev/design-build`; the Running item and its popover at
- * `/dev/running`.
+ * canvas's frame loader and build are at `/dev/design-build`; the button for agents at work and its
+ * list at `/dev/running`.
  */
 
 const NOW = Date.parse("2026-12-03T10:00:00.000Z");
@@ -130,34 +132,30 @@ function ChatBoard() {
           />
         </Panel>
       </Specimen>
-      <Specimen label="Tool steps: done, failed, running (the sea), waiting for you (the clock)">
+      <Specimen label="Steps: done, failed, running (the sea), waiting for you (the clock)">
         <Panel>
           <div className="flex flex-col gap-2">
-            <ToolSteps steps={runSteps(WORKING)} run={WORKING} viewerId={ALEX.userId} />
-            <ToolSteps steps={runSteps(WAITING).slice(2)} run={WAITING} viewerId={ALEX.userId} />
+            <WorkRows steps={turnSteps(runPieces(WORKING))} run={WORKING} viewerId={ALEX.userId} />
+            <WorkRows steps={turnSteps(runPieces(WAITING)).slice(2)} run={WAITING} viewerId={ALEX.userId} />
           </div>
         </Panel>
       </Specimen>
-      <Specimen label="Posts: the live line while it works, waits for you, and is queued">
+      <Specimen label="A turn while it works, while it waits for you, and before it started">
         <Panel>
           <div className="flex flex-col gap-5">
             {[WORKING, WAITING, QUEUED].map((state) => (
-              <PostsRunBody
+              <RunView
                 key={state.runId + state.status}
-                run={state}
-                posts={[]}
-                agent={CLAUDE}
-                agentName="Claude Code"
-                person={ALEX}
+                runId={state.runId}
+                state={state}
+                replies={[]}
+                fallbackAgent={CLAUDE}
+                workspaceId="ws-gallery"
                 viewerId={ALEX.userId}
                 live={false}
-                now={NOW}
-                open={false}
-                modelName="Claude Opus 5.5"
-                onToggleSession={noop}
-                onOpenSession={noop}
+                denyingId={null}
+                onDenyingChange={noop}
                 openPath={noop}
-                approvalCard={() => null}
               />
             ))}
           </div>
@@ -169,7 +167,6 @@ function ChatBoard() {
             <div key={state.status} className="flex h-[300px] w-[300px] overflow-hidden rounded-xl border border-border">
               <SessionPanelBody
                 run={state}
-                agent={CLAUDE}
                 agentName="Claude Code"
                 model="Claude Opus 5.5"
                 viewerId={ALEX.userId}
@@ -177,7 +174,6 @@ function ChatBoard() {
                 now={NOW}
                 onClose={noop}
                 onCopy={noop}
-                openPath={noop}
               />
             </div>
           ))}
@@ -214,7 +210,7 @@ function ListsBoard() {
         <div className="w-[260px] rounded-xl border border-border bg-sidebar p-2">
           <ul aria-label="Chats" className="flex flex-col gap-px">
             {CHATS.map((each, index) => (
-              <FilesChatRow key={each.id} chat={each} selected={index === 1} onOpen={noop} />
+              <FilesChatRow key={each.id} chat={each} selected={index === 1} working={each.activeRun?.status === "running"} time="9:12 AM" onOpen={noop} />
             ))}
           </ul>
         </div>
@@ -222,7 +218,7 @@ function ListsBoard() {
       <Specimen label="Chats in Files">
         <ul className="w-[260px] rounded-xl border border-border bg-sidebar p-2">
           {CHATS.map((each) => (
-            <FilesChatRow key={each.id} chat={each} selected={false} onOpen={noop} />
+            <FilesChatRow key={each.id} chat={each} working={each.activeRun?.status === "running"} time="9:12 AM" onOpen={noop} />
           ))}
         </ul>
       </Specimen>
@@ -232,13 +228,13 @@ function ListsBoard() {
 
 // Tasks ----------------------------------------------------------------------------------------------
 
-const taskRun = (status: TaskRun["status"]): TaskRun => ({
+const taskRun = (status: RunOnTask["status"]): RunOnTask => ({
   id: `task-run-${status}`,
   workspaceId: "ws-gallery",
   kind: "task",
   chatId: null,
   taskId: "MKT-12",
-  agent: { id: "claude-code", name: "Claude Code", harness: "claude-code" } as TaskRun["agent"],
+  agent: { id: "claude-code", name: "Claude Code", harness: "claude-code" } as RunOnTask["agent"],
   model: { provider: "anthropic", id: "claude-opus-5-5" },
   startedBy: ALEX,
   status,
@@ -256,7 +252,7 @@ const taskRun = (status: TaskRun["status"]): TaskRun => ({
   finishedAt: null,
 });
 
-const liveOf = (run: TaskRun, extra: Partial<TaskRunView>): TaskRunView => ({
+const liveOf = (run: RunOnTask, extra: Partial<TaskRunView>): TaskRunView => ({
   ...emptyRunView,
   status: run.status,
   run,
@@ -279,38 +275,38 @@ const LIVE_WAITING = liveOf(TASK_WAITING, {
   approvals: [{ ...approval("Send a test email to alex@acme.example", "send_email"), runId: TASK_WAITING.id, details: "", status: "pending", decision: null, message: null, decidedAt: null, expiresAt: null, resolved: null } as TaskRunView["approvals"][number]],
 });
 
+const OTTERFLO = { face: <Face agent={{ harness: "otterflo", name: "Otterflo" }} size={20} aria-hidden />, name: "Otterflo" };
+const OTTERFLO_28 = <Face agent={{ harness: "otterflo", name: "Otterflo" }} size={28} aria-hidden />;
+
 function TasksBoard() {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-start gap-4">
         <Specimen label="Card: working">
-          <TaskCard className="w-[260px]" title="Draft launch emails" taskId="MKT-12" due="Dec 5" running={{ agentName: "Claude Code", startedFor: "Alex", elapsed: "4m" }} />
+          <TaskCard className="w-[208px]" title="Draft launch emails" working who={OTTERFLO} due={{ text: "Today", tone: "today" }} />
         </Specimen>
-        <Specimen label="Card: waiting for a person">
-          <TaskCard className="w-[260px]" title="Send the test email" taskId="MKT-14" due="Dec 5" running={{ agentName: "Claude Code", startedFor: "Alex", elapsed: "9m", waiting: true }} />
+        <Specimen label="Card: waiting for you">
+          <TaskCard className="w-[208px]" title="Send the test email" tag={{ tone: "amber", text: "Waiting for you" }} who={OTTERFLO} />
         </Specimen>
-        <Specimen label="Card: in review (unchanged)">
-          <TaskCard className="w-[260px]" title="Write the release notes for 0.9" taskId="PRO-7" review={{ reviewer: "Alex", changes: "2 files" }} />
+        <Specimen label="Card: waiting for someone else">
+          <TaskCard className="w-[208px]" title="Clean up the partner list" tag={{ tone: "gray", text: "Waiting for Sam" }} who={OTTERFLO} />
         </Specimen>
       </div>
       <Specimen label="List rows: working, waiting for you, waiting for someone">
-        <TaskList className="w-[720px]">
-          <TaskListRow title="Draft launch emails" taskId="MKT-12" status="in_progress" running={{ agentName: "Claude Code", startedFor: "Alex" }} />
-          <TaskListRow title="Send the test email" taskId="MKT-14" status="in_progress" running={{ agentName: "Claude Code", startedFor: "Alex", waiting: true, label: "Waiting for you · test email" }} />
-          <TaskListRow title="Clean up the partner list" taskId="SAL-4" status="in_progress" running={{ agentName: "Codex", startedFor: "Sam", waiting: true }} />
-        </TaskList>
+        <div className="@container/page w-[720px]">
+          <ListRow title="Draft launch emails" working="Otterflo is working on this" note={["Otterflo for Alex Morgan", "MKT-12"]} />
+          <ListRow title="Send the test email" picture={OTTERFLO_28} note={["Send a test email to alex@acme.example", "Otterflo for Alex Morgan", "MKT-14"]} tags={<Tag tone="amber">Waiting for you</Tag>} />
+          <ListRow title="Clean up the partner list" picture={OTTERFLO_28} note={["Otterflo for Sam Taylor", "SAL-4"]} tags={<Tag tone="gray">Waiting for Sam</Tag>} />
+        </div>
       </Specimen>
       <div className="flex flex-wrap items-start gap-4">
-        <Specimen label="The run in a task: working">
-          <div className="w-[420px]">
-            <RunCard run={TASK_WORKING} live={LIVE_WORKING} me={ALEX.userId} now={new Date(NOW)} />
-          </div>
-        </Specimen>
-        <Specimen label="The run in a task: waiting for you">
-          <div className="w-[420px]">
-            <RunCard run={TASK_WAITING} live={LIVE_WAITING} me={ALEX.userId} now={new Date(NOW)} />
-          </div>
-        </Specimen>
+        {([["working", TASK_WORKING, LIVE_WORKING], ["waiting for you", TASK_WAITING, LIVE_WAITING]] as const).map(([label, run, view]) => (
+          <Specimen key={label} label={`An agent on a task: ${label}`}>
+            <div className="w-[604px]">
+              <TaskRun why="going" run={run} view={view} cards={cardsOf(view, true, null)} me={ALEX.userId} workspaceId="ws-gallery" taskId="MKT-12" now={new Date(NOW)} />
+            </div>
+          </Specimen>
+        ))}
       </div>
       <Specimen label="Run rows (activity, My tasks, a runner's runs)">
         <RunList className="w-[720px]">
@@ -326,18 +322,17 @@ function TasksBoard() {
 // The shell and files ----------------------------------------------------------------------------------
 
 function ShellBoard() {
-  const file = <HugeiconsIcon icon={File02Icon} strokeWidth={1.5} />;
+  const file = <FileIcon name="emails.md" />;
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-start gap-6">
-        <Specimen label="An editor tab while an agent writes the file">
-          <div className="w-[420px] overflow-hidden rounded-xl border border-border bg-background">
+        <Specimen label="The list of open files while an agent writes one">
+          <div className="w-[280px] rounded-xl border border-line-raised bg-popover p-1.5 shadow-popover">
             <FileTabs>
-              {/* As editor-panel.tsx draws it. */}
+              {/* As files/editor/open-files-list.tsx draws it. */}
               <FileTab active icon={file} label="emails.md" signal={<HalftoneSea state="working" size="row" label="An agent is working on this" />} onClose={noop} />
-              <FileTab icon={file} label="brief.md" signal={<FileTabDot variant="agent" />} onClose={noop} />
+              <FileTab icon={file} label="brief.md" signal={<FileTabDot />} onClose={noop} />
             </FileTabs>
-            <div className="h-10" />
           </div>
         </Specimen>
         <Specimen label="The file tree">
@@ -356,11 +351,11 @@ function ShellBoard() {
           </div>
         </Specimen>
       </div>
-      <Specimen label="The Running item: quiet, working (one badge), waiting for you (amber)">
+      <Specimen label="Agents at work, in the workspace row: working, and one waits for you (amber)">
         <div className="flex items-end gap-4">
-          {[runningSummary([]), { running: 3, waiting: 0, toReview: 2 }, { running: 2, waiting: 1, toReview: 0 }].map((summary, index) => (
-            <div key={index} className="flex w-[60px] justify-center rounded-lg bg-sidebar py-2">
-              <RunningItemView summary={summary} />
+          {[runningSummary([]), { running: 3, waiting: 0 }, { running: 2, waiting: 1 }].map((summary, index) => (
+            <div key={index} className="flex h-10 w-[70px] items-center justify-center rounded-lg bg-sidebar">
+              <AgentsAtWorkView summary={summary} />
             </div>
           ))}
         </div>
@@ -385,7 +380,7 @@ export function HalftoneGallery() {
             <BoardPair id="tasks" number="03" title="Tasks: cards, rows, the run in a task" board={TasksBoard} />
           </div>
           <div data-shot="shell">
-            <BoardPair id="shell" number="04" title="The status bar, files and the Running item" board={ShellBoard} />
+            <BoardPair id="shell" number="04" title="Statuses, files and agents at work" board={ShellBoard} />
           </div>
         </div>
       </div>

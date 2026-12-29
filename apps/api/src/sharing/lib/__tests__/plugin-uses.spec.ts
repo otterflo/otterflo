@@ -5,6 +5,7 @@ import {
   type AccountFacts,
   accountsNamed,
   GONE_ACCOUNT,
+  isPluginCallTool,
   ownAccountsAmong,
   pluginReaderFor,
   pluginStepTarget,
@@ -73,6 +74,7 @@ describe("a plugin call's step names its account", () => {
   it('by plugin (a name, a handle in any case with @ optional, or an id), or by the request it reads', () => {
     expect(pluginStepTarget({ name: 'run_plugin_api' }, { api: 'imap.search', plugin: ' Alex@Acme.example ' })).toEqual({ kind: 'plugin', name: 'Alex@Acme.example' });
     expect(pluginStepTarget({ name: 'get_plugin_result' }, { requestId: 'req_1' })).toEqual({ kind: 'request', requestId: 'req_1' });
+    expect(pluginStepTarget({ name: 'change_plugin_rules' }, { plugin: "Alex's Email", changes: [{ ability: 'send', rule: 'allowed' }] })).toEqual({ kind: 'plugin', name: "Alex's Email" });
     expect(accountsNamed(accounts, 'ALEX@acme.example')).toEqual([MAILBOX]);
     expect(accountsNamed(accounts, 'acme')).toEqual([NOTION, LEADS_ONLY]);
     expect(accountsNamed(accounts, SALES_INBOX)).toEqual([SALES_INBOX]);
@@ -88,8 +90,13 @@ describe("a plugin call's step names its account", () => {
     expect(pluginStepTarget({ name: 'get_plugin_result' }, { requestId: '  ' })).toEqual({ kind: 'unknown' });
   });
 
+  it('is one of the tools that reach an account: a change of its rules is hidden as a call of it is', () => {
+    for (const name of ['run_plugin_api', 'get_plugin_result', 'change_plugin_rules']) expect(isPluginCallTool({ name, server: 'otterflo' }), name).toBe(true);
+    for (const name of ['list_plugins', 'find_plugin_apis', 'describe_plugin_api']) expect(isPluginCallTool({ name, server: 'otterflo' }), name).toBe(false);
+  });
+
   it('works in no folder, whatever it names', () => {
-    for (const name of ['list_plugins', 'find_plugin_apis', 'describe_plugin_api', 'run_plugin_api', 'get_plugin_result']) {
+    for (const name of ['list_plugins', 'find_plugin_apis', 'describe_plugin_api', 'run_plugin_api', 'get_plugin_result', 'change_plugin_rules']) {
       expect(stepPlaces({ name, server: 'otterflo' }, { plugin: '/Finance/q4.md' }), name).toEqual(NOWHERE);
       expect(stepPlaces({ name, server: 'otterflo' }, undefined), name).toEqual(NOWHERE);
     }

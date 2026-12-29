@@ -105,6 +105,13 @@ describe("targets", () => {
     expect(pathIn("acme", at.routine({ id: ID, name: "Morning brief" }))).toBe(`/w/acme/routines/morning-brief-${HEX}`);
     expect(pathIn("acme", at.teamRoutines({ id: ID, name: "Sales" }))).toBe(`/w/acme/routines/teams/sales-${HEX}`);
     expect(pathIn("acme", at.designs())).toBe("/w/acme/design");
+    expect(pathIn("acme", at.code())).toBe("/w/acme/code");
+    expect(pathIn("acme", at.changes("open"))).toBe("/w/acme/code/open");
+    expect(pathIn("acme", at.changes("merged"))).toBe("/w/acme/code/merged");
+    expect(pathIn("acme", at.repositories())).toBe("/w/acme/code/repositories");
+    expect(pathIn("acme", at.repo({ id: ID, repo: "acme-api" }))).toBe(`/w/acme/repos/acme-api-${HEX}`);
+    expect(pathIn("acme", at.apps())).toBe("/w/acme/apps");
+    expect(pathIn("acme", at.history())).toBe("/w/acme/history");
     expect(pathIn("acme", at.design({ id: ID, name: "Social posts" }))).toBe(`/w/acme/design/social-posts-${HEX}`);
     // In Files a design opens at its file address.
     expect(pathIn("acme", at.file({ id: ID, name: "Social posts" }))).toBe(`/w/acme/files/social-posts-${HEX}`);

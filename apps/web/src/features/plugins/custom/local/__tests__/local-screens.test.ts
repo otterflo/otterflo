@@ -107,7 +107,7 @@ describe("the On this computer group", () => {
     expect(render(createElement(LocalServersGroup))).toBe("");
   });
 
-  it("lists each server with its command, badge and switch", () => {
+  it("lists each server with its command and its switch", () => {
     inApp();
     const html = render(createElement(LocalServersGroup), { ...VIEW, servers: [ACME, { ...ACME, id: "lm_2", name: "Notes", command: "uvx", args: ["notes-mcp"], enabled: false }] });
     expect(html).toContain("On this computer");
@@ -115,7 +115,6 @@ describe("the On this computer group", () => {
     expect(html).toContain("Acme CRM");
     expect(html).toContain("npx -y @acme/mcp-server");
     expect(html).toContain("uvx notes-mcp");
-    expect(html).toContain("Custom");
     expect(html).toContain('aria-label="Acme CRM is on: agents here see it"');
     expect(html).toContain('aria-label="Notes is off"');
     expect(html).not.toContain("ACME_TOKEN");

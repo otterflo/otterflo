@@ -176,7 +176,9 @@ describe('routines (e2e)', () => {
       const seen = await get(weeklyReport.id, casey);
       expect(seen).toMatchObject({ id: weeklyReport.id, canEdit: false, canManage: false });
       expect((await casey.agent.get(`/v1/workspaces/${ws}/routines`).expect(200)).body.map((a: Json) => a.id)).toContain(weeklyReport.id);
-      // Seeing a routine is not reading its chat.
+      // Seeing a routine is not reading its chat, nor knowing which one it is.
+      expect(seen.action).toEqual({ kind: 'chat', chatId: null });
+      expect((await get(weeklyReport.id)).action.chatId).toBe(weeklyReport.action.chatId);
       await casey.agent.get(`/v1/chats/${weeklyReport.action.chatId}`).expect(403);
       await sam.agent.get(`/v1/routines/${weeklyReport.id}`).expect(404);
       await sam.agent.patch(`/v1/routines/${weeklyReport.id}`).send({ name: 'Mine now' }).expect(404);
@@ -711,6 +713,35 @@ describe('routines (e2e)', () => {
         await alex.agent.delete(`/v1/routines/${own.id}`).expect(204);
       });
 
+      it("isn't told by a routine that works in another team's folder since", async () => {
+        const own = await made(alex, {
+          name: 'News of one project',
+          folder: { teamId: marketing.id, projectId: raises.id },
+          instruction: 'Sum up what is new.',
+          action: { kind: 'task', title: 'News {{date}}' },
+          keeper: { userId: casey.userId },
+          triggers: [{ kind: 'event', on: ['file.created'] }],
+        });
+        for (const name of ['ask-again.md', 'answer-again.md']) await writeFile(alex, `${raises.path}/2027`, name, '# News');
+        await eventually(async () => ((await pending(own.id))?.total === 2 ? true : undefined));
+        await tick(new Date(Date.now() + 61_000));
+        await end((await firings(own.id))[0]!.run.id);
+        await end((await firings(watch.id))[0]!.run.id);
+        await alex.agent.patch(`/v1/routines/${own.id}`).send({ folder: { teamId: general.id, projectId: null } }).expect(200);
+        const before = (await firings(own.id, casey))[0]!;
+        expect(before.changes).toHaveLength(2);
+        expect(before.summary).toBe(`2 changes in ${raises.path}`);
+
+        await moveTo(await privateOfAlex());
+        const [firing] = await firings(own.id, casey);
+        expect(firing).toMatchObject({ summary: '2 changes in /Marketing', changes: [], results: [{ folder: { teamId: marketing.id, name: 'Marketing', path: '/Marketing' } }] });
+        expect(JSON.stringify(firing)).not.toMatch(/raises|ask-again|answer-again/i);
+        await moveTo(home);
+        await eventually(async () => ((await firings(own.id, casey))[0]!.summary === before.summary ? true : undefined));
+        expect((await firings(own.id, casey))[0]!.changes).toEqual(before.changes);
+        await alex.agent.delete(`/v1/routines/${own.id}`).expect(204);
+      });
+
       it("stays in the folder it was in for who can't open that one, also once something has left the routine's next folder", async () => {
         const own = await made(alex, {
           name: 'What came in',
@@ -731,9 +762,11 @@ describe('routines (e2e)', () => {
         const { ticket } = (await alex.agent.post(`/v1/workspaces/${ws}/move-tickets`).send({ nodeId: drafts.id, parentId }).expect(201)).body as Json;
         await storageCall(alex, 'PATCH', `/v1/nodes/${drafts.id}`, { parentId, moveTicket: ticket });
         await caughtUp();
-        // Sam is in General, where the routine is now, and not in Marketing.
-        expect(await firings(own.id, sam)).toEqual([{ ...whole, summary: 'Changes', changes: null, total: null }]);
-        for (const person of [alex, casey]) expect(await firings(own.id, person)).toEqual([whole]);
+        // It wrote in Alex's own chat, which nobody else reads. Sam is in General, where the routine is now, and not in Marketing.
+        const run = { ...whole!.run, canRead: false, taskId: null, costCents: null };
+        expect(await firings(own.id, sam)).toEqual([{ ...whole, summary: 'Changes', changes: null, total: null, run }]);
+        expect(await firings(own.id, casey)).toEqual([{ ...whole, run }]);
+        expect(await firings(own.id)).toEqual([whole]);
         await alex.agent.delete(`/v1/routines/${own.id}`).expect(204);
       });
     });

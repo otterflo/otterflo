@@ -101,6 +101,8 @@ export interface PolicyTool {
   api: string;
   title: string;
   takes: readonly PluginRule[];
+  /** What a call of it is; a custom plugin's tools have none. */
+  ability?: AbilityId;
 }
 
 export class PolicyInputError extends Error {

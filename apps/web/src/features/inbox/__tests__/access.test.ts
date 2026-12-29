@@ -1,12 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
-import { accessInboxApi, accessOutcome, accessTitle, parseAccessEntries, type InboxAccessEntry } from "../access";
-import { reviewOutcomeParts } from "../api";
-import { matchesFilter } from "../search";
+import { accessInboxApi, accessOutcome, parseAccessEntries, type InboxAccessEntry } from "../access";
 import { inboxAccessQuery, inboxKeys } from "../use-inbox";
 
 /*
- * Requests for access in the Inbox (W46) and how handled reviews end (W30), as the API sends them.
+ * Requests for access in the Inbox (W46), as the API sends them. How one reads as a line is in ./item-line.test.ts.
  */
 
 const entry = (change: Partial<InboxAccessEntry> = {}, request: Partial<InboxAccessEntry["request"]> = {}): InboxAccessEntry => ({
@@ -59,19 +57,7 @@ describe("access requests in the Inbox (W46)", () => {
     await accessInboxApi.markDone("ws", { requestIds: ["req-1"] });
     expect(request).toHaveBeenLastCalledWith("POST", "/v1/workspaces/ws/inbox/access-requests/done", { requestIds: ["req-1"] });
     expect(inboxAccessQuery("ws", "open").queryKey).toEqual(["workspaces", "ws", "inbox", "access-requests", "open", "all"]);
-    expect(inboxAccessQuery("ws", "handled", "2026-11-23").queryKey).toEqual(inboxKeys("ws").accessList("handled", "2026-11-23"));
-  });
-
-  it("titles each item from the person's side", () => {
-    expect(accessTitle(entry(), false)).toBe("Blake Price asks to reply in Accounts likely to churn");
-    expect(accessTitle(entry({}, { access: "view" }), true)).toBe("Blake Price asked to view in Accounts likely to churn");
-    // An owner or admin answering for a creator who left doesn't see the title.
-    expect(accessTitle(entry({ chat: { id: "chat-1", title: null, creator: { userId: "u-alex", name: "Alex Morgan" } } }), false)).toBe(
-      "Blake Price asks to reply in a chat",
-    );
-    expect(accessTitle(entry({ kind: "access_denied", chat: { id: "chat-1", title: null, creator: { userId: "u-alex", name: "Alex Morgan" } } }, { answeredBy: { userId: "u-alex", name: "Alex Morgan" }, status: "denied" }), false)).toBe(
-      "Alex Morgan said no to your request to reply",
-    );
+    expect(inboxAccessQuery("ws", "handled", 8).queryKey).toEqual(inboxKeys("ws").accessList("handled", 8));
   });
 
   it("says how a handled request ended", () => {
@@ -82,27 +68,5 @@ describe("access requests in the Inbox (W46)", () => {
     expect(accessOutcome(entry({}, { ...answered, status: "denied" }), me)).toEqual({ tone: "denied", text: "You said no" });
     expect(accessOutcome(entry({}, { status: "expired" }), me).text).toBe("Expired after 7 days");
     expect(accessOutcome(entry({ kind: "access_denied" }, { status: "denied" }), "u-blake")).toEqual({ tone: "neutral", text: "Marked done" });
-  });
-
-  it("shows under All only: not under Approvals, To review, or an agent", () => {
-    const item = { kind: "access_request" as const, key: "access_request:req-1", at: "", agentId: null, agentName: null, agent: null, entry: entry() };
-    expect(matchesFilter(item, "all", undefined)).toBe(true);
-    expect(matchesFilter(item, "approvals", undefined)).toBe(false);
-    expect(matchesFilter(item, "review", undefined)).toBe(false);
-    expect(matchesFilter(item, "all", "claude-code")).toBe(false);
-  });
-});
-
-describe("how a handled review ended (W30)", () => {
-  it("marks each part: kept, rewound, or done before every file was reviewed", () => {
-    expect(reviewOutcomeParts({ files: 4, kept: 4, rewound: 0 })).toEqual([{ mark: "kept", text: "You kept all 4" }]);
-    expect(reviewOutcomeParts({ files: 3, kept: 2, rewound: 1 })).toEqual([
-      { mark: "kept", text: "2 kept" },
-      { mark: "rewound", text: "1 rewound" },
-    ]);
-    expect(reviewOutcomeParts({ files: 3, kept: 0, rewound: 3 })).toEqual([{ mark: "rewound", text: "You rewound all 3" }]);
-    expect(reviewOutcomeParts({ files: 3, kept: 1, rewound: 0 })).toEqual([{ mark: "done", text: "Done, kept 1 of 3" }]);
-    expect(reviewOutcomeParts({ files: 2, kept: 0, rewound: 0 })).toEqual([{ mark: "done", text: "Done, not reviewed" }]);
-    expect(reviewOutcomeParts({ files: null, kept: null, rewound: null })).toEqual([{ mark: "done", text: "Marked done" }]);
   });
 });

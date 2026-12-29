@@ -4,8 +4,8 @@ Design makes more than screens and graphics. Next to a design of artboards you c
 
 ## Make one
 
-- In **Design**, open the arrow beside **+ New design** and choose **CAD model** or **PCB**. In the New design window, the switch at the top does the same: **Design**, **CAD model** or **PCB**.
-- Name it and choose **Create**. Each starts with a small working example to change.
+- In **Designs**, choose **+ New design**. The switch at the top of its window has **Design**, **CAD model** and **PCB**. **New CAD model** and **New PCB** are also in the page's **···**.
+- Say [where it goes](designs.md#make-a-design), name it and choose **Create**. Each starts with a small working example to change.
 - Or ask an agent: "Make a CAD model of a wall bracket for a 40 mm pipe in /Hardware/Field sensor" works the same way.
 
 ## What's inside
@@ -16,17 +16,18 @@ A CAD model or a PCB is a folder, like any design. Its `design.json` says what i
 |---|---|---|
 | The design itself | `model.js`: the shape, built from boxes, cylinders, sketches and the like | `circuit.js`: the parts and how they connect |
 | What you change on screen | `params.json`: the numbers the sliders move | `layout.json`: the board's size, where each part sits, and the tracks |
-| What Export writes | `exports/`: STL, 3MF and GLB files | `fab/`: Gerbers, drill files, the parts list and the placement file |
+| What you export | `exports/`: STL, 3MF and GLB files | `fab/`: Gerbers, drill files, the parts list and the placement file |
 
 Agents edit these files, then build the design in their run to look at it and to check it.
 
 ## The bar above it
 
-The bar is the one every file has. At the right, after **Saved**:
+The bar is the one every file has. At the right:
 
-- **The view switch**: a CAD model's **Model** and **Code**; a PCB's **Board**, **Schematic** and **Code**. ⇧⌘M flips to Code and back.
-- **Export**, the one action: pick a format and the files are written into the design's folder.
-- **Ask about this file**, and **···** for Change icon, Copy link, Rename, Move to… and Delete (and **Open in Design** in Files).
+- **The view switch**: a CAD model's **Model** and **Code**; a PCB's **Board**, **Schematic**, **BOM** and **Code**. ⇧⌘M flips to Code and back.
+- **Share** (⇧⌘E, Ctrl Shift E): who can open it, its link, and under **Export** the files to make of it. A file you export downloads, and is kept in the design's folder when you can change the design.
+- **The time of the last change** opens the design's **History** beside it. Choose a change to see it, and press Esc to go back to where you were.
+- **···** for the design's **Tasks**, Change icon, Add to Favorites, Copy link, Rename, Move to… and Delete. On Home it has **Open in Designs** too.
 
 ## Code
 
@@ -46,9 +47,9 @@ A design's code runs only in a sealed-off sandbox in your browser, with no netwo
 
 A design made by a newer version of Otterflo opens on its files, with a line saying it needs a newer version. You can still read and change its files.
 
-## Find them in Design
+## Find them in Designs
 
-**All designs** has tabs for **All**, **UI & graphics**, **PCB** and **CAD**, each with its count, and every card says what it is and where: "PCB · Field sensor v2". In the side panel, **PCB designs** and **CAD models** open the same lists. Each card shows a picture of the model or the board (the design's `preview.png`), drawn again a few seconds after the design changes; Search and Home show it too.
+They are on the wall with your other designs ([Designs](designs.md)), and their second line says what they are: "PCB · Development · Friday". In the side panel, **PCB designs** and **CAD models** show only those, once you have one. The picture is the design's `preview.png`, drawn again a few seconds after the design changes. Search and Home show it too.
 
 ## CAD models
 
@@ -64,6 +65,7 @@ Describe the part in a chat: "a wall bracket for a 20 mm pipe with two screw hol
 
 - **Look around.** Drag to turn the model, right-drag to move it, and scroll to zoom. The menu at the top left jumps to **Isometric**, **Front**, **Top**, **Right**, **Back** or **Bottom**, and so does clicking a face of the cube at the top right. **Fit** brings the whole model back into view. The menu beside it switches between **Shaded with edges**, **Shaded** and **Wireframe**. The axes at the bottom left show which way is which: Z is up, and every size is in millimeters.
 - **Components**, at the left, lists the model's parts. A slash in a part's name puts it in an assembly: "Enclosure/Lid" is the lid in Enclosure. Click a part in the list or on the model to select it, and Shift-click to add another. The eye beside a part hides it.
+- **Ask about a part.** Select it, then write in the message box: the message says which part you mean.
 - **The selected part** is outlined in blue, with its length, width and height drawn beside it. The panel at the right names it ("Lid, Solid · 2 of 2").
 - **Dimensions** are the model's numbers from `params.json`. Type a value and press Enter, press ↑ or ↓ to step (with Shift, ten steps), or drag a number's name left and right. The model rebuilds as you change it and saves a moment after you stop, so agents see your numbers too. Switches and menus there turn features on and off.
 - **Material** sets what the selected parts are made of (with nothing selected, the material for every part that has none of its own) and shows the estimated mass. It's kept in `design.json`.
@@ -95,7 +97,7 @@ Each check says where it is. Errors need fixing before you print or send a part;
 
 ### Files to print or share
 
-**Export** writes the part as:
+Under **Share**, **Export** makes the part as:
 
 - **STL**, for 3D-printing slicers and most CAD tools: every part in one file.
 - **3MF**, for slicers that keep each part's name and color.
@@ -143,7 +145,7 @@ The **Design checks** under the board list what would make a bad board: parts th
 ### Using the board
 
 - **Move around**: drag an empty spot (or hold Space and drag) to pan, and pinch or hold ⌘ (Ctrl on Windows and Linux) and scroll to zoom. The zoom menu at the top right has **Fit** (⇧1), 50%, 100% and 200%. The board's width and height are marked in millimeters, with a 10 mm scale bar under it.
-- **Select**: click a part, or pick it in **Components** on the left. Click a track or a via to select its net: its copper lights up and the rest dims. A part you select in the schematic is selected on the board too.
+- **Select**: click a part, or pick it in **Components** on the left. Click a track or a via to select its net: its copper lights up and the rest dims. A part you select in the schematic is selected on the board too. What you select goes along with a message you write beside the board, so "move this to the top edge" is enough.
 - **Move a part**: drag it. It snaps to the grid shown in the status bar (0.1, 0.25 or 0.5 mm; click **Snap on** to turn snapping off). The arrow keys nudge the selected part one grid step, ten with Shift. **R** turns it 90°, **F** flips it to the other side, or type its X, Y, rotation and side in the inspector. A part with no place yet waits beside the board under **Unplaced**: drag it on.
 - **Draw a track**: choose **Route** at the top left (X), click a pad, a via or a track, then click for each corner; tracks run straight or at 45°. Click a pad of the same net, or press Enter, to finish, and Esc to stop. **V** drops a via and carries on on the other layer. The layer you draw on is the highlighted one in **Layers**, and in the status bar; click either, or press L, to switch.
 - **Route all** routes every connection that's missing and says how many it routed, with **Undo**. ⌘Z (Ctrl Z) undoes any change you made on the board, and ⇧⌘Z (Ctrl Shift Z) redoes it.
@@ -156,7 +158,7 @@ The **Design checks** under the board list what would make a bad board: parts th
 
 ### Order boards
 
-**Export** writes the files a board maker needs into a `fab` folder beside the design: Gerber files for each layer, drill files, the bill of materials (`bom.csv`), the positions for assembly (`positions.csv`) and a zip of them all to upload to the maker.
+Under **Share**, **Files for the factory** writes what a board maker needs into a `fab` folder beside the design: Gerber files for each layer, drill files, the bill of materials (`bom.csv`), the positions for assembly (`positions.csv`) and a zip of them all to upload to the maker.
 
 ### The files
 

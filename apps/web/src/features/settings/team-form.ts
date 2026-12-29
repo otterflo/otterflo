@@ -1,3 +1,5 @@
+import { TEAM_COLORS, type TeamColor } from "@otterflo/ui/lib/team-colors";
+
 /**
  * The rules of the team form (W10): names are folder names, keys are the prefix of the team's
  * task IDs (MKT in MKT-12). They mirror the API's checks (apps/api/src/teams), so most mistakes
@@ -26,6 +28,12 @@ export function normalizeTeamKey(value: string): string {
 export function teamKeyProblem(key: string): string | null {
   if (!TEAM_KEY.test(normalizeTeamKey(key))) return "Use 2 to 5 letters, such as MKT.";
   return null;
+}
+
+/** The color of a new team folder: the next one no other uses yet. It gives the folder its look when nothing else does (features/icons/team-look.ts). */
+export function nextTeamColor(teams: readonly { color: TeamColor }[]): TeamColor {
+  const used = new Set(teams.map((team) => team.color));
+  return TEAM_COLORS.find((color) => !used.has(color)) ?? TEAM_COLORS[teams.length % TEAM_COLORS.length]!;
 }
 
 /** Keys for common team names, where the first letters would read badly (apps/api/src/teams/lib/team-key.ts). */

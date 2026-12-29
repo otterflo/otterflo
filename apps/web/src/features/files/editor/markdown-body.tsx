@@ -1,10 +1,11 @@
-import { lazy, Suspense, useCallback, type RefObject } from "react";
+import { Suspense, useCallback, type RefObject } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Kbd } from "@otterflo/ui/components/kbd";
 import { Popover, PopoverClose, PopoverContent } from "@otterflo/ui/components/popover";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { Cancel01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { lazyPart } from "@/lib/lazy-part";
 import { filesStore } from "../files-store";
 import type { FileBodyProps } from "./file-body";
 
@@ -16,7 +17,7 @@ import type { FileBodyProps } from "./file-body";
  */
 
 // Loaded on first use: Tiptap stays out of the app's first bundle.
-const PageEditor = lazy(() => import("./page/page-editor"));
+const PageEditor = lazyPart(() => import("./page/page-editor"));
 
 export function MarkdownBody(props: FileBodyProps & { followed?: boolean }) {
   const { workspace } = useActiveWorkspace();
@@ -58,7 +59,7 @@ const LINE_STARTS: ReadonlyArray<readonly [string, string[]]> = [
   ["Divider", ["---"]],
 ];
 
-const chipClassName = "h-5 min-w-5 rounded-[5px] bg-background px-1.25 text-foreground shadow-[0_1px_0_var(--color-border)]";
+const chipClassName = "h-5 min-w-5 rounded-[5px] bg-background px-1.25 text-foreground shadow-[0_1px_0_var(--border)]";
 
 function KeyRow({ label, keys, typed }: { label: string; keys: readonly string[]; typed?: boolean }) {
   return (

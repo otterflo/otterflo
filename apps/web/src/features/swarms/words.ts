@@ -1,3 +1,5 @@
+import { stepLine } from "@otterflo/agent-registry/step-names";
+import { taskStatusLabels, type TaskStatus } from "@otterflo/ui/lib/tasks";
 import {
   GOING_STATES,
   isHiddenHelper,
@@ -35,26 +37,43 @@ export function startedTitle(leadAgent: string, total: number): string {
   return `${leadAgent} started ${agentsText(total)}`;
 }
 
-/** How a row reads: its state's words, more about it, and how it looks. */
-export type RowTone = "muted" | "working" | "waiting" | "review" | "failing" | "failed" | "done";
+/**
+ * How a card's one line reads while it is closed: "3 subagents, 1 done", "4 subagents, 2 done, 1 failed".
+ * Done is the agent, whatever becomes of its task.
+ */
+export function agentsSummary(rows: readonly HelperRow[]): string {
+  const ended = (["finished", "failed", "stopped"] as const)
+    .map((state) => ({ count: rows.filter((row) => row.state === state).length, word: state === "finished" ? "done" : state }))
+    .filter(({ count }) => count > 0);
+  const all = agentsText(rows.length);
+  if (ended.length === 0) return all;
+  if (ended[0]!.count === rows.length) return `${all}, ${rows.length > 1 ? "all " : ""}${ended[0]!.word}`;
+  return `${all}, ${ended.map(({ count, word }) => `${count} ${word}`).join(", ")}`;
+}
+
+/** How a row looks: amber when it waits for the reader, red when something went wrong, else quiet. */
+export type RowTone = "quiet" | "waiting" | "bad";
 
 export interface RowWords {
-  /** "Working", "Needs you", "Ready for review", "PR open", "Done". */
+  /** How it stands: "Working", "Waiting for you", "In review", "Done". */
   label: string;
-  /** What follows it: "14 steps · Edit PricingTable.tsx", "git_push", "3 files +142 −8", "checks failing". */
+  /** What it does or asks, or how its pull request is: "Edit PricingTable.tsx", "Wants to push its branch". */
   detail: string | null;
   tone: RowTone;
-  /** A Ready for review row has Review, which opens that run's own review. */
-  review: boolean;
 }
 
-/** Files its person hasn't kept or rewound yet. */
-export function filesLeft(review: HelperReview | null): number {
-  if (!review) return 0;
-  return Math.max(0, review.files - review.kept - review.rewound);
+/** Whom a subagent's cards wait for: the person its lead works for. */
+export interface RowPerson {
+  name: string;
+  isViewer: boolean;
 }
 
-/** `+142 −8`, with a real minus. */
+/** Whom a card waits for: "Waiting for you", "Waiting for Alex". */
+export function waitsText(person: RowPerson | null): string {
+  if (person?.isViewer) return "Waiting for you";
+  return `Waiting for ${person ? firstName(person.name) : "an answer"}`;
+}
+
 /** "otterflo/DEV-12-annual-plan-toggle into main · by sam-taylor": what a merge card merges into what, and who opened it. */
 export function mergeBranchesText(pull: { headBranch: string | null; baseBranch: string | null; author: string | null }): string | null {
   if (!pull.baseBranch) return null;
@@ -62,6 +81,7 @@ export function mergeBranchesText(pull: { headBranch: string | null; baseBranch:
   return pull.author ? `${branches} · by ${pull.author}` : branches;
 }
 
+/** `+142 −8`, with a real minus. */
 export function linesText(lines: { added: number; removed: number } | null): string | null {
   return lines ? `+${lines.added} −${lines.removed}` : null;
 }
@@ -70,69 +90,69 @@ function filesText(count: number): string {
   return `${count} ${count === 1 ? "file" : "files"}`;
 }
 
-/**
- * A finished agent: what is left of it (its review's files, its pull request and checks), or
- * Done once every file is reviewed or its pull request merged.
- */
-function finishedWords(helper: Pick<Helper, "review">): RowWords {
-  const review = helper.review;
-  const pr = review?.pullRequest ?? null;
-  if (pr && pr.state === "merged") return { label: "Done", detail: null, tone: "done", review: false };
-  if (pr && pr.state === "open") {
-    if (pr.checks === "failing") return { label: "PR open", detail: "checks failing", tone: "failing", review: false };
-    if (pr.checks === "pending") return { label: "PR open", detail: "checks running", tone: "muted", review: false };
-    if (pr.checks === "passing") return { label: "PR open", detail: "checks passing", tone: "muted", review: false };
-    return { label: "PR open", detail: null, tone: "muted", review: false };
-  }
-  const left = filesLeft(review);
-  if (left > 0) {
-    const detail = [filesText(left), linesText(review?.lines ?? null)].filter(Boolean).join(" ");
-    return { label: "Ready for review", detail, tone: "review", review: true };
-  }
-  if (pr && pr.state === "closed") return { label: "PR closed", detail: null, tone: "muted", review: false };
-  return { label: "Done", detail: null, tone: "done", review: false };
+/** What a finished subagent changed, as its row's button says it: "3 files changed +142 −8", "1 file changed +46". */
+export function changedText(review: HelperReview | null): string | null {
+  if (!review || review.files <= 0) return null;
+  const { added = 0, removed = 0 } = review.lines ?? {};
+  return [`${filesText(review.files)} changed`, added > 0 ? `+${added}` : null, removed > 0 ? `−${removed}` : null].filter(Boolean).join(" ");
 }
+
+/** A finished subagent: its pull request while that is open, else how its task stands, once that is known. */
+function finishedWords(review: HelperReview | null, task: TaskStatus | null): RowWords {
+  const pull = review?.pullRequest ?? null;
+  if (pull?.state === "open") {
+    return { label: "PR open", detail: pull.checks ? `checks ${pull.checks === "pending" ? "running" : pull.checks}` : null, tone: pull.checks === "failing" ? "bad" : "quiet" };
+  }
+  if (pull?.state === "merged") return { label: taskStatusLabels.done, detail: null, tone: "quiet" };
+  return { label: taskStatusLabels[task ?? (review && review.files > 0 ? "in_review" : "done")], detail: null, tone: "quiet" };
+}
+
+/** What a card that waits asks for, by its tool. */
+const ASKS: Readonly<Record<string, string>> = {
+  ask_person: "Has a question",
+  ask_to_merge: "Wants to merge its pull request",
+  git_push: "Wants to push its branch",
+  run_plugin_api: "Wants to use an app",
+  start_helpers: "Wants to start subagents",
+  use_secret: "Wants to use a secret",
+};
 
 /**
  * A row's words, from the helper's state and records only (never from reading the agent's text).
- * `person`: whom its cards wait for; "Needs you" when that is the viewer.
+ * `person`: whom its cards wait for. `task`: how its task stands, for one that finished.
  */
-export function rowWords(helper: Pick<Helper, "state" | "progress" | "waitingFor" | "review">, person: { name: string; isViewer: boolean } | null = null): RowWords {
+export function rowWords(helper: Pick<Helper, "state" | "progress" | "waitingFor" | "review">, person: RowPerson | null = null, task: TaskStatus | null = null): RowWords {
+  const wait = helper.waitingFor;
   switch (helper.state) {
     case "pending":
-      return { label: "Waiting for a place", detail: null, tone: "muted", review: false };
-    case "queued": {
-      const wait = helper.waitingFor;
-      const detail =
-        wait?.kind === "place" && wait.name
-          ? `waiting for ${wait.name}`
-          : wait?.kind === "sign_in" && wait.agent
-            ? `${wait.agent} needs signing in`
-            : null;
-      return { label: "Starting", detail, tone: "muted", review: false };
-    }
-    case "working": {
-      const steps = helper.progress?.steps ?? 0;
-      const detail = [steps > 0 ? `${steps} ${steps === 1 ? "step" : "steps"}` : null, helper.progress?.lastStep ?? null].filter(Boolean).join(" · ");
-      return { label: "Working", detail: detail || null, tone: "working", review: false };
-    }
-    case "needs_person": {
-      const tool = helper.waitingFor?.kind === "approval" ? helper.waitingFor.tool : null;
-      const label = !person || person.isViewer ? "Needs you" : `Needs ${firstName(person.name)}`;
-      return { label, detail: tool || null, tone: "waiting", review: false };
-    }
+      return { label: "Waiting for a place", detail: null, tone: "quiet" };
+    case "queued":
+      return {
+        label: "Starting",
+        detail: wait?.kind === "place" && wait.name ? `Waiting for ${wait.name}` : wait?.kind === "sign_in" && wait.agent ? `${wait.agent} needs signing in` : null,
+        tone: "quiet",
+      };
+    case "working":
+      return { label: "Working", detail: helper.progress?.lastStep || null, tone: "quiet" };
+    case "needs_person":
+      return {
+        label: waitsText(person),
+        detail: wait?.kind === "approval" && wait.tool ? (ASKS[wait.tool] ?? stepLine({ tool: { name: wait.tool, server: "" } })) : null,
+        tone: person?.isViewer ? "waiting" : "quiet",
+      };
     case "finished":
-      return finishedWords(helper);
+      return finishedWords(helper.review, task);
     case "failed":
-      return { label: "Failed", detail: null, tone: "failed", review: false };
+      return { label: "Failed", detail: null, tone: "bad" };
     case "stopped":
-      return { label: "Stopped", detail: null, tone: "muted", review: false };
+      return { label: "Stopped", detail: null, tone: "quiet" };
   }
 }
 
-/** The row's words in one line: "Working · 14 steps · Edit PricingTable.tsx". */
-export function rowText(words: RowWords): string {
-  return words.detail ? `${words.label} · ${words.detail}` : words.label;
+/** "14 steps", for the tooltip of a row: how far it is. */
+export function stepsText(helper: Pick<Helper, "progress">): string | null {
+  const steps = helper.progress?.steps ?? 0;
+  return steps > 0 ? `${steps} ${steps === 1 ? "step" : "steps"}` : null;
 }
 
 export function isGoing(state: HelperState | null | undefined): boolean {
@@ -144,7 +164,7 @@ export function goingCount(rows: readonly HelperRow[]): number {
   return rows.filter((row) => isGoing(row.state)).length;
 }
 
-/** Agents whose card waits for the person now: the only "needs you" an agent has. */
+/** Agents whose card waits for their person now. */
 export function needsYouCount(rows: readonly HelperRow[]): number {
   return rows.filter((row) => !isHiddenHelper(row) && row.state === "needs_person").length;
 }
@@ -152,11 +172,6 @@ export function needsYouCount(rows: readonly HelperRow[]): number {
 /** The agents card's header count: "2 need you", or nothing. */
 export function needsYouText(count: number): string | null {
   return count > 0 ? `${count} ${count === 1 ? "needs" : "need"} you` : null;
-}
-
-/** Ready for review rows, for Review all. */
-export function readyForReview(rows: readonly HelperRow[]): Helper[] {
-  return rows.filter((row): row is Helper => !isHiddenHelper(row) && rowWords(row).review);
 }
 
 /** "Waiting for 2 of 3 subagents": a lead whose turn ended while its subagents work. */
@@ -311,7 +326,7 @@ export type StandingState = { kind: "needs_you" } | { kind: "waiting"; going: nu
 export function standingWord(state: StandingState): string {
   switch (state.kind) {
     case "needs_you":
-      return "Needs you";
+      return "Waiting for you";
     case "waiting":
       return waitingOnText(state.going, state.total);
     case "working":
@@ -319,19 +334,6 @@ export function standingWord(state: StandingState): string {
     case "idle":
       return "Idle";
   }
-}
-
-/** Review all's confirm ("What people see", Review all): "Keep every change Claude Code and its 3 subagents made?". */
-export function reviewAllQuestion(decision: "keep" | "rewind", leadAgent: string, agents: number): string {
-  const who = agents > 0 ? `${leadAgent} and its ${agentsText(agents)}` : leadAgent;
-  return `${decision === "keep" ? "Keep" : "Rewind"} every change ${who} made?`;
-}
-
-/** What Review all does to the subagents' tasks, under its question. */
-export function reviewAllNote(decision: "keep" | "rewind"): string {
-  return decision === "keep"
-    ? "Their tasks in review move to Done. Files someone changed since stay as they are. Code goes through its pull requests."
-    : "Every file goes back to its version from before, and their tasks in review move to Canceled. Files someone changed since stay as they are. Code goes through its pull requests.";
 }
 
 /** "3 on Alex's MacBook Pro, 5 in Otterflo cloud": runs going now, by place. */

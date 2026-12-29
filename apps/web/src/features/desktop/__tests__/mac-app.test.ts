@@ -24,7 +24,7 @@ describe("Get the Mac app", () => {
     expect(MAC_APP_NEEDS).toMatch(/Not for Intel Macs/);
   });
 
-  it("is offered in a browser on a Mac, as a drive in Finder, and never inside the app itself", () => {
+  it("is offered in a browser on a Mac, and never inside the app itself", () => {
     expect(desktopAppOffer({}, false, "macos")).toMatchObject({
       label: "Get the Mac app",
       name: "The Mac app",
@@ -33,7 +33,6 @@ describe("Get the Mac app", () => {
       needs: MAC_APP_NEEDS,
       note: null,
       allDownloads: ALL_DOWNLOADS_URL,
-      workspaceLine: "Your workspace as a drive in Finder",
     });
     expect(desktopAppOffer({ VITE_MAC_APP_URL: "https://downloads.acme.example/Otterflo.dmg" }, false, "macos")?.url).toBe("https://downloads.acme.example/Otterflo.dmg");
     for (const os of ["macos", "windows", "linux", "other"] as const) expect(desktopAppOffer({}, true, os)).toBeNull();
@@ -64,7 +63,7 @@ describe("Get the app on Windows and Linux", () => {
 
   it("lists Linux's .deb, .rpm and AppImage for its architecture, in a menu", () => {
     const x64 = desktopAppOffer({}, false, "linux", null)!;
-    expect(x64).toMatchObject({ label: "Get the Linux app", url: null, workspaceLine: "Your workspace as a folder on your computer" });
+    expect(x64).toMatchObject({ label: "Get the Linux app", url: null });
     expect(x64.downloads.map((download) => [download.label, download.detail, download.url])).toEqual([
       [".deb", "Ubuntu, Debian", "https://releases.otterflo.com/desktop/Otterflo_amd64.deb"],
       [".rpm", "Fedora", "https://releases.otterflo.com/desktop/Otterflo_x86_64.rpm"],

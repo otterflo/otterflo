@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { AgentAvatar } from "@otterflo/ui/components/agent-avatar";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -11,7 +12,6 @@ import {
 } from "@otterflo/ui/components/alert-dialog";
 import { Badge } from "@otterflo/ui/components/badge";
 import { Button } from "@otterflo/ui/components/button";
-import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { HugeiconsIcon, InformationCircleIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { ProviderTile } from "@/features/plugins/provider-tile";
@@ -27,11 +27,11 @@ import {
   unavailableText,
 } from "./words";
 
-/** G5's status chip: 24 high, round, 12px medium, a 13px icon. */
+/** The status chip: 24 high, round, 12px medium, a 13px icon. */
 const CHIP = "h-6 gap-1.5 rounded-full pr-2.5 pl-2 text-[12px] leading-4 has-data-[slot=badge-indicator]:pl-2 [&>svg]:size-[13px]!";
 
 /**
- * Settings › Connected accounts' GitHub card (G5, contracts/github-accounts.md, "Web"): GitHub's
+ * Settings › Connected accounts' GitHub card (contracts/github-accounts.md, "Web"): GitHub's
  * mark on a white square, its name and what connecting does, then by state: Connected (the chip,
  * the account with Disconnect, and the agents' footer), Not connected (Connect GitHub), Needs
  * reconnecting (the amber chip and Connect again), Not available (the reason, no button). While
@@ -61,7 +61,7 @@ export function GithubAccountCard({
   const [confirming, setConfirming] = useState(false);
 
   return (
-    <section aria-label="GitHub" className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
+    <section aria-label="GitHub" className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-line-raised bg-card">
       <div className="flex items-center gap-3.5 px-5 py-[18px]">
         <GithubSquare />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -69,12 +69,12 @@ export function GithubAccountCard({
           <p className="text-xs text-muted-foreground">{CARD_DESCRIPTION}</p>
         </div>
         {state === "connected" ? (
-          <Badge variant="success" indicator={false} className={`${CHIP} bg-success/10 dark:bg-success/12`}>
+          <Badge variant="success" indicator={false} className={CHIP}>
             <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.4} aria-hidden />
             Connected
           </Badge>
         ) : state === "needs_reconnect" ? (
-          <Badge variant="warning" className={`${CHIP} bg-warning/10 dark:bg-warning/12`}>
+          <Badge variant="warning" className={CHIP}>
             Needs attention
           </Badge>
         ) : state === "not_connected" ? (
@@ -91,8 +91,8 @@ export function GithubAccountCard({
               Disconnect
             </Button>
           </AccountRow>
-          <div className="flex items-center gap-2.5 border-t border-border bg-sidebar px-5 py-[11px]">
-            <OtterMark variant="tile" size={16} />
+          <div className="flex items-center gap-2.5 border-t border-border bg-muted px-5 py-[11px]">
+            <AgentAvatar size={16} />
             <p className="text-xs text-muted-foreground">{AGENTS_FOOTER}</p>
           </div>
         </>
@@ -107,7 +107,7 @@ export function GithubAccountCard({
       ) : null}
 
       {state === "unavailable" ? (
-        <div className="flex items-center gap-2.5 border-t border-border bg-sidebar px-5 py-[11px]">
+        <div className="flex items-center gap-2.5 border-t border-border bg-muted px-5 py-[11px]">
           <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <p className="text-xs text-muted-foreground">{unavailableText(account.reason)}</p>
         </div>
@@ -127,7 +127,7 @@ export function GithubAccountCard({
 /** The card while `GET /v1/me/github` answers: its first row's shape. */
 export function GithubAccountCardSkeleton() {
   return (
-    <div aria-hidden className="flex items-center gap-3.5 rounded-xl border border-border px-5 py-[18px]">
+    <div aria-hidden className="flex items-center gap-3.5 rounded-xl border border-line-raised bg-card px-5 py-[18px]">
       <Skeleton className="size-10 rounded-lg" />
       <div className="flex flex-1 flex-col gap-2">
         <Skeleton className="h-3 w-16" />

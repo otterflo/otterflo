@@ -41,6 +41,14 @@ export function slugBlocks(value: { slug: string; edited: boolean }, check: Slug
   return value.edited && (check.kind === "problem" || check.kind === "empty");
 }
 
+/** Why it is blocked, in a sentence for a page the field isn't open on. Null when it isn't. */
+export function slugBlockText(value: { slug: string; edited: boolean }, check: SlugCheckState): string | null {
+  if (!slugBlocks(value, check)) return null;
+  if (check.kind !== "problem") return "Type an address for your workspace.";
+  if (check.problem === "invalid") return value.slug.length > 48 ? "Keep the address to 48 characters." : "Use lowercase letters, digits and dashes in the address, not at the start or end.";
+  return `The address “${value.slug}” is ${check.problem}. Try another.`;
+}
+
 export function OnboardingAddressField({
   email,
   value,
@@ -56,16 +64,11 @@ export function OnboardingAddressField({
   const takenSuggestion = !value.edited && check.kind === "problem";
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-      <div className="relative">
-        <SlugInput id="workspace-address" value={value.slug} invalid={value.edited && check.kind === "problem"} onChange={onChange} />
-        {!takenSuggestion ? (
-          <span className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2">
-            <SlugCheckLine check={check} />
-          </span>
-        ) : null}
-      </div>
+      <SlugInput id="workspace-address" value={value.slug} invalid={value.edited && check.kind === "problem"} onChange={onChange} className="max-sm:h-11" />
+      {/* Under the field: an address can be as long as the room there is in it. */}
+      {takenSuggestion ? null : <SlugCheckLine check={check} />}
       <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <HugeiconsIcon icon={Mail01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+        {fromEmail && !takenSuggestion ? <HugeiconsIcon icon={Mail01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" /> : null}
         {takenSuggestion
           ? `${value.slug} is taken. Pick another, or we'll make one from the name.`
           : fromEmail

@@ -10,7 +10,7 @@ export function isSignedIn(page: Pick<McpServerPage, "myConnection"> | undefined
 }
 
 /**
- * Signing in to a custom server (P21b, P22), the way an account connects: a blank tab opened on
+ * Signing in to a custom server, the way an account connects: a blank tab opened on
  * the click (browsers block one opened after a request returns), pointed at the server's sign-in
  * once the API answers. This page then reads the server's page every 2 seconds, and at once when
  * the person comes back to it, until their sign-in is there (10 minutes at most).

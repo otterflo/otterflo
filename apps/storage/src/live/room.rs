@@ -662,6 +662,7 @@ impl Room {
             ));
             return;
         }
+        self.workspace.followed().await;
         // The room's own lookup, never the joiner's: the node may have moved since.
         match self.refresh_node().await {
             Ok(true) => {}
@@ -1894,10 +1895,22 @@ impl Room {
 
     async fn deleted(&mut self) {
         tracing::info!(node = %self.node, "a live room's file was deleted");
-        if self.drop_page().is_some()
-            && let Err(err) = snapshots::forget(&self.state.db, self.node).await
-        {
-            tracing::warn!(error = %err, node = %self.node, "could not drop a live room's snapshot");
+        // The file can be brought back, and its versions don't have what nobody saved yet: that
+        // stays in the snapshot, as when everyone leaves.
+        let unsaved = (self.page.as_ref()).is_some_and(|page| page.dirty && page.doc.is_some());
+        if unsaved {
+            self.write_snapshot(true).await;
+        }
+        if let Some(page) = self.drop_page() {
+            let (db, host) = (&self.state.db, &self.live.config.host);
+            let done = if unsaved {
+                snapshots::release(db, self.node, host, page.lease_until).await
+            } else {
+                snapshots::forget(db, self.node).await
+            };
+            if let Err(err) = done {
+                tracing::warn!(error = %err, node = %self.node, "could not let a deleted page's snapshot go");
+            }
         }
         while let Some(i) = self.members.len().checked_sub(1) {
             Box::pin(self.remove(i, Some(Reason::Deleted))).await;
