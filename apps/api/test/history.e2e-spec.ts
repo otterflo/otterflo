@@ -769,7 +769,8 @@ describe('History (e2e)', () => {
       // From 130 to 160.5 are 30 minutes and a half.
       expect((await told(node.id)).map(([, , from, to]) => [from, to])).toEqual([[5, 7], [1, 5], [null, 1]]);
 
-      const midnight = new Date(AT).setUTCHours(24, 0, 0, 0);
+      // The midnight after the next one: the first can be minutes away, AT has the time of day this test runs at.
+      const midnight = new Date(AT).setUTCHours(48, 0, 0, 0);
       const across = [-20, -5, 10].map((minute, n) => ({ by: by(sam, 'Sam Taylor'), minute: (midnight - AT) / MINUTE + minute, version: n + 8 }));
       await w.files.log(across.map(({ minute, ...line }) => ({ node, kind: 'update', at: new Date(AT + minute * MINUTE), ...line })));
       const [change] = (await w.walk(dana)).filter((each) => each.nodeId === node.id);
