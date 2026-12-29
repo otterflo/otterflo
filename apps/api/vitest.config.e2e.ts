@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { EvenParts } from './test/setup/parts.js';
 
 // End-to-end tests boot the whole API against the Postgres and Redis from `make infra`.
 // test/setup/global-setup.ts creates and migrates a separate database (otterflo_api_test), which
@@ -13,6 +14,8 @@ export default defineConfig({
     setupFiles: ['./test/setup/file-state.ts'],
     // Suites share one database and one Redis stream, so they run one at a time.
     fileParallelism: false,
+    // CI runs them in parts, each on a machine with its own Postgres and Redis (`--shard=2/8`).
+    sequence: { sequencer: EvenParts },
     testTimeout: 30_000,
     hookTimeout: 60_000,
   },

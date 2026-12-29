@@ -5,6 +5,10 @@
 # Release Please's own PRs skip it: they only bump the version and CHANGELOG.md, and the code was checked when it merged.
 # Its PRs are opened with the default token, which starts no workflows, so they'd wait forever on a required check
 # without the RELEASE_PLEASE_TOKEN secret (release.yml). A skipped job counts as passed.
+#
+# Only main saves caches. One a pull request saves serves that pull request alone, and a few of them fill the
+# repository's 10 GB, so main's went and every run compiled everything again (2026-12-29). Pull requests read main's.
+# The installers save none: it would take 3 GB and save them three or four minutes.
 name: CI
 
 on:
@@ -57,7 +61,8 @@ jobs:
           "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
           && echo "STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: store
         with:
           path: ${{ env.STORE }}
           key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -76,6 +81,13 @@ jobs:
       # their own time (the router's, the redaction budget's).
       - name: Unit tests
         run: pnpm turbo run test --concurrency=2
+
+      - name: Save the pnpm store
+        if: github.ref == 'refs/heads/main' && steps.store.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.STORE }}
+          key: ${{ steps.store.outputs.cache-primary-key }}
 
   rust:
     name: Rust tests
@@ -121,10 +133,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # Room for the workspace's target/: the runner image's SDKs this job never uses.
+      # Room for the workspace's target/: the runner image's SDKs this job never uses. It takes a minute and a half, so
+      # it goes on beside the steps below; the room is needed only once the test programs are linked.
       - name: Disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo nohup rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
           df -h /
 
       # The dev stack's `objects` (a local S3, its root key for this job only). A step, not a service: the image needs a
@@ -143,7 +157,8 @@ jobs:
           rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
           --profile minimal --component rustfmt,clippy
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cargo
         with:
           path: |
             ~/.cargo/registry
@@ -156,6 +171,16 @@ jobs:
       # their own switches (AGENTS.md, "Checks").
       - name: Tests
         run: cargo test --workspace --locked
+
+      - name: Save the build
+        if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
 
   # The desktop app's crates (apps/desktop: the app, otterflo-hook, otterflo-mcp) and the sync engine they use
   # (crates/otterflo-sync), built, linted and tested on Windows and Linux, x64 and Arm. The Mac's are tested on a Mac
@@ -216,7 +241,8 @@ jobs:
           rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy
           rustc -vV
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cargo
         with:
           path: |
             ~/.cargo/registry
@@ -236,6 +262,17 @@ jobs:
         run: |
           cargo clippy -p otterflo-sync --all-targets --locked -- -D warnings
           cargo test -p otterflo-sync --locked
+
+      - name: Save the build
+        if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/src-tauri/target
+            target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
 
   # The installers, unsigned, from every pull request: download them from the run's summary (Artifacts) to try them.
   # Linux's are built on Ubuntu 22.04, so they run on 22.04 and 24.04, Debian 12 and Fedora 40 and later (glibc 2.35).
@@ -301,16 +338,6 @@ jobs:
             "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
           pnpm install --frozen-lockfile --filter '@otterflo/desktop...'
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            apps/desktop/src-tauri/target
-            !apps/desktop/src-tauri/target/release/bundle
-          key: installers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'apps/desktop/src-tauri/Cargo.lock') }}
-          restore-keys: installers-${{ runner.os }}-${{ runner.arch }}-
-
       # With a version, as desktop-release.yml passes one: the release path stamps it into Cargo.toml
       # and tauri.conf.json, which a build at the checked-in version never tries.
       - name: Build
@@ -333,11 +360,18 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  api-e2e:
-    name: API end-to-end tests
+  # The suites run one at a time on a machine, so they are divided among several: evenly by how long each file takes
+  # (apps/api/test/setup/parts.ts). GitHub adds the part's number to the name.
+  api-e2e-part:
+    name: API end-to-end suites, part
     if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 20
+    strategy:
+      # The other parts tell what else breaks.
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     services:
       postgres:
         image: postgres:18.7-alpine
@@ -385,7 +419,8 @@ jobs:
           "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
           && echo "STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The checks job saves it.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.STORE }}
           key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -408,7 +443,7 @@ jobs:
       - name: End-to-end tests
         run: |
           ulimit -c unlimited
-          pnpm --filter @otterflo/api test:e2e
+          pnpm --filter @otterflo/api test:e2e --shard=${{ matrix.part }}/${{ strategy.job-total }}
 
       - name: A crashed worker's stacks
         if: failure()
@@ -428,10 +463,26 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-cores
+          name: e2e-cores-${{ matrix.part }}
           path: /tmp/cores
           if-no-files-found: ignore
           retention-days: 7
+
+  # The one the ruleset requires: its name stays the same, however many parts there are.
+  api-e2e:
+    name: API end-to-end tests
+    needs: api-e2e-part
+    # Also when a part failed or was canceled: skipped, this would count as passed.
+    if: always() && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          PARTS: ${{ needs.api-e2e-part.result }}
+        run: |
+          if [[ $PARTS != success ]]; then echo "::error::Not every part passed: $PARTS." && exit 1; fi
+          echo "Every part passed."
 
   images:
     name: Image ${{ matrix.image }}
@@ -483,4 +534,4 @@ jobs:
             VITE_API_URL=https://api.otterflo.example
             VITE_STORAGE_URL=https://files.otterflo.example
           cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: type=gha,scope=${{ matrix.image }},mode=${{ matrix.cache-mode || 'max' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,scope={0},mode={1}', matrix.image, matrix.cache-mode || 'max') || '' }}
