@@ -197,6 +197,7 @@ describe("cards", () => {
       ],
       other: true,
       images: [{ path: "/Marketing/Spring launch/hero-a.png", alt: "Headline A on the hero" }],
+      about: null,
     });
     const many = readAskPerson({ title: "Pick", options: ["a", "b", "c", "d", "e", "f"], images: [{ path: "https://acme.example/x.png" }] })!;
     expect(many.options.map((option) => option.label)).toEqual(["a", "b", "c", "d", "e"]);
@@ -227,8 +228,8 @@ describe("In flight", () => {
     expect(raw.leads[0]).toMatchObject({ swarmId: "swarm-1", run: { id: "run-lead", title: "Rebuild the pricing page", taskId: "DEV-12", status: "waiting_helpers" }, spent: { costCents: 140, minutes: 22 } });
     expect(raw.leads[0]!.helpers).toHaveLength(3);
     expect(raw.pullRequests).toEqual([
-      { repo: "acme/web", number: 482, title: "Annual plan toggle", url: "https://github.com/acme/web/pull/482", checks: "failing", watching: true, from: { kind: "task", id: "DEV-16", title: "Annual plan toggle" } },
-      { repo: "acme/web", number: 480, title: "Pricing page copy", url: null, checks: "passing", watching: false, from: { kind: "chat", id: "chat-3", title: "Spring launch pricing" } },
+      { repo: "acme/web", mountId: "mount-web", number: 482, title: "Annual plan toggle", url: "https://github.com/acme/web/pull/482", checks: "failing", watching: true, from: { kind: "task", id: "DEV-16", title: "Annual plan toggle" } },
+      { repo: "acme/web", mountId: null, number: 480, title: "Pricing page copy", url: null, checks: "passing", watching: false, from: { kind: "chat", id: "chat-3", title: "Spring launch pricing" } },
     ]);
     expect(raw.runs).toHaveLength(3);
   });

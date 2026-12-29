@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
-import { teamsQuery } from "@/lib/api/queries";
 import type { Chat } from "@/lib/api/types";
 import { applyRenamedChat, chatMembersQuery, chatsApi } from "./api";
 import type { ChatRename } from "./chat-header";
@@ -38,6 +37,8 @@ export function isSharedChat(chat: Pick<Chat, "access" | "memberCount"> | null |
   return (chat.memberCount ?? 0) > 0 || (members ?? 0) > 0;
 }
 
+export type ChatSharing = ReturnType<typeof useChatSharing>;
+
 export function useChatSharing({
   chatId,
   chat,
@@ -51,8 +52,6 @@ export function useChatSharing({
 }) {
   const queryClient = useQueryClient();
   const members = useQuery({ ...chatMembersQuery(chatId ?? ""), enabled: Boolean(chatId && chat), retry: false });
-  // Hidden parts name folders by their team's square (./hidden-line.tsx reads the teams from here).
-  useQuery({ ...teamsQuery(workspaceId), staleTime: 60_000 });
   const access = chat?.access ?? "owner";
   const creator = members.data?.creator ?? null;
   const shared = isSharedChat(chat, members.data?.members.length);
@@ -86,7 +85,8 @@ export function useChatSharing({
   );
 
   return {
-    members,
+    /** Undefined until they load; null on a server that can't share chats. */
+    members: members.data,
     creator,
     shared,
     /** "Shared by Alex", for everyone but the creator. */

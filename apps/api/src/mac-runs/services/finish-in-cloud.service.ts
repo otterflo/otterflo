@@ -80,6 +80,7 @@ export class FinishInCloudService {
         const input: StartTaskRunDto = { agent: run.agent.id, model, mode: run.mode, ...(run.permissionMode === 'ask' ? { permissionMode: 'ask' as const } : {}), budget: carried.budget };
         created = await this.taskRuns.start(actor, run.taskId, input, run.workspaceId, {
           extraInstruction: note,
+          carriesOn: run.id,
           ...(carried.routine ? { routine: carried.routine } : {}),
           ...(carried.ownFolderOnly ? { ownFolderOnly: true } : {}),
           ...(carried.tree ? { helper: carried.tree } : {}),

@@ -43,6 +43,7 @@ export const NO_EXTRAS: RunContextExtras = { repos: [], secrets: [], agentFiles:
 
 type Part<K extends keyof RunContextExtras> = (run: Run, options: { remote: boolean }) => Promise<RunContextExtras[K] | undefined>;
 type GroupPart = (run: Run, options: { remote: boolean }) => Promise<Partial<RunContextExtras> | undefined>;
+type HistoryPart = (run: Run, base: HistoryEntry[], about: readonly string[]) => Promise<HistoryEntry[]>;
 
 /**
  * Lets modules that depend on RunsModule add to the runner's context without RunsModule
@@ -54,18 +55,19 @@ export class RunContextParts {
   private readonly parts = new Map<keyof RunContextExtras, Part<keyof RunContextExtras>>();
   private readonly groups: GroupPart[] = [];
   private readonly noteParts: Array<(run: Run, options: { remote: boolean }) => Promise<string[]>> = [];
-  private historyPart: ((run: Run, base: HistoryEntry[]) => Promise<HistoryEntry[]>) | null = null;
+  private historyPart: HistoryPart | null = null;
 
   /**
    * What another module adds to a run's `history`, after the run's own (the chat's earlier
    * messages): a woken lead's earlier turns (contracts/agent-swarms.md, "Runner protocol").
+   * `about`: the lines for what the run's own messages are about, which its instruction has.
    */
-  setHistory(part: (run: Run, base: HistoryEntry[]) => Promise<HistoryEntry[]>): void {
+  setHistory(part: HistoryPart): void {
     this.historyPart = part;
   }
 
-  async history(run: Run, base: HistoryEntry[]): Promise<HistoryEntry[]> {
-    return this.historyPart ? this.historyPart(run, base) : base;
+  async history(run: Run, base: HistoryEntry[], about: readonly string[]): Promise<HistoryEntry[]> {
+    return this.historyPart ? this.historyPart(run, base, about) : base;
   }
 
   set<K extends keyof RunContextExtras>(key: K, part: Part<K>): void {

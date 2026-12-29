@@ -8,6 +8,7 @@ import type { Redis } from 'ioredis';
 import type { DataSource } from 'typeorm';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
+import { cardToReplace, closeReplaced } from '../../approvals/lib/replaced-cards.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { macHoldSeconds } from '../../runners/lib/runner-types.js';
 import { MCP_APPROVALS_CHANNEL } from '../../runs/lib/run-events.js';
@@ -47,6 +48,8 @@ export type LocalOutcome =
   | { status: 'expired'; approvalId: string }
   /** Its call ran already: a card lets one call through. */
   | { status: 'used'; approvalId: string }
+  /** A newer card of the session's took its place (contracts/plugins.md, "Changing a card that waits"). */
+  | { status: 'replaced'; approvalId: string; by: string }
   | { status: 'gone' };
 
 /** A local card as check_approval reads it: the call it was made for, kept beside it. */
@@ -100,9 +103,24 @@ export interface HeldRun {
 type Outcome =
   | { status: 'allowed' }
   | { status: 'denied'; message: string | null }
-  | { status: 'canceled' }
+  /** `by`: the newer card that took its place. */
+  | { status: 'canceled'; by: string | null }
   | { status: 'expired' }
+  /** The card it was to take the place of ended first, so it was never made. */
+  | { status: 'late' }
+  /** Its person wrote to the agent about it (contracts/plugins.md, "A message about a card"): the card waits on, its call doesn't. */
+  | { status: 'let_go' }
   | { status: 'gone' };
+
+/** How a write card's hold ended, for the call it held. */
+export type HeldPluginCard =
+  | { status: 'allowed' | 'expired' | 'late'; approvalId: string }
+  | { status: 'refused'; approvalId: string | null; result: CallToolResult }
+  /**
+   * It waits on without its call. `letGo`: its person wrote to the agent about it. `until`: when it
+   * ends, for a card too big to keep, whose `rest` is held on here, since only its call has its files.
+   */
+  | { status: 'waiting'; approvalId: string; letGo: boolean; until: Date | null; rest: Promise<HeldPluginCard> | null };
 
 /** Why a held call did not run, for clients that show it (the built-in agent's runner): `_meta.otterflo.approval`. */
 export type ApprovalRefusal = 'denied' | 'expired' | 'canceled';
@@ -220,10 +238,7 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     const approvalId = randomUUID();
     const seconds = Math.min(input.seconds ?? Infinity, this.holdSeconds(run));
     const expiresAt = new Date(Date.now() + seconds * 1000);
-    let wake: () => void = () => {};
-    const woken = new Promise<void>((resolve) => (wake = resolve));
-    this.waiters.set(approvalId, () => wake());
-    const onAbort = () => wake();
+    const onAbort = () => this.wake(approvalId);
     input.signal.addEventListener('abort', onAbort, { once: true });
 
     let outcome: Outcome = { status: 'gone' };
@@ -253,7 +268,7 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
         () => (held = true),
         (error: unknown) => this.logger.warn(`Run ${run.id}: could not pause its clock for approval ${approvalId}: ${String(error)}`),
       );
-      outcome = await this.wait(approvalId, expiresAt, woken, input.signal);
+      outcome = await this.wait(approvalId, expiresAt, input.signal);
       if (outcome.status === 'expired' || outcome.status === 'gone') outcome = await this.expire(approvalId, run.id);
     } catch (error) {
       this.logger.error(`Run ${run.id}: holding ${tool} for an approval failed: ${String(error)}`);
@@ -299,47 +314,73 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
    * "A write that asks gets a card, as a run's does"): the card, with `plugin` and 24 hours, held
    * for as long as the session's client waits (`holdSeconds`). Unanswered by then it stays pending
    * as a waiting action, and the call answers `waiting` for check_approval. While held, a Redis key
-   * says so, so a decision made meanwhile is left to the holder.
+   * says so, so a decision made meanwhile is left to the holder. With `replaces` it takes the place
+   * of another card of the session's, or is `late` when that one ended first: then none was made.
    */
   async holdLocalPluginCard(input: {
     session: LocalSession;
     signal: AbortSignal;
     card: { title: string; details: string; plugin: Record<string, unknown> };
     args: Record<string, unknown>;
+    replaces?: string | null;
     expiresAt: Date;
     onCard: (approvalId: string) => Promise<void>;
     progress?: (elapsedSeconds: number) => Promise<void>;
-  }): Promise<{ status: 'allowed' | 'waiting'; approvalId: string } | { status: 'denied'; approvalId: string; message: string | null }> {
+  }): Promise<
+    | { status: 'allowed' | 'waiting' | 'late'; approvalId: string }
+    | { status: 'denied'; approvalId: string; message: string | null }
+    | { status: 'replaced'; approvalId: string; by: string }
+  > {
     const { session } = input;
     const approvalId = randomUUID();
     const heldKey = `${PLUGIN_HELD_PREFIX}${approvalId}`;
     await this.redis.client.set(heldKey, '1', 'EX', session.holdSeconds + 60).catch(() => undefined);
+    const replaces = input.replaces ?? null;
     try {
-      await this.dataSource.query(
-        `INSERT INTO "approvals" ("id", "run_id", "connection_id", "api_key_id", "agent", "workspace_id", "requested_for", "tool", "title", "details", "input", "status", "source", "expires_at", "plugin")
-         VALUES ($1, NULL, $2, $3, $4, $5, $6, 'run_plugin_api', $7, $8, $9, 'pending', 'mcp', $10, $11)`,
-        [
-          approvalId,
-          session.connectionId,
-          session.apiKeyId,
-          JSON.stringify(session.agent),
-          session.workspaceId,
-          session.userId,
-          input.card.title,
-          input.card.details,
-          JSON.stringify(redactInput(input.args)),
-          input.expiresAt,
-          JSON.stringify(input.card.plugin),
-        ],
-      );
+      // Its call is kept first, so a yes that comes at once has one to send.
       await input.onCard(approvalId);
+      const made = await this.dataSource.transaction(async (manager) => {
+        const query = (sql: string, params: unknown[]) => manager.query(sql, params);
+        const older = replaces && (await cardToReplace(query, replaces, { workspaceId: session.workspaceId, userId: session.userId, session }, { hold: true }));
+        if (replaces && !(older && older.waits)) return false;
+        await manager.query(
+          `INSERT INTO "approvals" ("id", "run_id", "connection_id", "api_key_id", "agent", "workspace_id", "requested_for", "tool", "title", "details", "input", "status", "source", "expires_at", "plugin")
+           VALUES ($1, NULL, $2, $3, $4, $5, $6, 'run_plugin_api', $7, $8, $9, 'pending', 'mcp', $10, $11)`,
+          [
+            approvalId,
+            session.connectionId,
+            session.apiKeyId,
+            JSON.stringify(session.agent),
+            session.workspaceId,
+            session.userId,
+            input.card.title,
+            input.card.details,
+            JSON.stringify(redactInput(input.args)),
+            input.expiresAt,
+            JSON.stringify({ ...input.card.plugin, ...(replaces ? { replaces } : {}) }),
+          ],
+        );
+        if (older) await closeReplaced(query, older.id, approvalId);
+        return true;
+      });
+      if (!made) return { status: 'late', approvalId };
       await this.events
-        .publish('approval', [{ userId: session.userId, data: { workspaceId: session.workspaceId, approvalId } }])
+        .publish(
+          'approval',
+          [approvalId, ...(replaces ? [replaces] : [])].map((id) => ({ userId: session.userId, data: { workspaceId: session.workspaceId, approvalId: id } })),
+        )
         .catch((error: unknown) => this.logger.warn(`Could not announce approval ${approvalId}: ${String(error)}`));
-      const outcome = await this.holdLocal({ session, approvalId, expiresAt: input.expiresAt, signal: input.signal, progress: input.progress });
+      let outcome = await this.holdLocal({ session, approvalId, expiresAt: input.expiresAt, signal: input.signal, progress: input.progress });
+      if (outcome.status === 'waiting' || outcome.status === 'gone') {
+        // Unanswered within the hold, or the agent hung up: it waits as an action, and runs when the person allows it.
+        // From here an answer is the decision hook's: read once more, in case one just landed.
+        await this.redis.client.del(heldKey).catch(() => undefined);
+        const answered = await this.read(approvalId);
+        if (answered) outcome = await this.settle(session, approvalId, answered);
+      }
       if (outcome.status === 'allowed' || outcome.status === 'used') return { status: 'allowed', approvalId };
       if (outcome.status === 'denied') return { status: 'denied', approvalId, message: outcome.message };
-      // Unanswered within the hold, or the agent hung up: it waits as an action, and runs when the person allows it.
+      if (outcome.status === 'replaced') return outcome;
       await this.dataSource.query(
         `UPDATE "approvals" SET "plugin" = COALESCE("plugin", '{}'::jsonb) || '{"waiting": true}'::jsonb WHERE "id" = $1 AND "status" = 'pending'`,
         [approvalId],
@@ -356,30 +397,37 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
    * held for MCP_APPROVAL_TIMEOUT_SECONDS only (less for some agents: `holdSeconds`). Unanswered
    * by then, the card stays pending as a waiting action (`plugin.waiting`), the run goes on, and
    * the call answers `waiting`. A Redis key says the card is held, so a decision made meanwhile
-   * is left to the holder. A card too big to keep (`plugin.tooBig`: its files are in this call
-   * alone) ends with the hold instead, and the call answers `expired`.
+   * is left to the holder. Its person's message about the card ends the hold too, so the agent
+   * reads it. A card too big to keep (`plugin.tooBig`: its files are in this call alone) ends with
+   * the hold instead, and the call answers `expired`; after such a message it is held on here
+   * without its agent. With `replaces` it takes the place of another card where its event is
+   * stored, or is `late` when that one ended first.
    */
   async holdPluginCard(input: {
     run: HeldRun;
     args: Record<string, unknown>;
     signal: AbortSignal;
     card: { title: string; details: string; plugin: Record<string, unknown> };
+    replaces?: string | null;
     expiresAt: Date;
     onCard: (approvalId: string) => Promise<void>;
-  }): Promise<{ status: 'allowed' | 'waiting' | 'expired'; approvalId: string } | { status: 'refused'; approvalId: string | null; result: CallToolResult }> {
+  }): Promise<HeldPluginCard> {
     const { run } = input;
+    const replaces = input.replaces ?? null;
     const approvalId = randomUUID();
     const seconds = this.holdSeconds(run);
     const deadline = new Date(Date.now() + seconds * 1000);
     const tooBig = input.card.plugin.tooBig === true;
     const expiresAt = (tooBig ? deadline : input.expiresAt).toISOString();
-    let wake: () => void = () => {};
-    const woken = new Promise<void>((resolve) => (wake = resolve));
-    this.waiters.set(approvalId, () => wake());
-    const onAbort = () => wake();
+    const onAbort = () => this.wake(approvalId);
     input.signal.addEventListener('abort', onAbort, { once: true });
     const heldKey = `${PLUGIN_HELD_PREFIX}${approvalId}`;
     let held = false;
+    let rest: Promise<HeldPluginCard> | null = null;
+    const saysWaiting = () =>
+      this.streams
+        .appendEvent(run.id, 'approval.resolved', { approvalId, status: 'waiting', decision: null, by: null })
+        .catch((error: unknown) => this.logger.warn(`Could not record that approval ${approvalId} waits: ${String(error)}`));
     try {
       await this.redis.client.set(heldKey, '1', 'EX', seconds + 60).catch(() => undefined);
       await input.onCard(approvalId);
@@ -396,56 +444,79 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
           status: 'pending',
           source: 'mcp',
           expiresAt,
-          plugin: { ...input.card.plugin, waitsUntil: expiresAt },
+          plugin: { ...input.card.plugin, ...(replaces ? { replaces } : {}), waitsUntil: expiresAt },
         },
       });
       await this.streams.hold(run.id, approvalId, 'hold').then(
         () => (held = true),
         (error: unknown) => this.logger.warn(`Run ${run.id}: could not pause its clock for approval ${approvalId}: ${String(error)}`),
       );
-      let outcome = await this.wait(approvalId, deadline, woken, input.signal);
+      let outcome = await this.wait(approvalId, deadline, input.signal, { replaces, letsGo: true });
+      if (tooBig && outcome.status === 'let_go') {
+        rest = this.holdOn(run, approvalId, deadline);
+        // Its caller sees to how it ends; one that fails before they do is no crash.
+        rest.catch(() => undefined);
+        await saysWaiting();
+        return { status: 'waiting', approvalId, letGo: true, until: deadline, rest };
+      }
       if (tooBig && (outcome.status === 'expired' || outcome.status === 'gone')) {
         // Closed while it is still held: a yes that lands now either counts here, or its person hears it came too late.
         outcome = await this.expire(approvalId, run.id);
-        if (outcome.status === 'expired') return { status: 'expired', approvalId };
-      } else if (outcome.status === 'expired' || outcome.status === 'gone') {
+      } else if (outcome.status === 'expired' || outcome.status === 'gone' || outcome.status === 'let_go') {
+        const letGo = outcome.status === 'let_go';
         // The hold is over: a decision from now on is the decision hook's. Read once more, in case one just landed.
         await this.redis.client.del(heldKey).catch(() => undefined);
-        outcome = (await this.read(approvalId)) ?? { status: 'expired' };
+        outcome = (await this.read(approvalId, { replaces })) ?? { status: 'expired' };
         if (outcome.status === 'expired') {
           await this.dataSource.query(
             `UPDATE "approvals" SET "plugin" = COALESCE("plugin", '{}'::jsonb) || '{"waiting": true}'::jsonb WHERE "id" = $1 AND "status" = 'pending'`,
             [approvalId],
           );
-          await this.streams
-            .appendEvent(run.id, 'approval.resolved', { approvalId, status: 'waiting', decision: null, by: null })
-            .catch((error: unknown) => this.logger.warn(`Could not record that approval ${approvalId} waits: ${String(error)}`));
-          return { status: 'waiting', approvalId };
+          await saysWaiting();
+          return { status: 'waiting', approvalId, letGo, until: null, rest: null };
         }
       }
-      if (outcome.status === 'allowed') return { status: 'allowed', approvalId };
-      if (outcome.status === 'denied') {
-        return {
-          status: 'refused',
-          approvalId,
-          result: toolError(
-            outcome.message
-              ? `The person you work for said no: ${outcome.message} Don't try it again; carry on without it.`
-              : "The person you work for said no. Don't try it again; carry on without it, or say what you need in your last message.",
-            'denied',
-          ),
-        };
-      }
-      return { status: 'refused', approvalId, result: toolError('The run ended before anyone answered, so the call did not run.', 'canceled') };
+      return this.ended(approvalId, outcome);
     } catch (error) {
       this.logger.error(`Run ${run.id}: holding a plugin call for an approval failed: ${String(error)}`);
       return { status: 'refused', approvalId: null, result: toolError('Otterflo could not ask for an approval just now. Try again in a moment.') };
     } finally {
-      this.waiters.delete(approvalId);
       input.signal.removeEventListener('abort', onAbort);
-      await this.redis.client.del(heldKey).catch(() => undefined);
+      if (!rest) await this.stopHolding(approvalId);
       if (held) await this.streams.hold(run.id, approvalId, 'release').catch(() => undefined);
     }
+  }
+
+  /** A card too big to keep once its agent went on: held here until its own end, whatever the agent does meanwhile. */
+  private async holdOn(run: Pick<HeldRun, 'id'>, approvalId: string, deadline: Date): Promise<HeldPluginCard> {
+    try {
+      const outcome = await this.wait(approvalId, deadline, new AbortController().signal);
+      return this.ended(approvalId, outcome.status === 'expired' || outcome.status === 'gone' ? await this.expire(approvalId, run.id) : outcome);
+    } finally {
+      await this.stopHolding(approvalId);
+    }
+  }
+
+  /** From here an answer to a write card is the decision hook's to act on. */
+  private async stopHolding(approvalId: string): Promise<void> {
+    this.waiters.delete(approvalId);
+    await this.redis.client.del(`${PLUGIN_HELD_PREFIX}${approvalId}`).catch(() => undefined);
+  }
+
+  /** How a write card's hold ended, with the words for its agent when the call doesn't go out. */
+  private ended(approvalId: string, outcome: Outcome): HeldPluginCard {
+    if (outcome.status === 'allowed' || outcome.status === 'late' || outcome.status === 'expired') return { status: outcome.status, approvalId };
+    const refused = (text: string, why: ApprovalRefusal): HeldPluginCard => ({ status: 'refused', approvalId, result: toolError(text, why) });
+    if (outcome.status === 'denied') {
+      return refused(
+        outcome.message
+          ? `The person you work for said no: ${outcome.message} Don't try it again; carry on without it.`
+          : "The person you work for said no. Don't try it again; carry on without it, or say what you need in your last message.",
+        'denied',
+      );
+    }
+    const newer = outcome.status === 'canceled' && outcome.by;
+    return refused(newer ? "Your newer card took this one's place, so this one did not go out." : 'The run ended before anyone answered, so the call did not run.', 'canceled');
   }
 
   /** Whether an MCP server instance holds a plugin card's call now. */
@@ -520,16 +591,13 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
   }): Promise<LocalOutcome> {
     const { session, approvalId } = input;
     const deadline = new Date(Math.min(Date.now() + session.holdSeconds * 1000, input.expiresAt.getTime()));
-    let wake: () => void = () => {};
-    const woken = new Promise<void>((resolve) => (wake = resolve));
-    this.waiters.set(approvalId, () => wake());
-    const onAbort = () => wake();
+    const onAbort = () => this.wake(approvalId);
     input.signal.addEventListener('abort', onAbort, { once: true });
     const started = Date.now();
     const progress = input.progress;
     const ticker = progress ? setInterval(() => void progress(Math.round((Date.now() - started) / 1000)).catch(() => undefined), PROGRESS_EVERY_MS) : null;
     try {
-      const outcome = await this.wait(approvalId, deadline, woken, input.signal);
+      const outcome = await this.wait(approvalId, deadline, input.signal);
       if (outcome.status === 'gone') return { status: 'gone' };
       if (outcome.status === 'expired') {
         if (input.expiresAt.getTime() > Date.now()) return { status: 'waiting', approvalId, expiresAt: input.expiresAt };
@@ -588,6 +656,7 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
 
   /** An answered card: allowed lets its call through once, denied says so; the session answers again. */
   private async settle(session: Pick<LocalSession, 'connectionId' | 'apiKeyId'>, approvalId: string, outcome: Outcome): Promise<LocalOutcome> {
+    if (outcome.status === 'canceled' && outcome.by) return { status: 'replaced', approvalId, by: outcome.by };
     await this.redis.client.del(`${EXPIRED_IN_A_ROW_PREFIX}${sessionKey(session)}`).catch(() => undefined);
     if (outcome.status === 'denied') return { status: 'denied', approvalId, message: outcome.message };
     if (outcome.status !== 'allowed') return { status: 'expired', approvalId };
@@ -636,10 +705,17 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     }
   }
 
-  /** Waits for a decision, the deadline, the run's end or the agent hanging up. */
-  private async wait(approvalId: string, expiresAt: Date, woken: Promise<void>, signal: AbortSignal): Promise<Outcome> {
+  /** Has a held call look at its card now. */
+  private wake(approvalId: string): void {
+    this.waiters.get(approvalId)?.();
+  }
+
+  /** Waits for a decision, the deadline, the run's end or the agent hanging up; with `letsGo`, for its person's message about the card too. */
+  private async wait(approvalId: string, expiresAt: Date, signal: AbortSignal, options: { replaces?: string | null; letsGo?: boolean } = {}): Promise<Outcome> {
     for (;;) {
-      const decided = await this.read(approvalId);
+      // Anew for each look, and before it: a wake-up counts once, also one that comes while it looks.
+      const woken = new Promise<void>((resolve) => this.waiters.set(approvalId, resolve));
+      const decided = await this.read(approvalId, options);
       if (decided) return decided;
       if (signal.aborted || this.closing) return { status: 'gone' };
       const left = expiresAt.getTime() - Date.now();
@@ -648,18 +724,25 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     }
   }
 
-  /** The approval's outcome once someone decided or the run ended; null while it is pending or not stored yet. */
-  private async read(approvalId: string): Promise<Outcome | null> {
-    const rows = (await this.dataSource.query(`SELECT "status", "message" FROM "approvals" WHERE "id" = $1`, [approvalId])) as Array<{
-      status: string;
-      message: string | null;
-    }>;
-    const row = rows[0];
-    if (!row || row.status === 'pending') return null;
+  /**
+   * The approval's outcome once someone decided or the run ended; null while it is pending or not
+   * stored yet. One that `replaces` another is never stored once that one ended, both read in one look.
+   * `letsGo`: a pending one is `let_go` once it says that it waits without its call.
+   */
+  private async read(approvalId: string, { replaces = null, letsGo = false }: { replaces?: string | null; letsGo?: boolean } = {}): Promise<Outcome | null> {
+    const rows = (await this.dataSource.query(
+      `SELECT "id", "status", "message", "plugin"->>'replacedBy' AS "by", COALESCE(("plugin"->>'waiting')::boolean, false) AS "let_go",
+         "status" = 'pending' AND ("expires_at" IS NULL OR "expires_at" > now()) AS "waits"
+       FROM "approvals" WHERE "id" = ANY($1::uuid[])`,
+      [[approvalId, ...(replaces ? [replaces] : [])]],
+    )) as Array<{ id: string; status: string; message: string | null; by: string | null; let_go: boolean; waits: boolean }>;
+    const row = rows.find((one) => one.id === approvalId);
+    if (!row) return replaces && !rows.some((one) => one.id === replaces && one.waits) ? { status: 'late' } : null;
+    if (row.status === 'pending') return letsGo && row.let_go ? { status: 'let_go' } : null;
     if (row.status === 'allowed') return { status: 'allowed' };
     if (row.status === 'denied') return { status: 'denied', message: row.message };
     if (row.status === 'expired') return { status: 'expired' };
-    return { status: 'canceled' };
+    return { status: 'canceled', by: row.by };
   }
 
   /**

@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { Actor } from '../../auth/lib/actor.js';
-import { isSignedIn } from '../../auth/lib/looser.js';
+import { type Actor, isSignedIn } from '../../auth/lib/actor.js';
 import { isPrivateRootId } from '../../chats/lib/chat-files.js';
 import { ChatsService } from '../../chats/services/chats.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
@@ -36,9 +35,9 @@ export class CommentRunsService {
    * it is kept with the folder the file is in (`rootId`): once the chat is shared, who can't open
    * that folder doesn't read it (contracts/chat-sharing.md, "Hidden parts").
    *
-   * In the person's own Private, and for a file somebody shared with them, the run may read there, as
-   * when they attach that file to a message (contracts/product-api.md, "Runs and My files"): without
-   * it the agent would be asked about a file it can't find.
+   * In the person's own Private, or one somebody shared with them, the run may read there, as when
+   * they attach that file to a message (contracts/product-api.md, "Runs and My files"): without it
+   * the agent would be asked about a file it can't find.
    */
   async start(actor: Actor, workspaceId: string, agentId: string, prompt: CommentPromptInput, rootId: string): Promise<string | null> {
     let chatId: string | null = null;

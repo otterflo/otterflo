@@ -5,6 +5,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsDefined,
   IsIn,
   IsInt,
   IsISO8601,
@@ -284,6 +285,7 @@ export class CreateRoutineDto {
   description?: string;
 
   @ApiProperty({ type: RoutineFolderInputDto })
+  @IsDefined()
   @ValidateNested()
   @Type(() => RoutineFolderInputDto)
   folder: RoutineFolderInputDto;
@@ -560,7 +562,7 @@ export class RoutineActionDto {
   @ApiProperty({ enum: ACTION_KINDS })
   kind: 'chat' | 'task';
 
-  @ApiPropertyOptional({ type: String, format: 'uuid', nullable: true, description: 'For `chat`: the chat it posts in.' })
+  @ApiPropertyOptional({ type: String, format: 'uuid', nullable: true, description: 'For `chat`: the chat it posts in. Null when you cannot open that chat.' })
   chatId?: string | null;
 
   @ApiPropertyOptional({ description: 'For `task`.' })
@@ -658,11 +660,121 @@ export class LastFiringDto {
   @ApiProperty({ enum: SKIP_REASONS, nullable: true })
   reason: SkipReason | null;
 
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: "Skipped for now: it waits for the routine's chat, until then (see a firing's)." })
+  retryUntil: Date | null;
+
   @ApiProperty({ type: String, format: 'date-time' })
   at: Date;
 
   @ApiProperty({ type: String, format: 'uuid', nullable: true })
   runId: string | null;
+}
+
+export class FiringRunDto {
+  @ApiProperty({ format: 'uuid', description: 'For a run that was moved to another place, the one that carries it on there.' })
+  id: string;
+
+  @ApiProperty({ enum: RUN_STATUSES })
+  status: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'PRD-12', description: 'The task it works on, for people who can open it.' })
+  taskId: string | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'When a runner took it. Null while it waits.' })
+  startedAt: Date | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'Null while it goes.' })
+  finishedAt: Date | null;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    description:
+      "What it cost, its subagents' runs included. Null while it goes, for people who can't open it (the routine's owner, and owners and admins, see it anyway), and when its model has no price.",
+  })
+  costCents: number | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'Stopped: the run reached its spending limit of $5.00.',
+    description: 'Why it failed, or which of its limits stopped it: the first line, at most 120 characters. For people who can read it, as `wrote.line`.',
+  })
+  error: string | null;
+
+  @ApiProperty({ description: 'The caller can open it and read what it did. When false, `error` and `wrote.line` are null for that reason alone.' })
+  canRead: boolean;
+}
+
+export class RunSentDto {
+  @ApiProperty({ example: 'slack' })
+  provider: string;
+
+  @ApiProperty({ example: 'acme.slack.example', description: "The account's handle." })
+  handle: string;
+
+  @ApiProperty({ example: 'Posted to Slack', description: 'The words of the actions log: what it did, never what it sent.' })
+  summary: string;
+}
+
+export class RunWroteDto {
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: '12 new bugs this week, 3 of them urgent.',
+    description: "The first line of what the agent said last, without Markdown's marks, at most 120 characters. Null when it said nothing, and for people who can't read the run.",
+  })
+  line: string | null;
+
+  @ApiProperty({ type: Number, nullable: true, description: 'How many files it changed that the caller can open now. Null: it changed some, but how many isn’t known.' })
+  files: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, description: 'Lines added in those files; null when no line was counted.' })
+  added: number | null;
+
+  @ApiProperty({ type: Number, nullable: true })
+  removed: number | null;
+
+  @ApiProperty({
+    type: RunSentDto,
+    isArray: true,
+    description: 'The last changes it made through connected accounts, at most three, oldest first: for the person it works for, and for people who see the account. Kept 90 days.',
+  })
+  sent: RunSentDto[];
+}
+
+export class LastRunDto {
+  @ApiProperty({ format: 'uuid' })
+  firingId: string;
+
+  @ApiProperty({ type: String, format: 'date-time', description: 'When it fired.' })
+  at: Date;
+
+  @ApiProperty({ enum: RUN_STATUSES, description: "The run's status. With lanes, the worst of its lanes'." })
+  status: string;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'Null while it goes. With lanes, when the last one ended.' })
+  finishedAt: Date | null;
+
+  @ApiProperty({ type: FiringRunDto, nullable: true, description: 'Null with lanes.' })
+  run: FiringRunDto | null;
+
+  @ApiProperty({ type: RunWroteDto, nullable: true, description: 'Null while it goes, and with lanes.' })
+  wrote: RunWroteDto | null;
+}
+
+export class RoutineMonthDto {
+  @ApiProperty({ example: 21, description: "Runs its firings started since the month began (UTC), without its subagents'. One that was moved to another place counts once." })
+  runs: number;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    example: 312.4,
+    description:
+      "What they cost, its subagents' runs included; one that still goes counts with what it was charged so far. For its owner, the workspace's owners and admins, and people who can open every one of those runs; null for anyone else, and when one has no price.",
+  })
+  costCents: number | null;
 }
 
 export class RoutineDto {
@@ -738,6 +850,12 @@ export class RoutineDto {
   @ApiProperty({ type: LastFiringDto, nullable: true })
   lastFiring: LastFiringDto | null;
 
+  @ApiProperty({ type: LastRunDto, nullable: true, description: 'Its newest firing that started a run, and how that went. `lastFiring` may be one that was skipped.' })
+  lastRun: LastRunDto | null;
+
+  @ApiProperty({ type: RoutineMonthDto, nullable: true, description: 'This month so far. Only where one routine is asked for; null in a list.' })
+  month: RoutineMonthDto | null;
+
   @ApiProperty({ description: 'The caller is its owner, so they may change it.' })
   canEdit: boolean;
 
@@ -749,6 +867,14 @@ export class RoutineDto {
 
   @ApiProperty({ type: String, format: 'date-time' })
   updatedAt: Date;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description: 'When someone last changed, paused or resumed it: its newest version the caller may see (contracts/routines.md, "Changes"). Null before the first. `updatedAt` moves with every run.',
+  })
+  changedAt: Date | null;
 
   @ApiPropertyOptional({ description: 'Only when a webhook was added, or its secret rotated (a take-over): shown once.' })
   webhookSecret?: string;
@@ -771,14 +897,6 @@ class FiringTriggerDto {
 
   @ApiProperty({ enum: FIRING_KINDS })
   kind: FiringKind;
-}
-
-class FiringRunDto {
-  @ApiProperty({ format: 'uuid' })
-  id: string;
-
-  @ApiProperty({ enum: RUN_STATUSES })
-  status: string;
 }
 
 class FiringPayloadDto {
@@ -820,8 +938,21 @@ export class FiringDto {
   @ApiProperty({ type: String, nullable: true })
   error: string | null;
 
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      "Skipped for now: someone else's run is going in the routine's chat. It starts by itself once the chat is free, until then. " +
+      'Null for every other firing, and once it started, its time is over, a newer start took its place or the routine was paused.',
+  })
+  retryUntil: Date | null;
+
   @ApiProperty({ type: FiringRunDto, nullable: true })
   run: FiringRunDto | null;
+
+  @ApiProperty({ type: RunWroteDto, nullable: true, description: 'What its run came to. Null without a run, while it goes, and with lanes.' })
+  wrote: RunWroteDto | null;
 
   @ApiProperty({
     example: '3 changes in /Marketing',
@@ -873,6 +1004,9 @@ export class HookAcceptedDto {
 
   @ApiProperty({ enum: SKIP_REASONS, nullable: true })
   reason: SkipReason | null;
+
+  @ApiPropertyOptional({ type: String, format: 'date-time', description: "Only when it is skipped for now: it starts by itself once the routine's chat is free, until then." })
+  retryUntil?: Date;
 }
 
 class NoticeRoutineDto {

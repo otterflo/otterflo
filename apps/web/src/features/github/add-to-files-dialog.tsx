@@ -1,31 +1,33 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@otterflo/ui/components/button";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@otterflo/ui/components/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
+import { FactList } from "@otterflo/ui/components/fact-list";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, GitBranchIcon, HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
+import { Tree, TreeRow, TreeRowInput } from "@otterflo/ui/components/tree";
+import { Add01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import type { Team } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { composing } from "@/lib/composing";
 import { at } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { childrenOf, pathOf, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 import { isDesignNode } from "@/features/files/display-name";
 import { orderedRoots } from "@/features/files/explorer-rows";
-import { FolderIcon, TeamFolderSquare } from "@/features/files/file-icon";
+import { TeamFolderSquare } from "@/features/files/file-icon";
+import { FolderMark } from "@/features/files/folder-mark";
 import { useTeamsByRoot } from "@/features/files/use-teams";
 import { settingsMembersQuery } from "@/features/settings/api";
 import { PersonAvatar } from "@/features/settings/settings-page";
 import { useAddToFiles, useRemoveFromFiles } from "./api";
-import { folderNameProblem, joinPath, pathParts, repoName } from "./format";
-import { GithubTile, PathChip, RepoFolderIcon } from "./github-bits";
+import { folderNameProblem, joinPath, pathParts, plural, repoName } from "./format";
+import { PathChip, RepoFolderIcon } from "./github-bits";
 import { repoFolders } from "./repo-folders";
 import type { GithubRepository, RepoMount } from "./types";
 
 /**
- * Add to Files (W113c): the folder a repo lives in. The approved default is the team folder plus
+ * Add to Files: the folder a repo lives in. The approved default is the team folder plus
  * the repo's name, as a new folder; whoever can open that folder can work on the code.
  */
 export function AddToFilesDialog({
@@ -39,9 +41,10 @@ export function AddToFilesDialog({
   onClose: () => void;
   onAdded: (mount: RepoMount) => void;
 }) {
+  const box = useRef<HTMLDivElement>(null);
   return (
     <Dialog open={repository !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="gap-0 px-5 pt-5 pb-0 sm:max-w-[560px]">
+      <DialogContent ref={box} initialFocus={() => box.current?.querySelector<HTMLElement>("[role=treeitem][tabindex='0']")} className="sm:max-w-[520px]">
         {repository ? <AddToFilesForm key={repository.repo} repository={repository} mounts={mounts} onAdded={onAdded} /> : null}
       </DialogContent>
     </Dialog>
@@ -62,7 +65,7 @@ function pickable(node: TreeNode): boolean {
   return node.name.toLowerCase() !== "tasks";
 }
 
-function AddToFilesForm({ repository, mounts, onAdded }: { repository: GithubRepository; mounts: readonly RepoMount[]; onAdded: (mount: RepoMount) => void }) {
+export function AddToFilesForm({ repository, mounts, onAdded }: { repository: GithubRepository; mounts: readonly RepoMount[]; onAdded: (mount: RepoMount) => void }) {
   const { workspace } = useActiveWorkspace();
   const state = useTreeState();
   const { byRoot, order } = useTeamsByRoot();
@@ -70,7 +73,8 @@ function AddToFilesForm({ repository, mounts, onAdded }: { repository: GithubRep
   const add = useAddToFiles(workspace.id);
   const remove = useRemoveFromFiles(workspace.id);
   const members = useQuery(settingsMembersQuery(workspace.id));
-  const roots = useMemo(() => orderedRoots(state, order), [state, order]);
+  // A repository belongs to a team, so nobody's own Private folder is offered.
+  const roots = useMemo(() => orderedRoots(state, order).filter((root) => byRoot.has(root.id)), [state, order, byRoot]);
   const folders = useMemo(() => repoFolders(state, mounts), [state, mounts]);
   const [parentId, setParentId] = useState<string | null>(() => suggestedRoot(roots, byRoot, mounts)?.id ?? null);
   const [name, setName] = useState(repoName(repository.repo));
@@ -112,114 +116,116 @@ function AddToFilesForm({ repository, mounts, onAdded }: { repository: GithubRep
   };
 
   return (
-    <form
-      className="flex flex-col"
-      onSubmit={(event) => {
-        event.preventDefault();
-        submit();
-      }}
-    >
-      <div className="flex items-start gap-3 pr-8">
-        <GithubTile size={32} />
-        <div className="flex min-w-0 flex-col gap-1">
-          <DialogTitle className="text-base font-semibold">Add {repository.repo} to Files</DialogTitle>
-          <DialogDescription className="text-sm text-muted-foreground">
-            Pick the folder it lives in. Whoever can open that folder can work on the code.
-          </DialogDescription>
-        </div>
-      </div>
-
-      <div className="mt-5 flex items-center justify-between">
-        <span id="add-to-files-folder" className="text-sm font-medium text-foreground">
-          Folder
-        </span>
-        <button type="button" onClick={() => setNaming(true)} className="flex items-center gap-1 text-xs text-link hover:underline">
-          <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-          New folder
-        </button>
-      </div>
-      <div role="tree" aria-labelledby="add-to-files-folder" className="mt-2 flex max-h-[260px] flex-col overflow-y-auto rounded-lg border border-border p-1.5">
-        {roots.map((root) => (
-          <FolderRows
-            key={root.id}
-            node={root}
-            depth={0}
-            state={state}
-            team={byRoot.get(root.id)}
-            expanded={expanded}
-            parentId={parentId}
-            name={name}
-            naming={naming}
-            isRepo={(node) => folders.mountOf(node) !== null}
-            onPick={pick}
-            onToggle={(node) =>
-              setExpanded((open) => {
-                const next = new Set(open);
-                if (next.has(node.id)) next.delete(node.id);
-                else next.add(node.id);
-                return next;
-              })
-            }
-            onName={(next) => {
-              setName(next);
-              setProblem(null);
-            }}
-            onNamed={() => setNaming(false)}
-          />
-        ))}
-      </div>
-
-      <dl className="mt-4 grid grid-cols-[96px_1fr] items-center gap-x-2 gap-y-2.5 text-xs">
-        <dt className="text-muted-foreground">Lives at</dt>
-        <dd className="min-w-0">{path ? <PathChip path={path} team={team} /> : <span className="text-muted-foreground">Pick a folder</span>}</dd>
-        <dt className="text-muted-foreground">Who can open it</dt>
-        <dd className="flex min-w-0 items-center gap-2">
-          {people.length > 0 ? (
-            <span className="flex shrink-0 items-center gap-1">
-              {people.slice(0, 3).map((person) => (
-                <PersonAvatar key={person.userId} name={person.name} image={person.image} size={20} />
-              ))}
+    <>
+      <DialogHeader>
+        <DialogTitle className="wrap-anywhere">Add {repository.repo} to Files</DialogTitle>
+        <DialogDescription>Pick the folder it lives in. Whoever can open that folder can work on its code, in branches and pull requests.</DialogDescription>
+      </DialogHeader>
+      <form
+        id={FORM}
+        className="flex min-w-0 flex-col gap-[18px]"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex items-center justify-between">
+            <span id={`${FORM}-folder`} className="text-sm font-medium text-foreground">
+              Folder
             </span>
+            <Button variant="ghost" size="sm" onClick={() => setNaming(true)} className="-mr-2 text-link hover:text-link focus-visible:text-link">
+              <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" aria-hidden />
+              New folder
+            </Button>
+          </div>
+          <Tree aria-labelledby={`${FORM}-folder`} className="max-h-[260px] overflow-y-auto rounded-[10px] border border-border p-1">
+            {roots.map((root, index) => (
+              <FolderRows
+                key={root.id}
+                node={root}
+                depth={0}
+                state={state}
+                team={byRoot.get(root.id)}
+                expanded={expanded}
+                parentId={parentId}
+                // Tab comes to one of the folders: the one that is picked, or else the first.
+                tabbed={parentId ?? (index === 0 ? root.id : null)}
+                name={name}
+                naming={naming}
+                isRepo={(node) => folders.mountOf(node) !== null}
+                onPick={pick}
+                onToggle={(node) =>
+                  setExpanded((open) => {
+                    const next = new Set(open);
+                    if (next.has(node.id)) next.delete(node.id);
+                    else next.add(node.id);
+                    return next;
+                  })
+                }
+                onName={(next) => {
+                  setName(next);
+                  setProblem(null);
+                }}
+                onNamed={() => setNaming(false)}
+              />
+            ))}
+          </Tree>
+          {problem ? (
+            <p role="alert" className="text-xs text-destructive">
+              {problem}
+            </p>
           ) : null}
-          <span className="truncate text-sm text-foreground">
-            {team ? `${team.name} team · ${team.memberCount} ${team.memberCount === 1 ? "person" : "people"}, and their agents` : "—"}
-          </span>
-        </dd>
-        <dt className="text-muted-foreground">Shows branch</dt>
-        <dd>
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="outline" size="sm" type="button" />}>
-              <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} data-icon="inline-start" aria-hidden />
-              {repository.defaultBranch}
-              <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} data-icon="inline-end" aria-hidden className="text-muted-foreground" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem>
-                {repository.defaultBranch}
-                <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-hidden className="ml-auto size-3.5" />
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </dd>
-      </dl>
-      {problem ? (
-        <p role="alert" className="mt-3 text-xs text-destructive">
-          {problem}
-        </p>
-      ) : null}
-
-      <DialogFooter className="-mx-5 mt-5 -mb-0 flex-row items-center px-5">
-        <span className="flex min-w-0 flex-1 items-start gap-2 text-xs text-muted-foreground">
-          <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.5} aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          Git keeps this folder: changes go out as branches and pull requests.
-        </span>
-        <DialogClose render={<Button variant="outline" type="button" shortcut="escape" />}>Cancel</DialogClose>
-        <Button type="submit" shortcut="mod+enter" loading={add.isPending} disabled={!path}>
+        </div>
+        <FactList
+          rows={[
+            { label: "Lives at", value: path ? <PathChip path={path} team={team} /> : null },
+            {
+              label: "Who can open it",
+              value: team ? (
+                <span className="flex min-w-0 items-center gap-2">
+                  {people.length > 0 ? (
+                    <span className="flex shrink-0 items-center gap-1">
+                      {people.slice(0, 3).map((person) => (
+                        <PersonAvatar key={person.userId} name={person.name} image={person.image} size={20} />
+                      ))}
+                    </span>
+                  ) : null}
+                  <span className="min-w-0">{plural(team.memberCount, "person", "people")} and their agents</span>
+                </span>
+              ) : null,
+            },
+            { label: "Branch it shows", value: repository.defaultBranch },
+          ]}
+        />
+      </form>
+      <DialogFooter>
+        <DialogClose render={<Button variant="outline" shortcut="escape" />}>Cancel</DialogClose>
+        <Button type="submit" form={FORM} shortcut="mod+enter" loading={add.isPending} disabled={!path}>
           Add to Files
         </Button>
       </DialogFooter>
-    </form>
+    </>
   );
+}
+
+const FORM = "add-to-files";
+
+/** ↑ ↓ Home End move between the folders that can be picked, ← to the one around it, → into it. Says whether it did. */
+function moveInTree(row: HTMLElement, key: string): boolean {
+  const rows = [...(row.parentElement?.querySelectorAll<HTMLElement>("[role=treeitem][tabindex]") ?? [])];
+  const at = rows.indexOf(row);
+  const level = (each: HTMLElement | undefined) => Number(each?.getAttribute("aria-level"));
+  const next: Record<string, HTMLElement | undefined> = {
+    ArrowDown: rows[at + 1],
+    ArrowUp: rows[at - 1],
+    Home: rows[0],
+    End: rows.at(-1),
+    ArrowLeft: rows.slice(0, at).reverse().find((each) => level(each) < level(row)),
+    ArrowRight: level(rows[at + 1]) > level(row) ? rows[at + 1] : undefined,
+  };
+  next[key]?.focus();
+  return next[key] !== undefined;
 }
 
 function FolderRows({
@@ -229,6 +235,7 @@ function FolderRows({
   team,
   expanded,
   parentId,
+  tabbed,
   name,
   naming,
   isRepo,
@@ -243,6 +250,7 @@ function FolderRows({
   team: Team | undefined;
   expanded: ReadonlySet<string>;
   parentId: string | null;
+  tabbed: string | null;
   name: string;
   naming: boolean;
   isRepo: (node: TreeNode) => boolean;
@@ -255,49 +263,35 @@ function FolderRows({
   const children = childrenOf(state, node.id).filter((child) => child.kind === "folder" && !isDesignNode(child, state));
   const open = expanded.has(node.id) || node.id === parentId;
   const disabled = repo || !pickable(node);
-  const indent = { paddingLeft: `${8 + depth * 22}px` };
+  const holds = !repo && (children.length > 0 || node.id === parentId);
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget) return;
+    const { key } = event;
+    const opens = key === "ArrowRight" && holds && !open;
+    const closes = key === "ArrowLeft" && children.length > 0 && expanded.has(node.id) && node.id !== parentId;
+    if (key === "Enter" || key === " ") onPick(node);
+    else if (opens || closes) onToggle(node);
+    else if (!moveInTree(event.currentTarget, key)) return;
+    event.preventDefault();
+  };
   return (
     <>
-      <div
-        role="treeitem"
-        aria-selected={false}
+      <TreeRow
+        depth={depth}
+        icon={node.parentId === null ? <TeamFolderSquare team={team ?? { color: "indigo" }} size={16} /> : repo ? <RepoFolderIcon className="size-4" /> : <FolderMark folder={node} state={state} />}
+        expanded={holds ? open : undefined}
+        onToggle={children.length > 0 ? () => onToggle(node) : undefined}
         aria-disabled={disabled || undefined}
-        aria-expanded={children.length > 0 || node.id === parentId ? open : undefined}
-        tabIndex={disabled ? -1 : 0}
-        style={indent}
-        onClick={() => (disabled ? undefined : onPick(node))}
-        onKeyDown={(event) => {
-          if (!disabled && (event.key === "Enter" || event.key === " ")) {
-            event.preventDefault();
-            onPick(node);
-          }
-        }}
-        className={cn(
-          "flex h-[29px] shrink-0 items-center gap-2 rounded-md pr-2 text-sm outline-none",
-          disabled ? "text-muted-foreground" : "cursor-default text-foreground hover:bg-accent focus-visible:bg-accent",
-        )}
+        tabIndex={disabled ? undefined : node.id === tabbed ? 0 : -1}
+        onClick={disabled ? undefined : () => onPick(node)}
+        onKeyDown={disabled ? undefined : onKeyDown}
+        trailing={repo ? <span className="text-xs text-muted-foreground">Already a repo</span> : null}
+        className={disabled ? "text-muted-foreground hover:[--row:transparent]" : undefined}
       >
-        <span
-          className="flex w-4 shrink-0 items-center justify-center text-muted-foreground"
-          onClick={(event) => {
-            event.stopPropagation();
-            if (children.length > 0) onToggle(node);
-          }}
-        >
-          {children.length > 0 && !repo ? (
-            <HugeiconsIcon icon={open ? ArrowDown01Icon : ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-          ) : null}
-        </span>
-        {node.parentId === null ? (
-          <TeamFolderSquare team={team ?? { color: "indigo" }} size={16} />
-        ) : repo ? (
-          <RepoFolderIcon className="size-4 text-muted-foreground" />
-        ) : (
-          <FolderIcon className="size-4 text-muted-foreground" />
-        )}
-        <span className="min-w-0 flex-1 truncate">{node.name}</span>
-        {repo ? <span className="shrink-0 text-xs text-muted-foreground">Already a repo</span> : null}
-      </div>
+        {node.name}
+      </TreeRow>
+      {/* First in its folder, as a new one is in Files. */}
+      {node.id === parentId ? <NewFolderRow depth={depth + 1} name={name} naming={naming} onName={onName} onNamed={onNamed} /> : null}
       {open && !repo
         ? children.map((child) => (
             <FolderRows
@@ -308,6 +302,7 @@ function FolderRows({
               team={team}
               expanded={expanded}
               parentId={parentId}
+              tabbed={tabbed}
               name={name}
               naming={naming}
               isRepo={isRepo}
@@ -318,43 +313,35 @@ function FolderRows({
             />
           ))
         : null}
-      {node.id === parentId ? <NewFolderRow depth={depth + 1} name={name} naming={naming} onName={onName} onNamed={onNamed} /> : null}
     </>
   );
 }
 
-/** The repo's own folder, new, picked: its name, or a field while "New folder" names it. */
+const intoView = (row: HTMLElement | null) => row?.scrollIntoView({ block: "nearest" });
+
+/** The repository's own folder, new, where it will be: its name, or a field while "New folder" names it. */
 function NewFolderRow({ depth, name, naming, onName, onNamed }: { depth: number; name: string; naming: boolean; onName: (name: string) => void; onNamed: () => void }) {
   return (
-    <div
-      role="treeitem"
-      aria-selected
-      style={{ paddingLeft: `${8 + depth * 22}px` }}
-      className="flex h-[29px] shrink-0 items-center gap-2 rounded-md bg-tint pr-2 text-sm text-tint-foreground"
-    >
-      <span className="w-4 shrink-0" />
-      <RepoFolderIcon className="size-4 text-tint-foreground" />
+    <TreeRow ref={intoView} depth={depth} selected icon={<RepoFolderIcon className="size-4" />} trailing={<span className="text-xs text-muted-foreground">New</span>}>
       {naming ? (
-        <input
+        <TreeRowInput
           autoFocus
           aria-label="Folder name"
           value={name}
           onChange={(event) => onName(event.target.value)}
+          onFocus={(event) => event.target.select()}
           onBlur={onNamed}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === "Escape") {
-              event.preventDefault();
-              onNamed();
-            }
+          // Done with the name, not with the window: before the window's own buttons hear the key.
+          onKeyDownCapture={(event) => {
+            if (composing(event.nativeEvent) || (event.key !== "Enter" && event.key !== "Escape")) return;
+            event.preventDefault();
+            event.stopPropagation();
+            onNamed();
           }}
-          className="h-5 min-w-0 flex-1 rounded-sm border border-border-focus bg-background px-1 text-sm text-foreground outline-none"
         />
       ) : (
-        <span className="min-w-0 truncate font-medium">{name}</span>
+        name
       )}
-      <span className="shrink-0 rounded-sm bg-background px-1.5 text-2xs font-medium text-tint-foreground">New</span>
-      <span className="flex-1" />
-      <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0" />
-    </div>
+    </TreeRow>
   );
 }

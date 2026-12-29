@@ -10,14 +10,14 @@ import { SkippedReasons } from "./run-groups";
 
 /*
  * What several selected tasks get (contracts/github.md, "Running several at once"): a bar with how
- * many are selected, Run (one agent, mode and place for all of them) and Clear. Run all on a column
- * selects its tasks and opens the same Run.
+ * many are selected, Run (one agent, mode and place for all of them), Mark done and Clear. Run all on a
+ * column selects its tasks and opens the same Run.
  */
 
 /** The bar itself, with its Run button passed in (the picker, or a plain button in the gallery). */
 export function SelectionBarView({ count, onClear, children, className }: { count: number; onClear: () => void; children: ReactNode; className?: string }) {
   return (
-    <div role="toolbar" aria-label="Selected tasks" className={cn("flex h-10 items-center gap-1.5 rounded-xl border border-border bg-popover pr-1.5 pl-3 shadow-lg", className)}>
+    <div role="toolbar" aria-label="Selected tasks" className={cn("flex h-10 items-center gap-1.5 rounded-xl border border-line-raised bg-popover pr-1.5 pl-3 shadow-popover", className)}>
       <span aria-live="polite" className="text-sm font-medium whitespace-nowrap text-foreground tabular-nums">
         {count} selected
       </span>
@@ -52,6 +52,7 @@ export function SelectionBar({
   scopeName,
   open,
   onOpenChange,
+  onMarkDone,
   onClear,
   className,
 }: {
@@ -62,6 +63,8 @@ export function SelectionBar({
   scopeName: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Left out when none of them can be finished: they are done, or an agent is on each. */
+  onMarkDone?: () => void;
   onClear: () => void;
   className?: string;
 }) {
@@ -80,6 +83,11 @@ export function SelectionBar({
         onOpenChange={onOpenChange}
         trigger={<RunButton />}
       />
+      {onMarkDone ? (
+        <Button variant="outline" size="sm" onClick={onMarkDone}>
+          Mark done
+        </Button>
+      ) : null}
     </SelectionBarView>
   );
 }

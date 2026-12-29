@@ -1,34 +1,24 @@
-import { createContext, use } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { AiChat02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
-import { at } from "@/lib/links";
 import type { TreeNode } from "@/lib/tree/tree-state";
 import { requestAttach } from "@/features/chats/attach-requests";
-import { useOpenItem } from "@/shell/use-open-item";
+import { bringChat } from "@/features/chats/beside/moves";
 
 /*
  * Ask about this file (First Light, "File header (unified)"): the AI chat button on every file's
- * bar. It does what a tab's "Add to chat" does: the file joins the message in the chat beside it,
- * which shows first if it was hidden, or starts as a New chat about the file when there is none.
+ * bar. It does what a tab's "Add to chat" does: the chat beside the page shows, a new one when
+ * there is none, and the file joins the message there. The page stays where it is.
  */
 
-/**
- * How the place showing the file brings its chat up before the file joins it. Home's editor panel
- * gives its own (./editor-panel.tsx: Show chat, or a New chat about this file). Without one (a
- * task's page in Tasks, a design in Design) the file opens in Home, where the chat beside it takes it.
- */
-export const AskAboutFileContext = createContext<((nodeId: string) => void) | null>(null);
+/** The file joins the message in the chat beside the page, which shows first if it was closed. */
+export function askAboutFile(nodeId: string): void {
+  bringChat();
+  requestAttach(nodeId);
+}
 
 export function AskAboutFileButton({ node }: { node: TreeNode }) {
-  const showChat = use(AskAboutFileContext);
-  const opener = useOpenItem();
-  const ask = () => {
-    if (showChat) showChat(node.id);
-    else opener.perform({ how: "go", activity: "files", to: at.file(node), file: node.id });
-    requestAttach(node.id);
-  };
-  return <AskButton onClick={ask} />;
+  return <AskButton onClick={() => askAboutFile(node.id)} />;
 }
 
 /** The button itself: the AI chat icon, 28px like every button in the bar. */

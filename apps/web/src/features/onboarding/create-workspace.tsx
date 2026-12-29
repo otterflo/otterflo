@@ -15,7 +15,8 @@ import { homeWorkspace } from "@/features/workspaces/last-workspace";
 import { at, pathIn } from "@/lib/links";
 import type { InvitationRole } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
-import { AuthLayout } from "@/features/auth/auth-layout";
+import { failureText } from "@/lib/http/failure-text";
+import { GuestFrame, SHEET, SheetHead } from "@/features/auth/guest-frame";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
 import { addEmails, slugify, slugProblem } from "./workspace-form";
 
@@ -92,17 +93,16 @@ export function CreateWorkspacePage() {
         setEditingSlug(true);
         setErrors({ slug: `“${slug}” is taken. Try another.` });
       } else {
-        setErrors({ form: error instanceof Error ? error.message : "Couldn't create the workspace. Try again." });
+        setErrors({ form: failureText(error, "Couldn't create the workspace. Try again.") });
       }
     }
   }
 
   return (
-    <AuthLayout
+    <GuestFrame
       title="Create your workspace"
       width={440}
-      markSize={36}
-      top={168}
+      account
       footer={
         current ? (
           <Link to={pathIn(current.slug, at.home())} search={{}} className="font-medium text-link hover:underline">
@@ -118,9 +118,10 @@ export function CreateWorkspacePage() {
             event.preventDefault();
             void submit(true);
           }}
-          className="flex w-full flex-col rounded-xl border border-foreground/10 bg-background"
+          className={SHEET}
         >
-          <div className="flex flex-col px-5 pt-5 pb-2">
+          <div className="flex flex-col px-5 pt-5 pb-2 sm:px-8 sm:pt-8">
+            <SheetHead className="pb-[22px]" />
             {errors.form ? (
               <Alert
                 variant="destructive"
@@ -294,8 +295,7 @@ export function CreateWorkspacePage() {
             </Step>
           </div>
 
-          <div className="flex items-center gap-2 border-t border-border py-3 pr-3.5 pl-5">
-            <span className="flex-1" />
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3.5 sm:px-8">
             <Button
               type="button"
               variant="ghost"
@@ -303,20 +303,21 @@ export function CreateWorkspacePage() {
               shortcut="escape"
               disabled={!named || busy}
               onClick={() => void submit(false)}
+              className="max-sm:h-11"
             >
               Skip for now
             </Button>
-            <Button type="submit" size="lg" shortcut="mod+enter" disabled={!named} loading={busy}>
+            <Button type="submit" size="lg" shortcut="mod+enter" disabled={!named} loading={busy} className="max-sm:h-11">
               Create workspace
             </Button>
           </div>
         </form>
       </ShortcutScope>
-    </AuthLayout>
+    </GuestFrame>
   );
 }
 
-/** One numbered step: a 22px marker (blue while open, a check when done) and its content. */
+/** One numbered step: a 22px marker (the main color while open, a check when done) and its content. */
 function Step({
   marker,
   active = true,
@@ -340,7 +341,7 @@ function Step({
     <div className="flex gap-3.5">
       <div className="flex w-[22px] shrink-0 flex-col items-center gap-1.5">
         {marker === "done" ? (
-          <span className="flex size-[22px] items-center justify-center rounded-full bg-tint text-tint-foreground">
+          <span className="flex size-[22px] items-center justify-center rounded-full bg-tag-green text-tag-green-foreground">
             <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.25} aria-label="Done" className="size-3.5" />
           </span>
         ) : (

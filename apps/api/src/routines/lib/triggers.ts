@@ -105,6 +105,8 @@ export function normalizeTriggers(inputs: TriggerInput[], existing: readonly Tri
       }
       case 'github': {
         foreign(['cron', 'timeZone', 'path', 'status']);
+        // Kept with only its id, as a plugin trigger is: the tools' `on` has no GitHub events to send back.
+        if (kept?.kind === 'github' && input.on === undefined) return { ...kept, id };
         const on = [...new Set(input.on ?? [])].filter((kind): kind is GithubTriggerEvent => (GITHUB_TRIGGER_EVENTS as readonly string[]).includes(kind));
         if (!on.length || on.length !== new Set(input.on ?? []).size) {
           throw new TriggerError(`${where}: a GitHub trigger needs on: ${GITHUB_TRIGGER_EVENTS.join(', ')} or both.`);

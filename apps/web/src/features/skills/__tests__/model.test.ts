@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  listed,
   allSkills,
   authorName,
   descriptionHint,
-  droppedKeysLine,
   lastUsed,
   skillFile,
   skillFolderPath,
@@ -17,6 +17,7 @@ import {
   theSkill,
   uniqueSkillName,
   usageLine,
+  whenLine,
 } from "../model";
 import type { Skill, SkillPart } from "../types";
 
@@ -127,6 +128,14 @@ describe("rows", () => {
     expect(sourceWord({ kind: "import", by: null, importedFrom: { kind: "upload", fileName: "launch-email.zip" } })).toBe("Uploaded");
   });
 
+  it("shows when it is used without the words every one starts with", () => {
+    expect(whenLine("Use this when a client asks where things stand.")).toBe("When a client asks where things stand.");
+    expect(whenLine("use this skill for launch emails")).toBe("For launch emails");
+    expect(whenLine(" Writes a brief on a company. Use this when someone asks for one. ")).toBe("Writes a brief on a company. Use this when someone asks for one.");
+    expect(whenLine("Use this whenever a call ended")).toBe("Use this whenever a call ended");
+    expect(whenLine(null)).toBe("");
+  });
+
   it("names who made a change", () => {
     expect(authorName({ userId: "u", name: "Alex Morgan", agent: { id: "claude-code", name: "Claude Code" } })).toBe("Claude Code for Alex Morgan");
     expect(authorName({ userId: "u", name: "Alex Morgan", agent: { id: "claude-code", name: "Claude Code" } }, true)).toBe("Claude Code for Alex");
@@ -190,9 +199,9 @@ describe("skillFile", () => {
     expect(skillFolderPath({ scope: "workspace" }, "")).toBe("Skills/Untitled skill");
   });
 
-  it("names the keys agents don't get", () => {
-    expect(droppedKeysLine([])).toBeNull();
-    expect(droppedKeysLine(["allowed-tools", "hooks"])).toBe("Otterflo leaves out allowed-tools and hooks: the run's rules decide.");
+  it("lists the keys agents don't get", () => {
+    expect(listed([])).toBe("");
+    expect(listed(["allowed-tools", "hooks"])).toBe("allowed-tools and hooks");
   });
 });
 

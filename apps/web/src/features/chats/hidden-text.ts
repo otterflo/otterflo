@@ -2,7 +2,7 @@ import type { StepView } from "./run-state";
 import type { HiddenKind } from "./run-types";
 
 /*
- * The words and groups for the hidden parts of a shared chat (W28; contracts/chat-sharing.md,
+ * The words and groups for the hidden parts of a shared chat (contracts/chat-sharing.md,
  * "Hidden parts"). A part is hidden because its run used a folder the reader can't open, queried
  * a data source as an audience more open than theirs, or used an app account they couldn't use
  * ("Plugins"). The reader learns which folders, data sources and accounts, never what was in them.

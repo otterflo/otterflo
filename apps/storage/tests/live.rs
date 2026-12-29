@@ -1094,6 +1094,37 @@ async fn saves_carry_created_by_and_editors() {
     assert_eq!(alex.error().await["code"], "not_writer");
 }
 
+/// A version saved in the moment the first page of a workspace opens reaches it too, though the
+/// service only begins to follow the workspace's changes then. Three times, since it comes down to
+/// milliseconds.
+#[tokio::test]
+async fn a_version_saved_as_the_first_page_opens_reaches_it() {
+    for _ in 0..3 {
+        let (app, addr) = start(fast()).await;
+        let marketing = app.root("Marketing").await;
+        let plan = file(&app, marketing, "Plan.md", "Hello").await;
+        let token = person(&app, "u_alex", "Alex Morgan", &everywhere());
+        // Once the upload has given its connections back, all of them are taken while Alex arrives:
+        // what begins then has to open one, which takes longer than the steps after it.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let taken: Vec<_> = std::iter::from_fn(|| app.db.pool.try_acquire()).collect();
+        let mut alex = Client::connect(addr, &token, "tab-alex-1", view(None)).await;
+        drop(taken);
+        alex.join(plan, "page").await;
+        let saved = app
+            .send(
+                Method::PUT,
+                &format!("/v1/nodes/{plan}/content?baseVersion=1"),
+                Some(&app.agent_token()),
+                Some("text/markdown"),
+                "Hello again",
+            )
+            .await;
+        assert_eq!(saved.status, StatusCode::OK, "{}", saved.text());
+        assert_eq!(alex.json_for("outside", plan).await["version"], 2);
+    }
+}
+
 /// An agent's version reaches the room as `outside`; the writer merges it before saving.
 /// Rewind arrives the same way, as a restore; a deleted file leaves its room.
 #[tokio::test]
@@ -1213,6 +1244,151 @@ async fn an_agents_version_reaches_the_writer_as_outside() {
             .await
             .unwrap();
     assert_eq!(rows, 0);
+}
+
+/// A page that was deleted with its folder and brought back is edited live again: a new document,
+/// built from the last version that was saved, on the version numbers it had.
+#[tokio::test]
+async fn a_page_that_comes_back_is_edited_live_again() {
+    let (app, addr) = start(fast()).await;
+    let marketing = app.root("Marketing").await;
+    let launch = id(&app.folder(&app.token(), marketing, "Launch").await["id"]);
+    let plan = file(&app, launch, "Plan.md", "Hello").await;
+    let mut alex = Client::connect(
+        addr,
+        &person(&app, "u_alex", "Alex Morgan", &everywhere()),
+        "tab-alex-1",
+        view(None),
+    )
+    .await;
+    let room = alex.join(plan, "page").await;
+    let doc = seed(&mut alex, &room, "Hello").await;
+    let typed = type_in(&doc, 5, ", all");
+    alex.send_frame(SYNC, plan, &update(typed)).await;
+    alex.send(json!({ "t": "flush", "node": plan, "generation": room["generation"], "base": 1, "text": "Hello, all\n" }))
+        .await;
+    assert_eq!(alex.json_for("saved", plan).await["version"], 2);
+
+    let send = async |method: Method, uri: String| {
+        app.send(
+            method,
+            &uri,
+            Some(&app.token()),
+            None,
+            axum::body::Body::empty(),
+        )
+        .await
+        .status
+    };
+    let gone = send(Method::DELETE, format!("/v1/nodes/{launch}")).await;
+    assert_eq!(gone, StatusCode::NO_CONTENT);
+    assert_eq!(alex.json_for("left", plan).await["reason"], "deleted");
+    let back = send(Method::POST, format!("/v1/nodes/{launch}/undelete")).await;
+    assert_eq!(back, StatusCode::CREATED);
+
+    let again = alex.join(plan, "page").await;
+    assert_eq!(again["role"], "seed", "{again}");
+    assert_eq!(again["version"], 2);
+    assert_eq!(again["dirty"], false);
+    assert_ne!(again["generation"], room["generation"]);
+    let doc = seed(&mut alex, &again, "Hello, all").await;
+    let typed = type_in(&doc, 10, " of you");
+    alex.send_frame(SYNC, plan, &update(typed)).await;
+    alex.send(json!({ "t": "flush", "node": plan, "generation": again["generation"], "base": 2, "text": "Hello, all of you\n" }))
+        .await;
+    assert_eq!(alex.json_for("saved", plan).await["version"], 3);
+    let content = app
+        .get(&format!("/v1/nodes/{plan}/content"), &app.token())
+        .await;
+    assert_eq!(content.text(), "Hello, all of you\n");
+}
+
+/// Words nobody had saved when their page was deleted aren't lost: the page's document waits with
+/// the file, and a tab that kept its copy carries on with it.
+#[tokio::test]
+async fn what_nobody_saved_comes_back_with_the_page() {
+    use otterflo_storage::live::snapshots;
+    let (app, addr) = start(fast()).await;
+    let marketing = app.root("Marketing").await;
+    let plan = file(&app, marketing, "Plan.md", "Hello").await;
+    let mut alex = Client::connect(
+        addr,
+        &person(&app, "u_alex", "Alex Morgan", &everywhere()),
+        "tab-alex-1",
+        view(None),
+    )
+    .await;
+    let mut sam = Client::connect(
+        addr,
+        &person(&app, "u_sam", "Sam Taylor", &everywhere()),
+        "tab-sam-01",
+        view(None),
+    )
+    .await;
+    let room = alex.join(plan, "page").await;
+    let alex_doc = seed(&mut alex, &room, "Hello").await;
+    let generation = room["generation"].clone();
+    sam.join(plan, "page").await;
+    let sam_doc = Doc::new();
+    sync(&mut sam, &sam_doc, plan).await;
+    let typed = type_in(&sam_doc, 5, ", still typing");
+    sam.send_frame(SYNC, plan, &update(typed)).await;
+    receive(&mut alex, &alex_doc, plan).await;
+
+    let send = async |method: Method, uri: String| {
+        app.send(
+            method,
+            &uri,
+            Some(&app.token()),
+            None,
+            axum::body::Body::empty(),
+        )
+        .await
+        .status
+    };
+    let gone = send(Method::DELETE, format!("/v1/nodes/{plan}")).await;
+    assert_eq!(gone, StatusCode::NO_CONTENT);
+    for client in [&mut alex, &mut sam] {
+        assert_eq!(client.json_for("left", plan).await["reason"], "deleted");
+    }
+    // Nobody joins a deleted page, and the sweep leaves what it holds.
+    sam.send(json!({ "t": "join", "node": plan, "kind": "page", "body": "whole" }))
+        .await;
+    assert_eq!(sam.error().await["code"], "not_found");
+    assert_eq!(snapshots::sweep(&app.db.pool).await.unwrap(), 0);
+
+    let back = send(Method::POST, format!("/v1/nodes/{plan}/undelete")).await;
+    assert_eq!(back, StatusCode::CREATED);
+    // Sam's tab, which kept its copy, and one that never had the page.
+    sam.send(json!({ "t": "join", "node": plan, "kind": "page", "body": "whole", "have": { "generation": generation } }))
+        .await;
+    let room = sam.json_for("room", plan).await;
+    assert_eq!(room["generation"], generation);
+    assert_eq!(
+        (&room["version"], &room["dirty"]),
+        (&json!(1), &json!(true))
+    );
+    let mut dana = Client::connect(
+        addr,
+        &person(&app, "u_dana", "Dana Brooks", &everywhere()),
+        "tab-dana-1",
+        view(None),
+    )
+    .await;
+    dana.join(plan, "page").await;
+    let dana_doc = Doc::new();
+    sync(&mut dana, &dana_doc, plan).await;
+    assert_eq!(
+        page_text(&dana_doc),
+        "<paragraph>Hello, still typing</paragraph>"
+    );
+    // The first in the room saves it, as the version after the one it had, by who typed it.
+    assert_eq!(sam.json_for("writer", plan).await["writer"], true);
+    sam.send(json!({ "t": "flush", "node": plan, "generation": generation, "base": 1, "text": "Hello, still typing\n" }))
+        .await;
+    let saved = sam.json_for("saved", plan).await;
+    assert_eq!(saved["version"], 2);
+    assert_eq!(saved["by"]["userId"], "u_sam");
 }
 
 /// A second instance on the same database: while one holds the room, a join on the other closes
@@ -1616,8 +1792,8 @@ async fn snapshot_rows_lease_and_sweep() {
         (Some(generation), 3, true)
     );
 
-    // The sweep: clean rooms a day after closing, dirty ones after 30 days, unseeded and
-    // deleted files' rows once nobody holds them, never a held room.
+    // The sweep: clean rooms a day after closing, dirty ones after 30 days, unseeded rows and
+    // deleted files' clean ones once nobody holds them, never a held room.
     let mut rows = Vec::new();
     for (name, state, dirty, closed_ago, held) in [
         ("clean-old.md", true, false, "25 hours", false),
@@ -1645,27 +1821,30 @@ async fn snapshot_rows_lease_and_sweep() {
         .unwrap();
         rows.push((name, node));
     }
-    let gone = file(&app, marketing, "Deleted.md", "x").await;
-    sqlx::query(
-        "INSERT INTO storage.live_rooms (node_id, workspace_id, generation, version, body, state, closed_at) \
-         VALUES ($1, $2, gen_random_uuid(), 1, 'whole', '\\x0000'::bytea, now())",
-    )
-    .bind(gone)
-    .bind(ws)
-    .execute(pool)
-    .await
-    .unwrap();
-    let deleted = app
-        .send(
-            Method::DELETE,
-            &format!("/v1/nodes/{gone}"),
-            Some(&app.token()),
-            None,
-            axum::body::Body::empty(),
+    for (name, dirty) in [("deleted.md", false), ("deleted-dirty.md", true)] {
+        let gone = file(&app, marketing, name, "x").await;
+        sqlx::query(
+            "INSERT INTO storage.live_rooms (node_id, workspace_id, generation, version, body, state, dirty, closed_at) \
+             VALUES ($1, $2, gen_random_uuid(), 1, 'whole', '\\x0000'::bytea, $3, now())",
         )
-        .await;
-    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
-    rows.push(("Deleted.md", gone));
+        .bind(gone)
+        .bind(ws)
+        .bind(dirty)
+        .execute(pool)
+        .await
+        .unwrap();
+        let deleted = app
+            .send(
+                Method::DELETE,
+                &format!("/v1/nodes/{gone}"),
+                Some(&app.token()),
+                None,
+                axum::body::Body::empty(),
+            )
+            .await;
+        assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+        rows.push((name, gone));
+    }
 
     assert_eq!(snapshots::sweep(pool).await.unwrap(), 4);
     let mut kept: Vec<&str> = Vec::new();
@@ -1681,7 +1860,15 @@ async fn snapshot_rows_lease_and_sweep() {
             kept.push(name);
         }
     }
-    assert_eq!(kept, ["clean-new.md", "dirty-old.md", "held.md"]);
+    assert_eq!(
+        kept,
+        [
+            "clean-new.md",
+            "dirty-old.md",
+            "held.md",
+            "deleted-dirty.md"
+        ]
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

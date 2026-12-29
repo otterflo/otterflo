@@ -1,23 +1,11 @@
-import { createRoute, lazyRouteComponent, notFound, redirect, type AnyRoute } from "@tanstack/react-router";
-import { HomeActivityIcon } from "@otterflo/ui/lib/activity-icons";
+import { createRoute, lazyRouteComponent, redirect, type AnyRoute } from "@tanstack/react-router";
 import { at } from "@/lib/links";
+import { menuIcon } from "@/features/icons/drawings";
 import { defineActivity } from "@/shell/activity";
+import { HOME_ADDRESS, leadsTo } from "@/features/chats/beside/route";
 import { HomeSidePanel } from "@/features/side-panel/side-panel";
 import { validateNewSkillSearch } from "@/features/skills/search";
-import { gitPreview } from "@/features/github/git-preview";
-import { pullNumber, pullPageTab } from "./page-tabs";
 import { FilesWorkbench, validateFilesSearch } from "./workbench";
-
-/** A pull request's address: `?path=` opens its Files tab at a file (contracts/pull-request-review.md, "Where the page lives"). */
-const validatePullSearch = (search: Record<string, unknown>): { path?: string } => ({
-  path: typeof search.path === "string" && search.path ? search.path : undefined,
-});
-
-/** A pull request's number and tab segment as the address has them, or not found. */
-function checkPullParams({ params }: { params: unknown }): void {
-  const { number, pullTab } = params as { number?: string; pullTab?: string };
-  if (pullNumber(number) === null || pullPageTab(pullTab) === null) throw notFound();
-}
 
 /**
  * Home (formerly Files; W03, W04, W05, 3QSS-0): the side panel and the workbench, the workspace's
@@ -25,21 +13,20 @@ function checkPullParams({ params }: { params: unknown }): void {
  * `/w/{ws}/tables/{source}-{id}/{table}` (contracts/web-addresses.md). The workbench is their
  * parent, so moving between them keeps it (and the chat beside the file) mounted; the addresses
  * have no view of their own. So are the Guide (`/guide`) and a teamspace's page
- * (`/teamspaces/{name}-{id}`): they open as tabs, the chat beside them (./page-tabs.ts). So is a
- * mounted repo's pull request (`/repos/{repo}-{id}/pulls/{number}`, and `/files`, `/checks` or
- * `/commits`), in development while it is built (features/github/git-preview.ts).
+ * (`/teamspaces/{name}-{id}`): they open as tabs, the chat beside them (./page-tabs.ts).
  */
 export const filesActivity = defineActivity({
   id: "files",
   label: "Home",
-  icon: HomeActivityIcon,
+  icon: menuIcon("files"),
   path: "/",
   sidePanel: HomeSidePanel,
   routes: (parent: AnyRoute) => {
     const workbench = createRoute({ getParentRoute: () => parent, id: "workbench", validateSearch: validateFilesSearch, component: FilesWorkbench });
     return [
       workbench.addChildren([
-        createRoute({ getParentRoute: () => workbench, path: "/" }),
+        // Home's own address: a chat comes along to it only when Home has something to show beside it, or showed a chat last.
+        createRoute({ getParentRoute: () => workbench, path: "/", search: { middlewares: [leadsTo(HOME_ADDRESS)] } }),
         createRoute({
           getParentRoute: () => workbench,
           path: "/files",
@@ -55,13 +42,6 @@ export const filesActivity = defineActivity({
         createRoute({ getParentRoute: () => workbench, path: "/guide" }),
         // A teamspace's page (3SGX-0, features/home), in a tab: `/teamspaces/{name}-{id}`.
         createRoute({ getParentRoute: () => workbench, path: "/teamspaces/$teamspace" }),
-        // A pull request's page (G3, G4, features/github/pull), in a tab: `/repos/acme-api-{id}/pulls/318`, and its other tabs.
-        ...(gitPreview()
-          ? [
-              createRoute({ getParentRoute: () => workbench, path: "/repos/$repo/pulls/$number", validateSearch: validatePullSearch, beforeLoad: checkPullParams }),
-              createRoute({ getParentRoute: () => workbench, path: "/repos/$repo/pulls/$number/$pullTab", validateSearch: validatePullSearch, beforeLoad: checkPullParams }),
-            ]
-          : []),
       ]),
       // The workspace map's old address goes to the Guide.
       createRoute({

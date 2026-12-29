@@ -1,16 +1,17 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { CHECKS_LABEL, LOGIN, SORT_LABEL, STATE_LABEL, VIEW_LABEL } from "./format";
 import type { PullList, PullListFilters, PullViewCounts } from "./types";
 
 /*
- * The repo page's pull request list (G12, contracts/github.md, "The repo page"): one request a
+ * A repository's pull request list (contracts/github.md, "The repo page"): one request a
  * page of 25, which also brings the Open and Closed counts, and the quick views' counts in a
  * request of their own (they search, which GitHub limits most), kept a minute. Who can't read the
  * repo folder gets `404`; GitHub off or out of reach, `503`, as the other reads. When GitHub refuses
  * the list, it comes back as the open pull requests with `fallback` saying why.
  */
 
-/** The list with no filters: what the repo page reads as it opens, for the tab's count. */
+/** The list with no filters: what a repository's page reads as it opens, for its count. */
 export const DEFAULT_PULL_FILTERS: PullListFilters = { state: "open", view: "all", author: null, checks: null, q: "", sort: "updated", cursor: null };
 
 /** The query string for `filters`: only what differs from the defaults. */
@@ -26,6 +27,21 @@ export function pullListSearch(filters: PullListFilters): string {
   if (filters.cursor) query.set("cursor", filters.cursor);
   const text = query.toString();
   return text ? `?${text}` : "";
+}
+
+/** The filters an address names. A word that isn't one of the list's own is left out. */
+export function readPullFilters(search: Partial<Record<keyof PullListFilters, unknown>>): PullListFilters {
+  const oneOf = <Word extends string>(labels: Record<Word, string>, value: unknown): Word | null => (Object.keys(labels) as Word[]).find((word) => word === value) ?? null;
+  const { author, q, cursor } = search;
+  return {
+    state: oneOf(STATE_LABEL, search.state) ?? "open",
+    view: oneOf(VIEW_LABEL, search.view) ?? "all",
+    author: typeof author === "string" && LOGIN.test(author) ? author : null,
+    checks: oneOf(CHECKS_LABEL, search.checks),
+    q: typeof q === "string" ? q.slice(0, 256) : "",
+    sort: oneOf(SORT_LABEL, search.sort) ?? "updated",
+    cursor: typeof cursor === "string" && cursor ? cursor : null,
+  };
 }
 
 /** The query string for the quick views' counts: the state and the filters, never the view, sort or page. */

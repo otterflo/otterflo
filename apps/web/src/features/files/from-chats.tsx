@@ -1,17 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type DragEvent } from "react";
-import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { TreeRow } from "@otterflo/ui/components/tree";
-import { ArrowUpRight01Icon, BubbleChatIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { ArrowUpRight01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import type { FromChatsToken } from "@/lib/api/types";
-import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { createStorageClient, type StorageClient } from "@/lib/storage/client";
 import { useOpenItem } from "@/shell/use-open-item";
 import type { StorageNode } from "@/lib/storage/types";
 import { chatsApi } from "@/features/chats/api";
 import { ChatFileCard, useObjectUrl } from "@/features/chats/chat-file-chip";
 import { isImageType } from "@/features/chats/uploads";
+import { ROLE_DRAWINGS } from "@/features/icons/drawings";
 import { FolderIcon } from "./file-icon";
 import { CHAT_FILE_DRAG_TYPE, encodeDraggedChatFile, FROM_CHATS, fromChatsFolders, type FromChatsFolder } from "./my-files";
 import { NodeIcon } from "./node-icon";
@@ -72,21 +72,16 @@ export function useFromChats(workspaceId: string, enabled: boolean) {
   return { folders, storage, loading: token.isLoading };
 }
 
-/** My files' square: the person's own avatar, where team folders have their team's square. */
-export function MyFilesSquare({ size = 16 }: { size?: number }) {
-  const { me } = useActiveWorkspace();
-  return (
-    <Avatar aria-hidden className="rounded-[4px]" style={{ width: size, height: size }}>
-      <AvatarFallback className="rounded-[4px] bg-primary text-[8px] leading-none font-semibold text-primary-foreground">{initials(me.user.name).slice(0, 1)}</AvatarFallback>
-    </Avatar>
-  );
+/** The person's Private folder, where team folders have their team's icon. */
+export function MyFilesSquare({ size }: { size?: number }) {
+  return <ColorIcon name="private" size={size} />;
 }
 
 /**
  * From chats' rows, first in an open My files: the folder, and when open, each chat's folder with
  * its files. Read-only: no rename, move, delete or upload here.
  */
-export function FromChatsRows({ workspaceId, depth }: { workspaceId: string; depth: number }) {
+export function FromChatsRows({ workspaceId, depth, focusable = false }: { workspaceId: string; depth: number; /** Tab reaches the first row: nothing else is in the tree. */ focusable?: boolean }) {
   const [open, setOpen] = useState(false);
   const [openChats, setOpenChats] = useState<ReadonlySet<string>>(() => new Set());
   const { folders, storage, loading } = useFromChats(workspaceId, true);
@@ -100,9 +95,10 @@ export function FromChatsRows({ workspaceId, depth }: { workspaceId: string; dep
     <>
       <TreeRow
         data-from-chats=""
+        tabIndex={focusable ? 0 : -1}
         depth={depth}
         expanded={open}
-        icon={<HugeiconsIcon icon={BubbleChatIcon} strokeWidth={1.5} />}
+        icon={<ColorIcon name={ROLE_DRAWINGS.fromChats} />}
         title="Files pasted and dropped into your chats. Copy one out to change it."
         onToggle={() => setOpen(!open)}
         onClick={() => setOpen(!open)}
@@ -135,6 +131,7 @@ function ChatFolderRows({ folder, storage, depth, open, onToggle }: { folder: Fr
     <>
       <TreeRow
         data-from-chat={chat.chatId}
+        tabIndex={-1}
         depth={depth}
         expanded={open}
         icon={<FolderIcon />}
@@ -187,7 +184,7 @@ function ChatFileRow({
   if (node.kind === "folder") {
     return (
       <>
-        <TreeRow depth={depth} icon={<FolderIcon />} title={node.name}>
+        <TreeRow tabIndex={-1} depth={depth} icon={<FolderIcon />} title={node.name}>
           {node.name}
         </TreeRow>
         {children}
@@ -204,7 +201,11 @@ function ChatFileRow({
         nativeButton={false}
         render={
           <TreeRow
+            // A row of the tree that opens a card, not a button in it, and no folder that is closed.
+            role="treeitem"
+            aria-expanded={undefined}
             data-chat-file={node.id}
+            tabIndex={-1}
             depth={depth}
             icon={<NodeIcon name={node.name} mediaType={node.mediaType} role="file" />}
             title={node.name}

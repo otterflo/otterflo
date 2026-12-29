@@ -37,7 +37,7 @@ export class ChatBranchesController {
   @ApiOperation({
     summary: "Open a pull request from a chat's branch",
     description:
-      "The chat's person, owners and admins. The title defaults to the chat's title, the body to the latest run's summary and a link to the chat. " +
+      "The chat's person, owners and admins. AI writes the title and body left out, else they are its newest commit and the latest run's summary; the body links to the chat, without its title. " +
       'Opened as the App, and watched from then on. 200 with `alreadyOpen` when one is open for the branch already.',
   })
   @ApiCreatedResponse({ type: OpenedPullRequestDto })

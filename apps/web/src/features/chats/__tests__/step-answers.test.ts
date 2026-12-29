@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { applyRunEvent, emptyRunState, type RunState } from "../run-state";
 import { parseRunEvent, type Run } from "../run-types";
-import { ToolSteps } from "../tool-steps";
+import { WorkRows } from "../work-line";
+import { runPieces, turnSteps } from "../work-lines";
 
 const answer = {
   tool: "query_source",
@@ -75,7 +76,7 @@ describe("a database step as it renders (W40)", () => {
         ["step.finished", { stepId: "q1", status: "ok", summary: "Done", answer: { ...answer, rowCount: 250 } }],
       ),
     );
-    const markup = (viewerId: string) => renderToStaticMarkup(createElement(ToolSteps, { steps: stepOfAll(state), run: state, viewerId }));
+    const markup = (viewerId: string) => renderToStaticMarkup(createElement(WorkRows, { steps: turnSteps(runPieces(state)), run: state, viewerId }));
     const theirs = markup("u-sam");
     expect(theirs).toContain("SELECT id, email FROM contacts");
     expect(theirs).toContain("a•••@quillfeather.example");
@@ -93,13 +94,9 @@ describe("a database step as it renders (W40)", () => {
         ["step.finished", { stepId: "q1", status: "ok", hidden: true, dataSource: "Larkspur" }],
       ),
     );
-    const html = renderToStaticMarkup(createElement(ToolSteps, { steps: stepOfAll(state), run: state, viewerId: "u-dana" }));
+    const html = renderToStaticMarkup(createElement(WorkRows, { steps: turnSteps(runPieces(state)), run: state, viewerId: "u-dana" }));
     expect(html).toContain("Larkspur");
     expect(html).not.toContain("SELECT");
     expect(html).not.toContain("Query Larkspur");
   });
 });
-
-function stepOfAll(state: RunState) {
-  return (state.blocks[0] as Extract<RunState["blocks"][number], { kind: "steps" }>).steps;
-}

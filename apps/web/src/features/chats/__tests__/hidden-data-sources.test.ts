@@ -3,11 +3,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Message } from "@/lib/api/types";
 import { approvalLabel } from "../approval-text";
-import { HiddenLine } from "../hidden-line";
+import { HiddenAnswer } from "../hidden-line";
 import { hiddenNames } from "../hidden-text";
 import { applyRunEvents, emptyRunState } from "../run-state";
 import { parseApproval, parseRunEvent } from "../run-types";
-import { Post } from "../session/posts-run";
+import { Written } from "../run-view";
 import { sessionLog } from "../session/posts";
 
 /*
@@ -19,10 +19,10 @@ const alex = { userId: "u-alex", name: "Alex Morgan" };
 
 describe("hidden lines name their data sources", () => {
   it("in a hidden line, with or without folders", () => {
-    const byDataSource = renderToStaticMarkup(createElement(HiddenLine, { sources: [], dataSources: ["Larkspur"] }));
+    const byDataSource = renderToStaticMarkup(createElement(HiddenAnswer, { sources: [], dataSources: ["Larkspur"] }));
     expect(byDataSource).toContain("Larkspur");
     expect(byDataSource).toContain("It read");
-    const both = renderToStaticMarkup(createElement(HiddenLine, { sources: ["Finance"], dataSources: ["Larkspur"] }));
+    const both = renderToStaticMarkup(createElement(HiddenAnswer, { sources: ["Finance"], dataSources: ["Larkspur"] }));
     expect(both).toContain("Finance");
     expect(both).toContain("Larkspur");
   });
@@ -41,7 +41,7 @@ describe("hidden lines name their data sources", () => {
       dataSources: ["Larkspur"],
       source: "post",
     };
-    const html = renderToStaticMarkup(createElement(Post, { post, onOpen: () => {} }));
+    const html = renderToStaticMarkup(createElement(Written, { message: post, time: null, onOpen: () => {} }));
     expect(html).toContain("Answer hidden");
     expect(html).toContain("Larkspur");
   });

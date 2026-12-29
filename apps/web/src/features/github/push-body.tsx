@@ -1,6 +1,8 @@
-import { ArrowRight02Icon, HugeiconsIcon, SecurityCheckIcon } from "@otterflo/ui/lib/icons";
-import { filesChip, plural } from "./format";
-import { BranchChip } from "./github-bits";
+import { ArrowRight02Icon, GitBranchIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { changeTags, ChangeTags } from "@/features/changes/change-tags";
+import { Part } from "@/features/chats/waiting-card";
+import { firstWords } from "@/features/plugins/words";
+import { plural } from "./format";
 import type { GitPushInput } from "./types";
 
 export const GIT_PUSH = "git_push";
@@ -10,51 +12,50 @@ export function isGitPush(tool: string): boolean {
   return tool === GIT_PUSH || tool.endsWith(`:${GIT_PUSH}`);
 }
 
-// --- the body every card system shows (chats, the Inbox, tasks) ----------------------------------
-
-/** W115a's middle: branch → base, the commits, then the rule and the files it changes. */
+/**
+ * What a push would send, in every card that asks for it (chats, the Inbox, tasks): the branch and where
+ * it goes, its commits, the rule that makes it ask and the files it changes.
+ */
 export function GitPushBody({ push, baseBranch, showFiles = false }: { push: GitPushInput; baseBranch?: string | null; showFiles?: boolean }) {
   const base = push.baseBranch ?? baseBranch ?? null;
-  const chip = filesChip(push);
   const more = push.commitCount - push.commits.length;
+  const lines = push.additions === undefined && push.deletions === undefined ? null : { added: push.additions ?? 0, removed: push.deletions ?? 0, files: 0 };
   return (
-    <div className="flex min-w-0 flex-col gap-2.5">
-      <div className="flex min-w-0 items-center gap-2">
-        <BranchChip name={push.branch} className="h-[22px] bg-muted" />
+    <div className="flex min-w-0 flex-col gap-2.5 text-xs text-muted-foreground">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+        <span className="flex min-w-0 items-start gap-1.5">
+          <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span className="min-w-0 wrap-anywhere text-foreground">{push.branch}</span>
+        </span>
         {base ? (
-          <>
-            <HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={1.75} aria-label="into" className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="flex h-[22px] items-center rounded-md border border-border bg-muted px-2 text-xs text-foreground">{base}</span>
-          </>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={1.75} aria-label="into" className="size-3.5 shrink-0" />
+            <span className="min-w-0 wrap-anywhere">{base}</span>
+          </span>
         ) : null}
-        {push.forced ? <span className="text-xs text-warning">rewrites the branch</span> : null}
+        {push.forced ? <span className="font-medium text-foreground">· rewrites the branch</span> : null}
       </div>
       {push.commits.length > 0 ? (
-        <ul aria-label="Commits" className="flex flex-col gap-2 rounded-lg border border-border bg-muted px-3 py-2.5">
+        <ul aria-label="Commits" className="flex min-w-0 flex-col gap-1.5 rounded-md bg-muted px-3 py-2.5">
           {push.commits.map((commit) => (
-            <li key={commit.sha} title={commit.sha.slice(0, 7)} className="flex items-center gap-2.5 text-sm text-foreground">
-              <span aria-hidden className="size-2 shrink-0 rounded-full border-[1.5px] border-muted-foreground" />
-              <span className="min-w-0 truncate">{commit.subject || commit.sha.slice(0, 7)}</span>
+            <li key={commit.sha} title={commit.sha.slice(0, 7)} className="min-w-0 text-sm wrap-anywhere text-foreground">
+              <Part part={{ key: commit.sha, kind: "commit", label: firstWords(commit.subject || commit.sha.slice(0, 7)), text: commit.subject || commit.sha.slice(0, 7) }}>
+                {commit.subject || commit.sha.slice(0, 7)}
+              </Part>
             </li>
           ))}
-          {more > 0 ? <li className="pl-[18px] text-xs text-muted-foreground">and {plural(more, "more commit")}</li> : null}
+          {more > 0 ? <li>and {plural(more, "more commit")}</li> : null}
         </ul>
       ) : null}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="flex h-5 items-center gap-1 rounded-sm border border-border bg-background px-1.5 text-xs text-foreground">
-          <HugeiconsIcon icon={SecurityCheckIcon} strokeWidth={1.75} aria-hidden className="size-3 text-muted-foreground" />
-          Rule: pushing asks a person
-        </span>
-        <span className="flex h-5 items-center gap-1 rounded-sm border border-border bg-background px-1.5 text-xs text-foreground tabular-nums">
-          {chip.files}
-          {chip.additions ? <span className="text-success">{chip.additions}</span> : null}
-          {chip.deletions ? <span className="text-destructive">{chip.deletions}</span> : null}
-        </span>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="tabular-nums">{plural(push.fileCount, "file")}</span>
+        {lines ? <ChangeTags tags={changeTags({ changes: lines })} /> : null}
+        <span>· Rule: pushing asks a person</span>
       </div>
       {showFiles && push.files.length > 0 ? (
-        <ul aria-label="Files changed" className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2 text-xs text-foreground">
+        <ul aria-label="Files changed" className="flex min-w-0 flex-col gap-1 rounded-md bg-muted px-3 py-2.5 text-foreground">
           {push.files.map((file) => (
-            <li key={file} className="truncate">
+            <li key={file} className="min-w-0 wrap-anywhere">
               {file}
             </li>
           ))}
@@ -64,4 +65,3 @@ export function GitPushBody({ push, baseBranch, showFiles = false }: { push: Git
     </div>
   );
 }
-

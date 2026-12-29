@@ -19,9 +19,9 @@ function a11y(label: string | boolean | undefined, fallback: string) {
 }
 
 /*
- * Task status (Paper board 07): rounded squares that fill up, like the team squares. Gray
- * before work starts, blue while it moves, green when done. 16 by default; 14 in rows and
- * column headers, 12 in card strips.
+ * A task's status, as a circle that fills up: open to do, half full in progress, three quarters in
+ * review, whole with a check when done. Backlog is dashed, and one that was given up has a line through
+ * it. 14 in rows and headings, 16 alone. The size of what is drawn never changes with the status.
  */
 function TaskStatusIcon({ status, label, className, ...props }: IconProps & { status: TaskStatus }) {
   const common = {
@@ -33,45 +33,38 @@ function TaskStatusIcon({ status, label, className, ...props }: IconProps & { st
     ...a11y(label, taskStatusLabels[status]),
     ...props,
   }
+  const ring = (color: string, dashes?: string) => <circle cx="8" cy="8" r="6.2" stroke={`var(--${color})`} strokeWidth="1.6" strokeDasharray={dashes} />
   switch (status) {
     case "backlog":
-      return (
-        <svg {...common}>
-          <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="4" stroke="var(--border-focus)" strokeWidth="1.5" strokeDasharray="2.4 2.1" />
-        </svg>
-      )
+      return <svg {...common}>{ring("status-todo", "2.4 2.47")}</svg>
     case "todo":
-      return (
-        <svg {...common}>
-          <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="4" stroke="var(--muted-foreground)" strokeWidth="1.5" />
-        </svg>
-      )
+      return <svg {...common}>{ring("status-todo")}</svg>
     case "in_progress":
       return (
         <svg {...common}>
-          <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="4" stroke="var(--link)" strokeWidth="1.5" />
-          <path d="M3.5 8.25H12.5V10.25C12.5 11.49 11.49 12.5 10.25 12.5H5.75C4.51 12.5 3.5 11.49 3.5 10.25V8.25Z" fill="var(--link)" />
+          {ring("status-progress")}
+          <path d="M8 4A4 4 0 0 1 8 12Z" fill="var(--status-progress)" />
         </svg>
       )
     case "in_review":
       return (
         <svg {...common}>
-          <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="4" stroke="var(--link)" strokeWidth="1.5" />
-          <path d="M3.5 5.75H12.5V10.25C12.5 11.49 11.49 12.5 10.25 12.5H5.75C4.51 12.5 3.5 11.49 3.5 10.25V5.75Z" fill="var(--link)" />
+          {ring("review")}
+          <path d="M8 8V4A4 4 0 1 1 4 8Z" fill="var(--review)" />
         </svg>
       )
     case "done":
       return (
         <svg {...common}>
-          <rect x="1" y="1" width="14" height="14" rx="4.5" fill="var(--success)" />
-          <path d="M4.75 8.25L7 10.5L11.25 5.75" stroke="var(--background)" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="8" cy="8" r="7" fill="var(--status-done)" />
+          <path d="M5 8.3L7.2 10.4L11 6.2" stroke="var(--status-done-check)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       )
     case "canceled":
       return (
         <svg {...common}>
-          <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="4" stroke="var(--border-focus)" strokeWidth="1.5" />
-          <path d="M5.5 10.5L10.5 5.5" stroke="var(--border-focus)" strokeWidth="1.5" strokeLinecap="round" />
+          {ring("status-todo")}
+          <path d="M5.4 8H10.6" stroke="var(--status-todo)" strokeWidth="1.6" strokeLinecap="round" />
         </svg>
       )
   }
@@ -116,8 +109,8 @@ function TaskPriorityIcon({ priority, label, className, ...props }: IconProps & 
     case "low":
       return (
         <svg {...common}>
-          <path d="M6.5 19V7" stroke="var(--border-focus)" strokeWidth="2" strokeLinecap="round" />
-          <path d="M6.5 7H16.5L14.5 10.5L16.5 14H6.5" stroke="var(--border-focus)" strokeWidth="2" strokeLinejoin="round" />
+          <path d="M6.5 19V7" stroke="var(--line-number)" strokeWidth="2" strokeLinecap="round" />
+          <path d="M6.5 7H16.5L14.5 10.5L16.5 14H6.5" stroke="var(--line-number)" strokeWidth="2" strokeLinejoin="round" />
         </svg>
       )
     case "none":

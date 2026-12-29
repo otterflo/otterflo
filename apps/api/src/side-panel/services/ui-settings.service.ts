@@ -5,12 +5,13 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { forbidden } from '../../common/lib/errors.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { UiSettingsDto } from '../dto/ui-settings.dto.js';
-import { applyPatch, groupMerges, isEmptyPatch, parseUiSettingsPatch, withDefaults } from '../lib/ui-settings.js';
+import { applyPatch, groupMerges, hiddenApps, isEmptyPatch, menuChange, parseUiSettingsPatch, withDefaults } from '../lib/ui-settings.js';
 
 export const SIGNED_IN_ONLY = 'Only a signed-in person has UI settings and favorites.';
 
 interface SettingsRow {
   settings: unknown;
+  hidden_apps: string[] | null;
   updated_at: Date | null;
 }
 
@@ -19,6 +20,7 @@ const rowsOf = <T>(result: unknown): T[] => (Array.isArray(result) && Array.isAr
 
 const toDto = (row: SettingsRow | undefined): UiSettingsDto => ({
   ...withDefaults(row?.settings),
+  menu: { hidden: hiddenApps(row?.hidden_apps) },
   updatedAt: row?.updated_at ? new Date(row.updated_at).toISOString() : null,
 });
 
@@ -51,19 +53,21 @@ export class UiSettingsService {
     const patch = parseUiSettingsPatch(body);
     if (isEmptyPatch(patch)) return toDto(await this.read(id, actor.userId));
     const merges = groupMerges(patch);
+    const menu = menuChange(patch);
     // The first row is the patch over nothing; later ones lay each group's change over what the row holds then.
     const first = applyPatch({}, patch);
     const rows = rowsOf<SettingsRow>(
       await this.dataSource.query(
-        `INSERT INTO "ui_settings" ("workspace_id", "user_id", "settings", "updated_at")
-         VALUES ($1, $2, $3::jsonb, now())
+        `INSERT INTO "ui_settings" ("workspace_id", "user_id", "settings", "hidden_apps", "updated_at")
+         VALUES ($1, $2, $3::jsonb, $9::text[], now())
          ON CONFLICT ("workspace_id", "user_id") DO UPDATE SET
            "settings" = jsonb_strip_nulls(jsonb_build_object(
              'sidePanel', (CASE WHEN $4::boolean THEN '{}'::jsonb ELSE COALESCE("ui_settings"."settings" -> 'sidePanel', '{}'::jsonb) END) || $5::jsonb,
              'layout', (CASE WHEN $6::boolean THEN '{}'::jsonb ELSE COALESCE("ui_settings"."settings" -> 'layout', '{}'::jsonb) END) || $7::jsonb
            )),
+           "hidden_apps" = CASE WHEN $8::boolean THEN $9::text[] ELSE "ui_settings"."hidden_apps" END,
            "updated_at" = now()
-         RETURNING "settings", "updated_at"`,
+         RETURNING "settings", "hidden_apps", "updated_at"`,
         [
           id,
           actor.userId,
@@ -72,6 +76,8 @@ export class UiSettingsService {
           JSON.stringify(merges.sidePanel.merge),
           merges.layout.reset,
           JSON.stringify(merges.layout.merge),
+          menu.named,
+          menu.hidden,
         ],
       ),
     );
@@ -79,10 +85,10 @@ export class UiSettingsService {
   }
 
   private async read(workspaceId: string, userId: string): Promise<SettingsRow | undefined> {
-    const rows: SettingsRow[] = await this.dataSource.query(`SELECT "settings", "updated_at" FROM "ui_settings" WHERE "workspace_id" = $1 AND "user_id" = $2`, [
-      workspaceId,
-      userId,
-    ]);
+    const rows: SettingsRow[] = await this.dataSource.query(
+      `SELECT "settings", "hidden_apps", "updated_at" FROM "ui_settings" WHERE "workspace_id" = $1 AND "user_id" = $2`,
+      [workspaceId, userId],
+    );
     return rows[0];
   }
 }

@@ -14,7 +14,7 @@ vi.mock("../inbox-page", () => {
 
 describe("the Inbox activity", () => {
   it("loads the Inbox page only when it's opened, like the task pages", async () => {
-    // The activity bar's badge and the side panel load with the shell; the page doesn't.
+    // The count in the left menu and the side panel load with the shell; the page doesn't.
     expect(loaded.page).toBe(0);
 
     const [route] = inboxActivity.routes(createRootRoute());

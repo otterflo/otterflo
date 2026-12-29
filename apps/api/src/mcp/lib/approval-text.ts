@@ -4,6 +4,7 @@
 // @otterflo/policy's `redactInput`, the rule every card and step follows (packages/policy). Everything
 // here is stored in run events, so it goes through safe-text: Postgres refuses NUL and half an
 // emoji. Framework-free.
+import { oneLine } from '../../common/lib/quoted-text.js';
 import { clipText } from '../../common/lib/safe-text.js';
 
 type Args = Record<string, unknown>;
@@ -111,6 +112,43 @@ export function deleteChatCard(agentName: string, chat: DeleteChatFacts): CardTe
       chat.memberCount
         ? `${agentName} wants to delete ${name} for everyone: it's shared with ${people}. It can't be undone.`
         : `${agentName} wants to delete ${name}. It isn't shared with anyone. It can't be undone.`,
+      MAX_DETAILS,
+    ),
+  };
+}
+
+/** The artboard a design_delete_nodes card is about. */
+export interface DeleteArtboardFacts {
+  artboard: string;
+  design: string;
+  /** The folder the design is in. */
+  folder: string;
+}
+
+/** Marks that don't show and turn the text around them. */
+const TURNS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/** What people named, on one line and without those marks. */
+const plain = (name: string) => oneLine(name).replace(TURNS, '');
+
+/** A name people gave a thing, to go between a card's quotes: with nothing that ends the quote early. */
+const inQuotes = (name: string) => plain(name).replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim();
+
+/**
+ * design_delete_nodes' card for a whole artboard (contracts/design.md, "Agents: the design tools"):
+ * which artboard, of which design, and where. The title names both, for the lists and the terminal
+ * that show it alone.
+ */
+export function deleteArtboardCard(agentName: string, facts: DeleteArtboardFacts): CardText {
+  const artboard = inQuotes(facts.artboard) || 'Artboard';
+  const design = inQuotes(facts.design);
+  // What the title's own words leave for the two names: half each, or what the other doesn't need.
+  const room = MAX_TITLE - 'Delete the artboard “” from “”'.length;
+  const share = (other: string) => Math.max(Math.floor(room / 2), room - Array.from(other).length);
+  return {
+    title: `Delete the artboard “${clipText(artboard, share(design))}” from “${clipText(design, share(artboard))}”`,
+    details: clipText(
+      `${agentName} wants to delete the whole artboard “${clipText(artboard, 50)}”, with everything on it, from the design “${clipText(design, 50)}” in ${plain(facts.folder)}.`,
       MAX_DETAILS,
     ),
   };

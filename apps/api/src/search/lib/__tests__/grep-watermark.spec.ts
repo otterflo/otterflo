@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addApplied, floorAt, rangesOf } from '../grep-watermark.js';
+import { addApplied, floorAt, isApplied, rangesOf } from '../grep-watermark.js';
 
 describe("grep's watermark", () => {
   it('moves up through events applied in order', () => {
@@ -29,6 +29,13 @@ describe("grep's watermark", () => {
   it('holds a bounded number of gaps', () => {
     expect(addApplied({ seq: 0, done: [] }, [3, 5, 7, 9], 2)).toEqual({ seq: 0, done: [[3, 3], [5, 5]] });
     expect(addApplied({ seq: null, done: [] }, [3, 5, 7, 9], 2)).toEqual({ seq: null, done: [[7, 7], [9, 9]] });
+  });
+
+  it('says whether an event is applied, before the mark or in a range after a gap', () => {
+    const mark = addApplied({ seq: 10, done: [] }, [12, 13]);
+    expect([1, 10, 11, 12, 13, 14].filter((seq) => isApplied(mark, seq))).toEqual([1, 10, 12, 13]);
+    // Before the first backfill, only what was seen counts.
+    expect([4, 5, 6, 7].filter((seq) => isApplied({ seq: null, done: [[5, 6]] }, seq))).toEqual([5, 6]);
   });
 
   it('reads stored ranges defensively', () => {

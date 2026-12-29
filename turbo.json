@@ -22,6 +22,11 @@
       "dependsOn": ["^build"],
       "outputs": ["coverage/**"]
     },
+    "@otterflo/api#test": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/storage/migrations/**", "$TURBO_ROOT$/.github/workflows/frozen-database.yml"],
+      "outputs": ["coverage/**"]
+    },
     "db:migrate": {
       "cache": false
     }

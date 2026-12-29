@@ -1,9 +1,11 @@
 // Why the repo page's list couldn't be read, in people's words (contracts/github.md, "The repo page",
-// "When the list can't be read"): GitHub's or Otterflo Cloud's refusal told apart, so a permission
-// the App's installation hasn't accepted never reads as a search limit. Framework-free.
+// "When the list can't be read"), and a pull request's checks: GitHub's or Otterflo Cloud's refusal
+// told apart, so a permission the App's installation hasn't accepted never reads as a search limit.
+// Framework-free.
 import { AppError } from '../../common/lib/errors.js';
 import { ProviderError } from '../../github/lib/github-provider.js';
 import { clockUtc } from '../../github/lib/rest-cache.js';
+import type { PullProblem } from './pull-types.js';
 
 /** Why the list fell back to the open pull requests (`PullList.fallback.reason`). */
 export const FALLBACK_REASONS = ['permissions', 'rate_limited', 'forbidden', 'unreachable', 'failed'] as const;
@@ -25,6 +27,15 @@ export interface TroubleWhere {
   owner: string;
   /** GitHub's page for the installation (its permissions, its repos), or null when the provider can't say. */
   settingsUrl: string | null;
+}
+
+/** Where a workspace's repo is reached: its installation, or only the repo's owner while there is none. */
+export function troubleWhere(githubUrl: string, repo: string, installation: { installationId: string; accountLogin: string; accountType: string } | null): TroubleWhere {
+  return {
+    repo,
+    owner: installation?.accountLogin || repo.split('/')[0]!,
+    settingsUrl: installation?.accountLogin ? installationSettingsUrl(githubUrl, installation) : null,
+  };
 }
 
 const NOT_ACCESSIBLE = /resource not accessible by integration/i;
@@ -112,6 +123,26 @@ export function troubleError(trouble: Exclude<ListTrouble, { kind: 'final' }>, w
 }
 
 export const reasonOf = (trouble: Exclude<ListTrouble, { kind: 'final' }>): FallbackReason => trouble.kind;
+
+/** Why a pull request's checks couldn't be read (`checks.problem`): an empty list alone would say that none ran. */
+export function checksProblem(error: unknown, where: TroubleWhere): PullProblem {
+  // A refusal worded for the page keeps what GitHub said as its cause.
+  const trouble = listTrouble(error instanceof AppError && error.cause instanceof ProviderError ? error.cause : error);
+  const why =
+    trouble.kind === 'final' && error instanceof AppError
+      ? error.message
+      : trouble.kind === 'final' || trouble.kind === 'failed'
+        ? "GitHub couldn't read them right now."
+        : troubleText(trouble, where, false);
+  return { message: `Checks aren't shown. ${why}`, url: troubleUrl(trouble, where) };
+}
+
+/** The same as an error, for the checks alone: the code the refusal had, else `503 unavailable`, with `url`. */
+export function checksError(error: unknown, where: TroubleWhere): AppError {
+  const { message, url } = checksProblem(error, where);
+  const known = error instanceof AppError ? error : null;
+  return new AppError(known?.code ?? 'unavailable', message, known?.getStatus() ?? 503, { ...known?.details, ...(url ? { url } : {}) });
+}
 
 /** GitHub's page for an installation: an organization's settings, or a user's own. */
 export function installationSettingsUrl(githubUrl: string, installation: { installationId: string; accountLogin: string; accountType: string }): string {

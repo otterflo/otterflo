@@ -12,9 +12,9 @@ import { RecordRow, RecordRowSkeleton } from "../record-row";
 import type { RecordKindProps } from "./common";
 
 /*
- * A database table's row (Paper "Chat · Record cards library", 01 and 03): its name, its database,
- * how many rows it has. Open: the agent's note, its first rows as a small table, read as the
- * table's own page reads its first page (the same query, as the person's audience), Open table.
+ * A database table's row: its name, its database, how many rows it has. Open: the agent's note, its
+ * first rows as a small table, read as the table's own page reads its first page (the same query, as
+ * the person's audience), Open table.
  */
 
 /** How many rows the glance shows. */
@@ -41,7 +41,7 @@ export function TableRecord({ sourceId, tableId, rowId, note, fallback }: Record
       kind="table"
       href={go.href}
       onGo={go.onOpen}
-      icon={<WorkspaceIcon kind="table" size={14} />}
+      icon={<WorkspaceIcon kind="table" />}
       title={facts.title}
       suffix={source.name}
       trailing={trailing}
@@ -61,11 +61,11 @@ function FirstRows({ source, table }: { source: Source; table: SchemaTable }): R
   const columns = rows.data.columns.slice(0, GLANCE_COLUMNS);
   return (
     <RecordInset>
-      <table className="w-full table-fixed border-collapse text-[13px] leading-[18px]">
+      <table className="w-full table-fixed border-collapse text-[12px] leading-4">
         <thead>
           <tr>
             {columns.map((column, index) => (
-              <th key={index} className={cn("h-8 truncate px-2.5 font-normal text-muted-foreground", isNumeric(column.type) ? "text-right" : "text-left")}>
+              <th key={index} title={column.name ?? undefined} className={cn("h-8 truncate px-2.5 font-normal text-muted-foreground", isNumeric(column.type) ? "text-right" : "text-left")}>
                 {column.name}
               </th>
             ))}
@@ -73,11 +73,11 @@ function FirstRows({ source, table }: { source: Source; table: SchemaTable }): R
         </thead>
         <tbody>
           {rows.data.rows.slice(0, GLANCE_ROWS).map((row, rowIndex) => (
-            <tr key={rowIndex} className="border-t border-border">
+            <tr key={rowIndex} className="border-t border-line-subtle">
               {columns.map((column, index) => {
                 const text = cellText(row[index]);
                 return (
-                  <td key={index} className={cn("h-[30px] truncate px-2.5", isNumeric(column.type) ? "text-right" : "text-left", text === null ? "text-muted-foreground" : "text-foreground")}>
+                  <td key={index} title={text ?? undefined} className={cn("h-8 truncate px-2.5 tabular-nums", isNumeric(column.type) ? "text-right" : "text-left", text === null ? "text-muted-foreground" : "text-foreground")}>
                     {text ?? "null"}
                   </td>
                 );

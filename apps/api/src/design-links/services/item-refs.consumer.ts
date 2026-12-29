@@ -15,6 +15,8 @@ import { type RefChange, refRowsInside } from '../lib/item-refs.js';
 export const ITEM_REFS_GROUP = 'api-item-refs';
 
 const BATCH = 200;
+/** Nodes looked up in storage at once, when a folder's contents can't be listed. */
+const LOOKUPS = 10;
 const BLOCK_MS = 5_000;
 const RETRY_IDLE_MS = 15_000;
 const CLAIM_EVERY_MS = 10_000;
@@ -170,7 +172,10 @@ export class ItemRefsConsumer implements OnApplicationBootstrap, BeforeApplicati
   /** A folder renamed or moved: the rows inside it get their new paths from a listing of it, read as Otterflo. */
   private async followFolder(change: RefChange): Promise<void> {
     // Otterflo never reaches a private root: rows there keep their path until their own node's next event.
-    if (isPrivateRootId(change.rootId)) return;
+    if (isPrivateRootId(change.rootId)) {
+      await this.leftForPrivate(change);
+      return;
+    }
     const storage = await this.storage.forIndex(change.workspaceId, change.rootId);
     const { nodes } = await storage.files.list({ under: change.nodeId });
     const ids = nodes.map((node) => node.id);
@@ -185,6 +190,27 @@ export class ItemRefsConsumer implements OnApplicationBootstrap, BeforeApplicati
       change.workspaceId,
       nodes.filter((node) => wanted.has(node.id)).map((node) => ({ node_id: node.id, root_id: node.rootId, path: node.path })),
     );
+  }
+
+  /**
+   * A folder moved out of a team folder into a private root, where it can't be listed: what the
+   * team folder doesn't hold any more went with it. Those rows get the private root, so nobody who
+   * opens the team folder is told of them; their paths stay as they were.
+   */
+  private async leftForPrivate(change: RefChange): Promise<void> {
+    if (!change.fromRootId || isPrivateRootId(change.fromRootId)) return;
+    const rows: RefRow[] = await this.dataSource.query(
+      `SELECT node_id, root_id, path FROM item_icons WHERE workspace_id = $1 AND root_id = $2
+       UNION SELECT design_node_id, design_root_id, design_path FROM task_design_links WHERE workspace_id = $1 AND design_root_id = $2`,
+      [change.workspaceId, change.fromRootId],
+    );
+    if (!rows.length) return;
+    const storage = await this.storage.forIndex(change.workspaceId, change.fromRootId);
+    for (let i = 0; i < rows.length; i += LOOKUPS) {
+      const batch = rows.slice(i, i + LOOKUPS);
+      const found = await Promise.all(batch.map((row) => storage.node(row.node_id)));
+      await this.setPlace(change.workspaceId, batch.filter((_, at) => !found[at]).map((row) => ({ ...row, root_id: change.rootId })));
+    }
   }
 
   /**
@@ -218,8 +244,16 @@ export class ItemRefsConsumer implements OnApplicationBootstrap, BeforeApplicati
 
 /** The parts of a change event this consumer reads, or null for one it can't use. */
 function refChangeOf(event: Record<string, unknown>): RefChange | null {
-  const { workspaceId, nodeId, rootId, kind, nodeKind } = event;
+  const { workspaceId, nodeId, rootId, fromRootId, kind, nodeKind } = event;
   if (typeof workspaceId !== 'string' || !isUuid(workspaceId) || typeof nodeId !== 'string' || !isUuid(nodeId)) return null;
   if (typeof rootId !== 'string' || typeof kind !== 'string' || (nodeKind !== 'file' && nodeKind !== 'folder')) return null;
-  return { workspaceId, nodeId, rootId, kind, nodeKind, path: typeof event.path === 'string' ? event.path : null };
+  return {
+    workspaceId,
+    nodeId,
+    rootId,
+    fromRootId: typeof fromRootId === 'string' && isUuid(fromRootId) ? fromRootId : null,
+    kind,
+    nodeKind,
+    path: typeof event.path === 'string' ? event.path : null,
+  };
 }

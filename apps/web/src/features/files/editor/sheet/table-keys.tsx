@@ -9,7 +9,7 @@ import { Cancel01Icon, HugeiconsIcon, MouseLeftClick01Icon } from "@otterflo/ui/
  * the sheet (First Light, "File header (unified)"), under that button.
  */
 
-const chip = "h-5 min-w-5 rounded-[5px] border-border bg-transparent px-[5px] text-foreground shadow-[0_1px_0_var(--color-border)]";
+const chip = "h-5 min-w-5 rounded-[5px] border-border bg-transparent px-[5px] text-foreground shadow-[0_1px_0_var(--border)]";
 
 function Key({ keys, children }: { keys?: string; children?: ReactNode }) {
   return (

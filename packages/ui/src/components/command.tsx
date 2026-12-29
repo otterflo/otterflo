@@ -6,20 +6,29 @@ import { cn } from "cn"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Search01Icon } from "@hugeicons/core-free-icons"
 
-import { Kbd } from "@otterflo/ui/components/kbd"
+import { backTo, KeepOpener } from "@otterflo/ui/components/dialog"
+import { IconSlot, type PartIcon } from "@otterflo/ui/components/icon-slot"
+import { Kbd, useKbdPlatform } from "@otterflo/ui/components/kbd"
+import { composing } from "@otterflo/ui/lib/composing"
+import { CUT, showCutText } from "@otterflo/ui/lib/cut-text"
 import { usePortalContainer } from "@otterflo/ui/lib/portal-container"
-import { matchesShortcut, parseShortcut, type ParsedShortcut } from "@otterflo/ui/lib/shortcuts"
+import { formatShortcut, matchesShortcut, parseShortcut, type ParsedShortcut } from "@otterflo/ui/lib/shortcuts"
+import { WINDOW_VEIL } from "@otterflo/ui/lib/window-look"
 
 /*
- * Command palette (Paper board 04, Command palette): ⌘K searches file names first, then chats;
- * the last row can hand the query to an agent. 560 wide, radius 12. A 40px search row with Esc,
- * 32px rows at radius 8 with the match in semibold, and a 32px footer of key hints.
+ * The command palette: ⌘K finds things by their name first, then by what is in them, and can hand the
+ * words to an agent. In its window (`CommandDialog`) it is 640 wide: a 56px row for the field, rows of 36
+ * with the match in semibold, and a 40px foot of key hints. The same parts in a popover, a list to pick
+ * from under a field, are small: a 40px row for the field and rows of 32.
  *
- * The palette only draws and steers: the app filters and orders the items. ↑ and ↓ move, ↵ picks
- * the highlighted row, and a row with `shortcut` (⇧↵ for "Ask: …") answers its key anywhere in the
- * palette. The large size (up to 1000×720) is for search: an answer above the rows, a preview
- * beside them.
+ * The palette only draws and steers: the app filters and orders the items. ↑ and ↓ move, ↵ picks the
+ * highlighted row, and a row with `shortcut` (⇧↵ for the Ask row) answers its key anywhere in the palette.
+ * The large size (up to 1000×720) is for search: an answer above the rows, a preview beside them. Both
+ * sizes start at the same height, so the field stays where it is while someone types.
  */
+
+/** In the window, not in a popover: the larger rows. */
+const InWindowContext = React.createContext(false)
 
 export interface CommandSelectEvent {
   altKey: boolean
@@ -51,8 +60,9 @@ function useCommand(): CommandContextValue {
 
 const ITEM_SELECTOR = '[data-slot="command-item"]:not([data-disabled])'
 
-/** The row highlighted until the person moves the highlight: the first that isn't passive, else the first. */
-function firstHighlight(rows: ReadonlyArray<{ value: string; passive?: boolean }>): string | null {
+/** The row highlighted until the person moves the highlight: the first that isn't passive, else the first. None while more is `waiting` to come. */
+function firstHighlight(rows: ReadonlyArray<{ value: string; passive?: boolean }>, waiting = false): string | null {
+  if (waiting) return null
   return (rows.find((row) => !row.passive) ?? rows[0])?.value ?? null
 }
 
@@ -105,33 +115,36 @@ function CommandDialog({
   onOpenChange: (open: boolean) => void
   /** For screen readers. */
   title?: string
-  /** `default`: 560 wide, as tall as its rows. `large`: up to 1000×720, for an answer or a preview. */
+  /** `default`: 640 wide, as tall as its rows. `large`: up to 1000×720, for an answer or a preview. */
   size?: "default" | "large"
   className?: string
   children?: React.ReactNode
 }) {
   const container = usePortalContainer()
+  const opener = React.useRef<Element | null>(null)
+  const openedOn = React.useRef("")
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal container={container}>
-        <DialogPrimitive.Backdrop
-          data-slot="command-overlay"
-          className="fixed inset-0 isolate z-50 bg-scrim duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
-        />
+        <DialogPrimitive.Backdrop data-slot="command-overlay" className={WINDOW_VEIL} />
         <DialogPrimitive.Popup
           data-slot="command-dialog"
           data-shortcut-scope="modal"
           data-size={size}
+          // Closed, the keyboard goes back to where it was, and what is typed next goes there too. When a
+          // row led to another page, it is that page's.
+          finalFocus={() => (window.location.href === openedOn.current ? backTo(opener.current) : false)}
           className={cn(
-            "fixed left-1/2 z-50 flex w-full max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground shadow-dialog duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            "fixed top-(--command-top) left-1/2 z-50 flex w-full max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col overflow-clip rounded-[16px] bg-popover text-sm text-popover-foreground shadow-dialog duration-100 outline-none [--command-top:min(112px,14dvh)] data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
             size === "large"
-              ? "top-[max(1rem,calc((100vh-min(720px,88vh))/2))] h-[min(720px,88vh)] sm:max-w-[min(1000px,calc(100%-4rem))]"
-              : "top-[16vh] max-h-[min(560px,72vh)] sm:max-w-[560px]",
+              ? "h-[min(720px,calc(100dvh-var(--command-top)-1.5rem))] sm:max-w-[min(1000px,calc(100%-4rem))]"
+              : "max-h-[min(640px,calc(100dvh-var(--command-top)-1.5rem))] sm:max-w-[640px]",
             className
           )}
         >
+          <KeepOpener opener={opener} openedOn={openedOn} />
           <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
-          {children}
+          <InWindowContext value>{children}</InWindowContext>
         </DialogPrimitive.Popup>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
@@ -146,12 +159,15 @@ function CommandDialog({
 function Command({
   className,
   resetKey,
+  waiting = false,
   onActiveChange,
   children,
   onKeyDown,
   ...props
 }: React.ComponentProps<"div"> & {
   resetKey?: unknown
+  /** What was asked for hasn't come yet: no row is highlighted until someone moves to one, so ↵ picks nothing by itself. */
+  waiting?: boolean
   /** The highlighted row's `value`, whenever it changes. */
   onActiveChange?: (value: string | null) => void
 }) {
@@ -171,17 +187,16 @@ function Command({
     []
   )
 
-  // Highlight the first row whenever the query changes.
+  // Whenever the query changes, the first row is highlighted again.
   React.useLayoutEffect(() => {
     moved.current = false
-    setActiveValue(firstHighlight(rowsOf(items())))
-  }, [resetKey, items])
+  }, [resetKey])
 
   // Until the person moves it, the highlight stays on the first row as rows come (results that
   // answer late); after, it stays where they put it, or goes back to the first when that row goes.
   React.useLayoutEffect(() => {
     if (moved.current && activeValue !== null && entries.current.has(activeValue)) return
-    const first = firstHighlight(rowsOf(items()))
+    const first = firstHighlight(rowsOf(items()), waiting)
     if (first !== activeValue) setActiveValue(first)
   })
 
@@ -226,14 +241,14 @@ function Command({
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     onKeyDown?.(event)
-    if (event.defaultPrevented || event.nativeEvent.isComposing) return
+    if (event.defaultPrevented || composing(event.nativeEvent)) return
     const modifiers: CommandSelectEvent = {
       altKey: event.altKey,
       metaKey: event.metaKey,
       ctrlKey: event.ctrlKey,
       shiftKey: event.shiftKey,
     }
-    // Rows with their own key ("Ask: …", ⇧↵) answer it from anywhere in the palette.
+    // A row with its own key (⇧↵ for the Ask row) answers it from anywhere in the palette.
     for (const [, entry] of entries.current) {
       if (entry.shortcut && matchesShortcut(event.nativeEvent, entry.shortcut)) {
         event.preventDefault()
@@ -272,15 +287,19 @@ function Command({
   )
 }
 
-/** The 40px search row: icon, field and the Esc chip. */
+/** The row with the field: a magnifier, what is typed and the Esc chip. The line under it goes when `CommandFilters` follow: theirs is the one. */
 function CommandInput({ className, ...props }: React.ComponentProps<"input">) {
   const { listId, activeValue, itemId } = useCommand()
+  const inWindow = React.useContext(InWindowContext)
   return (
     <div
       data-slot="command-input-row"
-      className="flex h-10 shrink-0 items-center gap-2.5 border-b border-border pr-3 pl-3.5"
+      className={cn(
+        "flex shrink-0 items-center border-b border-border has-[+[data-slot=command-filters]]:border-b-0",
+        inWindow ? "h-14 gap-3 px-[18px]" : "h-10 gap-2.5 pr-3 pl-3.5"
+      )}
     >
-      <HugeiconsIcon icon={Search01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      <HugeiconsIcon icon={Search01Icon} strokeWidth={1.5} aria-hidden className={cn("shrink-0 text-muted-foreground", inWindow ? "size-[18px]" : "size-4")} />
       <input
         data-slot="command-input"
         role="combobox"
@@ -291,26 +310,42 @@ function CommandInput({ className, ...props }: React.ComponentProps<"input">) {
         autoComplete="off"
         spellCheck={false}
         className={cn(
-          "h-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground",
+          "h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground",
+          inWindow ? "text-[17px] leading-6" : "text-sm",
           className
         )}
         {...props}
       />
-      <Kbd variant="quiet" size="sm" aria-hidden>
+      <Kbd variant="quiet" size="sm" aria-hidden className={cn(inWindow && "h-5 rounded-sm px-1.5")}>
         Esc
       </Kbd>
     </div>
   )
 }
 
+/** What narrows the list, in a row under the field: 28px choices, the most used first. */
+function CommandFilters({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      role="toolbar"
+      data-slot="command-filters"
+      className={cn("flex h-10 shrink-0 items-center gap-0.5 border-b border-border px-2.5 pb-2", className)}
+      {...props}
+    />
+  )
+}
+
 function CommandList({ className, ...props }: React.ComponentProps<"div">) {
   const { listId } = useCommand()
+  const inWindow = React.useContext(InWindowContext)
   return (
     <div
       id={listId}
       role="listbox"
       data-slot="command-list"
-      className={cn("min-h-0 flex-1 overflow-y-auto p-1.5", className)}
+      // The rows go by the list's own width: beside a preview it is narrow in a wide window. `relative` keeps the
+      // words only screen readers hear in the list: they'd make the window itself taller, and it would scroll.
+      className={cn("relative min-h-0 flex-1 overflow-y-auto overscroll-contain", inWindow ? "@container/command px-2 pt-2 pb-2.5" : "p-1.5", className)}
       {...props}
     />
   )
@@ -323,6 +358,7 @@ function CommandGroup({
   ...props
 }: React.ComponentProps<"div"> & { heading?: React.ReactNode }) {
   const headingId = React.useId()
+  const inWindow = React.useContext(InWindowContext)
   return (
     <div
       role="group"
@@ -335,7 +371,12 @@ function CommandGroup({
         <div
           id={headingId}
           data-slot="command-group-heading"
-          className="px-2 pt-2.5 pb-1 text-xs font-medium text-muted-foreground [[data-slot=command-group]:first-child>&]:pt-1.5"
+          className={cn(
+            "font-medium text-muted-foreground",
+            inWindow
+              ? "px-3 pt-2.5 pb-1 text-[12px] leading-4 [[data-slot=command-group]:first-child>&]:pt-1"
+              : "px-2 pt-2.5 pb-1 text-xs [[data-slot=command-group]:first-child>&]:pt-1.5"
+          )}
         >
           {heading}
         </div>
@@ -350,30 +391,51 @@ function CommandItem({
   value,
   onSelect,
   icon,
+  tags,
+  place,
+  time,
   meta,
   description,
+  hint,
   shortcut,
+  tall = false,
   passive = false,
   disabled = false,
+  title,
   children,
+  onPointerEnter,
   ...props
 }: Omit<React.ComponentProps<"div">, "onSelect"> & {
   /** Unique within the palette. */
   value: string
   onSelect: (event: CommandSelectEvent) => void
-  /** A 16px icon. */
+  /** A 16px icon, 18 in a `tall` row. */
   icon?: React.ReactNode
-  /** Gray text at the right: a folder, "Channel", or a key hint. */
+  /** How it stands, right after its name: `Tag`s of the size `row`. */
+  tags?: React.ReactNode
+  /** The folder it is in, at the right. In a narrow list it is only its icon. */
+  place?: { icon?: PartIcon; name: string }
+  /** When it last changed, or `WorkingDots`. A row with a `place` keeps the room for one, so the places stand under each other. */
+  time?: React.ReactNode
+  /** Gray words at the right: "Personal", what a key does. */
   meta?: React.ReactNode
-  /** A second line in gray, under the label: where a search matched. */
+  /** A second line in gray, under the name: where a search matched. */
   description?: React.ReactNode
-  /** A key that picks this row from anywhere in the palette, such as `mod+enter`. Shown at the right. */
+  /** A key that does the same outside the palette, such as `c`. Only shown: in the palette it types. */
+  hint?: string
+  /** A key that picks this row from anywhere in the palette, such as `shift+enter`. Shown before `meta`, which gives way in a very narrow list. */
   shortcut?: string
+  /** A row that stands by itself over the groups, a step higher: the Ask row. */
+  tall?: boolean
   /** Never highlighted on its own when the rows change: ↑ reaches it (the Ask row above the results). */
   passive?: boolean
   disabled?: boolean
+  /** In its tooltip, in place of what is cut: all of its name and where it is. */
+  title?: string
 }) {
   const { activeValue, setActiveValue, register, itemId } = useCommand()
+  const inWindow = React.useContext(InWindowContext)
+  const platform = useKbdPlatform()
   const onSelectRef = React.useRef(onSelect)
   React.useEffect(() => {
     onSelectRef.current = onSelect
@@ -388,6 +450,7 @@ function CommandItem({
   }, [value, shortcut, disabled, register])
 
   const active = activeValue === value
+  const key = shortcut ?? hint
   return (
     <div
       id={itemId(value)}
@@ -400,6 +463,11 @@ function CommandItem({
       data-disabled={disabled ? "" : undefined}
       data-passive={passive ? "" : undefined}
       data-description={description ? "" : undefined}
+      title={title}
+      onPointerEnter={(event) => {
+        onPointerEnter?.(event)
+        if (title === undefined) showCutText(event)
+      }}
       onMouseMove={() => {
         if (!disabled && !active) setActiveValue(value)
       }}
@@ -408,36 +476,53 @@ function CommandItem({
         onSelect({ altKey: event.altKey, metaKey: event.metaKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey })
       }}
       className={cn(
-        "flex h-8 shrink-0 cursor-default items-center gap-2.5 rounded-md pr-2.5 pl-2 text-sm text-foreground select-none data-active:bg-accent data-disabled:opacity-50 data-description:h-auto data-description:items-start data-description:py-1.5 [&_svg:not([class*='size-'])]:size-4 [&>[data-slot=command-item-icon]_svg:not([class*='text-'])]:text-muted-foreground data-active:[&>[data-slot=command-item-icon]_svg:not([class*='text-'])]:text-foreground",
+        "flex shrink-0 cursor-default items-center gap-2.5 text-sm text-foreground select-none data-disabled:opacity-50 data-description:h-auto data-description:items-start data-description:py-1.5 [&_svg:not([class*='size-'])]:size-4 [&>[data-slot=command-item-icon]_svg:not([class*='text-'])]:text-muted-foreground data-active:[&>[data-slot=command-item-icon]_svg:not([class*='text-'])]:text-foreground",
+        inWindow ? "rounded-[9px] px-3 data-active:bg-selected-row" : "rounded-md pr-2.5 pl-2 data-active:bg-accent",
+        inWindow ? (tall ? "h-10" : "h-9") : "h-8",
         className
       )}
       {...props}
     >
       {icon ? (
-        <span data-slot="command-item-icon" className="flex h-5 w-4 shrink-0 items-center justify-center">
+        <span data-slot="command-item-icon" className={cn("flex h-5 shrink-0 items-center justify-center", tall ? "w-[18px]" : "w-4")}>
           {icon}
         </span>
       ) : null}
-      {description ? (
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate leading-5">{children}</span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-2">
+          <span {...CUT} className={cn("min-w-0 truncate leading-5", !tags && "flex-1")}>
+            {children}
+          </span>
+          {tags}
+        </span>
+        {description ? (
           <span data-slot="command-item-description" className="truncate text-xs leading-4 text-muted-foreground">
             {description}
           </span>
+        ) : null}
+      </span>
+      {place?.name ? (
+        <span
+          data-slot="command-item-place"
+          className="flex h-5 max-w-[45%] min-w-0 shrink-0 items-center gap-1.5 text-xs text-muted-foreground @max-[500px]/command:max-w-none"
+        >
+          <IconSlot icon={place.icon} size={14} />
+          <span {...CUT} className="min-w-0 truncate @max-[500px]/command:sr-only">
+            {place.name}
+          </span>
         </span>
-      ) : (
-        <span className="min-w-0 flex-1 truncate">{children}</span>
-      )}
-      {meta ? <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">{meta}</span> : null}
-      {shortcut ? <CommandShortcut keys={shortcut} /> : null}
+      ) : null}
+      {key ? (
+        <CommandHint keys={formatShortcut(key, platform)}>{meta ? <span className="@max-[420px]/command:sr-only">{meta}</span> : null}</CommandHint>
+      ) : meta ? (
+        <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">{meta}</span>
+      ) : null}
+      {time !== undefined || place ? (
+        <span data-slot="command-item-time" className="min-w-[58px] shrink-0 text-right text-[12px] leading-5 whitespace-nowrap text-muted-foreground">
+          {time}
+        </span>
+      ) : null}
     </div>
-  )
-}
-
-/** A key hint at the right of a row, in plain 12px gray. */
-function CommandShortcut({ keys, className }: { keys: string; className?: string }) {
-  return (
-    <Kbd keys={keys} className={cn("h-auto min-w-0 border-0 bg-transparent px-0 text-xs font-normal text-muted-foreground", className)} />
   )
 }
 
@@ -453,23 +538,26 @@ function CommandEmpty({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** The 32px footer with key hints. */
+/** The foot, 40px, with the key hints. */
 function CommandFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="command-footer"
-      className={cn("flex h-8 shrink-0 items-center gap-4 border-t border-border px-3.5", className)}
+      className={cn("flex h-10 shrink-0 items-center gap-[18px] border-t border-border px-[18px]", className)}
       {...props}
     />
   )
 }
 
+/** Signs stand apart, so that ⇧ and ↵ read as two keys. Names such as "Shift ↵" have their space, and "⌘K" is one word. */
+const keysApart = (keys: string) => (/[\p{L}\p{N} ]/u.test(keys) ? keys : [...keys].join(" "))
+
 /** One key hint: a chip and what it does. */
-function CommandHint({ keys, children }: { keys: string; children: React.ReactNode }) {
+function CommandHint({ keys, children }: { keys: string; children?: React.ReactNode }) {
   return (
-    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-      <Kbd variant="quiet" size="sm" className="min-w-4">
-        {keys}
+    <span className="flex shrink-0 items-center gap-1.5 text-[12px] leading-4 whitespace-nowrap text-muted-foreground">
+      <Kbd variant="quiet" className="rounded-[5px] font-normal">
+        {keysApart(keys)}
       </Kbd>
       {children}
     </span>
@@ -501,6 +589,7 @@ export {
   Command,
   CommandDialog,
   CommandEmpty,
+  CommandFilters,
   CommandFooter,
   CommandGroup,
   CommandHighlight,
@@ -509,5 +598,4 @@ export {
   CommandItem,
   CommandList,
   CommandSeparator,
-  CommandShortcut,
 }

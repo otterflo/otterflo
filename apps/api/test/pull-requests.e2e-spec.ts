@@ -2,16 +2,17 @@
 // as the person and through the App ("Alex Morgan via Otterflo"), resolving, drafts and reviews
 // (Approve refused without the person's own account), viewed marks, reviewers, edits, closing,
 // merging with each method the repo allows, auto-merge, Update branch, asking Otterflo to fix, the
-// AI-written title and description at open with its fallbacks, Rewrite with AI, and the agents'
-// review tools with their rules. GitHub is the fake provider with its pull request route table
-// (src/github/lib/fake-github-api.ts); the model is a scripted Chat Completions server, so no model
-// is ever called; who a write acts as comes from a stand-in for stream A's `actorFor`.
+// AI-written title and description at open with its fallbacks, Rewrite with AI, what both say of
+// each file, and the agents' review tools with their rules. GitHub is the fake provider with its
+// pull request route table (src/github/lib/fake-github-api.ts); the model is a scripted Chat
+// Completions server, so no model is ever called; who a write acts as comes from a stand-in for
+// stream A's `actorFor`.
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
@@ -200,6 +201,45 @@ describe('pull request review (e2e)', () => {
     expect(commit.files.length).toBeGreaterThan(0);
   });
 
+  it("says why the checks can't be read, instead of that none ran", async () => {
+    const refuse = () => state().failNext.set('/graphql:PullRequestChecks', { status: 403, message: 'Resource not accessible by integration' });
+    expect((await page(alex, samPull)).checks).toEqual({ total: 0, passed: 0, failed: 0, running: 0, items: [], problem: null });
+
+    // A permission the installation hasn't accepted: where its owner accepts it, for everyone who reads the page.
+    const permissions = {
+      message: "Checks aren't shown. Otterflo's GitHub App needs new permissions on acme. An owner of acme accepts them on GitHub.",
+      url: `https://github.com/organizations/acme/settings/installations/${INSTALLATION}`,
+    };
+    for (const person of [alex, sam]) {
+      await fresh(samPull);
+      refuse();
+      expect((await page(person, samPull)).checks).toEqual({ total: 0, passed: 0, failed: 0, running: 0, items: [], problem: permissions });
+    }
+    // The checks alone: an error, as before, with the same words. A list of none would say that none ran.
+    refuse();
+    expect((await alex.agent.get(`${base(samPull)}/checks`).expect(503)).body).toEqual({ error: { code: 'unavailable', ...permissions } });
+    // Out of reach, and the limit used up: which of the two GitHub said isn't lost on the way.
+    const { ProviderError } = await import('../src/github/lib/github-provider.js');
+    const { callsOf } = await import('../src/github/lib/github-calls.js');
+    const calls = callsOf(fake)!;
+    const real = calls.graphql.bind(calls);
+    const failing = vi.spyOn(calls, 'graphql');
+    const fails = (error: Error) => failing.mockImplementation((link, actor, repo, operation, variables) => (operation.name === 'PullRequestChecks' ? Promise.reject(error) : real(link, actor, repo, operation, variables)));
+    fails(new ProviderError(0, "GitHub can't be reached (ECONNRESET)."));
+    expect((await alex.agent.get(`${base(samPull)}/checks`).expect(503)).body).toEqual({ error: { code: 'unavailable', message: "Checks aren't shown. GitHub can't be reached right now. Try again shortly." } });
+    fails(new ProviderError(429, 'GitHub answered PullRequestChecks: API rate limit exceeded', null, { graphqlType: 'RATE_LIMITED' }));
+    expect((await page(alex, samPull)).checks.problem).toEqual({ message: "Checks aren't shown. GitHub's rate limit for acme/api is used up for now. Try again in a minute.", url: null });
+    failing.mockRestore();
+
+    // Read again, they are there, and nothing is kept of the trouble.
+    fake.setChecks('acme/api', 'sam/retry-after', [{ name: 'tests', status: 'completed', conclusion: 'success', url: null }]);
+    await fresh(samPull);
+    expect((await page(alex, samPull)).checks).toMatchObject({ total: 1, passed: 1, items: [{ name: 'tests' }], problem: null });
+    expect((await alex.agent.get(`${base(samPull)}/checks`).expect(200)).body).toEqual({ headSha: await head(samPull), checks: [expect.objectContaining({ name: 'tests' })] });
+    fake.setChecks('acme/api', 'sam/retry-after', []);
+    await fresh(samPull);
+  });
+
   it('comments on a line through the App as "Alex Morgan via Otterflo", replies as the person, and resolves only for those it may', async () => {
     pulls.seedPulls({ fake, repo: 'acme/api', pulls: [{ number: samPull, threads: [{ path: 'src/middleware/rate-limit.ts', line: 4, comments: [{ author: 'dana-brooks', body: 'Should this round up?' }] }] }] });
     await fresh(samPull);
@@ -239,6 +279,23 @@ describe('pull request review (e2e)', () => {
     expect(threads.threads.find((one: Json) => one.id === thread.id).isResolved).toBe(true);
     expect((await page(alex, samPull)).counts).toMatchObject({ threads: 2, unresolvedThreads: 1 });
     await alex.agent.put(`${base(samPull)}/threads/PRRT_nothing/resolved`).send({ resolved: true }).expect(404);
+  });
+
+  it('has a comment whole beside its one line, without the line Otterflo signs it with', async () => {
+    const long = `## Before merging\n\n- round up\n- keep \`Retry-After\` whole\n\n---\nThe rest can wait. ${'x'.repeat(25_000)}`;
+    pulls.seedPulls({ fake, repo: 'acme/api', pulls: [{ number: samPull, comments: [{ author: 'dana-brooks', body: long }], reviews: [{ author: 'dana-brooks', state: 'COMMENTED', body: 'Two things.\n\n1. The name\n2. The unit' }] }] });
+    await sam.agent.post(`${base(samPull)}/comments`).send({ body: 'Looks right.\n\nOne more: the docs.' }).expect(201);
+    await fresh(samPull);
+    const items = (await sam.agent.get(`${base(samPull)}/timeline`).expect(200)).body.items as Json[];
+    const said = items.filter((one) => one.kind === 'commented' || one.kind === 'reviewed');
+    const dana = said.find((one) => one.detail.excerpt.startsWith('## Before merging'))!;
+    expect(dana.detail.excerpt).toHaveLength(140);
+    expect(dana.detail.body).toHaveLength(20_000);
+    expect(dana.detail.body.startsWith('## Before merging\n\n- round up\n- keep `Retry-After` whole\n\n---\nThe rest can wait. xx')).toBe(true);
+    expect(dana.detail.body.endsWith('x…')).toBe(true);
+    // Its own person says who it is by, so Otterflo's line under it isn't there twice.
+    expect(said.find((one) => one.detail.excerpt.startsWith('Looks right. One more'))).toMatchObject({ by: { kind: 'via_otterflo' }, detail: { excerpt: 'Looks right. One more: the docs.', body: 'Looks right.\n\nOne more: the docs.' } });
+    expect(said.find((one) => one.kind === 'reviewed' && one.detail.excerpt.startsWith('Two things.'))!.detail).toMatchObject({ excerpt: 'Two things. 1. The name 2. The unit', body: 'Two things.\n\n1. The name\n2. The unit' });
   });
 
   it('keeps drafts, submits them with a review, refuses Approve without the person\'s account and a draft whose line is gone', async () => {
@@ -491,7 +548,7 @@ describe('pull request review (e2e)', () => {
     const { GithubInstallationsService, linkOf } = await import('../src/github/services/github-installations.service.js');
     const link = linkOf((await t.app.get(GithubInstallationsService).forWorkspace(ws))!);
     const branchId = randomUUID();
-    const input = { branchId, workspaceId: ws, userId: alex.userId, teamId: null, runId: null, mountId: api.id, repo: 'acme/api', link, baseBranch: 'main', branch: 'sam/retry-after', conversation: { kind: 'chat' as const, title: 'Retries' }, runSummary: 'Did it.', earlierSummaries: [] };
+    const input = { branchId, workspaceId: ws, userId: alex.userId, teamId: null, runId: null, mountId: api.id, repo: 'acme/api', link, baseBranch: 'main', branch: 'sam/retry-after', conversation: null, runSummary: 'Did it.', earlierSummaries: [] };
     const calls = model.calls.length;
     expect(await description.write(input)).toEqual({ title: 'Once', body: 'Written once.' });
     expect(await description.write(input)).toEqual({ title: 'Once', body: 'Written once.' });
@@ -518,6 +575,231 @@ describe('pull request review (e2e)', () => {
     // A model error answers 503.
     model.set(() => ({ status: 500 }));
     await alex.agent.post(`${base(opened.pull.number)}/rewrite`).send({}).expect(503);
+  });
+
+  describe('what changed in each file, in plain words', () => {
+    const LIMIT = 'src/middleware/rate-limit.ts';
+    const words = async (person: Person, number: number, path?: string) =>
+      (await person.agent.get(`${base(number)}/files${path ? `?path=${encodeURIComponent(path)}` : ''}`).expect(200)).body.words as Json | null;
+    const push = async (number: number, branch: string, files: Record<string, string>) => {
+      fake.pushBranch('acme/api', branch, { files, ahead: 2, message: 'More work' });
+      await fresh(number);
+    };
+    const opening = (files: unknown) => model.set(() => ({ text: JSON.stringify({ title: 'Return Retry-After', body: 'Says when to come back.', files }) }));
+
+    it('comes with the description at open, for whoever reads the files, until a file changes', async () => {
+      opening([
+        { path: LIMIT, what: 'Tells callers\nwhen to try again.' },
+        { path: 'src/elsewhere.ts', what: "Isn't in the diff" },
+      ]);
+      const before = model.calls.length;
+      const { pull, branch } = await taskPull('Say when to retry');
+      // The one call that writes the title and description, and no more output than it could have before.
+      expect(model.calls).toHaveLength(before + 1);
+      expect(model.calls[before]!.body.response_format.json_schema.schema.required).toEqual(['title', 'body', 'files']);
+      expect(pull.title).toBe('Return Retry-After');
+      expect(pull.body).toMatch(/^Says when to come back\.\n\n---\n/);
+      const said = { [LIMIT]: 'Tells callers when to try again' };
+      for (const person of [alex, sam]) expect(await words(person, pull.number)).toEqual(said);
+      expect(await words(sam, pull.number, LIMIT)).toEqual(said);
+      // Who can't open the repo's folder gets nothing of it.
+      const casey = await t.signUp('Casey Reed');
+      await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, casey.userId]);
+      await casey.agent.get(`${base(pull.number)}/files`).expect(404);
+
+      await push(pull.number, branch, { 'README.md': '# api\n\nSays when to retry.\n' });
+      expect(await words(sam, pull.number)).toEqual(said);
+      expect(await words(sam, pull.number, 'README.md')).toBeNull();
+      await push(pull.number, branch, { [LIMIT]: `${HEAD_FILE}// Rounded up.\n` });
+      expect(await words(sam, pull.number)).toBeNull();
+    });
+
+    it('comes back with a rewritten description, once that is used, and stays when someone edits it', async () => {
+      model.set(() => ({ status: 500 }));
+      const { pull } = await taskPull('No words yet');
+      expect(await words(alex, pull.number)).toBeNull();
+      const { MeEventsHub } = await import('../src/agent-files/services/me-events.hub.js');
+      const parts: string[] = [];
+      const stop = t.app.get(MeEventsHub).subscribe(sam.userId, (event) => event.type === 'github.pull.updated' && event.data.number === pull.number && parts.push(...(event.data.parts as string[])));
+      try {
+        model.set(() => ({ text: `Shorter now.\n\n<files>${JSON.stringify([{ path: LIMIT, what: 'Answers with JSON' }])}</files>` }));
+        const rewritten = (await alex.agent.post(`${base(pull.number)}/rewrite`).send({}).expect(200)).body as Json;
+        expect(rewritten).toEqual({ body: 'Shorter now.', model: { provider: 'openai-compatible', id: 'scripted' }, usage: expect.any(Object) });
+        // Not used yet; and what is saved instead isn't it.
+        expect(await words(alex, pull.number)).toBeNull();
+        expect((await alex.agent.patch(base(pull.number)).send({ body: 'By hand.' }).expect(200)).body.bodyBy).toMatchObject({ source: 'person' });
+        expect(await words(alex, pull.number)).toBeNull();
+        expect(parts).not.toContain('files');
+        expect((await alex.agent.patch(base(pull.number)).send({ body: rewritten.body }).expect(200)).body.bodyBy).toMatchObject({ source: 'ai' });
+        for (const person of [alex, sam]) expect(await words(person, pull.number)).toEqual({ [LIMIT]: 'Answers with JSON' });
+        await eventually(async () => (parts.includes('files') ? true : undefined));
+      } finally {
+        stop();
+      }
+      // Whoever writes the description next, the files are still what they were.
+      await alex.agent.patch(base(pull.number)).send({ body: 'By hand again.' }).expect(200);
+      expect(await words(sam, pull.number)).toEqual({ [LIMIT]: 'Answers with JSON' });
+    });
+
+    it('is kept with the title and description for a retry, and an answer cut off in it still has those', async () => {
+      const { GithubInstallationsService, linkOf } = await import('../src/github/services/github-installations.service.js');
+      const link = linkOf((await t.app.get(GithubInstallationsService).forWorkspace(ws))!);
+      const input = { branchId: randomUUID(), workspaceId: ws, userId: alex.userId, teamId: null, runId: null, mountId: api.id, repo: 'acme/api', link, baseBranch: 'main', branch: 'sam/retry-after', conversation: null, runSummary: 'Did it.', earlierSummaries: [] };
+      opening([{ path: LIMIT, what: 'Tells callers when to try again' }]);
+      const calls = model.calls.length;
+      const written = { title: 'Return Retry-After', body: 'Says when to come back.', files: [{ path: LIMIT, sha: expect.stringMatching(/^[0-9a-f]{40}$/), what: 'Tells callers when to try again' }] };
+      expect(await description.write(input)).toEqual(written);
+      expect(await description.write(input)).toEqual(written);
+      expect(model.calls).toHaveLength(calls + 1);
+      model.set(() => ({ text: '{"title": "Return Retry-After", "body": "Says when to come back.", "files": [{"path": "src/midd' }));
+      expect(await description.write({ ...input, branchId: randomUUID() })).toEqual({ title: 'Return Retry-After', body: 'Says when to come back.' });
+    });
+  });
+
+  describe("a private chat's pull request", () => {
+    /** What Alex typed first: the chat's title, and so its branch's name. */
+    const TITLE = 'why do we lose customers in March';
+    const WORDS = /customers|march/i;
+    /** Alex's chat worked in the repo, its runner said what it did, and Alex opened its pull request. */
+    const chatPull = async (title: string, summary: string, input: Json = {}, options: { mac?: boolean } = {}) => {
+      const chatId = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({ title }).expect(201)).body.id as string;
+      const runId = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: title, agent: { id: 'opencode' } }).expect(201)).body.runId as string;
+      const repo = (await contextOf(runId)).repos.find((one: Json) => one.repo === 'acme/api') as Json;
+      const branch = repo.branch as string;
+      const { sha } = fake.pushBranch('acme/api', branch, { files: { 'src/middleware/rate-limit.ts': HEAD_FILE }, ahead: 1, message: 'Count who left' });
+      const commits = ['Count who left', repo.commitMessage].map((subject, n) => ({ sha: n ? sha : 'c'.repeat(40), subject, author: 'OpenCode for Alex Morgan', date: new Date().toISOString() }));
+      const none = { count: 0, additions: 0, deletions: 0 };
+      const turn = { mountId: api.id, branch, baseBranch: 'main', startSha: 'a'.repeat(40), endSha: sha, startClean: true, endClean: true, commits, commitCount: 2, files: [], moreFiles: none, additions: 0, deletions: 0, snapshot: null };
+      // On a Mac a run says what it pushed and no more.
+      if (!options.mac) expect((await internal(`/${runId}/turns/1/changes`, turn)).status).toBe(204);
+      expect((await internal(`/${runId}/github/pushes`, { mountId: api.id, branch, before: '0'.repeat(40), after: sha, commits: 2, forced: false })).status).toBe(204);
+      await finish(runId, summary);
+      const { number } = (await alex.agent.post(`/v1/chats/${chatId}/pull-requests`).send({ mountId: api.id, ...input }).expect(201)).body as { number: number };
+      return { chatId, branch, repo, number, pull: fake.pulls.find((one) => one.number === number)! };
+    };
+    const linkTo = (chatId: string) => new RegExp(`^\\[From a chat in Otterflo\\]\\(http\\S+/chats/${chatId.replaceAll('-', '')}\\)\\. Opened by Otterflo for Alex Morgan\\.$`);
+    const footer = (body: string) => body.split('\n\n---\n')[1]!;
+
+    it("says on GitHub that it comes from a chat, never the chat's title", async () => {
+      // Written by AI, which isn't told the title either.
+      model.set(() => ({ text: JSON.stringify({ title: 'Count who left', body: 'Counts them.' }) }));
+      const before = model.calls.length;
+      const written = await chatPull(TITLE, 'Counted who left.');
+      expect(model.calls).toHaveLength(before + 1);
+      expect(model.calls[before]!.prompt).toContain('<data name="summary of the run">\nCounted who left.');
+      expect(model.calls[before]!.prompt).not.toMatch(WORDS);
+      expect(written.pull.title).toBe('Count who left');
+      expect(written.pull.body).toMatch(/^Counts them\.\n\n---\n/);
+      expect(footer(written.pull.body)).toMatch(linkTo(written.chatId));
+      // With no model: the summary, under the newest commit that says what was done. Leftover work is committed as the chat's, by no title.
+      model.set(() => ({ status: 500 }));
+      const summed = await chatPull(TITLE, 'Counted who left.');
+      expect(summed.repo.commitMessage).toBe(`Otterflo chat ${summed.chatId.slice(0, 8)}`);
+      expect(summed.pull.title).toBe('Count who left');
+      expect(summed.pull.body).toMatch(/^Counted who left\.\n\n---\n/);
+      expect(footer(summed.pull.body)).toMatch(linkTo(summed.chatId));
+      expect((await chatPull(TITLE, 'Counted who left.', {}, { mac: true })).pull.title).toBe('Count who left');
+      // Its branch keeps the name it has: work and links go by it.
+      expect(summed.branch).toMatch(WORDS);
+      // What Alex typed is Alex's to say.
+      expect((await chatPull(TITLE, 'Done.', { title: 'Customers in March', body: 'As typed.' })).pull).toMatchObject({ title: 'Customers in March', body: 'As typed.\n\n---\nOpened by Otterflo for Alex Morgan.' });
+    });
+
+    it('tells whoever reads the page that there is a chat, and which one only to who can open it', async () => {
+      const { chatId, number, branch } = await chatPull(TITLE, 'Counted who left.');
+      const own = { taskId: null, taskTitle: null, taskStatus: null, chatId, chatTitle: TITLE, personId: alex.userId };
+      const theirs = { ...own, chatId: null, chatTitle: null };
+      expect((await page(alex, number)).conversation).toEqual(own);
+      const shown = await page(sam, number);
+      expect(shown.conversation).toEqual(theirs);
+      expect(shown.madeBy).toEqual({ agent: { id: 'opencode', name: 'OpenCode' }, person: { userId: alex.userId, name: 'Alex Morgan' } });
+      // The branch is GitHub's, and so is its name; nothing else says what the chat is about.
+      expect(shown.headBranch).toBe(branch);
+      for (const part of ['', '/files', '/threads', '/timeline', '/checks', '/commits']) {
+        const text = JSON.stringify((await sam.agent.get(`${base(number)}${part}`).expect(200)).body).replaceAll(branch, '').replaceAll(chatId.replaceAll('-', ''), '');
+        expect(text, part).not.toMatch(WORDS);
+        expect(text, part).not.toContain(chatId);
+      }
+
+      // Shared with Sam, it is Sam's to open; no longer, and it isn't.
+      await alex.agent.put(`/v1/chats/${chatId}/members`).send({ people: [{ userId: sam.userId, access: 'view' }] }).expect(200);
+      expect((await page(sam, number)).conversation).toEqual(own);
+      await alex.agent.delete(`/v1/chats/${chatId}/members/${sam.userId}`).expect(204);
+      expect((await page(sam, number)).conversation).toEqual(theirs);
+
+      // An owner or admin may ask for a fix in any chat, but not learn which one it is.
+      await t.db.query(`UPDATE workspace_members SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2`, [ws, dana.userId]);
+      try {
+        const forDana = await page(dana, number);
+        expect(forDana.conversation).toEqual(theirs);
+        expect(forDana.viewer.can.fix).toMatchObject({ allowed: true });
+        const asked = (await dana.agent.post(`${base(number)}/fix`).send({ kind: 'conflicts' }).expect(201)).body;
+        expect(asked).toEqual({ runId: expect.any(String), delivered: 'new_run' });
+        await emit(asked.runId, 'run.finished', { status: 'finished', summary: 'Merged main.', usage: ZERO_USAGE, changedFiles: [] });
+        await eventually(async () => ((await t.db.query(`SELECT finished_at FROM runs WHERE id = $1`, [asked.runId])).rows[0].finished_at ? true : undefined));
+        expect((await alex.agent.post(`${base(number)}/fix`).send({ kind: 'conflicts' }).expect(201)).body).toMatchObject({ chatId });
+      } finally {
+        await t.db.query(`UPDATE workspace_members SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`, [ws, dana.userId]);
+      }
+    });
+
+    it("is asked for a fix as the API key when a key asks, never as its person signed in", async () => {
+      const { chatId, number } = await chatPull(TITLE, 'Counted who left.');
+      const { key } = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Release script' }).expect(201)).body as Json;
+      const withKey = () => t.browser().post(`${base(number)}/fix`).set('authorization', `Bearer ${key}`).send({ kind: 'conflicts' }).expect(201);
+      const asks = async () =>
+        (await t.db.query(`SELECT author_user_id, author_agent, sent_with->'apiKey'->>'name' AS sent_with, run_id, delivery_state FROM chat_messages WHERE chat_id = $1 AND content LIKE 'Merge main into%' ORDER BY created_at, id`, [chatId]))
+          .rows as Json[];
+
+      const first = (await withKey()).body as Json;
+      expect(first).toMatchObject({ delivered: 'new_run', chatId });
+      expect(await asks()).toEqual([expect.objectContaining({ author_user_id: alex.userId, author_agent: { id: 'api-key', name: 'Release script' }, run_id: first.runId })]);
+      await finish(first.runId, 'Merged main.');
+
+      // While Alex's own run works, what the key asks waits for its end: it never goes into it.
+      const own = (await alex.agent.post(`${base(number)}/fix`).send({ kind: 'conflicts' }).expect(201)).body as Json;
+      expect((await withKey()).body).toMatchObject({ runId: null, delivered: 'message', chatId });
+      const [, mine, waits] = await asks();
+      expect(mine).toMatchObject({ author_agent: null, run_id: own.runId });
+      expect(waits).toMatchObject({ author_agent: { id: 'api-key', name: 'Release script' }, sent_with: 'Release script', run_id: null, delivery_state: 'queued' });
+      await finish(own.runId, 'Merged main.');
+      const next = await eventually(async () => (await asks())[2]!.run_id as string | null);
+      expect(next).not.toBe(own.runId);
+      await finish(next!, 'Merged main.');
+    });
+
+    it("rewrites its description with what the chat said only for who can open it", async () => {
+      model.set(() => ({ text: JSON.stringify({ title: 'Count who left', body: 'Counts them.' }) }));
+      const { number } = await chatPull(TITLE, 'Half of them blamed the price of the Studio plan.');
+      model.set(() => ({ text: 'Shorter now.' }));
+      const rewrite = async (person: Person) => {
+        const before = model.calls.length;
+        await person.agent.post(`${base(number)}/rewrite`).send({}).expect(200);
+        return model.calls[before]!.prompt;
+      };
+      const own = await rewrite(alex);
+      expect(own).toContain('Half of them blamed the price of the Studio plan.');
+      // Not what the chat is called: what is written goes to GitHub, and beside the files.
+      expect(own).not.toMatch(WORDS);
+      await connectGithub(sam, 'sam-taylor');
+      const theirs = await rewrite(sam);
+      await disconnectGithub(sam);
+      expect(theirs).toContain('<data name="title">\nCount who left');
+      expect(theirs).toContain('<data name="diff">');
+      expect(theirs).not.toMatch(/customers|blamed|earlier run/i);
+    });
+  });
+
+  it("doesn't name a task on its pull request's page to who can't open its folder", async () => {
+    model.set(() => ({ status: 500 }));
+    const { task, pull } = await taskPull('Close the books');
+    const finance = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Finance', color: 'red' }).expect(201)).body as Json;
+    expect((await page(sam, pull.number)).conversation).toMatchObject({ taskId: task.id, taskTitle: 'Close the books' });
+    for (const table of ['task_index', 'task_ids']) await t.db.query(`UPDATE ${table} SET root_id = $2 WHERE workspace_id = $1 AND task_id = $3`, [ws, finance.rootId, task.id]);
+    expect((await page(alex, pull.number)).conversation).toMatchObject({ taskId: task.id, taskTitle: 'Close the books' });
+    const shown = await page(sam, pull.number);
+    expect(shown.conversation).toBeNull();
+    expect(shown.madeBy).toMatchObject({ person: { userId: alex.userId } });
   });
 
   it('asks Otterflo to fix a failed check and conflicts in the linked conversation', async () => {

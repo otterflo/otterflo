@@ -1,4 +1,5 @@
 import { formatDelimited } from "@/features/files/delimited";
+import { clockTime } from "@/lib/time";
 import type { PluginRecord, RecordRow, RecordSet, SingleRecord } from "./record-parse";
 
 /*
@@ -24,12 +25,14 @@ function destination(url: string): string {
 
 const link = (text: string, url: string) => `[${escapeInline(text)}](${destination(url)})`;
 
-/** "Dec 14, 2026, 9:12" for an ISO time; other words as they are. */
+/** "Dec 14, 2026, 9:12 AM" for an ISO time, "Dec 14, 2026" for a day; other words as they are. */
 export function dateWords(when: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}T/.test(when)) return when;
-  const date = new Date(when);
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(when);
+  if (!day && !/^\d{4}-\d{2}-\d{2}T/.test(when)) return when;
+  const date = new Date(day ? `${when}T00:00` : when);
   if (Number.isNaN(date.getTime())) return when;
-  return date.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", hour12: false });
+  const words = date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return day ? words : `${words}, ${clockTime(when)}`;
 }
 
 /** The source line: where it came from, its link, and when it was saved from the chat. */

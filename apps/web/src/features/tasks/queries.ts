@@ -1,13 +1,16 @@
-import { queryOptions, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { queryOptions, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
 import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
 import { pendingApprovalsQuery } from "@/lib/api/queries";
+import { postOnce } from "@/lib/http/post-once";
+import { storagePerson } from "@/lib/person-storage";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { nodeAtPath } from "@/lib/tree/tree-state";
 import { conflictingTask, errorMessage, tasksApi } from "./api";
 import { patchTask, replaceTask, sameTask, type DropPlan } from "./board";
-import { baseVersionOf, conflictMessage, sendMove, settleMove } from "./move";
+import { baseVersionOf, conflictMessage, sendMove, settleMove, type MoveOutcome } from "./move";
+import { inTurn, isMoving, withMoves } from "./moving";
 import type {
   ActivityItem,
   Approval,
@@ -15,6 +18,7 @@ import type {
   CreateProjectInput,
   CreateTaskInput,
   Project,
+  Run,
   StartRunInput,
   Task,
   TaskFilters,
@@ -54,12 +58,15 @@ function rememberVersion(workspaceId: string, task: Pick<Task, "id" | "version">
 /** The version a change to a task should be based on: the file tree's or the API's, whichever is newer. */
 export function useBaseVersion(workspaceId: string): (task: Pick<TaskSummary, "id" | "path"> & { version?: number }) => number | undefined {
   const session = useWorkspaceStorage();
-  return (task) => {
-    const tree = session?.tree.getState();
-    const node = tree?.loaded ? nodeAtPath(tree, task.path) : undefined;
-    const known = task.id ? knownVersions.get(`${workspaceId}:${task.id}`) : undefined;
-    return baseVersionOf(node?.version ?? null, Math.max(known ?? 0, task.version ?? 0) || undefined);
-  };
+  return useCallback(
+    (task) => {
+      const tree = session?.tree.getState();
+      const node = tree?.loaded ? nodeAtPath(tree, task.path) : undefined;
+      const known = task.id ? knownVersions.get(`${workspaceId}:${task.id}`) : undefined;
+      return baseVersionOf(node?.version ?? null, Math.max(known ?? 0, task.version ?? 0) || undefined);
+    },
+    [session, workspaceId],
+  );
 }
 
 // Queries ----------------------------------------------------------------------------------
@@ -71,7 +78,7 @@ const pollWhileRunning = (tasks: readonly TaskSummary[] | undefined) =>
 export const tasksQuery = (workspaceId: string, filters: TaskFilters) =>
   queryOptions({
     queryKey: taskKeys.list(workspaceId, filters),
-    queryFn: () => tasksApi.listTasks(workspaceId, filters),
+    queryFn: async () => withMoves(workspaceId, await (Object.keys(filters).length ? tasksApi.listTasks(workspaceId, filters) : tasksApi.allTasks(workspaceId))),
     refetchInterval: (query) => pollWhileRunning(query.state.data),
   });
 
@@ -90,6 +97,28 @@ export const activityQuery = (workspaceId: string, taskId: string) =>
   queryOptions({
     queryKey: taskKeys.activity(workspaceId, taskId),
     queryFn: () => tasksApi.activity(workspaceId, taskId),
+  });
+
+/**
+ * What a run changed is counted a moment after it ends, and nothing says when. So one that has just ended
+ * is asked for again after 2, 6 and 15 seconds, as the chats do.
+ */
+const COUNTED_AFTER = [2_000, 4_000, 9_000];
+const JUST_ENDED = 60_000;
+
+const isCounted = (run: Run) => run.fileChanges !== null || !run.changedFiles.length || run.contentHidden;
+
+/** An ended run by itself, for its files: which versions it changed them from and to. */
+export const runFilesQuery = (runId: string) =>
+  queryOptions({
+    queryKey: ["runs", runId, "files"] as const,
+    queryFn: () => tasksApi.getRun(runId),
+    staleTime: ({ state: { data } }) => (data && isCounted(data) ? Infinity : 0),
+    refetchInterval: ({ state: { data, dataUpdateCount } }) => {
+      if (!data || isCounted(data) || !data.finishedAt || Date.now() - Date.parse(data.finishedAt) > JUST_ENDED) return false;
+      return COUNTED_AFTER[dataUpdateCount - 1] ?? false;
+    },
+    refetchOnWindowFocus: false,
   });
 
 export const projectsQuery = (workspaceId: string) =>
@@ -143,7 +172,8 @@ export function subscribeTaskFiles(session: Pick<Session, "sync">, queryClient: 
       const relevant =
         TASK_FILE.test(event.path) ||
         PROJECT_FILE.test(event.path) ||
-        (event.nodeKind === "folder" && (event.kind === "rename" || event.kind === "move" || event.kind === "delete"));
+        // Everything but a new folder, which is empty: its tasks move, go and come back with it.
+        (event.nodeKind === "folder" && event.kind !== "create");
       if (!relevant) return;
       if (timer) clearTimeout(timer);
       // A beat for the index to catch up, and one refetch for a burst of changes.
@@ -173,8 +203,8 @@ export function subscribeTaskFiles(session: Pick<Session, "sync">, queryClient: 
 /**
  * Refreshes boards, lists and details when a task or project file changes: the API's index
  * runs milliseconds behind the files, and the storage feed says when they change. Folder
- * renames, moves and deletes count too, since tasks move with their folders. Screens share one
- * subscription.
+ * renames, moves, deletes and returns count too, since tasks go with their folders. Screens
+ * share one subscription.
  */
 export function useTaskFileUpdates(workspaceId: string, enabled = true): void {
   const session = useWorkspaceStorage();
@@ -239,6 +269,7 @@ export function useUpdateTask(workspaceId: string) {
   const queryClient = useQueryClient();
   const latestVersion = useBaseVersion(workspaceId);
   return useMutation({
+    networkMode: "always",
     mutationFn: ({ task, input, baseVersion }: { task: Task | TaskSummary; input: UpdateTaskInput; baseVersion?: number }) => {
       if (!task.id) throw new Error("This file has no task ID yet, so it can't be changed here.");
       const base = baseVersion ?? ("version" in task ? task.version : latestVersion(task));
@@ -263,41 +294,55 @@ export function useUpdateTask(workspaceId: string) {
 }
 
 /**
- * Moves a card on the board (W13): the list shows the move at once, then takes the API's answer.
- * A 409 puts the current task on the card and tells the person; any other failure puts it back.
+ * Moves a task to another status or place: the lists show it at once, then take the API's answer. A 409
+ * puts the current task there, and any other failure puts it back where it was. Never throws.
  */
-export function useMoveTask(workspaceId: string) {
+export function useSendMove(workspaceId: string): (task: TaskSummary, plan: DropPlan) => Promise<MoveOutcome> {
   const queryClient = useQueryClient();
   const baseVersion = useBaseVersion(workspaceId);
-  return useMutation({
-    mutationFn: async ({ task, plan }: { task: TaskSummary; plan: DropPlan }) => {
+  return useCallback(
+    async (task, plan) => {
       const taskId = task.id!;
-      const listsKey = taskKeys.lists(workspaceId);
-      await queryClient.cancelQueries({ queryKey: listsKey });
-      const before = queryClient.getQueriesData<TaskSummary[]>({ queryKey: listsKey });
-      queryClient.setQueriesData<TaskSummary[]>({ queryKey: listsKey }, (list) =>
-        list && list.some((item) => item.id === taskId) ? patchTask(list, taskId, plan) : list,
-      );
-      const outcome = await sendMove(
-        (input) => tasksApi.updateTask(workspaceId, taskId, input),
-        plan,
-        baseVersion(task),
-      );
-      for (const [key, previous] of before) {
-        queryClient.setQueryData<TaskSummary[]>(key as QueryKey, (list) =>
-          list && previous ? settleMove(list, previous, taskId, outcome) : list,
-        );
-      }
-      if (outcome.kind === "moved") storeTask(queryClient, workspaceId, outcome.task);
+      const queryKey = taskKeys.lists(workspaceId);
+      const change = (to: (list: TaskSummary[]) => TaskSummary[]) =>
+        queryClient.setQueriesData<TaskSummary[]>({ queryKey }, (list) => (list?.some((item) => item.id === taskId) ? to(list) : list));
+      // What is being asked for now was read before this move, so it would put the card back.
+      void queryClient.cancelQueries({ queryKey });
+      change((list) => patchTask(list, taskId, plan));
+      const answerOf = (outcome: MoveOutcome) => (outcome.kind === "moved" ? outcome.task : outcome.kind === "conflict" ? outcome.current : null);
+      const { outcome, last } = await inTurn(workspaceId, taskId, plan, async () => {
+        const outcome = await sendMove((input) => tasksApi.updateTask(workspaceId, taskId, input), plan, baseVersion(task));
+        // Before the next move of this card goes out, which is based on it.
+        rememberVersion(workspaceId, answerOf(outcome));
+        return outcome;
+      });
+      if (!last) return outcome;
+      const answer = answerOf(outcome);
+      void queryClient.cancelQueries({ queryKey });
+      change((list) => settleMove(list, [task], taskId, outcome));
+      if (answer) storeTask(queryClient, workspaceId, answer);
+      // With another card still on its way, that one's answer refreshes the lists.
+      if (isMoving(workspaceId)) void queryClient.invalidateQueries({ queryKey: taskKeys.activity(workspaceId, taskId) });
+      else refreshTasks(queryClient, workspaceId, taskId);
+      return outcome;
+    },
+    [queryClient, workspaceId, baseVersion],
+  );
+}
+
+/** Moves a card on the board, and says why when it didn't go. */
+export function useMoveTask(workspaceId: string) {
+  const send = useSendMove(workspaceId);
+  return useMutation({
+    // Without a connection it fails at once and says so, in place of waiting without a word.
+    networkMode: "always",
+    mutationFn: async ({ task, plan }: { task: TaskSummary; plan: DropPlan }) => {
+      const outcome = await send(task, plan);
       if (outcome.kind === "conflict") {
-        storeTask(queryClient, workspaceId, outcome.current);
         const message = conflictMessage(outcome.current);
         toast.error(message.title, { description: message.description });
       }
-      if (outcome.kind === "failed") {
-        toast.error(`Couldn't move ${taskId}`, { description: errorMessage(outcome.error) });
-      }
-      refreshTasks(queryClient, workspaceId, taskId);
+      if (outcome.kind === "failed") toast.error(`Couldn't move ${task.id}`, { description: errorMessage(outcome.error) });
       return outcome;
     },
   });
@@ -331,7 +376,19 @@ export function useRepairTask(workspaceId: string) {
 export function useAddComment(workspaceId: string, taskId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (content: string) => tasksApi.addComment(workspaceId, taskId, content),
+    mutationFn: (content: string) => {
+      const known = queryClient.getQueryData<ActivityItem[]>(taskKeys.activity(workspaceId, taskId));
+      return postOnce({
+        key: `comment.${taskId}`,
+        words: content,
+        after: known ? Math.max(0, ...known.map(({ at }) => Date.parse(at) || 0)) : null,
+        post: () => tasksApi.addComment(workspaceId, taskId, content),
+        find: async ({ words, after }) =>
+          (await tasksApi.activity(workspaceId, taskId)).findLast(
+            ({ comment, by, at }) => comment !== undefined && by.userId === storagePerson() && !by.agent && comment.content.trim() === words && Date.parse(at) > after,
+          )?.comment ?? null,
+      });
+    },
     onSuccess: (comment) => {
       queryClient.setQueryData<ActivityItem[]>(taskKeys.activity(workspaceId, taskId), (items) =>
         items && !items.some((item) => item.comment?.id === comment.id)
@@ -347,6 +404,8 @@ export function useAddComment(workspaceId: string, taskId: string) {
 export function useStartRun(workspaceId: string, taskId: string) {
   const queryClient = useQueryClient();
   return useMutation({
+    // Without a connection it fails at once and says so. Words that go with it are kept where they were written.
+    networkMode: "always",
     mutationFn: (input: StartRunInput) => tasksApi.startRun(workspaceId, taskId, input),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: taskKeys.detail(workspaceId, taskId) });

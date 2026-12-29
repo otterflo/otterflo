@@ -15,64 +15,50 @@ function version(n: number, createdAt: string, createdBy: Version["createdBy"], 
 const now = new Date(2026, 10, 21, 15, 0, 0);
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 10, day, hour, minute).toISOString();
 
-describe("version history groups", () => {
-  it("groups by day, then runs by the same author close in time", () => {
-    const sections = groupVersions(
-      [
+const groups = (versions: Version[]) => groupVersions(versions).map((group) => group.map(({ version: number }) => number));
+
+describe("a file's versions, change by change", () => {
+  it("puts what one person saved in one go together, and ends that at midnight", () => {
+    expect(
+      groups([
         version(6, at(21, 14, 59), claude),
         version(5, at(21, 14, 40), sam),
         version(4, at(21, 14, 30), sam),
-        version(3, at(21, 14, 20), sam),
-        version(2, at(20, 9), claude),
+        version(3, at(21, 0, 10), sam),
+        version(2, at(20, 23, 55), sam),
         version(1, at(9, 10), sam),
-      ],
-      now,
-    );
-    expect(sections.map((section) => section.label)).toEqual(["Today", "This week", "Earlier"]);
-    expect(sections[0]!.groups.map((group) => [group.author, group.summary, group.versions.length])).toEqual([
-      ["Claude Code for Alex", null, 1],
-      ["Sam Taylor", "3 edits", 3],
-    ]);
-    expect(sections[0]!.groups[0]!.agent).toBe(true);
-    expect(sections[2]!.groups[0]!.summary).toBe("created the file");
+      ]),
+    ).toEqual([[6], [5, 4], [3], [2], [1]]);
   });
 
-  it("labels the desktop app's versions with the device, one row per device", () => {
+  it("keeps the desktop app's apart from the same person's elsewhere", () => {
     const onMac = { ...claude, device: "Alex's Mac" };
     const alexOnMac = { userId: "u_alex", name: "Alex Morgan", agent: null, device: "Alex's Mac" };
     const alex = { userId: "u_alex", name: "Alex Morgan", agent: null, device: null };
-    const sections = groupVersions(
-      [
+    expect(
+      groups([
         version(5, at(21, 14, 50), onMac),
         version(4, at(21, 14, 45), onMac),
         version(3, at(21, 14, 40), claude),
         version(2, at(21, 14, 30), alexOnMac),
         version(1, at(21, 14, 20), alex),
-      ],
-      now,
-    );
-    expect(sections[0]!.groups.map((group) => [group.author, group.versions.length, group.agent])).toEqual([
-      ["Claude Code on Alex's Mac", 2, true],
-      ["Claude Code for Alex", 1, true],
-      ["Alex Morgan on Alex's Mac", 1, false],
-      ["Alex Morgan", 1, false],
-    ]);
+      ]),
+    ).toEqual([[5, 4], [3], [2], [1]]);
   });
 
-  it("starts a new row after a long pause and around a rewind", () => {
-    const sections = groupVersions(
-      [
-        version(4, at(21, 14, 50), sam, 2),
-        version(3, at(21, 13, 0), sam),
-        version(2, at(21, 11, 0), sam),
-      ],
-      now,
-    );
-    expect(sections[0]!.groups.map((group) => [group.version, group.summary])).toEqual([
-      [4, "rewound to v2"],
-      [3, null],
-      [2, null],
-    ]);
+  it("starts another after a long pause, but not within one run of an agent", () => {
+    const run = (runId: string) => ({ ...claude, runId });
+    expect(groups([version(3, at(21, 13, 0), sam), version(2, at(21, 12, 31), sam), version(1, at(21, 12, 0), sam)])).toEqual([[3, 2], [1]]);
+    expect(groups([version(4, at(21, 14, 2), run("two")), version(3, at(21, 14, 0), run("one")), version(2, at(21, 12, 0), run("one")), version(1, at(21, 9), sam)])).toEqual([[4], [3, 2], [1]]);
+  });
+
+  it("has going back to an older version by itself", () => {
+    expect(groups([version(4, at(21, 14, 4), sam), version(3, at(21, 14, 3), sam, 1), version(2, at(21, 14, 2), sam), version(1, at(21, 14, 1), sam)])).toEqual([[4], [3], [2, 1]]);
+  });
+
+  it("takes them in any order", () => {
+    expect(groups([version(1, at(21, 9), sam), version(3, at(21, 14), claude), version(2, at(21, 9, 5), sam)])).toEqual([[3], [2, 1]]);
+    expect(groups([])).toEqual([]);
   });
 });
 

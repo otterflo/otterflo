@@ -1,5 +1,6 @@
 import { Check, Column, Entity, JoinColumn, ManyToOne, PrimaryColumn, type Relation } from 'typeorm';
 import { RepoMount } from '../../github/entities/repo-mount.entity.js';
+import type { FileWords } from '../lib/file-words.js';
 
 export const BODY_SOURCES = ['opened', 'summary', 'agent', 'ai', 'person', 'github'] as const;
 export type BodySource = (typeof BODY_SOURCES)[number];
@@ -37,4 +38,8 @@ export class GithubPullBody {
 
   @Column({ type: 'timestamptz' })
   at: Date;
+
+  /** What changed in each file, in plain words, as last written with a description by AI (lib/file-words.ts). */
+  @Column({ type: 'jsonb', nullable: true })
+  files: FileWords[] | null;
 }

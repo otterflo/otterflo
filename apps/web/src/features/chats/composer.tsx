@@ -9,82 +9,62 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
-  type ReactNode,
+  type MouseEvent,
 } from "react";
-import { Button } from "@otterflo/ui/components/button";
-import { CommandHighlight } from "@otterflo/ui/components/command";
-import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
-import { Kbd, useKbdPlatform } from "@otterflo/ui/components/kbd";
-import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { ArrowUp02Icon, Cancel01Icon, HugeiconsIcon, Shield01Icon, Upload01Icon, UserLock01Icon } from "@otterflo/ui/lib/icons";
-import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
+import { useQuery } from "@tanstack/react-query";
+import { useKbdPlatform } from "@otterflo/ui/components/kbd";
+import { useShortcut } from "@otterflo/ui/hooks/use-shortcut";
+import { HugeiconsIcon, Upload01Icon, UserLock01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
+import { membersQuery } from "@/lib/api/queries";
+import { useOnline } from "@/lib/online";
 import { useTreeState } from "@/lib/storage/workspace-storage";
-import { ancestorsOf, getNode, listFiles, type FileEntry } from "@/lib/tree/tree-state";
-import { rankByMatch } from "@/shell/commands";
-import type { ChatPanelFile } from "@/shell/slots";
-import { displayNameAt, fileRole, fileRoleAt, pageStem } from "@/features/files/display-name";
+import { ancestorsOf, getNode, listFiles } from "@/lib/tree/tree-state";
 import { fromChatsStorage } from "@/features/files/from-chats";
-import { itemTitleOf } from "@/features/files/item-titles";
 import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, type DraggedChatFile, isPrivateRootId } from "@/features/files/my-files";
-import { NodeIcon } from "@/features/files/node-icon";
-import { ItemIcon, iconNodeId } from "@/features/icons";
+import type { AccessChoice, MyFilesChoice } from "./access-menu";
 import { AddMenu } from "./add-menu";
-import { DictationControl } from "./dictation/dictation-control";
-import { insertDictation } from "./dictation/insert-text";
-import { ModeChip, type ModeChoice } from "./mode-chip";
-import { ModelPicker, type EffortChoice } from "./model-picker";
-import type { PickerRow, TriggerLabel } from "./model-list";
-import { FocusChip, useFocusOptions, type FocusChoice } from "./focus-chip";
-import type { DeliveryMode } from "./run-messages";
-import { HELD_TIP, QueueButton, SEND_NOW_TIP } from "./steer-send";
-import { ToolsMenu, type AccessChoice, type MyFilesChoice } from "./tools-menu";
-import { WhereChip, whereShown, type WhereChoice } from "./where-chip";
+import { takesAttachRequests } from "./attach-requests";
 import { fitField, onWidthChange } from "./auto-grow";
-import { subscribeAttachRequests, takeAttachRequests } from "./attach-requests";
-import { comboboxFieldProps, comboboxOptionId } from "./combobox";
-import { composerKeyAction, STOP_SHORTCUT } from "./keys";
-import { mentionAt, removeMention, type Mention } from "./mention";
+import type { AboutHere } from "./box-about";
+import { AboutLine, ChipRow, FileChip, UploadChip } from "./box-chips";
+import { comboboxFieldProps } from "./combobox";
+import { DictationControl, sameDraft, type SaidFor } from "./dictation/dictation-control";
+import { insertDictation } from "./dictation/insert-text";
+import { uploadsOf } from "./draft-uploads";
+import { draftsOf, holdsMessage, ridingFiles, roomIn, useDraft } from "./drafts";
+import { DROPS_IN_BOX, useDropsAround, type FileDrag } from "./drops-around";
+import { EffortChip } from "./effort-chip";
+import { useFitBox } from "./fit-box";
+import { FocusChip, type FocusChoice } from "./focus-chip";
+import { boxKeyAction, STOP_SHORTCUT } from "./keys";
+import { insertName, mentionAt, removeMention, type Mention } from "./mention";
+import { MentionList, mentionOptions, repeatedNames, useListPlace, type Mentionable, type MentionOption } from "./mention-list";
+import { ModeChip, type ModeChoice } from "./mode-chip";
+import type { PickerRow, TriggerLabel } from "./model-list";
+import { ModelPicker, type EffortChoice } from "./model-picker";
+import type { DeliveryMode } from "./run-messages";
 import type { StopBlock } from "./run-state";
-import {
-  admit,
-  carriesFiles,
-  type ChatUpload,
-  filesFromDrop,
-  imagesFromPaste,
-  MAX_ATTACHMENTS,
-  refusalNote,
-  sizeLabel,
-  uploadedIds,
-  uploadsPending,
-} from "./uploads";
-import { useChatUploads } from "./use-chat-uploads";
+import { SendButton, StopButton } from "./send-button";
+import { QueueButton, sendTip } from "./steer-send";
+import { admit, carriesFiles, filesFromDrop, imagesFromPaste, refusalNote, uploadsPending } from "./uploads";
+import type { WhereChoice } from "./where-menu";
 
 /*
- * The composer (W04, W05; board 05; docs/guide/files-and-chats.md, "The message box"). Above the
- * box, the context row: the chat's focus (a teamspace or a project) and where its runs go. In the box, files ride along as
- * chips (the file in view, and any added with @ or +), then the text, then the tools row: +
- * (upload, or add files from the workspace), Tools (access, Private files), the model picker, and
- * at the right the mode, the mic and Send. ↵ sends and ⇧↵ adds a line. While an agent runs, Send
- * and Stop sit side by side: a message sent then steers it, or queues with ⌥↵. Files from outside
- * ride along too: an image pasted from the clipboard, files dropped on the box or picked with
- * Upload. Each uploads into the chat's own files first (./chat-uploader.ts), never the Files tree,
- * with its own chip, and Send waits for them (contracts/product-api.md, "Pasting and dropping files
- * into a message").
+ * The message box (docs/guide/files-and-chats.md, "The message box"), the same one everywhere: in
+ * the chat beside a page, in a chat alone, and on Home for a chat that doesn't exist yet. On top what
+ * the message is about and the files that ride along, then the words, then one row: what can be added,
+ * the folder and the mode at the left; the model, its effort, the microphone and Send at the right.
+ * Its own width decides how it looks: from 600 px on it is the large one, and what doesn't fit in the
+ * row goes in a fixed order (./fit-box.ts).
+ *
+ * What is written is in the drafts (./drafts.ts), so nothing here is lost when the person moves, and
+ * what is picked comes from ./use-chat-composer.ts, which also sends. Enter is never lost either: what
+ * can't go yet waits in its draft, and the line under the words says what for.
  */
 
-const MAX_MENTIONS = 8;
-
 export type { EffortChoice, WhereChoice };
-
-export interface ComposerSubmit {
-  content: string;
-  attachments: string[];
-  /** While an agent works: `steer` (↵, Send) or `follow_up` (the queue control, ⌥↵). Unset otherwise. */
-  delivery?: DeliveryMode;
-}
+export { StopButton, UploadChip };
 
 /** The model picker's list and what is picked (./model-picker.tsx). */
 export interface PickerChoice {
@@ -101,50 +81,38 @@ export interface PickerChoice {
   onOpenChange?: (open: boolean) => void;
 }
 
-type DictationState = "idle" | "recording" | "transcribing";
-
-export function Composer({
-  workspaceId,
-  activeFile,
-  picker,
-  where,
-  whereMenuOpen,
-  onWhereMenuOpenChange,
-  focus = null,
-  access = null,
-  running,
-  heldForNext = false,
-  stopping,
-  onStop,
-  stopDisabledReason,
-  stopBlockedBy,
-  onSend,
-  placeholder,
-  disabled,
-  disabledReason,
-  draftKey,
-  chatFor = null,
-  myFiles = null,
-  mode = null,
-  shared = false,
-  restore,
-  release,
-  onWriting,
-}: {
+export interface ComposerProps {
   workspaceId: string;
-  activeFile: ChatPanelFile | null;
+  /** The draft it writes in (./drafts.ts): the chat's id, or a name for a chat that doesn't exist yet. */
+  draftKey: string;
+  /** The chat panel's own box: files added from elsewhere come to it before any other (./attach-requests.ts). */
+  inPanel?: boolean;
+  /** The chat that files from outside go to: its id, the chat made first when there's none yet. */
+  chatFor: () => Promise<string>;
+  /** What the next message is about; null while the chat stands alone. */
+  about?: AboutHere | null;
+  /** "Use Private files" for this chat's runs (contracts/product-api.md, "Runs and My files"). */
+  myFiles?: MyFilesChoice | null;
+  /** The run's mode (./mode.ts): Auto, Ask or Plan first. */
+  mode?: ModeChoice | null;
+  /** The chat's folder (./focus-chip.tsx); null where the server has none. */
+  focus?: FocusChoice | null;
+  /** Who can see the chat (./access-menu.tsx). */
+  access?: AccessChoice | null;
+  /** The chat is shared with others: what a run finds in My files is hidden from them, and the box says so. */
+  shared?: boolean;
   picker: PickerChoice;
-  /** Where the message's run goes (W102), for owners and admins with runners: the Where chip. */
+  /** The built-in agent's effort beside its model; null where it doesn't apply. */
+  effort?: EffortChoice | null;
+  /** Where the message's run goes: "Runs on" in the plus menu. */
   where?: WhereChoice | null;
-  /** The Where menu, opened from outside ("Start elsewhere" on a run its runner ended, W103). */
+  /** That menu, asked for from outside ("Start elsewhere" on a run its runner ended, W103). */
   whereMenuOpen?: boolean;
   onWhereMenuOpenChange?: (open: boolean) => void;
-  /** The chat's focus, a teamspace or a project (./focus-chip.tsx); null where the server has no chat focus. */
-  focus?: FocusChoice | null;
-  /** Who can see the chat, in the Tools menu (./tools-menu.tsx). */
-  access?: AccessChoice | null;
-  /** An agent is at work in this chat: Stop shows next to Send. */
+  /** An agent is at work in this chat: Stop shows while nothing is written, and Send steers the agent. */
   running: boolean;
+  /** That agent, by name: a message sent now is for it, whichever agent the box shows for the next run. */
+  atWork?: string | null;
   /**
    * The run at work is someone else's: a message sent now waits for it to end and starts the next
    * run, for this person (./run-messages.ts). Send says so, and there's nothing to queue.
@@ -152,209 +120,249 @@ export function Composer({
   heldForNext?: boolean;
   stopping: boolean;
   onStop: () => void;
-  /**
-   * This person may not stop the run (a member, someone else's run): Stop shows off, saying who
-   * can stop it. The final look waits for its board.
-   */
+  /** This person may not stop the run (a member, someone else's run): Stop shows off, saying who can. */
   stopDisabledReason?: string | null;
   /** Who can stop it instead, for the popover on the disabled Stop (W31). */
   stopBlockedBy?: StopBlock | null;
-  /** Resolves once the message is taken (sent or queued); rejects to give the text back. */
-  onSend: (message: ComposerSubmit) => Promise<void>;
+  /** Sends what is written, now or once nothing holds it. */
+  onSend: (delivery?: DeliveryMode) => void;
+  /** Who gets the next message, where other people write too: only the people, or `agent` as well. Null in a chat of one's own. */
+  audience?: { people: boolean; agent: string } | null;
+  /** The people and agents "@" offers before the files. */
+  mentionable?: readonly Mentionable[];
   placeholder: string;
-  /** No sending here, for example a chat shared to view. */
-  disabled?: boolean;
-  disabledReason?: string;
-  /** A new key (another chat) starts an empty composer. */
-  draftKey: string;
-  /**
-   * The chat that pasted and dropped files go to: its id, the chat made first when there's none
-   * yet. Without it, files can't be pasted or dropped here.
-   */
-  chatFor?: (() => Promise<string>) | null;
-  /** "Use Private files" for this chat's runs (contracts/product-api.md, "Runs and My files"), in the Tools menu. */
-  myFiles?: MyFilesChoice | null;
-  /** The run's mode (./mode.ts): Auto, Ask or Plan first; hidden while sending is off. */
-  mode?: ModeChoice | null;
-  /** The chat is shared with others: what a run finds in My files is hidden from them, and the composer says so. */
-  shared?: boolean;
-  /** Text to put back in the field (a queued message taken back to edit, W31); a new `key` puts it again. */
-  restore?: { key: number; text: string } | null;
-  /**
-   * A message that went another way (asked to go over a budget, W44): the field lets go of it and
-   * the files picked for it, if it still holds that message. A new `key` does it again.
-   */
-  release?: { key: number; content: string } | null;
-  /** Whether a message is in the field or on its way from it: words, files, dictation (./keys.ts). */
+  /** Takes the focus when it turns true, and again for every new number. */
+  autoFocus?: boolean | number;
+  /** Whether a message is in the box or on its way from it: words, files, dictation (./keys.ts). */
   onWriting?: (writing: boolean) => void;
-}) {
-  const [text, setText] = useState("");
-  const [picked, setPicked] = useState<string[]>([]);
-  const [dismissed, setDismissed] = useState<string | null>(null);
+}
+
+const NOBODY: readonly Mentionable[] = [];
+
+/** How long a message may take to go before the box says that it is on its way. */
+const SLOW_MS = 800;
+
+/** The quiet lines above and under the words. */
+const NOTE = "px-1.5 text-xs leading-4 text-muted-foreground @min-[600px]/composer:px-2";
+
+export function Composer({
+  workspaceId,
+  draftKey,
+  inPanel = false,
+  chatFor,
+  about: aboutHere = null,
+  myFiles = null,
+  mode = null,
+  focus = null,
+  access = null,
+  shared = false,
+  picker,
+  effort = null,
+  where = null,
+  whereMenuOpen,
+  onWhereMenuOpenChange,
+  running,
+  atWork = null,
+  heldForNext = false,
+  stopping,
+  onStop,
+  stopDisabledReason,
+  stopBlockedBy,
+  onSend,
+  audience = null,
+  mentionable = NOBODY,
+  placeholder,
+  autoFocus = false,
+  onWriting,
+}: ComposerProps) {
+  const drafts = draftsOf(workspaceId);
+  const fromOutside = uploadsOf(workspaceId);
+  const draft = useDraft(drafts, draftKey);
+  const { text, uploads, sending, asked } = draft;
+  const tree = useTreeState();
+  const platform = useKbdPlatform();
+  const online = useOnline();
+
+  const box = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const row = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const listId = `mentions-${useId().replace(/:/g, "")}`;
+
   const [caret, setCaret] = useState(0);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionClosedAt, setMentionClosedAt] = useState<number | null>(null);
-  const [sending, setSending] = useState(false);
-  const [dictation, setDictation] = useState<DictationState>("idle");
-  const textarea = useRef<HTMLTextAreaElement>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const listId = `mentions-${useId().replace(/:/g, "")}`;
-  const stopReasonId = `${listId}-stop`;
-  const platform = useKbdPlatform();
-  const tree = useTreeState();
-  const { workspace } = useActiveWorkspace();
-  const { uploads, add: addUploads, remove: removeUpload, clear: clearUploads } = useChatUploads(draftKey, chatFor);
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  // The Focus chip hides where the server has no projects list (404), and the row with it when Where hides too.
-  const focusOptions = useFocusOptions(workspaceId, Boolean(focus));
-  const showsFocus = Boolean(focus) && !focusOptions.missing;
-  const showsWhere = whereShown(where) !== null;
+  // Whose words the microphone takes down: they go to that draft, also when the person changes the chat or the workspace meanwhile.
+  const [dictation, setDictation] = useState<{ state: "idle" | "recording" | "transcribing"; saidFor: SaidFor }>({ state: "idle", saidFor: { workspaceId, draftKey } });
+  const dictating = dictation.state !== "idle" && sameDraft(dictation.saidFor, { workspaceId, draftKey });
 
-  // Another chat: a fresh composer.
-  const [loadedKey, setLoadedKey] = useState(draftKey);
-  if (loadedKey !== draftKey) {
-    setLoadedKey(draftKey);
-    setText("");
-    setPicked([]);
-    setDismissed(null);
+  // Another draft, in another workspace's box on Home too: nothing of the last one's caret, list or notes goes with it.
+  const here = `${workspaceId}/${draftKey}`;
+  const [shown, setShown] = useState(here);
+  if (shown !== here) {
+    setShown(here);
+    setCaret(0);
+    setMentionClosedAt(null);
     setNote(null);
   }
 
-  // A queued message taken back to edit fills the field once, and the field takes focus.
-  const [restoredKey, setRestoredKey] = useState<number | null>(null);
-  if (restore && restore.key !== restoredKey) {
-    setRestoredKey(restore.key);
-    setText(restore.text);
-  }
-  // A message asked about waits above the composer now: sending it from here would send it twice.
-  const [releasedKey, setReleasedKey] = useState<number | null>(null);
-  if (release && release.key !== releasedKey) {
-    setReleasedKey(release.key);
-    if (text.trim() === release.content.trim()) {
-      setText("");
-      setPicked([]);
-    }
-  }
-  useEffect(() => {
-    if (restoredKey === null) return;
-    const element = textarea.current;
-    element?.focus();
-    element?.setSelectionRange(element.value.length, element.value.length);
-  }, [restoredKey]);
+  const about = aboutHere?.about ?? null;
+  const files = useMemo(() => ridingFiles({ files: draft.files, uploads }, about?.id), [draft.files, uploads, about?.id]);
+  const room = roomIn({ files, uploads }, about?.id ?? null);
+  /** A new chat's first message is on its way: its words stay as they went, and nothing is added to them. */
+  const held = sending?.held === true;
 
-  // Files asked in from elsewhere (a file tab's "Add to chat"): chips here, and the field focused.
-  useEffect(() => {
-    if (disabled) return;
-    const take = () => {
-      const ids = takeAttachRequests();
-      if (!ids.length) return;
-      setPicked((previous) => [...new Set([...previous, ...ids])]);
-      setDismissed((previous) => (previous !== null && ids.includes(previous) ? null : previous));
-      // After the menu that asked has closed and let go of the focus.
-      window.setTimeout(() => textarea.current?.focus(), 0);
-    };
-    take();
-    return subscribeAttachRequests(take);
-  }, [disabled]);
+  // ------------------------------------------------------------------ what the line under the words says
 
-  const riding = activeFile && activeFile.nodeId !== dismissed ? activeFile : null;
-  const attachments = useMemo(() => {
-    const ids = [...(riding ? [riding.nodeId] : []), ...picked];
-    return [...new Set(ids)].slice(0, MAX_ATTACHMENTS);
-  }, [riding, picked]);
+  const uploading = uploadsPending(uploads);
+  const slow = useSlow(sending !== null && !held);
+  const status = dictating
+    ? dictation.state === "recording"
+      ? "Listening. Click the mic again to stop, or press Esc to cancel."
+      : "Turning your words into text"
+    : !online
+      ? asked
+        ? "No connection. Sends when it's back."
+        : "No connection. Messages wait here."
+      : asked && uploading
+        ? asked.delivery === "follow_up"
+          ? "Queues once the files are uploaded"
+          : "Sends once the files are uploaded"
+        : asked && sending
+          ? "Sends after the one before it"
+          : slow
+            ? "Sending"
+            : null;
 
-  // A run that reads My files in a shared chat: its answers are hidden from the others (contracts/chat-sharing.md).
-  const readsMyFiles = Boolean(myFiles?.on) || attachments.some((id) => isPrivateRootId(getNode(tree, id)?.rootId ?? ""));
-  const myFilesNote = shared && readsMyFiles ? "Others in this chat won't see what the agent finds in your files." : null;
+  // ------------------------------------------------------------------ the field
 
-  const mention = useMemo<Mention | null>(() => {
-    const found = mentionAt(text, caret);
-    return found && found.start !== mentionClosedAt ? found : null;
-  }, [text, caret, mentionClosedAt]);
-
-  const matches = useMemo<FileEntry[]>(() => {
-    if (!mention || !tree.loaded) return [];
-    const all = listFiles(tree).filter((entry) => !attachments.includes(entry.node.id));
-    if (!mention.query) return all.slice(0, MAX_MENTIONS);
-    // Files by the names Files shows (W74): "launch-plan", not "launch-plan.md".
-    const byName = rankByMatch(all, mention.query, (entry) => displayNameAt(entry.node.name, entry.path), MAX_MENTIONS).map(({ item }) => item);
-    if (byName.length >= MAX_MENTIONS) return byName;
-    const seen = new Set(byName.map((entry) => entry.node.id));
-    const byPath = rankByMatch(
-      all.filter((entry) => !seen.has(entry.node.id)),
-      mention.query,
-      (entry) => entry.path,
-      MAX_MENTIONS - byName.length,
-    ).map(({ item }) => item);
-    return [...byName, ...byPath];
-  }, [mention, tree, attachments]);
-
-  useEffect(() => setMentionIndex(0), [mention?.query, mention?.start]);
-
-  // The field grows with its text, up to about ten lines, and measures again when its width
-  // changes (the column appearing, resized, swapped, another chat's tab); empty, it is one line.
+  // It grows with its words, and is measured again when its width changes: the column appears, is
+  // resized, or shows another chat.
+  const says = status !== null;
   useLayoutEffect(() => {
-    if (textarea.current) fitField(textarea.current);
-  }, [text]);
+    if (field.current) fitField(field.current);
+  }, [text, says]);
   useEffect(() => {
-    const element = textarea.current;
+    const element = field.current;
     return element ? onWidthChange(element, () => fitField(element)) : undefined;
   }, []);
 
-  const syncCaret = () => setCaret(textarea.current?.selectionStart ?? 0);
+  /** Where the caret goes once the field shows its new words. */
+  const caretTo = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (caretTo.current === null) return;
+    field.current?.setSelectionRange(caretTo.current, caretTo.current);
+    caretTo.current = null;
+  });
+  const write = (next: string, at: number) => {
+    drafts.write(draftKey, next);
+    caretTo.current = at;
+    setCaret(at);
+  };
+  // What was written here before goes on at its end.
+  useLayoutEffect(() => {
+    const element = field.current;
+    element?.setSelectionRange(element.value.length, element.value.length);
+  }, [here]);
 
-  const pick = (entry: FileEntry) => {
-    if (!mention) return;
-    const next = removeMention(text, mention);
-    setText(next.text);
-    setPicked((previous) => [...previous, entry.node.id]);
-    setMentionClosedAt(null);
-    requestAnimationFrame(() => {
-      const element = textarea.current;
+  useEffect(() => {
+    if (autoFocus) field.current?.focus();
+  }, [autoFocus]);
+  // Files added from elsewhere ("Add to chat" on a file's tab).
+  useEffect(() => takesAttachRequests({ inPanel, attach: (id) => drafts.put(draftKey, { files: [{ id }] }, "last") }), [inPanel, drafts, draftKey]);
+  // The page's own words, a suggestion: all of them are selected in a field that has the focus, so typing replaces them.
+  useEffect(() => {
+    if (draft.suggested && field.current && field.current === document.activeElement) field.current.select();
+  }, [draft.suggested, text]);
+  // Something was put here from elsewhere (a queued message taken back, "Add to chat"): the person goes on in the field.
+  useEffect(() => {
+    if (!draft.cue) return;
+    drafts.cueTaken(draftKey);
+    // After the menu that asked has closed and let go of the focus.
+    window.setTimeout(() => {
+      const element = field.current;
       if (!element) return;
       element.focus();
-      element.setSelectionRange(next.caret, next.caret);
-      setCaret(next.caret);
-    });
+      element.setSelectionRange(element.value.length, element.value.length);
+      element.scrollTop = element.scrollHeight;
+    }, 0);
+  }, [draft.cue, drafts, draftKey]);
+
+  // ------------------------------------------------------------------ the @ list
+
+  const mention = useMemo<Mention | null>(() => {
+    const found = held ? null : mentionAt(text, caret);
+    return found && found.start !== mentionClosedAt ? found : null;
+  }, [text, caret, mentionClosedAt, held]);
+  const options = useMemo<MentionOption[]>(() => {
+    if (!mention) return [];
+    const riding = new Set([about?.id, ...files.map(({ id }) => id)]);
+    return mentionOptions(mention.query, mentionable, tree.loaded ? listFiles(tree).filter(({ node }) => !riding.has(node.id)) : []);
+  }, [mention, mentionable, tree, files, about?.id]);
+  useEffect(() => setMentionIndex(0), [mention?.query, mention?.start]);
+  const place = useListPlace(box, mention !== null);
+  // Two people of one name are told apart by their address, which the workspace's list of people has.
+  const twice = useMemo(() => repeatedNames(mentionable), [mentionable]);
+  const members = useQuery({ ...membersQuery(workspaceId), enabled: twice.size > 0, staleTime: 60_000 });
+  const detailOf = (option: MentionOption): string | null => {
+    if (option.kind === "file") {
+      return ancestorsOf(tree, option.id)
+        .map((ancestor) => ancestor.name)
+        .join(" / ");
+    }
+    return option.kind === "person" && twice.has(option.name) ? (members.data?.find((member) => member.userId === option.id)?.email ?? null) : null;
   };
 
-  const uploading = uploadsPending(uploads);
-  /** Files can be pasted and dropped: there's a chat (or one can be made) to hold them. */
-  const takesFiles = !disabled && chatFor !== null;
+  const pick = (option: MentionOption) => {
+    if (!mention) return;
+    const next = option.kind === "file" ? removeMention(text, mention) : insertName(text, mention, option.name);
+    if (option.kind === "file") {
+      if (room > 0) drafts.addFiles(draftKey, [{ id: option.id, name: option.name }]);
+      setNote(room > 0 ? null : refusalNote(1, 0));
+    }
+    write(next.text, next.caret);
+    setMentionClosedAt(null);
+    field.current?.focus();
+  };
+  const startMention = () => {
+    const at = field.current?.selectionStart ?? text.length;
+    const before = text.slice(0, at);
+    const insert = before && !/\s$/.test(before) ? " @" : "@";
+    write(before + insert + text.slice(at), at + insert.length);
+    setMentionClosedAt(null);
+    field.current?.focus();
+  };
+
+  // ------------------------------------------------------------------ files from outside
 
   /** Pasted, dropped or picked files: as many as the message has room for, each uploading at once. */
-  const addFiles = (files: readonly File[], folders = 0) => {
-    if (!takesFiles) return;
-    const { taken, refused } = admit(MAX_ATTACHMENTS - attachments.length - uploads.length, files);
+  const addFiles = (added: readonly File[], folders = 0) => {
+    if (held) return;
+    const { taken, refused } = admit(room, added);
     setNote(refusalNote(refused, folders));
-    addUploads(taken);
+    fromOutside.add(draftKey, taken, chatFor);
   };
-
-  /** Upload files (the + menu, ⌘U): the computer's file picker, then the same path as a drop. */
-  const openUpload = () => {
-    if (takesFiles) fileInput.current?.click();
-  };
-  const onPicked = (event: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files ?? []);
+  /** Upload files (the plus menu, ⌘U): the computer's file picker, then the same path as a drop. */
+  const openUpload = () => fileInput.current?.click();
+  const onChosen = (event: ChangeEvent<HTMLInputElement>) => {
+    const chosen = Array.from(event.target.files ?? []);
     // The same files can be picked again later.
     event.target.value = "";
-    addFiles(files);
-    textarea.current?.focus();
+    addFiles(chosen);
+    field.current?.focus();
   };
-
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!takesFiles) return;
     const images = imagesFromPaste(event.clipboardData, new Date());
     if (images.length === 0) return;
     // A screenshot is only an image; a copy that also has text (from a document) pastes its text too.
     if (!Array.from(event.clipboardData.types).includes("text/plain")) event.preventDefault();
     addFiles(images);
   };
-
   /** A file dragged from From chats: copied into this chat's files, as a dropped file is (contracts/product-api.md, "From chats"). */
   const addChatFile = async (dragged: DraggedChatFile) => {
-    const from = fromChatsStorage(workspace.id);
+    const from = fromChatsStorage(workspaceId);
     if (!from) return;
     try {
       const { blob, mediaType } = await from.getContent(dragged.nodeId);
@@ -363,317 +371,306 @@ export function Composer({
       setNote(`“${dragged.name}” couldn't be read. Try again.`);
     }
   };
-  const takesDrag = (types: readonly string[]) => carriesFiles(types) || types.includes(CHAT_FILE_DRAG_TYPE);
-
+  const takesDrag = ({ dataTransfer }: Pick<DragEvent, "dataTransfer">) => {
+    const types = Array.from(dataTransfer.types);
+    return carriesFiles(types) || types.includes(CHAT_FILE_DRAG_TYPE);
+  };
+  /** The page around the box that takes files for it (`DROPS_IN_BOX`), or the box alone. */
+  const around = () => box.current?.closest(`[${DROPS_IN_BOX}]`) ?? box.current;
   const dragProps = {
-    onDragEnter: (event: DragEvent<HTMLDivElement>) => {
-      if (!takesFiles || !takesDrag(Array.from(event.dataTransfer.types))) return;
+    onDragEnter: (event: FileDrag) => {
+      if (!takesDrag(event)) return;
       event.preventDefault();
-      setDragging(true);
+      setDragging(!held);
     },
-    onDragOver: (event: DragEvent<HTMLDivElement>) => {
-      if (!takesFiles || !takesDrag(Array.from(event.dataTransfer.types))) return;
+    onDragOver: (event: FileDrag) => {
+      if (!takesDrag(event)) return;
       event.preventDefault();
-      event.dataTransfer.dropEffect = "copy";
-      if (!dragging) setDragging(true);
+      event.dataTransfer.dropEffect = held ? "none" : "copy";
+      if (!dragging && !held) setDragging(true);
     },
-    onDragLeave: (event: DragEvent<HTMLDivElement>) => {
-      // Only when the pointer leaves the box, not when it moves between the box's own parts.
-      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+    onDragLeave: (event: FileDrag) => {
+      // Only when the pointer leaves what takes them, not when it moves between its parts.
+      if (!around()?.contains(event.relatedTarget as Node | null)) setDragging(false);
     },
-    onDrop: (event: DragEvent<HTMLDivElement>) => {
+    onDrop: (event: FileDrag) => {
       setDragging(false);
-      const chatFile = takesFiles ? decodeDraggedChatFile(event.dataTransfer.getData(CHAT_FILE_DRAG_TYPE)) : null;
-      if (chatFile) {
-        event.preventDefault();
-        void addChatFile(chatFile);
-        textarea.current?.focus();
-        return;
-      }
-      if (!takesFiles || !carriesFiles(event.dataTransfer.types)) return;
+      if (!takesDrag(event)) return;
       event.preventDefault();
-      const { files, folders } = filesFromDrop(event.dataTransfer);
-      addFiles(files, folders);
-      textarea.current?.focus();
+      const chatFile = decodeDraggedChatFile(event.dataTransfer.getData(CHAT_FILE_DRAG_TYPE));
+      if (chatFile) void addChatFile(chatFile);
+      else {
+        const { files: dropped, folders } = filesFromDrop(event.dataTransfer);
+        addFiles(dropped, folders);
+      }
+      field.current?.focus();
     },
   };
+  useDropsAround(box, dragProps);
 
-  // While the mic listens or its words are on their way, Send waits for them.
-  const dictating = dictation !== "idle";
+  // ------------------------------------------------------------------ dictation
 
-  // The chat's keys for a waiting card ask this: over a message they are never an answer.
-  const writing = text !== "" || picked.length > 0 || uploads.length > 0 || sending || dictating;
+  /** Its words go in at the caret; those said for another chat, or on another workspace's Home, at the end of what is written there. */
+  const insertSpoken = (spoken: string, saidFor: SaidFor) => {
+    const its = draftsOf(saidFor.workspaceId);
+    const written = its.get(saidFor.draftKey).text;
+    const element = sameDraft(saidFor, { workspaceId, draftKey }) ? field.current : null;
+    const from = element?.selectionStart ?? written.length;
+    const next = insertDictation(written, from, element?.selectionEnd ?? from, spoken);
+    if (!element) {
+      its.write(saidFor.draftKey, next.value);
+      return;
+    }
+    write(next.value, next.caret);
+    element.focus();
+  };
+
+  // ------------------------------------------------------------------ sending
+
+  const hasText = text.trim() !== "";
+  const canSend = hasText && !dictating && !asked && !held;
+  /** An agent gets it: in a chat of one's own always, among others when it is named. */
+  const forAgent = !audience?.people;
+  const steers = running && forAgent && !heldForNext;
+  const queues = steers && hasText;
+
+  const send = (delivery?: DeliveryMode) => {
+    // While the microphone listens, or its words are on their way, the message isn't whole yet.
+    if (dictating) return;
+    setNote(null);
+    onSend(delivery);
+  };
+
+  /**
+   * What a click on a round button does. The button goes off, or another takes its place, and the
+   * keyboard would be nowhere: the next words would be lost, and ⌘↵ would answer what is open on the page.
+   * On a touch screen it is left alone: the keyboard would come up over the chat.
+   */
+  const thenType = (press: () => void) => {
+    press();
+    if (!globalThis.matchMedia?.("(pointer: coarse)").matches) field.current?.focus();
+  };
+  /** The second half of a double click on Send, which stood here until its first half, stops nothing. */
+  const clickStop = ({ detail }: { detail: number }) => thenType(() => detail !== 2 && onStop());
+
+  useShortcut(row, STOP_SHORTCUT, onStop, { enabled: running && !stopping && !stopDisabledReason });
+
+  // The chat's keys for a waiting card ask this: over a message they are never an answer (./keys.ts).
+  const writing = holdsMessage(draft, dictating);
   useLayoutEffect(() => {
     onWriting?.(writing);
     return () => onWriting?.(false);
   }, [writing, onWriting]);
 
-  const send = async (delivery?: DeliveryMode) => {
-    const content = text.trim();
-    if (!content || sending || disabled || uploading || dictating) return;
-    const kept = { text, picked, dismissed };
-    setSending(true);
-    setText("");
-    setPicked([]);
-    try {
-      // The file in view keeps riding along (W04, W05) until the person removes its chip.
-      await onSend({
-        content,
-        attachments: [...new Set([...attachments, ...uploadedIds(uploads)])].slice(0, MAX_ATTACHMENTS),
-        ...(running ? { delivery: delivery ?? "steer" } : {}),
-      });
-      clearUploads();
-      setNote(null);
-    } catch {
-      setText(kept.text);
-      setPicked(kept.picked);
-    } finally {
-      setSending(false);
-    }
+  /** × on "About", or Esc: the page's own file goes for good, also when it was added to the message by name ("Ask about this file"). */
+  const takeAboutAway = () => {
+    if (about && !about.parts?.length && draft.files.some(({ id }) => id === about.id)) drafts.removeFile(draftKey, about.id);
+    aboutHere?.clear();
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    const action = composerKeyAction(event.nativeEvent, { mentionOpen: Boolean(mention), running, platform, hasText: text.trim() !== "" });
+  // Taken on their way down: a button's shortcut listens on the page around the box, so it would hear
+  // ⌘↵ and Esc before the field's own handler did.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as Node;
+    const inField = target === field.current;
+    const action = boxKeyAction(event.nativeEvent, {
+      from: inField ? "field" : event.currentTarget.contains(target) ? "button" : "menu",
+      mentionOpen: inField && mention !== null,
+      running: running && forAgent,
+      platform,
+      hasText,
+      about: about !== null,
+      empty: !writing,
+    });
     if (!action) return;
     event.preventDefault();
     switch (action) {
       case "send":
-        void send();
+        send();
         break;
       case "queue":
-        void send("follow_up");
+        send("follow_up");
         break;
       case "upload":
         openUpload();
         break;
       case "mention-next":
-        setMentionIndex((index) => (matches.length ? (index + 1) % matches.length : 0));
+        setMentionIndex((index) => (options.length ? (index + 1) % options.length : 0));
         break;
       case "mention-previous":
-        setMentionIndex((index) => (matches.length ? (index - 1 + matches.length) % matches.length : 0));
+        setMentionIndex((index) => (options.length ? (index - 1 + options.length) % options.length : 0));
         break;
       case "mention-pick": {
-        const entry = matches[mentionIndex];
-        if (entry) pick(entry);
+        const option = options[mentionIndex];
+        if (option) pick(option);
+        // Nothing is called that, so it is only a word with an "@": Enter sends, as ever.
+        else if (tree.loaded && event.key === "Enter") send();
         else setMentionClosedAt(mention?.start ?? null);
         break;
       }
       case "mention-close":
+        event.stopPropagation();
         setMentionClosedAt(mention?.start ?? null);
+        break;
+      case "clear-about":
+        event.stopPropagation();
+        takeAboutAway();
         break;
     }
   };
 
-  const startMention = () => {
-    const element = textarea.current;
-    if (!element) return;
-    const at = element.selectionStart ?? text.length;
-    const before = text.slice(0, at);
-    const insert = before && !/\s$/.test(before) ? " @" : "@";
-    const next = before + insert + text.slice(at);
-    setText(next);
-    setMentionClosedAt(null);
-    requestAnimationFrame(() => {
-      element.focus();
-      const position = at + insert.length;
-      element.setSelectionRange(position, position);
-      setCaret(position);
-    });
+  /** A press on an empty part of the box, or on a button that is off, is for its words. The lines around them can be selected. */
+  const onMouseDown = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target as Element;
+    if (event.defaultPrevented || event.button !== 0 || !event.currentTarget.contains(target) || target.closest("button, textarea, p")) return;
+    event.preventDefault();
+    field.current?.focus();
   };
 
-  /** Dictation's words go in at the caret, and the caret after them. */
-  const insertSpoken = (spoken: string) => {
-    const element = textarea.current;
-    const at = element?.selectionStart ?? text.length;
-    const next = insertDictation(text, at, element?.selectionEnd ?? at, spoken);
-    setText(next.value);
-    requestAnimationFrame(() => {
-      if (!element) return;
-      element.focus();
-      element.setSelectionRange(next.caret, next.caret);
-      setCaret(next.caret);
-    });
-  };
+  useFitBox(row, [focus?.value?.name, mode?.value, picker.label.text, effort?.value, running, queues, dictation.state].join("|"));
 
-  const canSend = text.trim() !== "" && !sending && !disabled && !uploading && !dictating;
-  const chips: ReactNode[] = attachments.map((nodeId) => {
-    const node = getNode(tree, nodeId);
-    // By what it is, as its tab says: a project.md its project, a MEMORY.md "Fernway memory" (features/files/item-titles.ts).
-    const name = node ? itemTitleOf(node, tree) : riding?.nodeId === nodeId ? pageStem(riding.name) : "File";
-    return (
-      <span
-        key={nodeId}
-        className="flex h-[22px] max-w-60 items-center gap-1.5 rounded-sm border border-border bg-muted pr-1 pl-1.5 text-sm text-foreground"
-      >
-        <ItemIcon
-          nodeId={node ? iconNodeId(node, fileRole(node, tree)) : nodeId}
-          size="xs"
-          fallback={
-            <NodeIcon
-              name={node?.name ?? name}
-              mediaType={node?.mediaType}
-              role={node ? fileRole(node, tree) : "page"}
-              strokeWidth={1.75}
-              className="size-3.5 shrink-0"
-            />
-          }
-        />
-        <span className="truncate">{riding?.nodeId === nodeId && riding.detail ? `${name} › ${riding.detail}` : name}</span>
-        <button
-          type="button"
-          aria-label={`Remove ${name}`}
-          className="flex size-4 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground"
-          onClick={() => {
-            if (riding?.nodeId === nodeId) setDismissed(nodeId);
-            setPicked((previous) => previous.filter((id) => id !== nodeId));
-            textarea.current?.focus();
-          }}
-        >
-          <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
-        </button>
-      </span>
-    );
-  });
-
-  for (const upload of uploads) chips.push(<UploadChip key={upload.key} upload={upload} onRemove={() => {
-    removeUpload(upload.key);
-    textarea.current?.focus();
-  }} />);
-
-  const sendTip = dictating
-    ? "Sends once your words are in"
-    : uploading
-      ? "Sends once the files are uploaded"
-      : running
-        ? heldForNext
-          ? HELD_TIP
-          : SEND_NOW_TIP
-        : "Send";
+  // A run that reads My files in a shared chat: its answers are hidden from the others (contracts/chat-sharing.md).
+  const isPrivate = (id: string) => isPrivateRootId(getNode(tree, id)?.rootId ?? "");
+  const hidesFromOthers = shared && (Boolean(myFiles?.on) || files.some(({ id }) => isPrivate(id)) || (about?.kind === "node" && isPrivate(about.id)));
 
   return (
-    <div className="@container/composer flex min-w-0 flex-col gap-1.5">
-      {/* The context row: the chat's focus and where its runs go. */}
-      {(showsFocus || showsWhere) && !disabled ? (
-        <div className="flex min-w-0 items-center gap-1 @min-[26rem]/composer:gap-2">
-          {showsFocus && focus ? <FocusChip workspaceId={workspaceId} choice={focus} returnFocus={textarea} /> : null}
-          <WhereChip where={where} open={whereMenuOpen} onOpenChange={onWhereMenuOpenChange} returnFocus={textarea} />
-        </div>
-      ) : null}
+    <div className="@container/composer min-w-0">
       <div
+        ref={box}
+        data-slot="message-box"
+        onKeyDownCapture={onKeyDown}
+        onMouseDown={onMouseDown}
         {...dragProps}
         className={cn(
-          "relative flex min-w-0 flex-col rounded-2xl border border-border bg-background shadow-[0_2px_12px_rgb(11_27_63/0.05)] focus-within:border-border-focus",
-          dragging && "border-primary bg-primary/5",
+          "relative flex min-w-0 flex-col rounded-[16px] border border-input bg-card p-2.5 @min-[600px]/composer:rounded-[20px] @min-[600px]/composer:pt-4",
+          dragging && "border-link",
         )}
       >
         {dragging ? (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-1.5 rounded-2xl text-sm font-medium text-primary"
-          >
+          <div aria-hidden className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-1.5 rounded-[inherit] bg-tint text-sm font-medium text-tint-foreground">
             <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.75} className="size-4" />
             Drop files to attach
           </div>
         ) : null}
         {mention ? (
-          <MentionList
-            listId={listId}
-            matches={matches}
-            query={mention.query}
-            activeIndex={mentionIndex}
-            loaded={tree.loaded}
-            onPick={pick}
-            folderOf={(entry) =>
-              ancestorsOf(tree, entry.node.id)
-                .map((ancestor) => ancestor.name)
-                .join(" / ")
-            }
-          />
+          <MentionList listId={listId} options={options} query={mention.query} activeIndex={mentionIndex} loaded={tree.loaded} onPick={pick} detailOf={detailOf} place={place} />
         ) : null}
-        {chips.length > 0 ? <div className="flex flex-wrap gap-1.5 px-4 pt-3">{chips}</div> : null}
-        {note ? (
-          <p role="status" className="px-3 pt-1.5 text-xs text-muted-foreground">
-            {note}
-          </p>
+
+        {about || files.length > 0 || uploads.length > 0 || note || hidesFromOthers ? (
+          <div className="flex min-w-0 flex-col gap-2 pb-3">
+            {about ? (
+              <AboutLine
+                about={about}
+                workspaceId={workspaceId}
+                onClear={() => {
+                  takeAboutAway();
+                  field.current?.focus();
+                }}
+              />
+            ) : null}
+            {files.length > 0 || uploads.length > 0 ? (
+              <ChipRow>
+                {files.map((file) => (
+                  <FileChip
+                    key={file.id}
+                    file={file}
+                    onRemove={() => {
+                      drafts.removeFile(draftKey, file.id);
+                      field.current?.focus();
+                    }}
+                  />
+                ))}
+                {uploads.map((upload) => (
+                  <UploadChip
+                    key={upload.key}
+                    upload={upload}
+                    onRemove={() => {
+                      fromOutside.remove(upload, chatFor);
+                      field.current?.focus();
+                    }}
+                  />
+                ))}
+              </ChipRow>
+            ) : null}
+            {note ? (
+              <p role="status" className={NOTE}>
+                {note}
+              </p>
+            ) : null}
+            {hidesFromOthers ? (
+              <p role="note" className={cn(NOTE, "flex items-start gap-1.5")}>
+                <HugeiconsIcon icon={UserLock01Icon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />
+                Others in this chat won't see what the agent finds in your files.
+              </p>
+            ) : null}
+          </div>
         ) : null}
-        {myFilesNote ? (
-          <p role="note" className="flex items-center gap-1.5 px-3 pt-1.5 text-xs text-muted-foreground">
-            <HugeiconsIcon icon={UserLock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-            {myFilesNote}
-          </p>
-        ) : null}
-        {dictating ? (
-          <p role="status" className="px-3 pt-1.5 text-xs text-muted-foreground">
-            {dictation === "recording" ? "Listening. Click the mic again to stop, or press Esc to cancel." : "Turning your words into text"}
-          </p>
-        ) : null}
+
         <textarea
-          ref={textarea}
+          ref={field}
           data-message-box
           aria-label="Message"
+          dir="auto"
           rows={1}
           value={text}
-          disabled={disabled}
-          placeholder={disabled ? (disabledReason ?? placeholder) : placeholder}
+          readOnly={held}
+          placeholder={placeholder}
           onChange={(event) => {
-            setText(event.target.value);
-            setCaret(event.target.selectionStart ?? event.target.value.length);
-            if (mentionClosedAt !== null && !mentionAt(event.target.value, event.target.selectionStart ?? 0)) setMentionClosedAt(null);
+            const { value } = event.target;
+            const at = event.target.selectionStart ?? value.length;
+            drafts.write(draftKey, value);
+            setCaret(at);
+            if (mentionClosedAt !== null && !mentionAt(value, at)) setMentionClosedAt(null);
           }}
-          onKeyDown={onKeyDown}
           onPaste={onPaste}
-          onKeyUp={syncCaret}
-          onClick={syncCaret}
-          onSelect={syncCaret}
+          onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
           onBlur={() => setMentionClosedAt(mention?.start ?? null)}
-          onFocus={() => setMentionClosedAt(null)}
-          // The @ list is a combobox popup: focus stays here, the highlighted file is the active descendant.
-          {...comboboxFieldProps(listId, Boolean(mention), mentionIndex, matches.length)}
-          className="max-h-[200px] min-h-[72px] resize-none bg-transparent px-4 pt-3 pb-2 text-sm leading-[22px] text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
+          onFocus={(event) => {
+            setMentionClosedAt(null);
+            const { currentTarget } = event;
+            // After the click that gave it the focus has put the caret where it was, unless a key came first.
+            if (drafts.get(draftKey).suggested) window.setTimeout(() => drafts.get(draftKey).suggested && currentTarget.select(), 0);
+          }}
+          // The @ list is a combobox popup: focus stays here, the highlighted option is the active descendant.
+          {...comboboxFieldProps(listId, mention !== null, mentionIndex, options.length)}
+          className={cn(
+            "max-h-[228px] resize-none bg-transparent px-1.5 pt-px pb-[7px] text-[15px] leading-[22px] text-foreground caret-primary outline-none placeholder:text-muted-foreground @min-[600px]/composer:max-h-[248px] @min-[600px]/composer:px-2 @min-[600px]/composer:pt-0 @min-[600px]/composer:pb-2 @min-[600px]/composer:text-md @min-[600px]/composer:leading-6",
+            // The line under the words takes the room that is free there anyway, so the box doesn't jump.
+            says ? "min-h-[30px] @min-[600px]/composer:min-h-10" : "min-h-[52px] @min-[600px]/composer:min-h-[62px]",
+          )}
         />
-        <input ref={fileInput} type="file" multiple hidden tabIndex={-1} aria-hidden onChange={onPicked} />
-        <div className="flex min-w-0 flex-wrap items-center gap-x-0.5 gap-y-1 px-2 pb-2 @min-[26rem]/composer:gap-x-1 @min-[26rem]/composer:px-3 @min-[26rem]/composer:pb-3">
-          <div className="@container/model flex min-w-32 flex-1 items-center gap-0.5 @min-[26rem]/composer:gap-1">
-            <AddMenu
-              disabled={disabled}
-              onUpload={openUpload}
-              uploadOff={takesFiles ? null : "Files can't be added here"}
-              onAddFiles={startMention}
-              returnFocus={textarea}
-            />
-            <ToolsMenu access={access} myFiles={myFiles} disabled={disabled} returnFocus={textarea} />
-            <ModelPicker {...picker} disabled={disabled} returnFocus={textarea} />
+        <p role="status" className={cn(NOTE, "pb-1.5 empty:hidden")}>
+          {status}
+        </p>
+
+        <input ref={fileInput} type="file" multiple hidden tabIndex={-1} aria-hidden onChange={onChosen} />
+        <div ref={row} className="group/box-row flex h-8 min-w-0 items-center justify-between gap-1">
+          <div className="flex shrink-0 items-center @min-[600px]/composer:gap-1">
+            <span className="mr-1 flex @min-[600px]/composer:mr-0">
+              <AddMenu
+                onUpload={openUpload}
+                onAddFiles={startMention}
+                where={where}
+                whereOpen={whereMenuOpen}
+                onWhereOpenChange={onWhereMenuOpenChange}
+                access={access}
+                myFiles={myFiles}
+                returnFocus={field}
+              />
+            </span>
+            {focus ? <FocusChip workspaceId={workspaceId} choice={focus} returnFocus={field} /> : null}
+            {mode ? <ModeChip choice={mode} returnFocus={field} /> : null}
           </div>
-          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-0.5 @min-[26rem]/composer:gap-1">
-            {mode && !disabled ? <ModeChip choice={mode} returnFocus={textarea} /> : null}
-            {/* The mic (stream C's DictationControl): its words go in at the caret. */}
-            <DictationControl onText={insertSpoken} disabled={disabled || sending} onStateChange={setDictation} />
-            {running ? (
-              <StopButton stopping={stopping} onStop={onStop} disabledReason={stopDisabledReason} blockedBy={stopBlockedBy} reasonId={stopReasonId} />
-            ) : null}
-            {/* While an agent works, ↵ steers it and this queues a follow-up (./steer-send.tsx). */}
-            {running && !heldForNext ? <QueueButton disabled={!canSend} uploading={uploading} onQueue={() => void send("follow_up")} /> : null}
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    aria-label={running && !heldForNext ? "Send now" : "Send"}
-                    aria-keyshortcuts="Enter"
-                    variant={running ? "outline" : "default"}
-                    disabled={!canSend}
-                    onClick={() => void send()}
-                    size="icon-lg"
-                    className="rounded-full"
-                  />
-                }
-              >
-                <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={1.75} aria-hidden />
-              </TooltipTrigger>
-              <TooltipContent className="flex items-center gap-1.5">
-                {sendTip}
-                <Kbd keys="enter" />
-              </TooltipContent>
-            </Tooltip>
+          <div className="flex shrink-0 items-center gap-1 group-data-[hide~=effort]/box-row:min-w-0 group-data-[hide~=effort]/box-row:shrink">
+            <ModelPicker {...picker} returnFocus={field} />
+            {effort ? <EffortChip choice={effort} returnFocus={field} /> : null}
+            <DictationControl draftKey={draftKey} onText={insertSpoken} disabled={held} onStateChange={(state, saidFor) => setDictation({ state, saidFor })} returnFocus={field} />
+            {queues ? <QueueButton disabled={!canSend} onQueue={() => thenType(() => send("follow_up"))} /> : null}
+            {running && !hasText ? (
+              <StopButton stopping={stopping} onStop={clickStop} disabledReason={stopDisabledReason} blockedBy={stopBlockedBy} reasonId={`${listId}-stop`} />
+            ) : (
+              <SendButton canSend={canSend} waiting={asked !== null || held || (slow && !hasText)} label={steers ? "Send now" : "Send"} tip={sendTip({ audience, running, heldForNext, atWork })} onSend={() => thenType(send)} />
+            )}
           </div>
         </div>
       </div>
@@ -681,208 +678,16 @@ export function Composer({
   );
 }
 
-
-/**
- * A pasted or dropped file in the composer: a thumbnail for an image, its upload's progress, and
- * ×. A failed one says why (its title, and to screen readers) and is left out of the message.
- */
-export function UploadChip({ upload, onRemove }: { upload: ChatUpload; onRemove: () => void }) {
-  const failed = upload.status === "failed";
-  const percent = Math.round(upload.progress * 100);
-  const state = failed ? (upload.error ?? "Not uploaded") : upload.status === "uploading" ? `Uploading, ${percent}%` : "Uploaded";
-  return (
-    <span
-      data-upload={upload.status}
-      title={`${upload.name} · ${sizeLabel(upload.size)}${failed ? ` · ${state}` : ""}`}
-      className={cn(
-        "relative flex h-[22px] max-w-60 items-center gap-1.5 overflow-hidden rounded-sm border bg-muted pr-1 pl-1 text-sm",
-        failed ? "border-destructive/50 text-destructive" : "border-border text-foreground",
-      )}
-    >
-      {upload.preview ? (
-        <img src={upload.preview} alt="" className="size-4 shrink-0 rounded-[3px] object-cover" />
-      ) : (
-        <NodeIcon name={upload.name} mediaType={upload.type || null} role="file" strokeWidth={1.75} className="size-3.5 shrink-0" />
-      )}
-      <span className="truncate">{upload.name}</span>
-      {upload.status === "uploading" ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{percent}%</span> : null}
-      {failed ? <span className="shrink-0 text-xs">Failed</span> : null}
-      <span className="sr-only">{state}</span>
-      <button
-        type="button"
-        aria-label={`Remove ${upload.name}`}
-        className="flex size-4 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground"
-        onClick={onRemove}
-      >
-        <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
-      </button>
-      {upload.status === "uploading" ? (
-        <span
-          aria-hidden
-          className="absolute bottom-0 left-0 h-0.5 bg-primary transition-[width]"
-          style={{ width: `${Math.max(4, percent)}%` }}
-        />
-      ) : null}
-    </span>
-  );
-}
-
-/** The @ list: a listbox whose options the field points at (./combobox.ts). */
-/**
- * Stop, beside Send while an agent runs (⌘.). For someone who may not stop the run (a member, on
- * someone else's run) it shows off, saying who can stop it; the final look waits for its board.
- */
-export function StopButton({
-  stopping,
-  onStop,
-  disabledReason,
-  blockedBy,
-  reasonId,
-}: {
-  stopping: boolean;
-  onStop: () => void;
-  disabledReason?: string | null;
-  /** Who can stop it instead: the popover W31 shows on hover. */
-  blockedBy?: StopBlock | null;
-  reasonId: string;
-}) {
-  const platform = useKbdPlatform();
-  const square = <span aria-hidden className="size-2.5 shrink-0 rounded-[2px] bg-current" data-icon="inline-start" />;
-  if (!disabledReason) {
-    return (
-      <Button aria-label="Stop the agent" shortcut={STOP_SHORTCUT} loading={stopping} onClick={onStop} className="pl-2.25">
-        {square}
-      </Button>
-    );
-  }
-  if (blockedBy) {
-    // W31: Stop shows off, and hovering it (or focusing it) says who can stop the run. A disabled
-    // button takes no pointer, so the hover goes to a plain wrapper; screen readers get the reason
-    // as the button's description.
-    return (
-      <>
-        <Popover>
-          <PopoverTrigger openOnHover delay={150} nativeButton={false} render={<span className="inline-flex" />}>
-            <Button aria-label="Stop the agent" disabled focusableWhenDisabled aria-describedby={reasonId} variant="secondary" className="pr-1.5 pl-2.25">
-              <span aria-hidden className="size-2.5 shrink-0 rounded-[2px] bg-current" data-icon="inline-start" />
-              <Kbd aria-hidden variant="quiet" size="sm">
-                {formatShortcut(STOP_SHORTCUT, platform)}
-              </Kbd>
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent side="top" align="end" className="w-68 gap-2.5 p-3">
-            <span className="text-sm font-semibold text-foreground">You can't stop {blockedBy.owner}'s run</span>
-            <div className="flex flex-col gap-1.5">
-              {blockedBy.people.map((person) => (
-                <span key={person.name} className="flex items-center gap-2 text-xs">
-                  <Avatar size="2xs" className="size-4.5" aria-hidden>
-                    <AvatarFallback className="text-[8px] leading-2.5">{initials(person.name)}</AvatarFallback>
-                  </Avatar>
-                  <span className="text-foreground">{person.name}</span>
-                  <span className="text-muted-foreground">{person.does}</span>
-                </span>
-              ))}
-              <span className="flex items-center gap-2 text-xs">
-                <span className="flex size-4.5 shrink-0 items-center justify-center">
-                  <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
-                </span>
-                <span className="text-foreground">Owners and admins</span>
-              </span>
-            </div>
-            <span className="h-px shrink-0 bg-border" />
-            <span className="text-xs text-muted-foreground">Your message sends when the run ends.</span>
-          </PopoverContent>
-        </Popover>
-        <span id={reasonId} className="sr-only">
-          {disabledReason}
-        </span>
-      </>
-    );
-  }
-  // A disabled button takes no pointer, so the hover goes to a plain wrapper; keyboard and screen
-  // reader users get the reason as the button's description.
-  return (
-    <>
-      <Tooltip>
-        <TooltipTrigger render={<span className="inline-flex" />}>
-          <Button aria-label="Stop the agent" disabled focusableWhenDisabled aria-describedby={reasonId} className="pl-2.25">
-            {square}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{disabledReason}</TooltipContent>
-      </Tooltip>
-      <span id={reasonId} className="sr-only">
-        {disabledReason}
-      </span>
-    </>
-  );
-}
-
-export function MentionList({
-  listId,
-  matches,
-  query,
-  activeIndex,
-  loaded,
-  onPick,
-  folderOf,
-}: {
-  listId: string;
-  matches: readonly FileEntry[];
-  query: string;
-  activeIndex: number;
-  loaded: boolean;
-  onPick: (entry: FileEntry) => void;
-  folderOf: (entry: FileEntry) => string;
-}) {
-  // Keep the highlighted file in view as ↑ and ↓ move through a long list.
+/** Whether something has been going on for longer than a moment. */
+function useSlow(on: boolean): boolean {
+  const [slow, setSlow] = useState(false);
   useEffect(() => {
-    document.getElementById(comboboxOptionId(listId, activeIndex))?.scrollIntoView({ block: "nearest" });
-  }, [listId, activeIndex]);
-  return (
-    <div
-      id={listId}
-      role="listbox"
-      aria-label="Files"
-      className="absolute right-0 bottom-full left-0 z-20 mb-1 flex max-h-72 flex-col overflow-y-auto rounded-lg border border-foreground/10 bg-popover p-1 text-popover-foreground shadow-popover"
-    >
-      <div className="px-1.5 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">Add a file</div>
-      {matches.length === 0 ? (
-        <div className="px-1.5 py-1.5 text-sm text-muted-foreground">
-          {!loaded ? "Loading files" : query ? `No files match “${query}”` : "No files yet"}
-        </div>
-      ) : (
-        matches.map((entry, index) => {
-          const name = displayNameAt(entry.node.name, entry.path);
-          const ranges = query ? (rankByMatch([entry], query, () => name)[0]?.match.ranges ?? []) : [];
-          return (
-            <div
-              key={entry.node.id}
-              id={comboboxOptionId(listId, index)}
-              role="option"
-              aria-selected={index === activeIndex}
-              // Keep focus in the field: the list is only a helper for it.
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => onPick(entry)}
-              className={cn(
-                "flex h-7 shrink-0 cursor-default items-center gap-2 rounded-sm px-1.5 text-left text-sm text-foreground",
-                index === activeIndex ? "bg-accent" : "hover:bg-accent",
-              )}
-            >
-              <NodeIcon
-                name={entry.node.name}
-                mediaType={entry.node.mediaType}
-                role={fileRoleAt(entry.node.name, entry.path)}
-                className="size-4 shrink-0 text-muted-foreground"
-              />
-              <span className="min-w-0 truncate">
-                <CommandHighlight text={name} ranges={ranges} />
-              </span>
-              <span className="ml-auto min-w-0 shrink truncate pl-3 text-xs text-muted-foreground">{folderOf(entry)}</span>
-            </div>
-          );
-        })
-      )}
-    </div>
-  );
+    if (!on) return;
+    const timer = window.setTimeout(() => setSlow(true), SLOW_MS);
+    return () => {
+      window.clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [on]);
+  return on && slow;
 }

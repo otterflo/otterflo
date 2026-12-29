@@ -18,11 +18,11 @@ export function TeamMemoryLine({ workspaceId, team }: { workspaceId: string; tea
   const file = node?.kind === "file" ? node : undefined;
   const open = (history: boolean) => {
     if (!file) return;
-    if (history) filesStore(workspaceId).setHistoryOpen(true);
+    if (history) filesStore(workspaceId).openHistory(file.id);
     void navigate(at.file({ id: file.id, name: file.name }));
   };
   return (
-    <div className="flex items-center gap-2 rounded-lg border border-border bg-sidebar px-3 py-2">
+    <div className="flex items-center gap-2 rounded-lg border border-border bg-muted px-3 py-2">
       <div className="flex min-w-0 flex-1 flex-col">
         <span className="text-sm font-medium">Team memory</span>
         <code className="truncate text-xs text-muted-foreground">{file ? path : `No ${path} yet`}</code>

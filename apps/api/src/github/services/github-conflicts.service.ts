@@ -4,6 +4,7 @@ import type { Repository } from 'typeorm';
 import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
 import { GITHUB_PROVIDER, type GithubProvider, mergesOf, ProviderError } from '../lib/github-provider.js';
 import type { MountEntry } from '../lib/mount-entries.js';
+import { pullSince } from '../lib/shared-pull.js';
 import { GithubInstallationsService, linkOf } from './github-installations.service.js';
 import { GithubWatchService } from './github-watch.service.js';
 
@@ -44,13 +45,14 @@ export class GithubConflictsService implements OnModuleDestroy {
 
   /**
    * A push moved `baseBranch` of a mount to `baseSha`: its watched open pull requests are read
-   * soon. Returns how many will be.
+   * soon, of many the ones changed last, as for whether they merge. Returns how many will be.
    */
   async baseMoved(mount: Pick<MountEntry, 'id'>, baseBranch: string, baseSha: string): Promise<number> {
     if (!mergesOf(this.provider)) return 0;
     const rows = await this.branches.find({
       where: { mountId: mount.id, baseBranch, watch: true, prState: 'open' },
       select: { id: true, prNumber: true },
+      order: { updatedAt: 'DESC' },
       take: CONFLICT_PULLS_PER_PUSH,
     });
     const ids = rows.filter((row) => row.prNumber !== null).map((row) => row.id);
@@ -61,9 +63,10 @@ export class GithubConflictsService implements OnModuleDestroy {
   private later(ids: string[], baseSha: string, attempt: number): void {
     const delay = this.delays[attempt];
     if (delay === undefined) return;
+    const since = Date.now();
     const timer = setTimeout(() => {
       this.timers.delete(timer);
-      void this.read(ids, baseSha, attempt).catch((error: unknown) => this.logger.warn(`Conflict reads failed: ${error instanceof Error ? error.message : String(error)}`));
+      void this.read(ids, baseSha, attempt, since).catch((error: unknown) => this.logger.warn(`Conflict reads failed: ${error instanceof Error ? error.message : String(error)}`));
     }, delay);
     timer.unref?.();
     this.timers.add(timer);
@@ -72,8 +75,9 @@ export class GithubConflictsService implements OnModuleDestroy {
   /**
    * Reads each pull request once: `dirty` notes a conflict, `unknown` (or GitHub out of reach)
    * reads it again after the next delay, anything else is done. Returns the ids read again later.
+   * One read since `since` already for whether it merges (MergeStatesService) isn't read again.
    */
-  async read(ids: readonly string[], baseSha: string, attempt: number): Promise<string[]> {
+  async read(ids: readonly string[], baseSha: string, attempt: number, since = Date.now()): Promise<string[]> {
     const merges = mergesOf(this.provider);
     if (!merges) return [];
     const again: string[] = [];
@@ -84,7 +88,7 @@ export class GithubConflictsService implements OnModuleDestroy {
       if (!this.installations.connected(installation, row.mount.installationId)) continue;
       let pull;
       try {
-        pull = await merges.pull(linkOf(installation!), row.mount.repo, row.prNumber);
+        pull = await pullSince(merges, linkOf(installation!), row.mount.repo, row.prNumber, since);
       } catch (error) {
         if (error instanceof ProviderError && error.transient) again.push(id);
         continue;

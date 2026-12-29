@@ -28,7 +28,7 @@ function useKbdPlatform(): ShortcutPlatform {
  * Key chips, Inter 11px medium (docs/design.md, "Keyboard shortcuts on buttons").
  * - outline: on its own, in search fields and tooltips. 18px, gray with a 1px line.
  * - quiet: inside outline, secondary, ghost and soft destructive buttons.
- * - inverse: inside filled buttons, white at 18% in both themes.
+ * - inverse: inside filled buttons and on people's own colors: the button's text color, at 18%.
  */
 const kbdVariants = cva(
   "pointer-events-none inline-flex w-fit shrink-0 items-center justify-center font-sans text-2xs font-medium whitespace-nowrap select-none",
@@ -38,7 +38,7 @@ const kbdVariants = cva(
         outline:
           "border border-border bg-muted text-muted-foreground in-data-[slot=tooltip-content]:border-0 in-data-[slot=tooltip-content]:bg-background/14 in-data-[slot=tooltip-content]:text-background/85",
         quiet: "bg-kbd text-kbd-foreground",
-        inverse: "bg-white/18 text-white",
+        inverse: "bg-current/18",
       },
       size: {
         default: "h-[18px] min-w-[18px] rounded-sm px-[5px]",

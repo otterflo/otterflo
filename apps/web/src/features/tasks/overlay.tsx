@@ -1,9 +1,10 @@
-import { lazy, Suspense, useState } from "react";
+import { Suspense, useState } from "react";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { lazyPart } from "@/lib/lazy-part";
 import { useQuickCreateKey } from "./quick-create";
 import { useTasksUi } from "./tasks-ui";
 
-const TaskDialogs = lazy(() => import("./task-dialogs").then((module) => ({ default: module.TaskDialogs })));
+const TaskDialogs = lazyPart(() => import("./task-dialogs").then((module) => ({ default: module.TaskDialogs })));
 
 /**
  * The task composer and the new project dialog on every screen (the shell's `overlays` slot): C

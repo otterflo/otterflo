@@ -86,7 +86,7 @@ describe("safe Markdown", () => {
 
   it("shows keyboard focus on links one shade darker, never a browser ring", () => {
     const link = /<a [^>]*class="([^"]*)"[^>]*>docs<\/a>/.exec(render("[docs](https://example.com/docs)"))?.[1] ?? "";
-    expect(link.split(" ")).toEqual(expect.arrayContaining(["outline-none", "focus-visible:text-primary-hover", "focus-visible:underline"]));
+    expect(link.split(" ")).toEqual(expect.arrayContaining(["outline-none", "focus-visible:underline", "focus-visible:decoration-2"]));
     expect(link).not.toMatch(/ring/);
   });
 

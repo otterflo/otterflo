@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { withRun } from "../run-state";
 import type { RunStreamOptions, RunStreamStatus } from "../run-stream";
 import { parseRunEvent, type Approval, type Run } from "../run-types";
 import { RunsStore, type RunsStoreApi, type RunsStoreChange, type RunStreamLike } from "../runs-store";
@@ -206,5 +207,84 @@ describe("runs store", () => {
     expect(streams.map((stream) => stream.options.runId)).toEqual(["run-1"]);
     streams[0]!.emit("run.failed", { error: "The runner stopped." });
     expect(store.getActiveRuns().map((item) => item.runId)).toEqual(["run-2"]);
+  });
+});
+
+describe("what a run changed", () => {
+  const NOW = Date.parse("2026-11-22T09:02:00.000Z");
+  const ended = (partial: Partial<Run> = {}) => run({ status: "finished", finishedAt: "2026-11-22T09:01:59.000Z", changedFiles: ["/General/Plan.md"], fileChanges: null, ...partial });
+  const counted = ended({
+    fileChanges: { files: [{ nodeId: "n1", path: "/General/Plan.md", version: 2, baseVersion: 1, added: 3, removed: 1 }], added: 3, removed: 1, countedAt: "2026-11-22T09:02:04.000Z" },
+  });
+  const reads = (answers: Array<Run | Error>) => {
+    const getRun = vi.fn(async () => {
+      const answer = answers.length > 1 ? answers.shift()! : answers[0]!;
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
+    return { getRun, ...setup({ getRun }) };
+  };
+
+  beforeEach(() => void vi.useFakeTimers({ now: NOW }));
+  afterEach(() => void vi.useRealTimers());
+
+  it("is read again after 2, 6 and 15 seconds, until the answer has it", async () => {
+    const { store, getRun } = reads([ended(), ended(), counted]);
+    store.watch("run-1");
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(getRun).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(getRun).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(getRun).toHaveBeenCalledTimes(3);
+    expect(store.getRun("run-1").run?.fileChanges?.files).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getRun).toHaveBeenCalledTimes(3);
+  });
+
+  it("isn't asked for more than three times, a read that failed counted", async () => {
+    const { store, getRun } = reads([ended(), new Error("offline"), ended()]);
+    store.watch("run-1");
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(getRun).toHaveBeenCalledTimes(4);
+  });
+
+  it("isn't asked for when the run ended long ago, changed nothing, or the server doesn't count", async () => {
+    for (const answer of [ended({ finishedAt: "2026-11-22T08:00:00.000Z" }), ended({ changedFiles: [] }), ended({ fileChanges: undefined }), ended({ contentHidden: true }), run()]) {
+      const { store, getRun } = reads([answer]);
+      store.watch("run-1");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(getRun).toHaveBeenCalledTimes(1);
+      store.dispose();
+    }
+  });
+
+  it("is asked for when the run ended while this tab looked, whatever its clock says", async () => {
+    const { store, streams, getRun } = reads([run(), ended({ finishedAt: "2026-11-22T08:00:00.000Z" }), counted]);
+    store.watch("run-1");
+    await vi.advanceTimersByTimeAsync(0);
+    streams[0]!.emit("run.finished", { status: "finished", summary: null, usage: null, changedFiles: ["/General/Plan.md"], conflicts: [] });
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(getRun).toHaveBeenCalledTimes(3);
+    expect(store.getRun("run-1").run?.fileChanges).toEqual(counted.fileChanges);
+  });
+
+  it("stays when a list of runs, which doesn't carry it, is read later", async () => {
+    const { store } = reads([counted]);
+    store.watch("run-1");
+    await vi.advanceTimersByTimeAsync(0);
+    store.setListedRuns([run()]);
+    expect(store.getRun("run-1").run?.fileChanges).toEqual(counted.fileChanges);
+    // A later answer that has none says so: the file is gone, or this reader can't open it any more.
+    expect(withRun(store.getRun("run-1"), ended()).run?.fileChanges).toBeNull();
+  });
+
+  it("isn't read after a workspace was left", async () => {
+    const { store, getRun } = reads([ended()]);
+    store.watch("run-1");
+    await vi.advanceTimersByTimeAsync(0);
+    store.dispose();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getRun).toHaveBeenCalledTimes(1);
   });
 });

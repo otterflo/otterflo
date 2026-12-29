@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { personKey, storagePerson } from "@/lib/person-storage";
-import { isBoolean, isStringArray, readStored, writeStored } from "@/lib/local-storage";
-import { keepVersion, keepVersions, parseKept, type KeptVersions } from "./review";
+import { isStringArray, readStored, writeStored } from "@/lib/local-storage";
 import { HOME_ID } from "./home/home-tab";
 import {
   activateTab,
@@ -23,6 +22,15 @@ export type EditIntent =
   | { mode: "rename"; nodeId: string }
   | { mode: "create"; parentId: string; kind: "file" | "folder" };
 
+/** A file whose History is open. */
+export interface OpenHistory {
+  id: string;
+  /** In the change it shows. Null: the newest. */
+  version: number | null;
+  /** The page compares what was there before that change with what is there now. */
+  withNow: boolean;
+}
+
 /** Unsaved text, and the version it was based on (the save's `baseVersion`). */
 export interface Draft {
   text: string;
@@ -31,21 +39,19 @@ export interface Draft {
 
 /**
  * The files screen's state for one workspace: open tabs, the tree's open folders and selection,
- * edits in progress and what the person kept. Tabs, open folders, kept versions and the history
- * drawer are remembered on this device.
+ * edits in progress and what the person kept. Tabs, open folders and kept versions are remembered on
+ * this device.
  */
 export interface FilesState {
   tabs: TabsState;
   expanded: ReadonlySet<string>;
   selectedId: string | null;
   edit: EditIntent | null;
-  historyOpen: boolean;
+  /** One at a time: it has the chat's place. */
+  history: OpenHistory | null;
   /** Per file: preview or edit. Markdown and sheets start in preview, other text in edit. */
   modes: Readonly<Record<string, "preview" | "edit">>;
-  /** Per file: an older version opened from the history. Absent for the newest. */
-  viewing: Readonly<Record<string, number>>;
   drafts: Readonly<Record<string, Draft>>;
-  kept: KeptVersions;
 }
 
 function without<T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> {
@@ -62,9 +68,11 @@ function retained<T>(record: Readonly<Record<string, T>>, exists: (id: string) =
 }
 
 export class FilesStore {
-  readonly #keys: { tabs: string; expanded: string; kept: string; history: string };
+  readonly #keys: { tabs: string; expanded: string };
   readonly #listeners = new Set<() => void>();
   #state: FilesState;
+  /** The file just made here, until its editor comes up or something else is opened. */
+  #made: string | null = null;
 
   readonly #workspaceId: string;
 
@@ -75,8 +83,6 @@ export class FilesStore {
     this.#keys = {
       tabs: personKey(`${prefix}.tabs`),
       expanded: personKey(`${prefix}.expanded`),
-      kept: personKey(`${prefix}.kept`),
-      history: personKey(`${prefix}.history`),
     };
     const tabs = parseTabs(readStored<unknown>(this.#keys.tabs, emptyTabs, (value): value is unknown => true));
     this.#state = {
@@ -84,11 +90,9 @@ export class FilesStore {
       expanded: new Set(readStored(this.#keys.expanded, [], isStringArray)),
       selectedId: tabs.active,
       edit: null,
-      historyOpen: readStored(this.#keys.history, false, isBoolean),
+      history: null,
       modes: {},
-      viewing: {},
       drafts: {},
-      kept: parseKept(readStored<unknown>(this.#keys.kept, {}, (value): value is unknown => true)),
     };
   }
 
@@ -103,10 +107,6 @@ export class FilesStore {
     const next = { ...this.#state, ...patch };
     if (patch.tabs && patch.tabs !== this.#state.tabs) writeStored(this.#keys.tabs, patch.tabs);
     if (patch.expanded && patch.expanded !== this.#state.expanded) writeStored(this.#keys.expanded, [...patch.expanded]);
-    if (patch.kept && patch.kept !== this.#state.kept) writeStored(this.#keys.kept, patch.kept);
-    if (patch.historyOpen !== undefined && patch.historyOpen !== this.#state.historyOpen) {
-      writeStored(this.#keys.history, patch.historyOpen);
-    }
     this.#state = next;
     for (const listener of this.#listeners) listener();
   }
@@ -118,8 +118,21 @@ export class FilesStore {
   openFile(id: string, options: { background?: boolean; reveal?: readonly string[]; preview?: boolean } = {}): void {
     const tabs = openTab(this.#state.tabs, id, { background: options.background, preview: options.preview });
     if (!options.background) recordTabUse("files", this.#workspaceId, id);
+    if (!options.background && id !== this.#made) this.#made = null;
     const expanded = options.reveal?.length ? this.#expand(options.reveal) : this.#state.expanded;
     this.#set({ tabs, expanded, selectedId: options.background ? this.#state.selectedId : id });
+  }
+
+  /** A file was made here: its editor takes the cursor as it comes up. */
+  made(id: string): void {
+    this.#made = id;
+  }
+
+  /** Whether a file was just made here. It says so once, to the editor that comes up first. */
+  takeMade(id: string): boolean {
+    if (this.#made !== id) return false;
+    this.#made = null;
+    return true;
   }
 
   closeFile(id: string): void {
@@ -128,7 +141,6 @@ export class FilesStore {
       tabs,
       selectedId: this.#state.selectedId === id ? tabs.active : this.#state.selectedId,
       modes: without(this.#state.modes, id),
-      viewing: without(this.#state.viewing, id),
       drafts: without(this.#state.drafts, id),
     });
   }
@@ -138,7 +150,6 @@ export class FilesStore {
     this.#set({
       tabs: closeOtherTabs(this.#state.tabs, id),
       modes: keep(this.#state.modes) as FilesState["modes"],
-      viewing: keep(this.#state.viewing) as FilesState["viewing"],
       drafts: keep(this.#state.drafts) as FilesState["drafts"],
     });
   }
@@ -151,6 +162,7 @@ export class FilesStore {
 
   activate(id: string): void {
     recordTabUse("files", this.#workspaceId, id);
+    if (id !== this.#made) this.#made = null;
     this.#set({ tabs: activateTab(this.#state.tabs, id), selectedId: id });
   }
 
@@ -165,9 +177,8 @@ export class FilesStore {
   }
 
   /**
-   * Drops tabs, selection, edits, open folders, unsaved drafts, modes and old versions in view for
-   * files that are gone. A draft of a deleted file can't be saved, and it would keep the page
-   * asking before every unload.
+   * Drops tabs, selection, edits, open folders, unsaved drafts and modes for files that are gone. A
+   * draft of a deleted file can't be saved, and it would keep the page asking before every unload.
    */
   prune(exists: (id: string) => boolean): void {
     const state = this.#state;
@@ -178,15 +189,13 @@ export class FilesStore {
     const expandedGone = [...state.expanded].some((id) => !exists(id));
     const drafts = retained(state.drafts, exists);
     const modes = retained(state.modes, exists);
-    const viewing = retained(state.viewing, exists);
     const unchanged =
       tabs === state.tabs &&
       selectedId === state.selectedId &&
       !editGone &&
       !expandedGone &&
       drafts === state.drafts &&
-      modes === state.modes &&
-      viewing === state.viewing;
+      modes === state.modes;
     if (unchanged) return;
     this.#set({
       tabs,
@@ -194,7 +203,6 @@ export class FilesStore {
       edit: editGone ? null : edit,
       drafts,
       modes,
-      viewing,
       ...(expandedGone ? { expanded: new Set([...state.expanded].filter(exists)) } : {}),
     });
   }
@@ -226,18 +234,20 @@ export class FilesStore {
     this.#set({ edit, expanded });
   }
 
-  setHistoryOpen(open: boolean): void {
-    this.#set({ historyOpen: open });
+  /**
+   * Opens a file's History, at the change a version belongs to or at the newest. The file has to be on
+   * the page, or come there now: it closes with it.
+   */
+  openHistory(id: string, version: number | null = null, { withNow = false }: { withNow?: boolean } = {}): void {
+    this.#set({ history: { id, version, withNow } });
+  }
+
+  closeHistory(id: string): void {
+    if (this.#state.history?.id === id) this.#set({ history: null });
   }
 
   setMode(id: string, mode: "preview" | "edit"): void {
     if (this.#state.modes[id] !== mode) this.#set({ modes: { ...this.#state.modes, [id]: mode } });
-  }
-
-  /** Shows an older version from the history, or the newest with null. */
-  view(id: string, version: number | null): void {
-    if (version === null) this.#set({ viewing: without(this.#state.viewing, id) });
-    else if (this.#state.viewing[id] !== version) this.#set({ viewing: { ...this.#state.viewing, [id]: version } });
   }
 
   setDraft(id: string, draft: Draft | null): void {
@@ -246,16 +256,6 @@ export class FilesStore {
     else this.#set({ drafts: { ...this.#state.drafts, [id]: draft }, tabs: keepTab(this.#state.tabs, id) });
   }
 
-  keep(id: string, version: number): void {
-    const kept = keepVersion(this.#state.kept, id, version);
-    if (kept !== this.#state.kept) this.#set({ kept });
-  }
-
-  /** Keep all: every file's version in one write of the kept map. */
-  keepMany(entries: ReadonlyArray<{ nodeId: string; version: number }>): void {
-    const kept = keepVersions(this.#state.kept, entries);
-    if (kept !== this.#state.kept) this.#set({ kept });
-  }
 }
 
 const stores = new Map<string, FilesStore>();

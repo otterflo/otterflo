@@ -11,15 +11,13 @@
 [data-preview="focus"][data-slot="input"],
 [data-preview="focus"][data-slot="select-trigger"],
 [data-preview="focus"][data-slot="input-group"],
-[data-preview="focus"][data-slot="textarea"],
-[data-preview="focus"][data-slot="property-pill"] {
+[data-preview="focus"][data-slot="textarea"] {
   border-color: var(--border-focus);
 }
 [data-preview="focus"][data-variant="ghost"] {
   background-color: var(--accent);
 }
-[data-preview="focus"][data-variant="secondary"],
-[data-preview="focus"][data-slot="property-pill"] {
+[data-preview="focus"][data-variant="secondary"] {
   background-color: var(--secondary-hover);
 }
 [data-preview="focus"][data-slot="checkbox"]:not([data-checked]),
@@ -31,4 +29,62 @@
 [data-preview="focus"][data-slot="switch"][data-checked] {
   background-color: var(--primary-hover);
   border-color: var(--primary-hover);
+}
+/*
+ * /dev/parts: a row with the pointer or the keyboard on it, and pressed (components/panel-row.tsx,
+ * components/page-row.tsx), and a card (components/thing-card.tsx, components/start-card.tsx,
+ * components/connect-card.tsx).
+ */
+[data-preview="hover"]:is([data-slot="panel-row"], [data-slot="panel-item"], [data-slot="fold-row"], [data-slot="team-box-head"], [data-slot="team-box-row"]):not([data-selected]) {
+  --row: var(--row-on);
+  --chip: var(--secondary-hover);
+}
+[data-preview="hover"][data-selected] {
+  --row: color-mix(in oklab, var(--row-picked), var(--foreground) 5%);
+}
+[data-preview="hover"][data-selected] .text-muted-foreground {
+  color: var(--foreground);
+}
+[data-preview="pressed"] {
+  --row: var(--row-picked);
+}
+[data-preview="hover"] [data-slot="row-menu"] {
+  opacity: 1;
+}
+[data-preview="hover"]:has([data-slot="row-menu"]) [data-slot="row-trailing"] {
+  opacity: 0;
+}
+[data-preview="hover"][data-slot="thing-card"] {
+  --chip: var(--secondary-hover);
+  background-color: var(--accent);
+}
+[data-slot="thing-card-frame"]:has(> [data-preview="hover"]) > [data-slot="thing-card-menu"] {
+  opacity: 1;
+}
+[data-slot="thing-card-frame"] > [data-preview="hover"] > :has([data-slot="tag"]) {
+  opacity: 0;
+}
+[data-preview="hover"][data-slot="start-card"] {
+  --start-card: var(--accent);
+}
+[data-preview="hover"][data-slot="connect-card"] {
+  --connect-card: var(--accent);
+}
+[data-preview="hover"][data-slot="start-card"] > [data-slot="start-card-picture"]::after {
+  border-color: var(--border-focus);
+}
+[data-preview="hover"]:is([data-slot="list-row"], [data-slot="setup-row"]),
+[data-preview="hover"] > [data-slot="page-row"] {
+  --row: var(--accent);
+  --chip: var(--secondary-hover);
+}
+[data-preview="pressed"]:is([data-slot="list-row"], [data-slot="setup-row"]),
+[data-preview="pressed"] > [data-slot="page-row"] {
+  --row: var(--selected-row);
+}
+[data-preview="hover"] :is([data-slot="row-buttons"], [data-slot="row-actions"]) {
+  opacity: 1;
+}
+[data-preview="hover"]:has([data-slot="row-buttons"]) [data-slot="row-time"] {
+  opacity: 0;
 }

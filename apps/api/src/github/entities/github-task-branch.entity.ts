@@ -17,6 +17,8 @@ import { RepoMount } from './repo-mount.entity.js';
 @Unique(['mountId', 'branch'])
 // The watch sweep's lookup (migration 1796110000000-ConversationBranches).
 @Index('idx_github_task_branches_watch_due_at', ['watchDueAt'], { where: '"watch_pending" IS NOT NULL' })
+// The workspace's merged changes, newest first (migration 1797810000000-CodeChanges): TypeORM can't express its DESC column.
+@Index('idx_github_task_branches_workspace_id_merged_at', { synchronize: false })
 @Check(`"pr_state" IS NULL OR "pr_state" IN (${PR_STATES.map((state) => `'${state}'`).join(', ')})`)
 @Check('chk_g_t_b_task_id_or_chat_id', `("task_id" IS NULL) <> ("chat_id" IS NULL)`)
 @Check('chk_g_t_b_watch_stopped_reason', `"watch_stopped_reason" IS NULL OR "watch_stopped_reason" IN (${WATCH_STOPS.map((stop) => `'${stop}'`).join(', ')})`)
@@ -89,6 +91,31 @@ export class GithubTaskBranch {
 
   @Column({ type: 'timestamptz', nullable: true })
   mergedAt: Date | null;
+
+  /**
+   * Whether its pull request merges, as GitHub last said (`mergeable_state`: `clean`, `unstable`,
+   * `blocked`, …), and the head commit it said it of (contracts/github.md, "Ready to merge"). Null
+   * when not known: before the first answer, and from anything that may change it until the next.
+   */
+  @Column({ type: 'text', nullable: true })
+  mergeState: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  mergeStateSha: string | null;
+
+  /** When GitHub said so, what may change it was heard of, or someone who looked had GitHub asked: a read begun before then isn't kept. */
+  @Column({ type: 'timestamptz', nullable: true })
+  mergeStateAt: Date | null;
+
+  /** The pull request's size at `mergeStateSha`, from the same answer: for a change with no snapshot, such as a Mac's. */
+  @Column({ type: 'integer', nullable: true })
+  prAdditions: number | null;
+
+  @Column({ type: 'integer', nullable: true })
+  prDeletions: number | null;
+
+  @Column({ type: 'integer', nullable: true })
+  prFiles: number | null;
 
   /** Its pull request is watched: on when Otterflo opened it (contracts/github.md, "Watching a pull request"). */
   @Column({ type: 'boolean', default: false })

@@ -203,7 +203,7 @@ describe('changes whose answer is lost (e2e)', () => {
     const run = (plugin: string, api: string) => tool(agent, 'run_plugin_api', { plugin, api, input: { id: 'T-9' } });
     const [lost] = await Promise.all([run('Support desk', 'lost_ticket'), sayYes()]);
     expect(lost).toMatchObject({ isError: true, text: UNANSWERED });
-    expect((await run('Support desk', 'lost_list')).text).toMatch(/The call did not run\. Try again shortly\.$/);
+    expect((await run('Support desk', 'lost_list')).text).toBe('Support desk was asked, but no answer came back. Try again shortly.');
     expect(server.calls.map((call) => call.tool)).toEqual(['lost_ticket', 'lost_list']);
 
     const old = await startTestMcpServer({ auth: 'none', name: 'acme-old', tools: () => [{ name: 'close_ticket', description: 'Close a ticket.', annotations: { destructiveHint: true } }] });

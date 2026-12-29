@@ -196,6 +196,38 @@ describe('sinceVisit', () => {
     expect(events.map((each) => each.seq)).toEqual([4, 2]);
   });
 
+  it("gives the reader's own direct changes too when they ask for them, and still no share roots", () => {
+    const visible = [
+      event(5, { node: 1, by: { userId: ALEX, name: 'Alex Morgan', agent: null, runId: null, device: null } }),
+      event(4, { nodeId: DESIGN, rootId: DESIGN, parentId: null, nodeKind: 'folder', kind: 'create', name: 'Design', path: '/Design', by: { userId: ALEX, name: 'Alex Morgan', agent: null, runId: null, device: null } }),
+      event(3, { node: 3 }),
+    ];
+    const input = { ...base, baseline: { at: new Date(hoursAgo(5)), seq: 1 }, scanned: visible };
+    expect(sinceVisit(visible, { ...input, own: true }).events.map((each) => each.seq)).toEqual([5, 3]);
+    expect(sinceVisit(visible, { ...input, own: false }).events.map((each) => each.seq)).toEqual([3]);
+  });
+
+  it("never lets the reader's own saves push out what others changed", () => {
+    const mine = { userId: ALEX, name: 'Alex Morgan', agent: null, runId: null, device: null };
+    // A morning of writing in one page, on top of two changes by Sam and one by an agent for the reader.
+    const saves = Array.from({ length: 40 }, (_, index) => event(100 - index, { node: 9, by: mine }));
+    const others = [
+      event(12, { node: 1 }),
+      event(11, { node: 2, by: { ...mine, agent: { id: 'claude-code', name: 'Claude Code' }, runId: RUN } }),
+      event(10, { node: 3 }),
+    ];
+    const visible = [...saves, ...others];
+    const input = { ...base, baseline: { at: new Date(hoursAgo(5)), seq: 1 }, scanned: visible, own: true };
+    const { events, more } = sinceVisit(visible, input);
+    expect(events.map((each) => each.seq)).toEqual([100, 99, 98, 97, 96, 95, 94, 93, 92, 91, 12, 11, 10]);
+    expect(more).toBe(true);
+    // The others' changes are the same, asked with `own` or without.
+    expect(events.filter((each) => each.seq < 13)).toEqual(sinceVisit(visible, { ...input, own: false }).events);
+    // Each side has the whole limit to itself, the others' too.
+    expect(sinceVisit(visible, { ...input, limit: 2 })).toMatchObject({ events: [{ seq: 100 }, { seq: 99 }, { seq: 12 }, { seq: 11 }], more: true });
+    expect(sinceVisit(visible, { ...input, limit: 40 }).more).toBe(false);
+  });
+
   it('covers the last 7 days without a previous visit', () => {
     const visible = [event(3, { node: 1, at: hoursAgo(2) }), event(2, { node: 2, at: hoursAgo(24 * 6) }), event(1, { node: 3, at: hoursAgo(24 * 8) })];
     const { events } = sinceVisit(visible, { ...base, baseline: null, scanned: visible });

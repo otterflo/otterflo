@@ -132,7 +132,7 @@ export function runState(run: Pick<Run, "id" | "status" | "waiting">): { label: 
       return { label: word.text, tone: "working", spoken: word.spoken };
     }
     case "waiting_approval":
-      return { label: "Needs you", tone: "waiting" };
+      return { label: "Waiting for you", tone: "waiting" };
     case "finished":
       return { label: "Done", tone: "done" };
     case "failed":
@@ -160,6 +160,28 @@ export function progressText(list: ReadonlyArray<Pick<Run, "id" | "status" | "wa
     .filter((tone) => counts.has(tone))
     .map((tone) => `${counts.get(tone)!.toLocaleString("en-US")} ${words[tone]}`)
     .join(" · ");
+}
+
+/**
+ * What a page of tasks says in one line about the agents started together: how many are at work, what
+ * waits for the person, what hasn't begun, and once nothing goes on anymore how it ended. The runs are
+ * the person's own, so an agent that asks something asks them.
+ */
+export function togetherFacts(list: ReadonlyArray<Pick<Run, "status">>, count: number): { text: string; waits?: boolean }[] {
+  const many = (...statuses: Run["status"][]) => list.filter((run) => statuses.includes(run.status)).length;
+  const agents = (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "agent" : "agents"}`;
+  if (list.length === 0) return [{ text: `${agents(count)} started` }];
+  const [working, asks, queued, done, failed] = [many("running"), many("waiting_approval"), many("queued"), many("finished"), many("failed")];
+  const stopped = list.length - working - asks - queued - done - failed;
+  const going = working + asks + queued > 0;
+  return [
+    ...(working ? [{ text: `${agents(working)} at work` }] : []),
+    ...(asks ? [{ text: `${working ? asks.toLocaleString("en-US") : agents(asks)} ${asks === 1 ? "waits" : "wait"} for you`, waits: true }] : []),
+    ...(queued ? [{ text: `${working + asks ? queued.toLocaleString("en-US") : agents(queued)} ${queued === 1 ? "hasn't" : "haven't"} started yet` }] : []),
+    ...(done && !going ? [{ text: `${agents(done)} ${done === 1 ? "is" : "are"} done` }] : []),
+    ...(failed ? [{ text: `${failed.toLocaleString("en-US")} failed` }] : []),
+    ...(stopped && !going ? [{ text: `${stopped.toLocaleString("en-US")} stopped` }] : []),
+  ];
 }
 
 // --- the groups this device started -----------------------------------------------------------

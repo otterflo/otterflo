@@ -25,6 +25,13 @@ export class UiSettingsRow {
   @Column({ type: 'jsonb', default: () => "'{}'" })
   settings: StoredUiSettings;
 
+  /**
+   * The sections the person took out of their menu; null: all of them show. Beside `settings`, not in
+   * it: a version that doesn't know it makes that document anew on each save, and leaves this alone.
+   */
+  @Column({ type: 'text', array: true, nullable: true })
+  hiddenApps: string[] | null;
+
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;
 }

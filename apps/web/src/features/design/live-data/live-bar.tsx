@@ -28,7 +28,7 @@ export function LiveBar({ api }: { api: DesignApi }) {
   const refreshed = clockTime(latestRefresh((data.data?.results ?? []).filter((result) => used[result.id])));
 
   return (
-    <div className="flex h-8 items-center gap-1.5 rounded-lg bg-background pr-1 pl-2 text-xs shadow-floating ring-1 ring-foreground/8">
+    <div className="flex h-8 items-center gap-1.5 rounded-lg bg-popover pr-1 pl-2 text-xs text-popover-foreground shadow-floating">
       <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-[4px] bg-tint text-tint-foreground">
         <HugeiconsIcon icon={DatabaseIcon} strokeWidth={2} className="size-3" />
       </span>
@@ -53,7 +53,7 @@ export function LiveBar({ api }: { api: DesignApi }) {
             <Button
               variant="ghost"
               size="sm"
-              className={cn(viewAs && "bg-tint text-tint-foreground hover:bg-tint-hover focus-visible:bg-tint-hover aria-expanded:bg-tint-hover")}
+              className={cn(viewAs && "bg-selected text-foreground hover:bg-selected-hover focus-visible:bg-selected-hover aria-expanded:bg-selected-hover")}
             >
               <HugeiconsIcon icon={ViewIcon} strokeWidth={2} data-icon="inline-start" />
               {viewAs ? `View as ${firstName(viewAs.name)}` : "View as"}

@@ -59,6 +59,20 @@ describe("putting a page into a live document block by block", () => {
     expect(fragment.get(2)).toBe(empty);
   });
 
+  it("puts the first text of an empty page into its one line, where the cursor is, and not under it", () => {
+    const { doc, fragment } = pageOf("");
+    const line = fragment.get(0);
+    expect(lines(fragment)).toEqual([""]);
+    apply(doc, fragment, "Plan for the week.\n\nCall Riley.\n");
+    expect(lines(fragment)).toEqual(["Plan for the week.", "Call Riley."]);
+    expect(fragment.get(0)).toBe(line);
+
+    // A page that starts with a title has no blank line above it either.
+    const titled = pageOf("");
+    apply(titled.doc, titled.fragment, "# Plan\n");
+    expect(lines(titled.fragment)).toEqual(["Plan"]);
+  });
+
   it("removes blocks the page no longer has and adds the ones it gained", () => {
     const { doc, fragment } = pageOf("# Notes\n\nOne.\n\nTwo.\n\nThree.\n");
     apply(doc, fragment, "# Notes\n\nThree.\n\n- a list item\n");

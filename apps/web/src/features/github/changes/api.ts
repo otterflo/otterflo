@@ -7,9 +7,8 @@ import type { BranchCommits, ChangeSet, ChangesQuery, Conversation, GithubChange
 
 /*
  * The changes routes (contracts/git-changes.md, "REST"): a run's turns, a conversation's branch in
- * one repo by scope, the person's viewed and seen marks, and Undo this turn. G1's panel and card
- * and G2's Code tab read them; `github.changes.updated` on the person's event stream says when to
- * read again.
+ * one repo by scope, the person's viewed and seen marks, and Undo this turn.
+ * `github.changes.updated` on the person's event stream says when to read again.
  */
 
 const run = (runId: string) => `/v1/runs/${encodeURIComponent(runId)}`;

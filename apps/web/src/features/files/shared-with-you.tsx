@@ -1,15 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@otterflo/ui/components/avatar";
-import { Button } from "@otterflo/ui/components/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { RowButton } from "@otterflo/ui/components/panel-row";
 import { toast } from "@otterflo/ui/components/sonner";
 import { TreeRow } from "@otterflo/ui/components/tree";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { HugeiconsIcon, MoreHorizontalIcon, UserMultipleIcon, ArrowUpRight01Icon, Remove01Icon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, UserMultipleIcon, ArrowUpRight01Icon, Remove01Icon } from "@otterflo/ui/lib/icons";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { childrenOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
+import { moveAmongRows, pressTreeRow } from "@/features/side-panel/panel-keys";
 import { useOpenItem } from "@/shell/use-open-item";
 import { displayName, fileRole } from "./display-name";
 import { NodeIcon } from "./node-icon";
@@ -86,6 +87,7 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
       <div key={child.id} role="none">
         <TreeRow
           depth={depth}
+          tabIndex={-1}
           data-node-id={child.id}
           selected={selectedId === child.id}
           icon={<ItemIcon nodeId={iconNodeId(child, fileRole(child, state))} fallback={<NodeIcon name={child.name} mediaType={child.mediaType} role={fileRole(child, state)} />} />}
@@ -94,21 +96,24 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
           onClick={() => (isFolderRow(child) ? toggle(child.id) : openNode(child))}
           onDoubleClick={() => keep(child.id)}
         >
-          <span className="min-w-0 flex-1 truncate">{displayName(child, state)}</span>
+          {displayName(child, state)}
         </TreeRow>
         {expanded.has(child.id) ? childRows(child, depth + 1) : null}
       </div>
     ));
 
   return (
-    <div role="tree" aria-label="Shared with you" className="flex flex-col px-2">
-      {items.map((item) => {
+    // No box around it: its icons stand under those in the team folders' boxes.
+    <div role="tree" aria-label="Shared with you" className="flex flex-col px-2 [--tree-start:7px]" onKeyDown={(event) => void (moveAmongRows(event) || pressTreeRow(event))}>
+      {items.map((item, index) => {
         const node = getNode(state, item.nodeId);
         const role = node ? fileRole(node, state) : item.kind === "folder" ? "folder" : "file";
         const folder = item.kind === "folder" && role !== "design" && role !== "skill";
         return (
           <div key={item.shareId} role="none">
             <TreeRow
+              // Tab reaches the first one, the arrow keys the rest.
+              tabIndex={index === 0 ? 0 : -1}
               data-node-id={item.nodeId}
               selected={selectedId === item.nodeId}
               icon={<ItemIcon nodeId={item.nodeId} fallback={<NodeIcon name={item.as} mediaType={item.mediaType} role={role} />} />}
@@ -120,30 +125,26 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
               actions={
                 // The ··· and its menu (portaled, but a React child here) don't open the row too.
                 <span className="contents" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={<Button variant="ghost" size="icon-sm" aria-label={`More for ${item.as}`} className="size-5" />}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger render={<RowButton label={`More for ${item.as}`} />} />
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => opener.openNode(item.nodeId, { name: item.name })}>
+                        <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={1.5} />
+                        Open
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={() => changes.remove.mutate(item.shareId, { onError: () => toast.error("Couldn't remove it. Try again.") })}
                       >
-                        <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onClick={() => opener.openNode(item.nodeId, { name: item.name })}>
-                          <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={1.5} />
-                          Open
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onClick={() => changes.remove.mutate(item.shareId, { onError: () => toast.error("Couldn't remove it. Try again.") })}
-                        >
-                          <HugeiconsIcon icon={Remove01Icon} strokeWidth={1.5} />
-                          Remove from Shared with you
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                        <HugeiconsIcon icon={Remove01Icon} strokeWidth={1.5} />
+                        Remove from Shared with you
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </span>
               }
             >
-              <span className="min-w-0 flex-1 truncate">{item.as}</span>
+              {item.as}
             </TreeRow>
             {folder && expanded.has(item.nodeId) && node ? childRows(node, 1) : null}
           </div>

@@ -52,12 +52,18 @@ export function useBlobUrls(storage: StorageClient | null, workspaceId: string, 
     // The keys say when the sources or their data changed; the arrays are new every render.
   }, [sourcesKey, dataKey]);
 
-  useEffect(
-    () => () => {
-      for (const entry of cache.current.values()) URL.revokeObjectURL(entry.url);
-      cache.current.clear();
-    },
-    [],
-  );
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+      // A moment later: React's development build closes and opens everything once at the start, with the same addresses.
+      queueMicrotask(() => {
+        if (!closed.current) return;
+        for (const entry of cache.current.values()) URL.revokeObjectURL(entry.url);
+        cache.current.clear();
+      });
+    };
+  }, []);
   return urls;
 }

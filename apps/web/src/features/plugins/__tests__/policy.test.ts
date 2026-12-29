@@ -1,29 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { allowedLine, appLine, canPick, effectiveRule, groupChoice, groupLine, policyNote, rulesSummary, sharedPolicy, startRule, toolsPatch } from "../policy";
+import { allowedLine, appLine, countingPolicy, groupChoice, groupLine, rulesSummary, sharedPolicy, startRule, toolsPatch } from "../policy";
 
 const FOUR = ["allowed", "needs_approval", "ask", "off"] as const;
 
-describe("a rule under the workspace policy", () => {
-  it("is a lock's, or the stricter of the account's and a floor's", () => {
-    expect(effectiveRule("allowed", { kind: "lock", rule: "off" })).toBe("off");
-    expect(effectiveRule("allowed", { kind: "floor", rule: "ask" })).toBe("ask");
-    expect(effectiveRule("off", { kind: "floor", rule: "ask" })).toBe("off");
-    expect(effectiveRule("needs_approval", null)).toBe("needs_approval");
-  });
-
-  it("leaves an account nothing on a lock, and nothing looser than a floor", () => {
-    expect(FOUR.filter((rule) => canPick(rule, { kind: "lock", rule: "off" }))).toEqual([]);
-    expect(FOUR.filter((rule) => canPick(rule, { kind: "floor", rule: "ask" }))).toEqual(["ask", "off"]);
-    expect(FOUR.filter((rule) => canPick(rule, null))).toEqual([...FOUR]);
-  });
-
-  it("says why beside the rule", () => {
-    expect(policyNote({ kind: "lock", rule: "off" })).toBe("Locked · your workspace");
-    expect(policyNote({ kind: "floor", rule: "ask" })).toBe("At least Asks first · your workspace");
-  });
-});
-
-describe("the panel's choices (P18)", () => {
+describe("the panel's choices", () => {
   const tools = { a: { kind: "lock" as const, rule: "off" as const }, b: { kind: "lock" as const, rule: "off" as const } };
 
   it("gives a group the choice its tools share, else Per tool", () => {
@@ -44,6 +24,13 @@ describe("the panel's choices (P18)", () => {
     expect(startRule(["off"])).toBe("off");
   });
 
+  it("never says that a tool that spends money runs without asking, whatever was locked", () => {
+    expect(countingPolicy({ kind: "lock", rule: "allowed" }, ["ask", "off"])).toEqual({ kind: "lock", rule: "ask" });
+    expect(countingPolicy({ kind: "floor", rule: "off" }, ["ask", "off"])).toEqual({ kind: "floor", rule: "off" });
+    expect(countingPolicy({ kind: "lock", rule: "allowed" }, FOUR)).toEqual({ kind: "lock", rule: "allowed" });
+    expect(countingPolicy(null, FOUR)).toBeNull();
+  });
+
   it("words the group and the allowed row", () => {
     expect(groupLine(6, 0)).toBe("6 tools · each account decides");
     expect(groupLine(5, 2)).toBe("5 tools · 2 set by the workspace");
@@ -57,11 +44,12 @@ describe("the panel's choices (P18)", () => {
   });
 });
 
-describe("the policy page's rows (P19)", () => {
+describe("the policy page's rows", () => {
   it("sums up tool rules", () => {
-    expect(rulesSummary({ locked: 1, floors: 1 })).toBe("1 locked · 1 at least");
-    expect(rulesSummary({ locked: 2, floors: 0 })).toBe("2 locked");
-    expect(rulesSummary({ locked: 0, floors: 0 })).toBe("Teams decide");
+    expect(rulesSummary({ locked: 1, floors: 1 })).toBe("2 rules set");
+    expect(rulesSummary({ locked: 1, floors: 0 })).toBe("1 rule set");
+    expect(rulesSummary({ locked: 1, floors: 1 }, true)).toBe("1 locked, 1 at least");
+    expect(rulesSummary({ locked: 0, floors: 0 })).toBeNull();
   });
 
   it("says an app's accounts and teams, or that they are paused", () => {

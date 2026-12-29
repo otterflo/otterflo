@@ -38,7 +38,6 @@ export interface UndoTarget {
 
 export function UndoTurnButton({ target, ability, hidden = false }: { target: UndoTarget; ability: UndoAbility; hidden?: boolean }) {
   const [asking, setAsking] = useState(false);
-  const undo = useUndoTurn(target.runId, target.turn, target.mountId);
   if (hidden) return null;
   const button = (
     <Button variant="ghost" disabled={!ability.allowed} onClick={() => setAsking(true)} className="pr-2.5 pl-2">
@@ -46,7 +45,6 @@ export function UndoTurnButton({ target, ability, hidden = false }: { target: Un
       Undo this turn
     </Button>
   );
-  const question = undoQuestion({ repo: target.repo, branch: target.branch, mode: ability.mode ?? "revert", files: target.files });
   return (
     <>
       {ability.allowed || !ability.reason ? (
@@ -57,36 +55,45 @@ export function UndoTurnButton({ target, ability, hidden = false }: { target: Un
           <TooltipContent>{ability.reason}</TooltipContent>
         </Tooltip>
       )}
-      <AlertDialog open={asking} onOpenChange={(open) => !open && setAsking(false)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogMedia>
-              <HugeiconsIcon icon={Undo02Icon} strokeWidth={1.5} />
-            </AlertDialogMedia>
-            <AlertDialogTitle>{question.title}</AlertDialogTitle>
-            <AlertDialogDescription>{question.description}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              shortcut="mod+enter"
-              loading={undo.isPending}
-              onClick={() =>
-                undo.mutate(undefined, {
-                  onSuccess: () => setAsking(false),
-                  onError: (error) => {
-                    setAsking(false);
-                    toast.error("Couldn't undo this turn", { description: undoRefusal(error) });
-                  },
-                })
-              }
-            >
-              Undo
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <UndoTurnDialog target={target} mode={ability.mode} open={asking} onOpenChange={setAsking} />
     </>
+  );
+}
+
+/** What is asked before a turn is undone, for the button and for a card's menu. */
+export function UndoTurnDialog({ target, mode, open, onOpenChange }: { target: UndoTarget; mode: UndoAbility["mode"]; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const undo = useUndoTurn(target.runId, target.turn, target.mountId);
+  const question = undoQuestion({ repo: target.repo, branch: target.branch, mode: mode ?? "revert", files: target.files });
+  return (
+    <AlertDialog open={open} onOpenChange={(next) => !next && onOpenChange(false)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogMedia>
+            <HugeiconsIcon icon={Undo02Icon} strokeWidth={1.5} />
+          </AlertDialogMedia>
+          <AlertDialogTitle>{question.title}</AlertDialogTitle>
+          <AlertDialogDescription>{question.description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            shortcut="mod+enter"
+            loading={undo.isPending}
+            onClick={() =>
+              undo.mutate(undefined, {
+                onSuccess: () => onOpenChange(false),
+                onError: (error) => {
+                  onOpenChange(false);
+                  toast.error("Couldn't undo this turn", { description: undoRefusal(error) });
+                },
+              })
+            }
+          >
+            Undo
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -112,11 +119,10 @@ export function UndoStateLine({
     <div role="status" className={cn("flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs", bad ? "text-destructive" : "text-muted-foreground", className)}>
       {/* The icon stays on the text's first line when a long line wraps; the button may wrap under it. */}
       <span data-slot="undo-state-text" className="flex min-w-0 items-start gap-2">
-        {undo.state === "pending" && undo.mode === "revert" ? <Spinner className="mt-px size-3.5 shrink-0" /> : null}
-        {bad ? (
-          <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />
+        {undo.state === "pending" && undo.mode === "revert" ? (
+          <Spinner variant="current" className="mt-px size-3.5 shrink-0" />
         ) : (
-          <HugeiconsIcon icon={Undo02Icon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />
+          <HugeiconsIcon icon={bad ? Alert02Icon : Undo02Icon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />
         )}
         {link ? (
           <span>

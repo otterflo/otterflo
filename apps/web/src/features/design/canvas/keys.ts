@@ -22,6 +22,8 @@ export type DesignKeyAction =
   | { type: "enter" }
   | { type: "select-all" }
   | { type: "html" }
+  | { type: "by-hand" }
+  | { type: "ask" }
   | { type: "auto-layout" };
 
 /** The parts of a KeyboardEvent the table reads. */
@@ -38,7 +40,7 @@ const TOOLS: Record<string, DesignTool> = { v: "move", f: "frame", t: "text", r:
 
 /**
  * The action for a key, or null. `mac` says which key is "mod" (⌘ on Mac, Ctrl elsewhere).
- * Keys with ⌘↵ and ⌘⌫ are the Keep and Rewind bar's, so they are left alone here.
+ * ⌘↵ and ⌘⌫ send and answer questions in the rest of the app, so they do nothing here.
  */
 export function designKeyAction(input: KeyInput, mac: boolean): DesignKeyAction | null {
   const mod = mac ? input.metaKey : input.ctrlKey;
@@ -82,8 +84,10 @@ export function designKeyAction(input: KeyInput, mac: boolean): DesignKeyAction 
     case "Enter":
       return input.shiftKey ? null : { type: "enter" };
   }
-  if (!input.shiftKey && TOOLS[key]) return { type: "tool", tool: TOOLS[key] };
-  return null;
+  if (input.shiftKey) return null;
+  if (key === "e") return { type: "by-hand" };
+  if (key === "/") return { type: "ask" };
+  return TOOLS[key] ? { type: "tool", tool: TOOLS[key] } : null;
 }
 
 /**

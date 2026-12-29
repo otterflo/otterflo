@@ -1,17 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { ACCENT_CHOICES } from "../brand";
 import { accentFirst, companyInput, findingsFromLookup } from "../company";
 import {
-  confirmLabel,
   editFinding,
   emptyFindingsDraft,
-  isEdited,
+  forAnotherSite,
   isRemoved,
   keptFindings,
   removeFinding,
-  revertEdit,
+  setValue,
   shownValue,
   undoLastRemove,
   undoRemove,
+  valueOf,
+  type FindingsDraft,
 } from "../findings";
 import { fixtureLookup } from "../fixtures";
 
@@ -33,20 +35,25 @@ describe("the lookup's findings as cards", () => {
 });
 
 describe("editing, removing and undoing", () => {
-  it("shows an edit over the found value, and Undo goes back to what was found", () => {
+  it("shows an edit over the found value", () => {
     const name = find("name");
-    let draft = editFinding(emptyFindingsDraft, name, { kind: "name", name: "Acme", shortName: "Acme" });
-    expect(isEdited(draft, "name")).toBe(true);
+    const draft = editFinding(emptyFindingsDraft, name, { kind: "name", name: "Acme", shortName: "Acme" });
     expect(shownValue(draft, name)).toEqual({ kind: "name", name: "Acme", shortName: "Acme" });
-    draft = revertEdit(draft, "name");
-    expect(isEdited(draft, "name")).toBe(false);
-    expect(shownValue(draft, name)).toEqual(name.value);
+  });
+
+  it("says where something was found only while it is what was found", () => {
+    const description = find("description");
+    const source = (draft: FindingsDraft) => keptFindings(findings, draft).find(({ kind }) => kind === "description")!.source;
+    const edited = editFinding(emptyFindingsDraft, description, { kind: "description", value: "Booking for clinics" });
+    expect(source(emptyFindingsDraft)).toEqual(description.source);
+    expect(source(edited)).toBeNull();
+    expect(source(editFinding(edited, description, description.value))).toEqual(description.source);
   });
 
   it("forgets an edit that comes back to the found value", () => {
     const name = find("name");
     const edited = editFinding(emptyFindingsDraft, name, { kind: "name", name: "Other", shortName: "Other" });
-    expect(isEdited(editFinding(edited, name, name.value), "name")).toBe(false);
+    expect(editFinding(edited, name, name.value).edits).toEqual({});
   });
 
   it("refuses a value of another kind", () => {
@@ -70,12 +77,56 @@ describe("editing, removing and undoing", () => {
     expect(draft.removed).toEqual(["logo"]);
     expect(undoLastRemove(emptyFindingsDraft)).toBe(emptyFindingsDraft);
   });
+});
 
-  it("counts what will be confirmed", () => {
-    expect(confirmLabel(findings, emptyFindingsDraft)).toBe("Confirm 6 findings");
-    expect(confirmLabel(findings, removeFinding(emptyFindingsDraft, "enrichment"))).toBe("Confirm 5 findings");
-    const all = findings.reduce((draft, finding) => removeFinding(draft, finding.kind), emptyFindingsDraft);
-    expect(confirmLabel(findings, all)).toBe("Continue");
+describe("what somebody types where nothing was found", () => {
+  const nameOnly = findings.filter((finding) => finding.kind === "name");
+  const line = { kind: "description" as const, value: "Booking for clinics" };
+
+  it("counts beside what was found, without a source", () => {
+    const kept = keptFindings(nameOnly, setValue(emptyFindingsDraft, nameOnly, line));
+    expect(kept.map((finding) => finding.kind)).toEqual(["name", "description"]);
+    expect(valueOf(kept, "description")).toEqual(line);
+    expect(kept[1]!.source).toBeNull();
+    expect(valueOf(kept, "logo")).toBeNull();
+  });
+
+  it("goes away and comes back like something found", () => {
+    const typed = setValue(emptyFindingsDraft, nameOnly, line);
+    const gone = removeFinding(typed, "description");
+    expect(valueOf(keptFindings(nameOnly, gone), "description")).toBeNull();
+    expect(valueOf(keptFindings(nameOnly, undoRemove(gone, "description")), "description")).toEqual(line);
+    // Typing again is as good as Undo.
+    expect(setValue(gone, nameOnly, line).removed).toEqual([]);
+  });
+
+  it("wins over what a website says later", () => {
+    const draft = setValue(emptyFindingsDraft, [], line);
+    expect(valueOf(keptFindings(findings, draft), "description")).toEqual(line);
+    expect(valueOf(keptFindings(findings, draft), "name")).toEqual(find("name").value);
+  });
+});
+
+describe("reading another website", () => {
+  const nameOnly = findings.filter((finding) => finding.kind === "name");
+  const other = { kind: "name" as const, name: "Northwind Labs", shortName: "Northwind" };
+  const line = { kind: "description" as const, value: "Typed by hand" };
+
+  it("keeps what was typed by hand, and drops the changes of what the last one said", () => {
+    let draft = setValue(emptyFindingsDraft, nameOnly, other);
+    draft = setValue(draft, nameOnly, line);
+    draft = removeFinding(draft, "enrichment");
+    const next = forAnotherSite(draft, nameOnly);
+    const kept = keptFindings(findings, next);
+    expect(valueOf(kept, "name")).toEqual(find("name").value);
+    expect(valueOf(kept, "description")).toEqual(line);
+    expect(kept.map((finding) => finding.kind)).toContain("enrichment");
+  });
+
+  it("still shows those changes where the new one says nothing, also after a second one", () => {
+    const next = forAnotherSite(setValue(emptyFindingsDraft, nameOnly, other), nameOnly);
+    expect(valueOf(keptFindings([], next), "name")).toEqual(other);
+    expect(valueOf(keptFindings([], forAnotherSite(next, [])), "name")).toEqual(other);
   });
 });
 
@@ -103,6 +154,12 @@ describe("what Confirm sends", () => {
     expect(input.description).toBeNull();
     expect(input.logo).toBeNull();
     expect(input.enrichment).toBe(false);
+  });
+
+  it("takes the first color to choose from where the site has none, and none where the person took it away", () => {
+    const without = findings.filter(({ kind }) => kind !== "colors");
+    expect(companyInput(lookup, without, emptyFindingsDraft).colors).toEqual([ACCENT_CHOICES[0]]);
+    expect(companyInput(lookup, findings, removeFinding(emptyFindingsDraft, "colors")).colors).toEqual([]);
   });
 
   it("names the workspace after the domain when the name was removed", () => {

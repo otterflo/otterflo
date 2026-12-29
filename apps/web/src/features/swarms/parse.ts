@@ -1,3 +1,4 @@
+import type { MessageAboutRead } from "@/lib/api/types";
 import {
   HELPER_STATES,
   HELPERS_DEFAULTS,
@@ -427,7 +428,24 @@ export function readAskPerson(input: unknown): AskPerson | null {
     options: options.slice(0, 5),
     other: data.other === true,
     images,
+    about: readPlace(data.about),
   };
+}
+
+/** The file a question is about and the words quoted from it, as the API keeps them; null for a question about no place. */
+function readPlace(value: unknown): MessageAboutRead | null {
+  const data = obj(value);
+  const id = str(data?.id);
+  const name = str(data?.name);
+  if (data?.kind !== "node" || !id || !name) return null;
+  const parts = Array.isArray(data.parts)
+    ? data.parts.flatMap((item) => {
+        const part = obj(item);
+        const label = str(part?.label);
+        return label ? [{ kind: str(part?.kind) ?? "passage", label, ...(str(part?.text) ? { text: str(part?.text)! } : {}) }] : [];
+      })
+    : [];
+  return { kind: "node", id, name, nodeId: str(data.nodeId) ?? id, parts };
 }
 
 /**
@@ -509,6 +527,7 @@ function inFlightPullRequest(value: unknown): InFlightPullRequest | null {
   const watch = data.watch;
   return {
     repo,
+    mountId: str(data.mountId),
     number,
     title: str(data.title) ?? `#${number}`,
     url: str(data.url),

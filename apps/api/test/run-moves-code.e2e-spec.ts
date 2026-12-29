@@ -47,10 +47,10 @@ describe('moving keeps the code; several at once (e2e)', () => {
   const newTask = async (title: string) => (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: engineering.id, title }).expect(201)).body.id as string;
   const run = async (runId: string) => (await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body as Json;
   /** A task run on the MacBook, claimed there: its id, lease and context. */
-  const onMacBook = async (title: string) => {
+  const onMacBook = async (title: string, body: Json = {}) => {
     await heartbeat(macBook.token);
     const taskId = await newTask(title);
-    const started = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'claude-code', where: `mac:${macBook.id}` }).expect(201)).body as Json;
+    const started = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'claude-code', where: `mac:${macBook.id}`, ...body }).expect(201)).body as Json;
     const lease = (await call(macBook.token, 'POST', `/v1/runner/runs/${started.id}/claim`)).body.lease as string;
     const context = (await call(lease, 'GET', `/v1/runner/runs/${started.id}/context`)).body as Json;
     return { taskId, runId: started.id as string, lease, context };
@@ -186,6 +186,31 @@ describe('moving keeps the code; several at once (e2e)', () => {
       await alex.agent.post(`/v1/runs/${moved.id}/stop`).expect(202);
     } finally {
       await t.db.query(`UPDATE runners SET serves = serves - 'state', last_seen_at = now() WHERE id = $1`, [macBook.id]);
+    }
+  });
+
+  it('takes what the task was asked for along, however often its run moves', async () => {
+    // contracts/tasks-api.md, "Words for the agent": told again before what the run before did, and said on the task once.
+    const { runId, taskId } = await onMacBook('Update the install guide', { note: 'Add the steps for Linux.' });
+    const asleep = (mac: { id: string }) => t.db.query(`UPDATE runners SET serves = serves || '{"state":"sleeping"}'::jsonb WHERE id = $1`, [mac.id]);
+    const awake = async (mac: { id: string; token: string }) => {
+      await heartbeat(mac.token);
+      await t.db.query(`UPDATE runners SET serves = serves - 'state', last_seen_at = now() WHERE id = $1`, [mac.id]);
+    };
+    try {
+      await asleep(macBook);
+      const moved = (await alex.agent.post(`/v1/runs/${runId}/move`).send({ where: `mac:${macMini.id}` }).expect(201)).body as Json;
+      expect(await instructionOf(moved.id)).toMatch(/Alex Morgan asks for this now\. [^\n]+:\n\nAdd the steps for Linux\.\n\n.*started this on Alex's MacBook Pro/);
+      await awake(macBook);
+      await asleep(macMini);
+      const back = (await alex.agent.post(`/v1/runs/${moved.id}/move`).send({ where: `mac:${macBook.id}` }).expect(201)).body as Json;
+      expect(await instructionOf(back.id)).toMatch(/Alex Morgan asks for this now\. [^\n]+:\n\nAdd the steps for Linux\.\n\n.*started this on Alex's Mac mini/);
+      const items = (await alex.agent.get(`/v1/tasks/${taskId}/activity?workspaceId=${ws}`).expect(200)).body as Json[];
+      expect(items.filter((item) => item.type === 'comment').map((item) => item.comment.content)).toEqual(['Add the steps for Linux.']);
+      await alex.agent.post(`/v1/runs/${back.id}/stop`).expect(202);
+    } finally {
+      await awake(macBook);
+      await awake(macMini);
     }
   });
 

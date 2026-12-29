@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { filesStore } from "@/features/files/files-store";
-import { chatTabsStore } from "@/features/chats/chat-tabs";
-import { HOME_TAB_LIMITS, keepChatInHome, keepFileInHome, tabsToClose } from "../home-keeps";
+import { HOME_TAB_LIMITS, keepFileInHome, tabsToClose } from "../home-keeps";
 
 const memory = new Map<string, string>();
 beforeEach(() => {
@@ -17,7 +16,6 @@ afterEach(() => vi.unstubAllGlobals());
 let n = 0;
 /** A workspace of its own for each test: the stores are one per workspace for the page. */
 const workspace = () => `ws-home-${++n}`;
-const none = new Set<string>();
 
 describe("Home keeps what you open elsewhere", () => {
   it("opens a task's file or a design as a sticky tab, the latest in view", () => {
@@ -27,22 +25,12 @@ describe("Home keeps what you open elsewhere", () => {
     expect(filesStore(ws).getSnapshot().tabs).toEqual({ tabs: ["task-1", "design-1"], active: "design-1" });
   });
 
-  it("opens a chat from the Chats page as a sticky chat tab, the latest in view", () => {
-    const ws = workspace();
-    keepChatInHome("u-alex", ws, "c-1", none);
-    keepChatInHome("u-alex", ws, "c-2", none);
-    expect(chatTabsStore("u-alex", ws).getSnapshot().tabs).toEqual({ tabs: ["c-1", "c-2"], active: "c-2" });
-  });
-
   it("adds no duplicate: an item open already just comes forward", () => {
     const ws = workspace();
     keepFileInHome(ws, "a");
     keepFileInHome(ws, "b");
     keepFileInHome(ws, "a");
     expect(filesStore(ws).getSnapshot().tabs).toEqual({ tabs: ["a", "b"], active: "a" });
-    keepChatInHome("u-alex", ws, "c-1", none);
-    keepChatInHome("u-alex", ws, "c-1", none);
-    expect(chatTabsStore("u-alex", ws).getSnapshot().tabs.tabs).toEqual(["c-1"]);
   });
 
   it("turns a preview tab for the same item into a sticky one", () => {
@@ -65,16 +53,6 @@ describe("Home keeps what you open elsewhere", () => {
     expect(tabs).not.toContain("f1");
     expect(store.getSnapshot().tabs.active).toBe("f-new");
     vi.restoreAllMocks();
-  });
-
-  it("keeps at most 10 chats, never closing one an agent is working in", () => {
-    const ws = workspace();
-    for (let index = 0; index < HOME_TAB_LIMITS.chats; index += 1) keepChatInHome("u-alex", ws, `c${index}`, none);
-    keepChatInHome("u-alex", ws, "c-new", new Set(["c0"]));
-    const tabs = chatTabsStore("u-alex", ws).getSnapshot().tabs.tabs;
-    expect(tabs).toHaveLength(HOME_TAB_LIMITS.chats);
-    expect(tabs).toContain("c0");
-    expect(tabs).not.toContain("c1");
   });
 });
 

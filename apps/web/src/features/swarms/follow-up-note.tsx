@@ -1,3 +1,4 @@
+import { CUT } from "@otterflo/ui/lib/cut-text";
 import { HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
 import { Markdown } from "@/lib/markdown";
 import { followUpAuthor, followUpNote, type FollowUpBlock } from "./follow-ups";
@@ -10,13 +11,15 @@ import { followUpAuthor, followUpNote, type FollowUpBlock } from "./follow-ups";
 export function FollowUpNote({ block }: { block: FollowUpBlock }) {
   const note = followUpNote(block.mode);
   return (
-    <div className="flex flex-col gap-1 rounded-md border border-border bg-muted px-2.5 py-1.5" data-follow-up={block.mode}>
-      <span className="flex min-w-0 items-center gap-1.5 text-xs">
-        <HugeiconsIcon icon={Message01Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="truncate font-medium text-foreground">{followUpAuthor(block.from)}</span>
-        {note ? <span className="shrink-0 text-muted-foreground">· {note}</span> : null}
+    <div className="flex min-w-0 flex-col gap-1 rounded-lg bg-subtle px-3 py-2" data-follow-up={block.mode}>
+      <span className="flex min-w-0 items-center gap-1.5 text-[12px] leading-4 text-muted-foreground">
+        <HugeiconsIcon icon={Message01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+        <span {...CUT} className="min-w-0 truncate font-medium text-foreground">
+          {followUpAuthor(block.from)}
+        </span>
+        {note ? <span className="shrink-0">{note}</span> : null}
       </span>
-      <Markdown text={block.text} className="gap-1.5 text-xs leading-4 [overflow-wrap:anywhere] [&_p]:whitespace-pre-line" />
+      <Markdown text={block.text} size="chat" className="gap-1.5 wrap-anywhere [&_li]:text-sm/5 [&_p]:text-sm/5 [&_p]:whitespace-pre-line" />
     </div>
   );
 }

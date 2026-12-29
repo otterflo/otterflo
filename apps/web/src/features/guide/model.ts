@@ -1,17 +1,14 @@
 /*
- * The Guide's words and rules as plain functions (Paper "Guide to Acme Studio", 3R5Y-0): which
- * teamspaces show, what a suggestion's banner says, who edited a part last, and a part's text as
- * the Guide shows it. The instructions themselves are contracts/agents-anywhere.md, "Instructions".
+ * The Guide's words and rules as plain functions: what a suggestion says, how many notes a folder has,
+ * and its AGENTS.md as the Guide shows and saves it. The instructions themselves are
+ * contracts/agents-anywhere.md, "Instructions".
  */
-import type { Team } from "@/lib/api/types";
-import { timeAgo } from "@/features/chats/format";
-import { authorLine, diffRows, within } from "@/features/instructions/model";
-import type { InstructionAuthor, InstructionsRequest } from "@/features/instructions/types";
-
-/** The teamspaces whose notes the Guide shows: the ones the person is in, General first, then the API's order. */
-export function guideTeams(teams: readonly Team[]): Team[] {
-  return teams.filter((team) => team.isMember).sort((a, b) => Number(b.isGeneral) - Number(a.isGeneral));
-}
+import { diffRows } from "@/features/instructions/model";
+import type { InstructionsRequest } from "@/features/instructions/types";
+import { factDay } from "@/features/memory/rows";
+import { sourceWord } from "@/features/skills/model";
+import type { Skill, SkillSource } from "@/features/skills/types";
+import { firstName } from "@/lib/storage/authors";
 
 /** The suggestions a banner offers: requests the person may answer that still wait. */
 export function guideSuggestions(items: readonly InstructionsRequest[]): InstructionsRequest[] {
@@ -56,37 +53,45 @@ export function suggestionQuote(item: Pick<InstructionsRequest, "diff" | "reason
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 
-/** "For everyone · Sam Taylor edited Dec 2"; who it is for alone before anyone wrote any. */
-export function editedLine(audience: string, author: Pick<InstructionAuthor, "name" | "agent" | "device"> | null, at: string | null, now: Date = new Date()): string {
-  if (!author || !at) return audience;
-  return `${audience} · ${authorLine(author)} edited ${within(timeAgo(at, now))}`;
+/** Where a file repeats the team folder's name in its first heading, which the page around it says already. -1: it doesn't. */
+function ownHeadingAt(lines: readonly string[], teamName: string): number {
+  const first = lines.findIndex((line) => line.trim() !== "");
+  const heading = /^#\s+(.*)$/.exec(lines[first]?.trim() ?? "");
+  return heading && heading[1]!.trim().toLowerCase() === teamName.trim().toLowerCase() ? first : -1;
 }
 
-/**
- * A teamspace's notes as its card shows them: its `AGENTS.md` without a first heading that only
- * repeats the teamspace's name (the card shows the name already).
- */
-export function teamNotesBody(text: string, teamName: string): string {
-  const lines = text.replace(/^﻿/, "").split(/\r?\n/);
-  const first = lines.findIndex((line) => line.trim() !== "");
-  if (first === -1) return "";
-  const heading = /^#\s+(.*)$/.exec(lines[first]!.trim());
-  if (heading && heading[1]!.trim().toLowerCase() === teamName.trim().toLowerCase()) lines.splice(first, 1);
-  return lines.join("\n").trim();
+const linesOf = (text: string) => text.replace(/^\uFEFF/, "").split(/\r?\n/);
+
+/** A team folder's notes to read: its `AGENTS.md`, with that heading's line empty, so every other line keeps its number. */
+export function teamNotesShown(text: string, teamName: string): string {
+  const lines = linesOf(text);
+  const heading = ownHeadingAt(lines, teamName);
+  return lines.map((line, index) => (index === heading ? "" : line)).join("\n");
 }
+
+/** The same to edit: without that heading. */
+export const teamNotesBody = (text: string, teamName: string): string => teamNotesShown(text, teamName).trim();
 
 /** A new `AGENTS.md`: the teamspace's name as its heading, then what the person wrote. */
 export function newTeamNotes(teamName: string, body: string): string {
   return `# ${teamName}\n\n${body.trim()}\n`;
 }
 
-/**
- * The file's text after an edit on the card: the heading the card hid put back in front, so
- * editing on the Guide never drops it.
- */
+/** The file's text after an edit on the Guide, with the heading it hid back in front, so editing there never drops it. */
 export function savedTeamNotes(original: string, teamName: string, body: string): string {
-  const shown = teamNotesBody(original, teamName);
-  const trimmed = original.replace(/^﻿/, "").trim();
-  if (shown === trimmed) return `${body.trim()}\n`;
-  return `# ${teamName}\n\n${body.trim()}\n`;
+  return ownHeadingAt(linesOf(original), teamName) === -1 ? `${body.trim()}\n` : newTeamNotes(teamName, body);
 }
+
+/** How much is written down for a team folder: its own notes are one, and so is each thing agents remember there. Null for none. */
+export function notesLabel(hasFile: boolean, memories: number): string | null {
+  const count = Number(hasFile) + memories;
+  return count === 0 ? null : `${count.toLocaleString("en-US")} ${count === 1 ? "note" : "notes"}`;
+}
+
+/** The day a skill is from, for its row: when it changed last. */
+export const skillDay = ({ updatedAt }: Pick<Skill, "updatedAt">): string => factDay({ savedAt: updatedAt, since: "" });
+
+export const skillsNewestFirst = <Each extends Pick<Skill, "updatedAt">>(skills: readonly Each[]): Each[] => [...skills].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+
+/** Whom a skill is from, for its row: a person's first name, an agent's with whom it worked for, or where it was brought in from. */
+export const skillWho = (source: SkillSource): string => (source.kind === "person" && source.by && !source.by.agent ? firstName(source.by.name) : sourceWord(source));

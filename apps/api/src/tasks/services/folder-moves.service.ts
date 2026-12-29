@@ -3,6 +3,9 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import { decodeText, mediaTypeFor } from '../../mcp/lib/paths.js';
+import { lockRoutine } from '../../routines/lib/routine-lock.js';
+import type { Trigger } from '../../routines/lib/routine-types.js';
+import { BY_OTTERFLO, recordVersion, triggerInput } from '../../routines/lib/routine-versions.js';
 import { GOING_RUN_STATUSES } from '../../runs/lib/run-types.js';
 import { scopeKey } from '../../secrets/lib/secret-rules.js';
 import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
@@ -39,9 +42,14 @@ interface TeamRow {
   root_id: string;
 }
 
-interface EventTriggerLike {
-  kind: string;
-  path?: string | null;
+/** A routine that listens to changes in its folder: its team folder, or its project's. */
+interface ListeningRoutine {
+  id: string;
+  name: string;
+  team_id: string;
+  triggers: Trigger[];
+  team_name: string;
+  project_path: string | null;
 }
 
 /** Whether `path` is at or inside one of `folders` (lower-cased), as SQL over a text column. */
@@ -243,36 +251,56 @@ export class FolderMovesService {
    * nothing: its globs are relative to it.
    */
   private async followRoutines(tx: EntityManager, move: FolderMove, kept: FollowedMove['kept']): Promise<number> {
-    const rows: Array<{ id: string; name: string; triggers: EventTriggerLike[]; team_name: string; project_path: string | null }> = await tx.query(
-      `SELECT r.id, r.name, r.triggers, t.name AS team_name, p.path AS project_path
-       FROM routines r JOIN teams t ON t.id = r.team_id LEFT JOIN project_index p ON p.id = r.project_id
-       WHERE r.workspace_id = $1 AND r.triggers @> '[{"kind": "event"}]'::jsonb ORDER BY r.id FOR UPDATE OF r`,
-      [move.workspaceId],
-    );
+    const listening = (routineId: string | null): Promise<ListeningRoutine[]> =>
+      tx.query(
+        `SELECT r.id, r.name, r.team_id, r.triggers, t.name AS team_name, p.path AS project_path
+         FROM routines r JOIN teams t ON t.id = r.team_id LEFT JOIN project_index p ON p.id = r.project_id
+         WHERE r.workspace_id = $1 AND ($2::uuid IS NULL OR r.id = $2) AND r.triggers @> '[{"kind": "event"}]'::jsonb ORDER BY r.id ${routineId ? 'FOR UPDATE OF r' : ''}`,
+        [move.workspaceId, routineId],
+      );
     let followed = 0;
-    for (const row of rows) {
-      const folder = row.project_path ?? `/${row.team_name}`;
-      const fromRel = pathBelow(move.from.path, folder);
-      if (fromRel === null) continue;
-      const toRel = pathBelow(move.to.path, folder);
-      let changed = false;
-      const triggers = row.triggers.map((trigger) => {
-        // Only a glob that spells out a path into the folder names it.
-        if (trigger.kind !== 'event' || !trigger.path || movedGlob(trigger.path, fromRel, fromRel) === null) return trigger;
-        if (toRel === null) {
-          kept.push({ what: `the routine "${row.name}"`, reason: `${move.to.path} is outside its folder ${folder}` });
-          return trigger;
-        }
-        const path = movedGlob(trigger.path, fromRel, toRel)!;
-        if (path === trigger.path) return trigger;
-        changed = true;
-        return { ...trigger, path };
+    for (const { id } of (await listening(null)).filter((routine) => this.movedTriggers(routine, move).names)) {
+      // Its turn, then as it is now: a change of it since is kept.
+      await lockRoutine(tx, id);
+      const [routine] = await listening(id);
+      if (!routine) continue;
+      const { triggers, outside } = this.movedTriggers(routine, move);
+      kept.push(...outside);
+      if (!triggers) continue;
+      await tx.query(`UPDATE routines SET triggers = $2::jsonb WHERE id = $1`, [id, JSON.stringify(triggers)]);
+      await recordVersion(tx, {
+        routine: { id, workspaceId: move.workspaceId, teamId: routine.team_id },
+        kind: 'changed',
+        by: BY_OTTERFLO,
+        change: { fields: ['triggers'], before: { triggers: routine.triggers.map(triggerInput) }, after: { triggers: triggers.map(triggerInput) } },
       });
-      if (!changed) continue;
-      await tx.query(`UPDATE routines SET triggers = $2::jsonb WHERE id = $1`, [row.id, JSON.stringify(triggers)]);
       followed++;
     }
     return followed;
+  }
+
+  /** A routine's triggers after a move: null when none changes, what can't follow, and whether any names the folder at all. */
+  private movedTriggers(routine: ListeningRoutine, move: FolderMove): { triggers: Trigger[] | null; outside: FollowedMove['kept']; names: boolean } {
+    const folder = routine.project_path ?? `/${routine.team_name}`;
+    const fromRel = pathBelow(move.from.path, folder);
+    const toRel = pathBelow(move.to.path, folder);
+    const outside: FollowedMove['kept'] = [];
+    let changed = false;
+    let names = false;
+    const triggers = routine.triggers.map((trigger) => {
+      // Only a glob that spells out a path into the folder names it.
+      if (fromRel === null || trigger.kind !== 'event' || !trigger.path || movedGlob(trigger.path, fromRel, fromRel) === null) return trigger;
+      names = true;
+      if (toRel === null) {
+        outside.push({ what: `the routine "${routine.name}"`, reason: `${move.to.path} is outside its folder ${folder}` });
+        return trigger;
+      }
+      const path = movedGlob(trigger.path, fromRel, toRel)!;
+      if (path === trigger.path) return trigger;
+      changed = true;
+      return { ...trigger, path };
+    });
+    return { triggers: changed ? triggers : null, outside, names };
   }
 
   /** Task files whose `design:` names a design at or inside the folder, by the index. */

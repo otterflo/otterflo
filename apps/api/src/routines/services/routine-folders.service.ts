@@ -68,6 +68,11 @@ export class RoutineFoldersService {
     return reach.role !== 'member' || reach.teamIds.has(teamId);
   }
 
+  /** The same rule for a query: the team folders to keep, or null for all of the workspace's. */
+  readable(reach: Reach): string[] | null {
+    return reach.role && reach.role !== 'member' ? null : reach.role ? [...reach.teamIds] : [];
+  }
+
   /** A team folder, or a project folder inside it; null when either is gone or the project isn't in the team. */
   async folder(workspaceId: string, teamId: string, projectId: string | null, teams?: Map<string, TeamFolder>): Promise<FolderRef | null> {
     const team = (teams ?? (await this.teams(workspaceId))).get(teamId);

@@ -1,12 +1,12 @@
 import { firstName } from "@/lib/storage/authors";
 import { conflictingTask } from "./api";
-import { replaceTask, toSummary, type DropPlan } from "./board";
+import { patchTask, replaceTask, type DropPlan } from "./board";
 import type { Task, TaskSummary, UpdateTaskInput } from "./types";
 
 /*
- * Moving a card: send the new rank and status with the version the card was based on. A stale
- * version answers 409 with the current task: the card takes the current values (it "refreshes")
- * and the person is told why it didn't move.
+ * Moving a card: send the new status, and the new rank where the column has places, with the version
+ * the card was based on. A stale version answers 409 with the current task: the card takes the current
+ * values (it "refreshes") and the person is told why it didn't move.
  */
 
 export type MoveOutcome =
@@ -21,7 +21,7 @@ export async function sendMove(
   baseVersion: number | undefined,
 ): Promise<MoveOutcome> {
   try {
-    const input: UpdateTaskInput = { rank: plan.rank, ...(plan.status ? { status: plan.status } : {}) };
+    const input: UpdateTaskInput = { ...(plan.rank !== undefined ? { rank: plan.rank } : {}), ...(plan.status ? { status: plan.status } : {}) };
     if (baseVersion !== undefined) input.baseVersion = baseVersion;
     return { kind: "moved", task: await patch(input) };
   } catch (error) {
@@ -43,7 +43,8 @@ export function settleMove(list: readonly TaskSummary[], before: readonly TaskSu
       return replaceTask(list, outcome.current);
     case "failed": {
       const previous = before.find((task) => task.id === taskId);
-      return previous ? replaceTask(list, toSummary(previous)) : [...list];
+      // Its place alone: whatever else changed in it meanwhile stays.
+      return previous ? patchTask(list, taskId, { status: previous.status, rank: previous.rank }) : [...list];
     }
   }
 }

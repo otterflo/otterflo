@@ -1,84 +1,91 @@
-import { groupByTeamspace, type Grouped } from "@/features/side-panel/teamspace-groups";
-import { OPEN_STATUSES } from "./board";
-import type { TasksLocation } from "./task-paths";
+import { isOpenTask } from "./counts";
+import { NO_PROJECT, type TasksLocation } from "./task-paths";
 import type { Project, TaskSummary } from "./types";
 
 /*
- * Tasks' side panel (2026-12-08): each teamspace with its projects (each opens its board) and its
- * own Tasks board, with the counts the panel showed before: a project's done of all, a board's open
- * tasks. Its rows are boards and projects, never single tasks. Plain, for the tests.
+ * Tasks' side panel: each team folder with its open tasks, its projects and what is in no project, and
+ * which of these rows is the page in view. A row leads to a page that shows as many tasks as it says:
+ * both count the same list. Plain, for the tests.
  */
 
-const OPEN = new Set<string>(OPEN_STATUSES);
+/** Not finished and not given up. One whose project.md can't be read is in it too: someone has to look at it. */
+export const isActiveProject = (project: Pick<Project, "status">): boolean => project.status !== "completed" && project.status !== "canceled";
 
-/** A project still going: not completed, canceled or unreadable. Only these list. */
-export const isActiveProject = (project: Pick<Project, "status" | "error">): boolean =>
-  project.status !== "completed" && project.status !== "canceled" && !project.error;
+const byName = (a: Pick<Project, "name">, b: Pick<Project, "name">) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
 
-export interface TasksPanelGroups<T> {
-  teams: Grouped<T, Project, TaskSummary>["teams"];
-  /** Open tasks in each teamspace that are in no project: its Tasks board's count. */
-  openOnBoard: ReadonlyMap<string, number>;
+/** A team folder in the panel. */
+export interface PanelFolder<T> {
+  team: T;
+  /** Every open task in it: what its board shows. */
+  open: number;
+  /** Its projects that are going on, by name, each with its open tasks. */
+  projects: { project: Project; open: number }[];
+  /** Its open tasks in no project, or null without a row for them: it has none, or no project to tell them from. */
+  loose: number | null;
 }
 
-/** Projects and open tasks by teamspace. Every active project shows, holding tasks or not. */
-export function tasksPanelGroups<T extends { id: string }>(teams: readonly T[], projects: readonly Project[], tasks: readonly TaskSummary[]): TasksPanelGroups<T> {
-  const active = projects.filter(isActiveProject).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
-  const known = new Set(active.map((project) => project.id));
-  const open = tasks.filter((task) => task.status && OPEN.has(task.status));
-  const grouped = groupByTeamspace(
-    teams,
-    active,
-    open,
-    (task) => (task.teamId ? { teamId: task.teamId, projectId: task.projectId && known.has(task.projectId) ? task.projectId : null } : null),
-    { keepEmptyProjects: true },
-  );
-  const openOnBoard = new Map(grouped.teams.map((group) => [group.team.id, group.items.length]));
-  return { teams: grouped.teams, openOnBoard };
+/** The team folders, in their order, with what is open in each. */
+export function panelFolders<T extends { id: string }>(teams: readonly T[], projects: readonly Project[], tasks: readonly TaskSummary[]): PanelFolder<T>[] {
+  const ofTeam = new Map<string, number>();
+  const ofProject = new Map<string, number>();
+  const inNone = new Map<string, number>();
+  const add = (counts: Map<string, number>, id: string) => counts.set(id, (counts.get(id) ?? 0) + 1);
+  for (const task of tasks) {
+    if (!task.teamId || !isOpenTask(task)) continue;
+    add(ofTeam, task.teamId);
+    if (task.projectId) add(ofProject, task.projectId);
+    else add(inNone, task.teamId);
+  }
+  const active = projects.filter(isActiveProject).sort(byName);
+  return teams.map((team) => {
+    const own = active.filter((project) => project.teamId === team.id).map((project) => ({ project, open: ofProject.get(project.id) ?? 0 }));
+    const loose = inNone.get(team.id) ?? 0;
+    return { team, open: ofTeam.get(team.id) ?? 0, projects: own, loose: own.length > 0 && loose > 0 ? loose : null };
+  });
 }
 
-/** "Your projects": the active ones the person leads, by name (every project is under its teamspace too). */
+/** "Yours": the active projects the person leads, by name. */
 export function yourProjects(projects: readonly Project[], userId: string): Project[] {
-  return projects.filter((project) => isActiveProject(project) && project.lead?.id === userId).sort((a, b) => a.name.localeCompare(b.name));
+  return projects.filter((project) => isActiveProject(project) && project.lead?.id === userId).sort(byName);
 }
 
-/** The rows the page in view highlights, and the teamspace it opens in the panel. */
+/** What the page in view is of: a team folder, and in it a project or the tasks in none. */
 export interface PanelSelection {
-  /** The project row (under Your projects and under its teamspace). */
-  projectId: string | null;
-  /** The teamspace whose own Tasks board row ("Not in a project") highlights. */
-  boardTeamId: string | null;
-  /** The teamspace in view. */
   teamId: string | null;
+  projectId: string | null;
+  loose: boolean;
 }
 
-const NOTHING: PanelSelection = { projectId: null, boardTeamId: null, teamId: null };
+const NOTHING: PanelSelection = { teamId: null, projectId: null, loose: false };
 
 /**
- * What the panel highlights for the page in view: a board its row, a project its row, and a task
- * the row it is listed under: its project's while the panel lists that project (an active one),
- * else its teamspace's Tasks board, where the panel counts it. `viewedTask` is the task in view,
- * null until it loads.
+ * What the page in view is of. `project` is the address's `?project=`, `viewedTask` the task in view, null
+ * until it is known.
  */
 export function panelSelection(
   location: TasksLocation,
-  projects: readonly Project[],
+  project: string | undefined,
+  projects: readonly Pick<Project, "id" | "teamId">[],
   viewedTask: Pick<TaskSummary, "teamId" | "projectId"> | null | undefined,
 ): PanelSelection {
   switch (location.view) {
     case "team":
-      return { projectId: null, boardTeamId: location.teamId, teamId: location.teamId };
+      return { teamId: location.teamId, projectId: null, loose: project === NO_PROJECT };
     case "team-projects":
-      return { projectId: null, boardTeamId: null, teamId: location.teamId };
+      return { teamId: location.teamId, projectId: null, loose: false };
     case "project":
-      return { projectId: location.projectId, boardTeamId: null, teamId: projects.find((project) => project.id === location.projectId)?.teamId ?? null };
-    case "task": {
-      if (!viewedTask) return NOTHING;
-      const listed = viewedTask.projectId ? projects.find((project) => project.id === viewedTask.projectId && isActiveProject(project)) : undefined;
-      if (listed) return { projectId: listed.id, boardTeamId: null, teamId: viewedTask.teamId ?? listed.teamId };
-      return { projectId: null, boardTeamId: viewedTask.teamId, teamId: viewedTask.teamId };
-    }
+      return { teamId: projects.find((each) => each.id === location.projectId)?.teamId ?? null, projectId: location.projectId, loose: false };
+    case "task":
+      return viewedTask ? { teamId: viewedTask.teamId, projectId: viewedTask.projectId, loose: !viewedTask.projectId } : NOTHING;
     default:
       return NOTHING;
   }
+}
+
+/** The folder whose own row or box is marked: the one in view, unless a row in it that shows says it better. */
+export function markedFolder(selection: PanelSelection, folders: readonly PanelFolder<{ id: string }>[], open: ReadonlySet<string>): string | null {
+  const folder = folders.find((each) => each.team.id === selection.teamId);
+  if (!folder) return null;
+  const row = selection.projectId ? folder.projects.some((each) => each.project.id === selection.projectId) : selection.loose && folder.loose !== null;
+  return row && open.has(folder.team.id) ? null : folder.team.id;
 }

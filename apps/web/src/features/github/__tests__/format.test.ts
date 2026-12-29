@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  branchUrl,
   codeTabId,
   checkFailed,
   commitDate,
   disconnectedText,
-  filesChip,
   fixClaim,
   folderNameProblem,
   isCodeTab,
@@ -12,7 +12,6 @@ import {
   mountAt,
   mountContaining,
   parseCodeTab,
-  pullPlaceholder,
   pushedLine,
   pushQuestion,
   readGitPush,
@@ -28,7 +27,7 @@ const mount = (path: string, repo: string): RepoMount => ({ id: repo, teamId: "t
 const check = (name: string, conclusion: string | null, status = "completed"): Check => ({ name, status, conclusion, url: null });
 const now = new Date("2026-11-27T12:00:00Z");
 
-describe("where a repo lands (W113c)", () => {
+describe("where a repo lands", () => {
   it("suggests the team folder plus the repo's name", () => {
     expect(suggestedPath("Development", "acme/mobile")).toBe("/Development/mobile");
     expect(repoName("acme/marketing-site")).toBe("marketing-site");
@@ -77,20 +76,10 @@ describe("checks", () => {
   });
 });
 
-describe("the Code card's pull request before there is one", () => {
-  it("opens on the OK of a waiting push, at the end of a run that pushed it, or never for a helper's branch", () => {
-    expect(pullPlaceholder({ baseBranch: "main" }, true)).toBe("Opens when you OK the push");
-    expect(pullPlaceholder({ baseBranch: "main" }, false)).toBe("Opens when a run that pushed it ends");
-    // A helper that combines on its lead's branch: its lead opens the pull request.
-    expect(pullPlaceholder({ baseBranch: "otterflo/DEV-12-pricing-page" }, false)).toBe("Goes into otterflo/DEV-12-pricing-page: no pull request of its own");
-    expect(pullPlaceholder({ baseBranch: "otterflo/DEV-12-pricing-page" }, true)).toBe("Opens when you OK the push");
-  });
-});
-
 describe("a repo folder that can't be read", () => {
   it("says why: taken off the app's repositories, suspended, or not connected", () => {
     expect(disconnectedText({ repo: "acme/web", statusReason: "removed_from_app" })).toBe(
-      "The GitHub App can't see acme/web any more: it was removed from the app's repositories on GitHub. An owner or admin can share it with the app again on GitHub.",
+      "The GitHub App can't see acme/web anymore: it was removed from the app's repositories on GitHub. An owner or admin can share it with the app again on GitHub.",
     );
     expect(disconnectedText({ repo: "acme/web", statusReason: "suspended" })).toContain("unsuspend it on GitHub");
     const before = "GitHub isn't connected right now, so this repo can't be read. An owner or admin can install the app again in Plugins.";
@@ -100,7 +89,7 @@ describe("a repo folder that can't be read", () => {
   });
 });
 
-describe("the git_push card (W115a)", () => {
+describe("the git_push card", () => {
   const input = {
     repo: "acme/web",
     branch: "otterflo/ENG-12-csv-export",
@@ -135,14 +124,9 @@ describe("the git_push card (W115a)", () => {
     expect(pushQuestion({ commitCount: 3 }, null)).toBe("Push 3 commits and open a pull request?");
     expect(pushQuestion({ commitCount: 1 }, { number: 482 })).toBe("Push 1 commit to #482?");
   });
-
-  it("writes the files chip, with lines when the input has them", () => {
-    expect(filesChip({ fileCount: 3, additions: 142, deletions: 8 })).toEqual({ files: "3 files", additions: "+142", deletions: "−8" });
-    expect(filesChip({ fileCount: 1 })).toEqual({ files: "1 file", additions: null, deletions: null });
-  });
 });
 
-describe("after the push (W115b)", () => {
+describe("after the push", () => {
   const pullRequest = { number: 482, url: "https://github.com/acme/web/pull/482", title: "ENG-12 Add CSV export to orders", state: "open" as const, draft: false, headSha: null, mergedAt: null };
 
   it("says what was pushed and opened", () => {
@@ -157,6 +141,11 @@ describe("after the push (W115b)", () => {
 });
 
 describe("names and dates", () => {
+  it("leads to a branch on GitHub, whatever is in its name", () => {
+    expect(branchUrl("acme/web", "otterflo/ENG-12-csv-export")).toBe("https://github.com/acme/web/tree/otterflo/ENG-12-csv-export");
+    expect(branchUrl("acme/web", "fix/#12 totals")).toBe("https://github.com/acme/web/tree/fix/%2312%20totals");
+  });
+
   it("reads a task's ID from its branch", () => {
     expect(taskIdFromBranch("otterflo/ENG-12-csv-export")).toBe("ENG-12");
     expect(taskIdFromBranch("otterflo/DEV-7")).toBe("DEV-7");
@@ -177,7 +166,7 @@ describe("names and dates", () => {
   });
 });
 
-describe("code tabs (W114b)", () => {
+describe("code tabs", () => {
   it("round-trips a repo's file at a branch", () => {
     const id = codeTabId("m1", "otterflo/ENG-12-csv-export", "src/export/csv.ts");
     expect(isCodeTab(id)).toBe(true);

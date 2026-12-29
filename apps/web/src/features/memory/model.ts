@@ -3,7 +3,7 @@
  * memory lives, since when, where it came from, the chat line's words, whether an edit changed a
  * fact or only corrected it, and which MEMORY.md files are memory at all.
  */
-import type { Memory, MemoryNote, MemoryPart, MemoryScope, MemorySource, MemoryTarget, RecentMemory } from "./types";
+import type { Memory, MemoryNote, MemoryPart, MemoryScope, MemorySource, MemoryTarget } from "./types";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -65,24 +65,6 @@ export function sourceChip(source: MemorySource | null, memory?: Pick<Memory, "h
   return { label: source.title, icon };
 }
 
-function firstName(name: string): string {
-  return name.trim().split(/\s+/)[0] || name;
-}
-
-/** "Confirmed by Alex", or "Saved by Otterflo" while nobody has. */
-export function confirmedLine(memory: Pick<Memory, "confirmedBy" | "addedBy">): string {
-  const first = memory.confirmedBy[0];
-  if (first) return memory.confirmedBy.length > 1 ? `Confirmed by ${firstName(first.name)} and ${memory.confirmedBy.length - 1} more` : `Confirmed by ${firstName(first.name)}`;
-  return memory.addedBy?.agent ? "Saved by Otterflo" : memory.addedBy ? `Added by ${firstName(memory.addedBy.name)}` : "Saved by Otterflo";
-}
-
-/** The person to show a row's avatar for: who confirmed it, else who added it (none for Otterflo's own). */
-export function rowPerson(memory: Pick<Memory, "confirmedBy" | "addedBy">): { userId: string | null; name: string } | null {
-  if (memory.confirmedBy[0]) return memory.confirmedBy[0];
-  if (memory.addedBy && !memory.addedBy.agent) return memory.addedBy;
-  return null;
-}
-
 const NUMBERS = /\d+(?:[.,:]\d+)*/g;
 const MONTH_WORDS = /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b/gi;
 
@@ -129,12 +111,6 @@ export function trimFact(text: string): string {
   return text.trim().replace(/\.$/, "");
 }
 
-/** Recently remembered's rows, newest first, at most `limit` with the rest counted. */
-export function recentRows(items: readonly RecentMemory[], limit = 5): { shown: RecentMemory[]; more: number } {
-  const sorted = [...items].sort((a, b) => Date.parse(b.savedAt) - Date.parse(a.savedAt));
-  return { shown: sorted.slice(0, limit), more: Math.max(0, sorted.length - limit) };
-}
-
 /** The Guide's part for a memory file. */
 export type GuidePlace = { scope: "workspace" } | { scope: "personal" } | { scope: "team"; teamId: string };
 
@@ -146,11 +122,6 @@ export function partsFor(parts: readonly MemoryPart[] | undefined, where: GuideP
     own: list.find((part) => part.scope === "team" && part.team?.id === where.teamId) ?? null,
     projects: list.filter((part) => part.scope === "project" && part.team?.id === where.teamId),
   };
-}
-
-/** How many facts a part holds, current and Past. */
-export function factCount(part: Pick<MemoryPart, "facts" | "pastCount"> | null | undefined): { current: number; past: number } {
-  return { current: part?.facts.length ?? 0, past: part?.pastCount ?? 0 };
 }
 
 /** A part as the target of an add, a share or Forget everything. */

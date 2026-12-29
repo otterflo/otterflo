@@ -1,13 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EMAIL_CARD } from "@/features/plugins/__tests__/fixtures";
-import { ApprovalCard as TaskApprovalCard } from "@/features/tasks/run-card";
+import { RunCards } from "@/features/tasks/run-cards";
+import type { Run } from "@/features/tasks/types";
+import { emptyTree } from "@/lib/tree/tree-state";
 import { ApprovalCard } from "../approval-card";
 import { strayClick } from "../card-clicks";
 import { READ_FIRST_MS } from "../keys";
 import type { Approval } from "../run-types";
+
+vi.mock("@/shell/use-open-item", () => ({ useOpenItem: () => ({ openNode: () => undefined }) }));
+vi.mock("@/lib/storage/workspace-storage", () => ({ useWorkspaceStorage: () => null, useTreeState: () => emptyTree }));
 
 /** What was clicked, as the rule reads it: on a button or beside one, in a waiting card or not. */
 function clicked({ button = true, card = true, goesOut = false }: { button?: boolean; card?: boolean; goesOut?: boolean } = {}): Element {
@@ -63,13 +68,10 @@ describe("the cards", () => {
     renderToStaticMarkup(
       createElement(ApprovalCard, { approval: value, agent: null, agentName: "Otterflo", viewerId: "user-1", deciding: undefined, denying: false, onDenyingChange: () => {}, onDecide: () => {} }),
     );
+  const RUN = { id: "run-1", agent: { id: "otterflo", name: "Otterflo", harness: "otterflo" }, startedBy: { userId: "user-1", name: "Alex Morgan" } } as unknown as Run;
   const inTask = (value: Approval) =>
     renderToStaticMarkup(
-      createElement(
-        QueryClientProvider,
-        { client: new QueryClient() },
-        createElement(TaskApprovalCard, { approval: { ...value, run: undefined, resolved: null }, agentName: "Otterflo", workspaceId: "ws-1", now: new Date("2026-11-23T10:00:00.000Z") }),
-      ),
+      createElement(QueryClientProvider, { client: new QueryClient() }, createElement(RunCards, { cards: [value], run: RUN, view: null, me: "user-1", workspaceId: "ws-1", taskId: "MKT-12" })),
     );
 
   it("say that they wait, and which of them go out through an app", () => {

@@ -1,12 +1,15 @@
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { PLUGIN_RULES } from '../../plugins/lib/abilities.js';
+import { recordRuleChanges } from '../../plugins/lib/rule-log.js';
 import type { PolicyTool } from '../../plugin-policy/lib/policy.js';
-import { type PolicyKeySource, PluginPolicyService, type PolicyRequest, type PolicySourceApp } from '../../plugin-policy/services/plugin-policy.service.js';
+import { type PolicyKeySource, PluginPolicyService, type PolicyRequest, type PolicySourceApp, type PolicyToolsChange } from '../../plugin-policy/services/plugin-policy.service.js';
 import { policyKey } from '../lib/policy-gate.js';
+import { toolRuleChanges } from '../lib/tools.js';
 import { McpServersService } from './mcp-servers.service.js';
+import { McpToolsService } from './mcp-tools.service.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const idOf = (key: string): string | null => {
@@ -26,6 +29,7 @@ export class McpPolicySource implements PolicyKeySource, OnModuleInit {
     @InjectDataSource() private readonly db: DataSource,
     private readonly policy: PluginPolicyService,
     private readonly servers: McpServersService,
+    private readonly tools: McpToolsService,
   ) {}
 
   onModuleInit(): void {
@@ -107,5 +111,15 @@ export class McpPolicySource implements PolicyKeySource, OnModuleInit {
   async approved(actor: Actor, _workspaceId: string, key: string): Promise<void> {
     const id = idOf(key);
     if (id) await this.servers.setApproval(id, 'active', actor.userId);
+  }
+
+  /** What a plugin's new locks and floors changed for its tools ("What changed"), its row held, so a save of its own rules at the same moment comes before it or after it. */
+  async toolsChanged(manager: EntityManager, { workspaceId, key, before, after, userId }: PolicyToolsChange): Promise<void> {
+    const id = idOf(key);
+    if (!id) return;
+    await this.tools.hold(manager, id);
+    const rows = await this.tools.rows(id, manager);
+    const lines = toolRuleChanges(rows, rows, { before, after }).map((change) => ({ ...change, mcpServerId: id }));
+    await recordRuleChanges(manager, workspaceId, lines, { userId, policy: true });
   }
 }

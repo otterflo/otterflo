@@ -8,7 +8,7 @@ import { HugeiconsIcon, PauseIcon } from "@otterflo/ui/lib/icons";
 export function SuspendedBanner({ name }: { name: string }) {
   return (
     <div role="status" className="flex min-h-9 shrink-0 items-center gap-3 border-b border-border bg-warning/6 px-4 py-1.5">
-      <span className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-warning/14 text-warning">
+      <span className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-tag-amber text-warning">
         <HugeiconsIcon icon={PauseIcon} strokeWidth={2} aria-hidden className="size-3" />
       </span>
       <p className="min-w-0 text-sm">

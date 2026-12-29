@@ -142,6 +142,7 @@ export class Routine {
   pauser?: Relation<User>;
 
   /** The chat a `chat` action posts in. */
+  @Index()
   @Column({ type: 'uuid', nullable: true })
   chatId: string | null;
   @ManyToOne(() => Chat, { onDelete: 'SET NULL' })

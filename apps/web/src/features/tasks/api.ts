@@ -36,6 +36,9 @@ export function taskFilterQuery(filters: TaskFilters): string {
   if (filters.status) params.set("status", typeof filters.status === "string" ? filters.status : filters.status.join(","));
   if (filters.assignee) params.set("assignee", filters.assignee);
   if (filters.startedBy) params.set("startedBy", filters.startedBy);
+  if (filters.reviewer) params.set("reviewer", filters.reviewer);
+  if (filters.dueBy) params.set("dueBy", filters.dueBy);
+  if (filters.include) params.set("include", filters.include);
   if (filters.q?.trim()) params.set("q", filters.q.trim());
   const query = params.toString();
   return query ? `?${query}` : "";
@@ -44,6 +47,15 @@ export function taskFilterQuery(filters: TaskFilters): string {
 export const tasksApi = {
   listTasks: (workspaceId: string, filters: TaskFilters = {}) =>
     api.request<TaskSummary[]>("GET", `${ws(workspaceId)}/tasks${taskFilterQuery(filters)}`),
+  /** Every task the person can see, with its linked designs. A server from before those came with the list refuses the word, so it is asked without. */
+  allTasks: async (workspaceId: string): Promise<TaskSummary[]> => {
+    try {
+      return await tasksApi.listTasks(workspaceId, { include: "designs" });
+    } catch (error) {
+      if (!isApiError(error) || error.status !== 400) throw error;
+      return tasksApi.listTasks(workspaceId);
+    }
+  },
   createTask: (workspaceId: string, input: CreateTaskInput) => api.request<Task>("POST", `${ws(workspaceId)}/tasks`, input),
   getTask: (workspaceId: string, taskId: string) => api.request<Task>("GET", task(workspaceId, taskId)),
   updateTask: (workspaceId: string, taskId: string, input: UpdateTaskInput) =>

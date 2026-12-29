@@ -162,8 +162,9 @@ Migrations only add: new tables, columns and indexes, never a drop or a rename. 
 - Commits that read chunks back (to check `contentHash`) hold up to about 80 MiB and a core each, so only `COMMIT_READBACK_LIMIT` run at once, and `COMMIT_READBACK_LIMIT_PER_WORKSPACE` per workspace. The rest get `503` with `Retry-After: 5`. They hash on a blocking thread, and a workspace's read back at most `COMMIT_READBACK_BYTES_PER_MINUTE`. A file over 64 MiB may be at most 16 times the bytes of its distinct chunks (`413 too_large`), so one chunk named thousands of times can't make a huge file to hash.
 - `WORKSPACE_STORAGE_LIMIT_BYTES`, when set, caps what each workspace stores. Its total is read again at most every 30 seconds, so instances side by side may each let a few seconds' uploads past it.
 - Uploaded chunks that no version uses count toward the workspace's usage, and are deleted 24 hours after their last upload (swept every 10 minutes, one instance at a time).
+- A deleted file or folder keeps its versions and their chunks, which go on counting toward the workspace's usage. It can be brought back (`POST /v1/nodes/{nodeId}/undelete`) with what was deleted in the same change, up to 2,000 files, since the workspace's other changes wait meanwhile.
 - A change is announced to the other instances (`NOTIFY otterflo_changes`) after it commits, outside its transaction.
 - The Redis Stream `otterflo:changes` is trimmed every 5 minutes to what its consumer groups haven't acknowledged (`contracts/change-events.md`).
 - The token signing keys are fetched again in the background once they are 10 minutes old.
 - The live feed takes its token as a WebSocket subprotocol (`bearer.<token>`), so it stays out of URLs and logs. `access_token` in the query string still works for one release, with a warning.
-- Live rooms' snapshots are swept every 10 minutes: clean ones a day after their room closed, ones with unsaved edits after 30 days, and those of deleted files.
+- Live rooms' snapshots are swept every 10 minutes: clean ones a day after their room closed, or once their file is deleted, and ones with unsaved edits after 30 days.

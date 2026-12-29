@@ -1,272 +1,354 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
-import { Button } from "@otterflo/ui/components/button";
-import { DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useMatchRoute, useNavigate, useSearch } from "@tanstack/react-router";
+import { createContext, useContext, useState, type MouseEvent, type ReactNode } from "react";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@otterflo/ui/components/context-menu";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@otterflo/ui/components/dropdown-menu";
+import { IconSlot } from "@otterflo/ui/components/icon-slot";
+import { PanelItem } from "@otterflo/ui/components/panel-item";
+import { RowButton } from "@otterflo/ui/components/panel-row";
+import { Tag } from "@otterflo/ui/components/tag";
 import {
   AirplaneTakeOff01Icon,
-  CheckmarkCircle02Icon,
-  FileValidationIcon,
+  ArrowDown01Icon,
+  ArrowUpRight01Icon,
+  Cancel01Icon,
+  FilterHorizontalIcon,
   HugeiconsIcon,
-  InboxIcon,
   SecurityCheckIcon,
-  SquareLock02Icon,
   TickDouble02Icon,
   UserIcon,
 } from "@otterflo/ui/lib/icons";
-import { AgentLogo } from "@/lib/agents";
+import { toast } from "@otterflo/ui/components/sonner";
+import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
-import { useTaskTeams } from "@/features/tasks/task-bits";
-import { ActivitySidePanel, MetaCount, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
-import { PanelTree, usePanelOpen, type PanelNode } from "@/features/side-panel/panel-tree";
+import { rowTime } from "@/lib/time";
+import { useNow } from "@/lib/use-now";
+import { useOwnChat } from "@/features/chats/beside/use-chat-beside";
+import { errorText } from "@/features/chats/format";
+import { TeamFolderSquare } from "@/features/files/file-icon";
+import { ActivitySidePanel } from "@/features/side-panel/activity-side-panel";
+import { MoreRow } from "@/features/side-panel/chats-section";
+import { PanelError, PanelLoading, PanelNote } from "@/features/side-panel/panel-state";
 import type { SidePanelSection } from "@/features/side-panel/registry";
-import { teamspaceNodes } from "@/features/side-panel/teamspace-tree";
-import { groupByTeamspace } from "@/features/side-panel/teamspace-groups";
-import { IN_FLIGHT_PATH, isInFlightPath } from "@/features/swarms/in-flight-link";
+import { TeamFolders, useHasTeamFolders } from "@/features/side-panel/team-folders";
+import { IN_FLIGHT_PATH } from "@/features/swarms/in-flight-link";
 import { RefreshMenuItem } from "@/shell/refresh-menu-item";
-import { markAllReviewsDone } from "./mark-done";
-import { useRegisteredRows, type RegisteredRow } from "./row-registry";
-import type { InboxFilter, InboxSearch } from "./search";
-import { inboxItemTeam, JUST_YOU, useInboxTeamContext } from "./teams";
-import { useInboxItems, type InboxItem } from "./use-inbox";
+import { useCheckResults } from "./check-results";
+import { countWords, doneShown, type InboxEntry } from "./inbox-list";
+import { ItemFace, usePictures } from "./item-face";
+import { focusItemPage, itemInAddress, openItemClock } from "./open-item";
+import { resultInboxRows, type ResultRow } from "./result-rows";
+import type { InboxSearch } from "./search";
+import { JUST_YOU } from "./teams";
+import { useInboxList, useInboxTeam, type InboxList } from "./use-inbox-list";
+import { useLead } from "./use-lead";
 
-/*
- * The Inbox's side panel (W24; 2026-12-08 the frame every activity has): All pinned with what needs
- * the person; then Views (Approvals, To review, Done, In flight), From (the agents and kinds items
- * came from), Teamspaces (each teamspace's items, with how many need the person) and Private (Just
- * you: the person's own, a chat's card or a request to join one). It shows with the activity; the
- * page itself loads when it's first opened.
+/** What an address of the Inbox can say about its list. */
+type ListSearch = Pick<InboxSearch, "show" | "done" | "from" | "team">;
+
+interface Panel {
+  list: InboxList;
+  search: InboxSearch;
+  /** The item on the page. None while another page of the Inbox shows. */
+  openKey: string | null;
+  /** What the list is narrowed to, in words. */
+  narrowed: string | null;
+  /**
+   * The Inbox with something about its list changed. The first item of the new list opens, unless the
+   * open one `stays`: it is in there too when the list only grows.
+   */
+  link: (change: ListSearch, stays?: boolean) => ReturnType<typeof at.inbox> & { search: (previous: Record<string, unknown>) => Record<string, unknown> };
+}
+
+const PanelContext = createContext<Panel | null>(null);
+
+function usePanel(): Panel {
+  const panel = useContext(PanelContext);
+  if (!panel) throw new Error("The Inbox's sections are drawn in its side panel");
+  return panel;
+}
+
+/**
+ * The Inbox's side panel: what waits for the person, newest first, what they handled last, and the team
+ * folders, where a click shows only that folder's. A click on a row opens it on the page and never
+ * answers it. ··· has the other filters, In flight, and what is said of all results at once.
  */
 export function InboxSidePanel() {
-  const { workspace } = useActiveWorkspace();
-  const queryClient = useQueryClient();
-  const inbox = useInboxItems({ handled: "today" });
-  const registered = useRegisteredRows({ handled: null }).needsYou.length;
-  const navigate = useNavigate();
-  const here = useInboxHere();
-  const [marking, setMarking] = useState(false);
-  const markAll = () => {
-    setMarking(true);
-    void markAllReviewsDone({ workspaceId: workspace.id, queryClient }).finally(() => setMarking(false));
-  };
-
+  const list = useInboxList();
+  const search = useSearch({ strict: false }) as InboxSearch;
+  const here = Boolean(useMatchRoute()({ ...at.inbox() }));
+  const { chosen, team } = useInboxTeam();
+  const from = search.from ? (list.senders.find((sender) => sender.id === search.from)?.label ?? search.from) : null;
+  const words = [search.show === "approvals" ? "Approvals" : null, from, chosen === JUST_YOU ? "Just you" : team?.name].filter(Boolean);
   return (
-    <ActivitySidePanel
-      activity="inbox"
-      title={
-        <>
-          <span className="truncate">Inbox</span>
-          {inbox.reviewsAvailable ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={<Button variant="ghost" size="icon-sm" aria-label="Mark all done" disabled={inbox.openReviewCount === 0 || marking} onClick={markAll} />}
-              >
-                <HugeiconsIcon icon={TickDouble02Icon} strokeWidth={1.5} />
-              </TooltipTrigger>
-              <TooltipContent>Mark all done</TooltipContent>
-            </Tooltip>
-          ) : null}
-        </>
-      }
-      menu={(sectionItems) => (
-        <>
-          {sectionItems}
-          <DropdownMenuSeparator />
-          <RefreshMenuItem />
-        </>
+    <PanelContext
+      value={{
+        list,
+        search,
+        openKey: here ? itemInAddress(search) : null,
+        narrowed: words.join(", ") || null,
+        link: (change, stays = false) => ({
+          ...at.inbox(),
+          search: (previous) => ({ ...(here ? previous : {}), ...change, ...(stays && here ? {} : { item: undefined, lead: undefined }) }),
+        }),
+      }}
+    >
+      <ActivitySidePanel activity="inbox" title={<span className="truncate">Inbox</span>} menu={(sectionItems) => <MenuItems sectionItems={sectionItems} />} sections={INBOX_SECTIONS} />
+    </PanelContext>
+  );
+}
+
+function MenuItems({ sectionItems }: { sectionItems: ReactNode }) {
+  const { list, search, link } = usePanel();
+  const navigate = useNavigate();
+  const { chosen } = useInboxTeam();
+  const pictures = usePictures();
+  const { check } = useCheckResults();
+  const results = list.waiting.flatMap(({ kind, item }) => (kind === resultInboxRows ? [(item as ResultRow).review] : []));
+  const narrow = (change: ListSearch, on: boolean) => void navigate(link(change, !on));
+  return (
+    <>
+      <DropdownMenuCheckboxItem checked={search.show === "approvals"} onCheckedChange={(on) => narrow({ show: on ? "approvals" : undefined }, on)}>
+        <HugeiconsIcon icon={SecurityCheckIcon} strokeWidth={1.5} aria-hidden />
+        Only approvals
+      </DropdownMenuCheckboxItem>
+      <DropdownMenuCheckboxItem checked={chosen === JUST_YOU} onCheckedChange={(on) => narrow({ team: on ? JUST_YOU : undefined }, on)}>
+        <HugeiconsIcon icon={UserIcon} strokeWidth={1.5} aria-hidden />
+        Just you
+      </DropdownMenuCheckboxItem>
+      {list.senders.length ? (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <HugeiconsIcon icon={FilterHorizontalIcon} strokeWidth={1.5} aria-hidden />
+            From
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-56">
+            {list.senders.map(({ id, label, face, count }) => (
+              <DropdownMenuCheckboxItem key={id} checked={search.from === id} onCheckedChange={(on) => narrow({ from: on ? id : undefined }, on)}>
+                <ItemFace face={face} pictures={pictures} />
+                <span className="min-w-0 flex-1 truncate">{label}</span>
+                {count ? <span className="text-xs text-muted-foreground tabular-nums">{countWords(count)}</span> : null}
+              </DropdownMenuCheckboxItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      ) : null}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onClick={() => void navigate(at.activity(IN_FLIGHT_PATH))}>
+        <HugeiconsIcon icon={AirplaneTakeOff01Icon} strokeWidth={1.5} aria-hidden />
+        In flight
+      </DropdownMenuItem>
+      {results.length ? (
+        <DropdownMenuItem onClick={() => void check(results).catch((error) => toast.error("Couldn't mark them done", { description: errorText(error) }))}>
+          <HugeiconsIcon icon={TickDouble02Icon} strokeWidth={1.5} aria-hidden />
+          Mark all results done
+        </DropdownMenuItem>
+      ) : null}
+      <DropdownMenuSeparator />
+      {sectionItems}
+      <DropdownMenuSeparator />
+      <RefreshMenuItem />
+    </>
+  );
+}
+
+/** What the list is narrowed to, where another section has a link. A click shows everything again. */
+function Narrowed({ words }: { words: string }) {
+  const { link } = usePanel();
+  return (
+    <Link
+      {...link({ show: undefined, from: undefined, team: undefined }, true)}
+      activeOptions={{ exact: true }}
+      aria-label={`Only ${words}. Show everything`}
+      className="flex max-w-[136px] min-w-0 items-center gap-1 outline-none"
+    >
+      <span className="truncate">{words}</span>
+      <IconSlot icon={Cancel01Icon} size={11} />
+    </Link>
+  );
+}
+
+/** What needs the person. */
+function Waiting() {
+  const { list, narrowed, openKey } = usePanel();
+  const { waiting, came, loaded, failed } = list;
+  if (!came || (!loaded && !waiting.length)) return <PanelLoading rows={3} tall label="Loading what waits for you" />;
+  return (
+    <>
+      {waiting.length ? (
+        <Rows label="Waiting for you" entries={waiting} openKey={openKey} />
+      ) : failed.length ? null : (
+        <PanelNote>{narrowed ? "Nothing here for this filter" : "Nothing right now"}</PanelNote>
       )}
-      pinned={
-        <PinnedRows>
-          <PinnedRow
-            label="All"
-            icon={InboxIcon}
-            selected={here.filter === "all" && !here.search.from && !here.search.team && !here.inFlight}
-            trailing={inbox.loaded ? <MetaCount value={inbox.needsYou.length + registered} /> : null}
-            onOpen={() => void navigate({ ...at.inbox(), search: {} })}
+      {failed.length > 2 ? (
+        <PanelError what="some of the Inbox" onRetry={() => failed.forEach(({ retry }) => retry())} />
+      ) : (
+        failed.map(({ what, retry }) => <PanelError key={what} what={what.replace(/^./, (letter) => letter.toLowerCase())} onRetry={retry} />)
+      )}
+    </>
+  );
+}
+
+/** What was answered, or ended by itself: the latest few, or everything. */
+function Done() {
+  const { list, search, openKey } = usePanel();
+  const { handled, handledLoaded } = list;
+  if (!handled.length) return handledLoaded ? <PanelNote>Nothing yet</PanelNote> : <PanelLoading rows={2} tall label="Loading what is done" />;
+  return <Rows label="Done" entries={doneShown(handled, search)} openKey={openKey} />;
+}
+
+function SeeAll() {
+  const { search, link } = usePanel();
+  return (
+    <Link {...link({ done: search.done ? undefined : "all" }, true)} activeOptions={{ exact: true }} aria-label={search.done ? "Show only the latest" : "See everything that is done"} className="outline-none">
+      {search.done ? "Show fewer" : "See all"}
+    </Link>
+  );
+}
+
+/** A list is drawn this many rows at a time. */
+const AT_A_TIME = 100;
+
+function Rows({ label, entries, openKey }: { label: string; entries: readonly InboxEntry[]; openKey: string | null }) {
+  const [most, setMost] = useState(AT_A_TIME);
+  const { list } = usePanel();
+  const { workspace } = useActiveWorkspace();
+  const teams = useQuery(teamsQuery(workspace.id)).data;
+  const pictures = usePictures();
+  const here = Boolean(useMatchRoute()({ ...at.inbox() }));
+  const ownChat = useOwnChat();
+  const leads = useLead();
+  const now = useNow();
+  // J may have gone further down than the list is drawn.
+  const shown = entries.slice(0, Math.max(most, entries.findIndex((entry) => entry.key === openKey) + 1));
+  const leaving = openKey ? list.find(openKey)?.line.chatId : null;
+  return (
+    <ul aria-label={label} data-inbox-rows="" className="flex flex-col px-2">
+      {shown.map(({ key, at: when, kind, item, line }) => {
+        const team = line.teamId ? teams?.find((each) => each.id === line.teamId) : undefined;
+        const place = kind.place?.(item);
+        const open = (event: MouseEvent) => {
+          // With one of these it opens in a tab of its own, and this page stays as it is.
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          if (key !== openKey) return openItemClock.ask(key, performance.now(), true);
+          event.preventDefault();
+          // ↵ on the open one goes on to where it came from, as it does on the page.
+          if (event.detail === 0 && place) leads(place);
+          else focusItemPage();
+        };
+        const row = (
+          <PanelItem
+            data-inbox-row={key}
+            face={<ItemFace face={line.face} pictures={pictures} />}
+            title={line.title}
+            selected={key === openKey}
+            time={rowTime(when, now)}
+            line={{
+              text: [line.from, line.note].filter(Boolean).join(" · "),
+              tags: line.tag ? (
+                <Tag size="row" tone={line.tag.tone}>
+                  {line.tag.label}
+                </Tag>
+              ) : null,
+            }}
+            endIcon={team ? <TeamFolderSquare team={team} size={11} /> : undefined}
+            onDoubleClick={place ? () => leads(place) : undefined}
+            render={
+              <Link
+                {...at.inbox()}
+                search={(previous: Record<string, unknown>) => ({ ...(here ? previous : {}), item: key, lead: undefined, ...ownChat(line.chatId, leaving) })}
+                onClick={open}
+                // Its page comes with the first one of its kind that opens. This one is about to.
+                onPointerEnter={() => void kind.View.preload?.().catch(() => undefined)}
+              />
+            }
+            menu={
+              place ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger render={<RowButton label={`More for ${line.title}`} />} />
+                  <DropdownMenuContent align="start" side="right" className="w-52">
+                    <DropdownMenuItem onClick={() => leads(place)}>
+                      <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={1.5} aria-hidden />
+                      {place.label}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : undefined
+            }
           />
-        </PinnedRows>
-      }
-      sections={INBOX_SECTIONS}
+        );
+        return (
+          <li key={key}>
+            {place ? (
+              <ContextMenu>
+                <ContextMenuTrigger render={row} />
+                <ContextMenuContent className="w-52">
+                  <DropdownMenuItem onClick={() => leads(place)}>
+                    <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={1.5} aria-hidden />
+                    {place.label}
+                  </DropdownMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
+            ) : (
+              row
+            )}
+          </li>
+        );
+      })}
+      {shown.length < entries.length ? <MoreRow label="Show more" icon={ArrowDown01Icon} onClick={() => setMost(shown.length + AT_A_TIME)} /> : null}
+    </ul>
+  );
+}
+
+/** Each team folder with how many wait in it. A click shows only its own, a second one all of them again. */
+function ByTeam() {
+  const { list, link } = usePanel();
+  const { chosen } = useInboxTeam();
+  return (
+    <TeamFolders
+      filter={{ chosen, link: (team) => ({ ...link({ team: team === chosen ? undefined : (team ?? undefined) }, team === chosen), activeOptions: { exact: true } }) }}
+      count={(team) => countWords(list.teamCounts.get(team.id) ?? 0)}
     />
   );
 }
 
-/** What the Inbox shows now: its filter, its query, or In flight. */
-function useInboxHere() {
-  const search = useSearch({ strict: false }) as InboxSearch;
-  const inFlight = useLocation({ select: (location) => isInFlightPath(location.pathname) });
-  return { search, filter: (search.show ?? "all") as InboxFilter, inFlight };
-}
-
-function ViewsRows() {
-  const { workspace } = useActiveWorkspace();
-  const navigate = useNavigate();
-  const inbox = useInboxItems({ handled: "today" });
-  const here = useInboxHere();
-  const approvals = inbox.needsYou.filter((item) => item.kind === "approval").length;
-  const reviews = inbox.needsYou.filter((item) => item.kind === "review").length;
-  const view = (value: Exclude<InboxFilter, "all">, label: string, icon: typeof InboxIcon, count: number | null): PanelNode => ({
-    key: value,
-    label,
-    icon: <HugeiconsIcon icon={icon} strokeWidth={1.5} aria-hidden />,
-    meta: count !== null ? <MetaCount value={count} /> : null,
-    selected: here.filter === value && !here.search.from && !here.search.team && !here.inFlight,
-    onOpen: () => void navigate({ ...at.inbox(), search: { show: value } }),
-  });
-  const nodes: PanelNode[] = [
-    view("approvals", "Approvals", SecurityCheckIcon, inbox.loaded ? approvals : null),
-    ...(inbox.reviewsAvailable ? [view("review", "To review", FileValidationIcon, reviews)] : []),
-    ...(inbox.historyAvailable ? [view("done", "Done", CheckmarkCircle02Icon, null)] : []),
-    // In flight sits beside the Inbox, in its activity (features/swarms/in-flight-page.tsx).
-    {
-      key: "in-flight",
-      label: "In flight",
-      icon: <HugeiconsIcon icon={AirplaneTakeOff01Icon} strokeWidth={1.5} aria-hidden />,
-      selected: here.inFlight,
-      onOpen: () => void navigate(at.activity(IN_FLIGHT_PATH)),
-    },
-  ];
-  const [open, toggle] = usePanelOpen("inbox-views", workspace.id, NONE);
-  return <PanelTree label="Views" nodes={nodes} open={open} onToggle={toggle} />;
-}
-
-const NONE: readonly string[] = [];
-
-/** The agents items came from, and the registered kinds with a "From" entry of their own (Routines). */
-function useSenders() {
-  const inbox = useInboxItems({ handled: "today" });
-  const registeredRows = useRegisteredRows({ handled: null }).needsYou;
-  return useMemo(() => {
-    const byAgent = new Map<string, { id: string; name: string; agent: InboxItem["agent"]; count: number }>();
-    for (const item of inbox.needsYou) {
-      if (!item.agentId) continue;
-      const entry = byAgent.get(item.agentId) ?? { id: item.agentId, name: item.agentName ?? item.agentId, agent: item.agent, count: 0 };
-      entry.count++;
-      byAgent.set(item.agentId, entry);
-    }
-    const byKind = new Map<string, { id: string; label: string; icon: NonNullable<RegisteredRow["kind"]["from"]>["icon"]; count: number }>();
-    for (const row of registeredRows) {
-      const from = row.kind.from;
-      if (!from) continue;
-      const entry = byKind.get(from.id) ?? { ...from, count: 0 };
-      entry.count++;
-      byKind.set(from.id, entry);
-    }
-    return {
-      agents: [...byAgent.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
-      kinds: [...byKind.values()],
-    };
-  }, [inbox.needsYou, registeredRows]);
-}
-
-function FromRows() {
-  const { workspace } = useActiveWorkspace();
-  const navigate = useNavigate();
-  const here = useInboxHere();
-  const { agents, kinds } = useSenders();
-  const nodes: PanelNode[] = [
-    ...agents.map((agent) => ({
-      key: `agent:${agent.id}`,
-      label: agent.name,
-      icon: <AgentLogo agent={agent.agent} size={16} builtInMark="sparkle" />,
-      meta: <MetaCount value={agent.count} />,
-      selected: here.search.from === agent.id,
-      onOpen: () => void navigate({ ...at.inbox(), search: { from: agent.id } }),
-    })),
-    ...kinds.map((kind) => ({
-      key: `kind:${kind.id}`,
-      label: kind.label,
-      icon: <HugeiconsIcon icon={kind.icon} strokeWidth={1.5} aria-hidden />,
-      meta: <MetaCount value={kind.count} />,
-      selected: here.search.from === kind.id,
-      onOpen: () => void navigate({ ...at.inbox(), search: { from: kind.id } }),
-    })),
-  ];
-  const [open, toggle] = usePanelOpen("inbox-from", workspace.id, NONE);
-  return <PanelTree label="From" nodes={nodes} open={open} onToggle={toggle} />;
-}
-
-/** What needs the person, by teamspace; null for their own. */
-function useByTeam() {
-  const inbox = useInboxItems({ handled: "today" });
-  const context = useInboxTeamContext();
-  const { teams } = useTaskTeams();
-  return useMemo(() => {
-    const grouped = groupByTeamspace(teams, [], inbox.needsYou, (item) => {
-      const team = inboxItemTeam(item, context);
-      return team ? { teamId: team, projectId: null } : null;
-    });
-    return { teams: grouped.teams, personal: grouped.outside.length, loaded: inbox.loaded };
-  }, [teams, inbox.needsYou, inbox.loaded, context]);
-}
-
-/**
- * Each teamspace: its items in the Inbox (`?team=`), with how many need the person. A row, not a
- * folder: the Inbox lists items, not places, so a teamspace has nothing to open inside.
- */
-function TeamspacesRows() {
-  const { workspace } = useActiveWorkspace();
-  const navigate = useNavigate();
-  const here = useInboxHere();
-  const { loading } = useTaskTeams();
-  const byTeam = useByTeam();
-  const nodes = teamspaceNodes(byTeam.teams, {
-    item: () => ({ key: "", label: "", icon: null }),
-    project: () => ({ key: "", label: "", icon: null }),
-    teamMeta: (group) => (byTeam.loaded ? <MetaCount value={group.count} /> : null),
-    teamOpen: (team) => () => void navigate({ ...at.inbox(), search: { team: team.id } }),
-    teamSelected: (team) => here.search.team === team.id && !here.inFlight,
-  }).map(({ children: _children, empty: _empty, ...row }) => row);
-  const [open, toggle] = usePanelOpen("inbox-teams", workspace.id, NONE);
-  return <PanelTree label="Team Folders" nodes={nodes} open={open} onToggle={toggle} loading={loading} />;
-}
-
-function PersonalRows() {
-  const { workspace } = useActiveWorkspace();
-  const navigate = useNavigate();
-  const here = useInboxHere();
-  const byTeam = useByTeam();
-  const nodes: PanelNode[] = [
-    {
-      key: "just-you",
-      label: "Just you",
-      icon: <HugeiconsIcon icon={UserIcon} strokeWidth={1.5} aria-hidden />,
-      meta: byTeam.loaded ? <MetaCount value={byTeam.personal} /> : null,
-      muted: byTeam.loaded && byTeam.personal === 0,
-      selected: here.search.team === JUST_YOU && !here.inFlight,
-      onOpen: () => void navigate({ ...at.inbox(), search: { team: JUST_YOU } }),
-    },
-  ];
-  const [open, toggle] = usePanelOpen("inbox-personal", workspace.id, NONE);
-  return <PanelTree label="Private" nodes={nodes} open={open} onToggle={toggle} />;
-}
+const latest = (entries: readonly InboxEntry[]) => entries.reduce<number | null>((newest, { at: when }) => Math.max(newest ?? 0, Date.parse(when) || 0), null);
 
 const INBOX_SECTIONS: readonly SidePanelSection[] = [
-  { id: "views", label: "Views", Body: ViewsRows },
   {
-    id: "from",
-    label: "From",
-    Body: FromRows,
+    id: "waiting",
+    label: "Waiting for you",
+    Body: Waiting,
+    useAction: () => {
+      const { narrowed } = usePanel();
+      return narrowed ? <Narrowed words={narrowed} /> : null;
+    },
+    useLatest: () => latest(usePanel().list.waiting),
+  },
+  {
+    id: "done",
+    label: "Done",
+    Body: Done,
+    useAction: () => {
+      const { list, search } = usePanel();
+      return search.done || doneShown(list.handled, search).length < list.handled.length ? <SeeAll /> : null;
+    },
+    // On the first day there is none. While nobody knows yet, it keeps its place.
     useVisible: () => {
-      const { agents, kinds } = useSenders();
-      return agents.length + kinds.length > 0;
+      const { list, search } = usePanel();
+      return list.handled.length > 0 || !list.handledLoaded || Boolean(search.done);
     },
   },
-  {
-    id: "teamspaces",
-    label: "Team Folders",
-    Body: TeamspacesRows,
-    useLatest: () => {
-      const inbox = useInboxItems({ handled: "today" });
-      return inbox.needsYou.reduce<number | null>((latest, item) => Math.max(latest ?? 0, Date.parse(item.at) || 0), null);
-    },
-  },
-  {
-    id: "personal",
-    label: "Private",
-    labelIcon: <HugeiconsIcon icon={SquareLock02Icon} strokeWidth={2} aria-label="Only you" className="size-3 shrink-0" />,
-    Body: PersonalRows,
-  },
+  { id: "teamspaces", label: "Team Folders", Body: ByTeam, useVisible: useHasTeamFolders },
 ];

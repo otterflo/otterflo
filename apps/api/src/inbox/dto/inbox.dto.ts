@@ -6,6 +6,10 @@ import { RUN_KINDS, RUN_STATUSES, type RunKind, type RunStatus } from '../../run
 export const REVIEW_FILTERS = ['open', 'handled', 'all'] as const;
 export type ReviewFilter = (typeof REVIEW_FILTERS)[number];
 
+/** Kinds of reviews a list can keep to. */
+export const REVIEW_KINDS = ['routines'] as const;
+export type ReviewKind = (typeof REVIEW_KINDS)[number];
+
 export class ListReviewsQueryDto {
   @ApiPropertyOptional({
     enum: REVIEW_FILTERS,
@@ -15,6 +19,16 @@ export class ListReviewsQueryDto {
   @IsOptional()
   @IsIn(REVIEW_FILTERS)
   status?: ReviewFilter;
+
+  @ApiPropertyOptional({
+    enum: REVIEW_KINDS,
+    description:
+      "`routines`: only routines' results someone was named to check (contracts/routines.md, \"Keeper\"), held by the caller, however many of their runs ended since. " +
+      'Without it: every review, from the newest 500 of their runs.',
+  })
+  @IsOptional()
+  @IsIn(REVIEW_KINDS)
+  only?: ReviewKind;
 
   @ApiPropertyOptional({
     type: String,
@@ -83,6 +97,14 @@ export class InboxReviewDto {
 
   @ApiProperty({ type: String, format: 'uuid', nullable: true })
   chatId: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example: 'Draft launch emails',
+    description: "Its chat's or task's title as it is now. Null: the chat has none yet, the task's file is gone, the caller can't open it (any more), or a fix run, which has neither.",
+  })
+  title?: string | null;
 
   @ApiProperty({
     type: String,

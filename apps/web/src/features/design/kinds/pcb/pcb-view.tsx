@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BoardView } from "./board/board-view";
 import { BomView } from "./bom/bom-view";
-import { sameSelection, type PcbSelection } from "./model/selection";
+import { pickedPart, sameSelection, type PcbSelection } from "./model/selection";
 import { SchematicView } from "./schematic/schematic-view";
 import type { KindViewProps } from "../registry";
 import { EmptyState, ErrorState, LoadingState } from "./states";
@@ -25,7 +25,7 @@ export interface PcbViewProps extends KindViewProps {
   openView?(view: string, at?: { file: string; line?: number }): void;
 }
 
-export function PcbView({ design, view, runner, write, canEdit, narrow, openView }: PcbViewProps) {
+export function PcbView({ design, view, runner, write, canEdit, narrow, openView, onPicked }: PcbViewProps) {
   const session = usePcb(design, runner, write);
   const [selection, setSelection] = useState<PcbSelection>(null);
   const select = useCallback((next: PcbSelection) => setSelection((prev) => (sameSelection(prev, next) ? prev : next)), []);
@@ -37,6 +37,12 @@ export function PcbView({ design, view, runner, write, canEdit, narrow, openView
     const stillThere = selection.kind === "part" ? result.netlist.parts.some((p) => p.ref === selection.ref) : result.netlist.nets.some((n) => n.name === selection.net);
     if (!stillThere) setSelection(null);
   }, [result, selection]);
+
+  // The message box beside it is about the component or the net that is picked.
+  useEffect(() => {
+    onPicked?.(selection && { parts: [pickedPart(selection, result?.ok ? result.netlist.parts : [])], clear: () => setSelection(null) });
+  }, [selection, result, onPicked]);
+  useEffect(() => () => onPicked?.(null), [onPicked]);
 
   const openCode = useCallback(
     (at?: { file: string; line?: number }) => {

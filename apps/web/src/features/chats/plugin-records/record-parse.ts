@@ -26,7 +26,7 @@
 
 export const RECORD_LANGUAGE = "record";
 
-/** A value's color: amber, red or green, from the theme. */
+/** How a value stands out: a warning is a step heavier, the other two are red and green. */
 export type RecordTone = "warning" | "destructive" | "success";
 
 export interface RecordSource {
@@ -55,13 +55,13 @@ export interface RecordAttachment {
 export interface SingleRecord {
   shape: "one";
   source: RecordSource;
-  /** What it is, in a word ("email", "deal"): picks the source tile's glyph. */
+  /** What it is, in a word ("email", "deal"): picks the source's icon. */
   kind: string | null;
   title: string;
   subtitle: string | null;
-  /** An ISO time when the agent gave one that reads as a date, else its words ("Dec 14"). */
+  /** An ISO time or a day ("2026-12-14") when the agent gave one that reads as a date, else its words ("Dec 14"). */
   when: string | null;
-  /** Who it is from or about: the header's round avatar. Without one, a square tile with the title's initial. */
+  /** Who it is from or about: a face at the right of its name. */
   person: { name: string } | null;
   amount: string | null;
   /** A muted line over the body: "To Sam Taylor · Cc Alex Morgan". */
@@ -134,6 +134,18 @@ export const ROWS_KEPT = 200;
 
 const TONES: readonly RecordTone[] = ["warning", "destructive", "success"];
 
+/** Whether a text ends inside a `record` block: an answer being written, whose record isn't all there yet. */
+export function endsInRecord(text: string): boolean {
+  let open: { mark: string; language: string } | null = null;
+  for (const line of text.split("\n")) {
+    const [, mark, rest] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    if (!mark) continue;
+    if (!open) open = { mark, language: rest!.trim().split(/\s/)[0]! };
+    else if (mark.startsWith(open.mark) && !rest!.trim()) open = null;
+  }
+  return open?.language === RECORD_LANGUAGE;
+}
+
 type Json = Record<string, unknown>;
 
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -175,13 +187,17 @@ function tone(value: unknown): RecordTone | null {
   return typeof value === "string" && (TONES as readonly string[]).includes(value) ? (value as RecordTone) : null;
 }
 
-/** A date the agent wrote as ISO (2026-12-14, or with a time) as an ISO time; other words as they are. */
+/**
+ * A date the agent wrote as ISO with a time as an ISO time; other words as they are. A day alone stays a
+ * day: as a time it would be midnight in London, which is the day before in New York.
+ */
 function when(value: unknown): string | null {
   const text = line(value, RECORD_LIMITS.when);
   if (!text) return null;
   if (/^\d{4}-\d{2}-\d{2}/.test(text)) {
     const time = Date.parse(text);
-    return Number.isNaN(time) ? null : new Date(time).toISOString();
+    if (Number.isNaN(time)) return null;
+    return text.length === 10 ? text : new Date(time).toISOString();
   }
   return text;
 }

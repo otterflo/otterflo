@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { hiddenStepsLead, stepRows } from "../hidden-text";
 import { applyRunEvents, emptyRunState, type RunBlock, type StepView } from "../run-state";
 import { parseRunEvent } from "../run-types";
-import { ToolSteps } from "../tool-steps";
+import { WorkRows } from "../work-line";
+import { runPieces, turnSteps } from "../work-lines";
 
 /*
  * A step Otterflo couldn't place (contracts/chat-sharing.md, "Hidden parts"): a failed read of a
@@ -39,16 +40,12 @@ describe("a step Otterflo couldn't place", () => {
   });
 
   it("draws the line without naming a folder", () => {
+    const run = applyRunEvents(emptyRunState("run-1"), [
+      parseRunEvent("step.started", { seq: 1, stepId: "s1", hidden: true, unplaced: true })!,
+      parseRunEvent("step.finished", { seq: 2, stepId: "s1", status: "error", hidden: true, unplaced: true })!,
+    ]);
     const markup = renderToStaticMarkup(
-      createElement(
-        QueryClientProvider,
-        { client: new QueryClient() },
-        createElement(ToolSteps, {
-          steps: [{ stepId: "s1", tool: { name: "", server: "" }, title: "", status: "error", summary: null, hidden: "", hiddenKind: "unplaced" }],
-          run: emptyRunState("run-1"),
-          viewerId: "u-sam",
-        }),
-      ),
+      createElement(QueryClientProvider, { client: new QueryClient() }, createElement(WorkRows, { steps: turnSteps(runPieces(run)), run, viewerId: "u-sam" })),
     );
     expect(markup).toContain("A step Otterflo couldn&#x27;t place");
     expect(markup).not.toContain("A step in");

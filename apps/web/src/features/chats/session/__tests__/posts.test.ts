@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
-import tools from "../../../../../../../packages/agent-registry/tools.json";
 import type { Message } from "@/lib/api/types";
 import { applyRunEvents, emptyRunState, type RunState } from "../../run-state";
-import type { Approval, Run, RunEvent } from "../../run-types";
-import { endLine, isPostsRun, postMayHaveLanded, runCostLine, runSteps, sessionLog, sessionSummary, statusLine, statusTone, stepCounts, stepKind } from "../posts";
+import type { Run, RunEvent } from "../../run-types";
+import { isPostsRun, postMayHaveLanded, runCostLine, sessionLog, sessionSummary } from "../posts";
 
 const alex = { userId: "u_alex", name: "Alex Morgan" };
-const sam = { userId: "u_sam", name: "Sam Taylor" };
 
 function run(partial: Partial<Run> & { posts?: boolean } = {}): Run {
   return {
@@ -72,96 +70,6 @@ describe("posts and the session", () => {
     // Older messages and older servers: the old way.
     expect(isPostsRun(null, [message({ source: "legacy" })])).toBe(false);
     expect(isPostsRun(null, [message()])).toBe(false);
-  });
-
-  it("counts what a run did for the folded bar, leaving out hidden steps and its posts", () => {
-    const current = state([
-      step(2, "s1", "read_file", "Read plan.md"),
-      step(3, "s2", "query_source", "Query Larkspur"),
-      step(4, "s3", "write_file", "Save plan.md"),
-      step(5, "s4", "search", 'Search for "churn"'),
-      step(6, "s5", "read_file", "Read q4.md"),
-      step(7, "s6", "post_message", "Post a message"),
-      { type: "step.started", seq: 8, stepId: "s7", tool: { name: "", server: "" }, title: "", hidden: "Finance" },
-      step(9, "s8", "Bash", "npm test", { tool: { name: "Bash", server: "sandbox" } }),
-    ]);
-    expect(runSteps(current)).toHaveLength(8);
-    expect(stepCounts(runSteps(current)).map((count) => count.label)).toEqual(["2 reads", "1 query", "1 edit", "1 search", "1 command"]);
-    expect(stepKind({ tool: { name: "post_message", server: "otterflo" } })).toBe("post");
-    expect(stepKind({ tool: { name: "summarize", server: "slack" } })).toBe("other");
-    // contracts/web-tools.md: the web tools on the MCP server count with the agents' own web steps.
-    expect([stepKind({ tool: { name: "web_search", server: "otterflo" } }), stepKind({ tool: { name: "web_fetch", server: "otterflo" } })]).toEqual(["web", "web"]);
-    // The workspace map's tools read (contracts/workspace-map.md).
-    expect(stepKind({ tool: { name: "workspace_map", server: "otterflo" } })).toBe("read");
-    expect(stepKind({ tool: { name: "describe_folder", server: "otterflo" } })).toBe("read");
-    // The document tools (contracts/documents.md): reading reads, converting saves a file.
-    expect(stepKind({ tool: { name: "read_document", server: "otterflo" } })).toBe("read");
-    expect(stepKind({ tool: { name: "convert_document", server: "otterflo" } })).toBe("edit");
-    // A chat's secret card (contracts/secrets.md) counts as nothing in the folded bar.
-    expect(stepKind({ tool: { name: "use_secret", server: "sandbox" } })).toBe("other");
-    // Every sandbox tool the runner and the Mac app name an agent's call by (packages/agent-registry/tools.json).
-    const counted: Record<string, string> = { shell: "command", edit: "edit", write: "edit", patch: "edit", read: "read", glob: "search", grep: "search", webfetch: "web", websearch: "web", skill: "read" };
-    expect([...new Set(Object.values(tools.sandbox.toolNames))].sort()).toEqual(Object.keys(counted).sort());
-    for (const [tool, kind] of Object.entries(counted)) expect(stepKind({ tool: { name: tool, server: "sandbox" } }), tool).toBe(kind);
-  });
-
-  it("says what the run is doing while it works, and nothing once it ended", () => {
-    const working = state([step(2, "s1", "read_file", "Read plan.md"), done(3, "s1"), step(4, "s2", "read_file", "Read q4.md")]);
-    expect(statusLine(working, "Otterflo", alex.userId)).toBe("Otterflo is working: reading q4.md · 2 steps");
-    const posting = state([step(2, "s1", "post_message", "Post a message")]);
-    expect(statusLine(posting, "Otterflo", alex.userId)).toBe("Otterflo is working: posting · 1 step");
-    const hidden = state([{ type: "step.started", seq: 2, stepId: "s1", tool: { name: "", server: "" }, title: "", hidden: "Finance" }]);
-    expect(statusLine(hidden, "Otterflo", sam.userId)).toBe("Otterflo is working: working in Finance · 1 step");
-    expect(statusLine(state([]), "Otterflo", alex.userId)).toBe("Otterflo is working");
-    expect(statusLine(applyRunEvents(emptyRunState("run-1"), []), "Otterflo", alex.userId)).toBeNull();
-    const queued = { ...emptyRunState("run-1"), status: "queued" as const };
-    expect(statusLine(queued, "Codex", alex.userId)).toBe("Queued, waiting for Codex to start");
-    const card: Approval = {
-      id: "ap-1",
-      runId: "run-1",
-      tool: "write_file",
-      title: "Save plan.md",
-      details: "",
-      input: {},
-      requestedFor: alex,
-      createdAt: "",
-      status: "pending",
-      decision: null,
-      message: null,
-      decidedAt: null,
-      expiresAt: null,
-    };
-    const waiting = state([step(2, "s1", "write_file", "Save plan.md"), { type: "approval.requested", seq: 3, approval: card }]);
-    expect(statusLine(waiting, "Otterflo", alex.userId)).toBe("Otterflo is waiting for your approval");
-    expect(statusLine(waiting, "Otterflo", sam.userId)).toBe("Otterflo is waiting for Alex's approval");
-    const ended = state([{ type: "run.finished", seq: 2, status: "finished", summary: "Done.", usage: null, changedFiles: [], conflicts: [] }]);
-    expect(statusLine(ended, "Otterflo", alex.userId)).toBeNull();
-
-    // The line's look: the moving sea while it works, still moving with amber words while it waits, flat while queued.
-    expect(statusTone(working)).toBe("working");
-    expect(statusTone(waiting)).toBe("waiting");
-    expect(statusTone(queued)).toBe("queued");
-    expect(statusTone(ended)).toBeNull();
-  });
-
-  it("gives a run that failed or was stopped without posting a short line, not a post", () => {
-    const failed = state([{ type: "run.failed", seq: 2, error: "The call to Anthropic failed.", summary: null, usage: null, changedFiles: [], conflicts: [] }]);
-    expect(endLine(failed, "Codex", false, alex.userId)).toBe("Codex failed: the call to Anthropic failed");
-    expect(endLine(failed, "Codex", true, alex.userId)).toBeNull();
-    const budget = state([{ type: "run.finished", seq: 2, status: "stopped", summary: "Stopped: budget spent.", usage: null, changedFiles: [], conflicts: [] }]);
-    expect(endLine(budget, "Codex", false, alex.userId)).toBe("Codex stopped: budget spent");
-    const byPerson = state([
-      { type: "run.stopped", seq: 2, by: sam },
-      { type: "run.finished", seq: 3, status: "stopped", summary: "Stopped by Sam Taylor.", usage: null, changedFiles: [], conflicts: [] },
-    ]);
-    expect(endLine(byPerson, "Codex", false, alex.userId)).toBe("Codex stopped by Sam");
-    expect(endLine(byPerson, "Codex", false, sam.userId)).toBe("Codex stopped by you");
-    // Hidden from this reader: no error, no summary.
-    const hidden = state([{ type: "run.failed", seq: 2, error: null, summary: null, usage: null, changedFiles: [], conflicts: [], hidden: ["Finance"] }]);
-    expect(endLine(hidden, "Codex", false, alex.userId)).toBe("Codex failed");
-    const silent = state([{ type: "run.finished", seq: 2, status: "finished", summary: "Done.", usage: null, changedFiles: [], conflicts: [] }]);
-    expect(endLine(silent, "Codex", false, alex.userId)).toBe("Codex finished without posting");
-    expect(endLine(state([]), "Codex", false, alex.userId)).toBeNull();
   });
 
   it("reads the chat's messages again when a post may have landed", () => {

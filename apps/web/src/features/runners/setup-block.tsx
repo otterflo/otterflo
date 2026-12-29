@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { Segmented } from "@otterflo/ui/components/segmented";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
 import { AppleIcon, ComputerTerminal01Icon, Copy01Icon, CubeIcon, HugeiconsIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { exportParts, SETUP_PLATFORMS, setupLines, setupScript, type SetupLine, type SetupPlatform } from "./setup-commands";
 
 /*
- * The commands that start a runner (W100, step 3): macOS, Linux and Docker tabs over one dark
+ * The commands that start a runner: macOS, Linux or Docker over one dark
  * block, the same in light and dark, with Copy all. Comments are gray, variable names blue.
  */
 
@@ -26,18 +26,14 @@ export function SetupBlock({ apiUrl, token }: { apiUrl: string; token: string | 
   );
   const lines = setupLines(platform, apiUrl, token);
   return (
-    <div className="flex flex-col overflow-hidden rounded-xl border border-border">
-      <div className="flex h-10 items-center justify-between gap-2 border-b border-border bg-background pr-1.5 pl-1">
-        <Tabs value={platform} onValueChange={(value) => setPlatform(value as SetupPlatform)}>
-          <TabsList variant="line" className="h-10 gap-1">
-            {SETUP_PLATFORMS.map((item) => (
-              <TabsTrigger key={item.id} value={item.id} className="gap-1.5 px-2.5">
-                <HugeiconsIcon icon={ICONS[item.id]} strokeWidth={1.75} aria-hidden className="size-3.5" />
-                {item.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Segmented
+          label="The machine"
+          value={platform}
+          onChange={setPlatform}
+          items={SETUP_PLATFORMS.map(({ id, label }) => ({ value: id, label, icon: ICONS[id] }))}
+        />
         <Button variant="outline" size="sm" onClick={() => copyText(setupScript(platform, apiUrl, token), "Commands")}>
           <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3" />
           Copy all
@@ -53,7 +49,7 @@ export function CodeLines({ lines, className }: { lines: readonly SetupLine[]; c
   return (
     <pre
       className={cn(
-        "overflow-x-auto bg-[#0E0F12] px-4 py-3.5 font-mono text-xs leading-[23px] text-[#E8E8EC] dark:bg-[#121314]",
+        "overflow-x-auto rounded-lg bg-commands px-4 py-3.5 font-mono text-xs leading-[23px] text-commands-foreground",
         className,
       )}
     >

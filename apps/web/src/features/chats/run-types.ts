@@ -61,6 +61,28 @@ export interface RunUsage {
   costCents: number | null;
 }
 
+/** One file a run changed. */
+export interface RunFileChange {
+  nodeId: string;
+  /** As `changedFiles` has it, or where the file is now when that differs. */
+  path: string;
+  /** The run's last version of it. */
+  version: number;
+  /** The version before the run's first save. 0: the run made the file. */
+  baseVersion: number;
+  /** Lines from the one to the other. Null: not text, or too large to compare. */
+  added: number | null;
+  removed: number | null;
+}
+
+export interface RunFileChanges {
+  files: RunFileChange[];
+  /** The listed files together. Null: none of them was counted. */
+  added: number | null;
+  removed: number | null;
+  countedAt: string;
+}
+
 /** With where it is, why it isn't where it was sent, and what it waits for (contracts/run-locations.md). */
 export interface Run extends RunLocationFields {
   id: string;
@@ -78,13 +100,19 @@ export interface Run extends RunLocationFields {
   usage: RunUsage;
   /** Where it runs; `runnerId` with `kind: "runner"`, for a run sent to a remote runner (`where: "runner:<id>"`). */
   /**
-   * `runnerId` for a remote runner or a Mac; `name` for a Mac: the name it had when the run started (W119);
+   * `runnerId` for a remote runner or a Mac; `name` for a Mac: the name it had when the run started;
    * `plan` for a Mac: the words shown instead of a cost ("Your OpenAI API key"), fixed at its start.
    */
   sandbox: { kind: string; runnerId?: string; name?: string; plan?: string } | null;
   summary: string | null;
   error: string | null;
   changedFiles: string[];
+  /**
+   * What it changed in each file this reader can open, counted once the run ended. Null while it
+   * goes, for the moment until it is counted, for a run from before counting, and when no file of
+   * it can be opened from here: the answer never says which. Older servers leave it out.
+   */
+  fileChanges?: RunFileChanges | null;
   conflicts: string[];
   /** An owner or admin looking at someone else's chat run: no summary, files or events. */
   contentHidden: boolean;
@@ -142,8 +170,11 @@ export interface Approval {
   decidedAt: string | null;
   /** Set when the MCP server holds the call: after this the approval expires. */
   expiresAt: string | null;
-  /** Where the run came from, for the Inbox. `permissionMode`: `ask` for a run in Ask, where the API sends it. */
-  run?: { kind: RunKind; chatId: string | null; taskId: string | null; agent: { id: string; name: string }; permissionMode?: "ask" | null };
+  /**
+   * Where the run came from, for the Inbox. `permissionMode`: `ask` for a run in Ask, where the API
+   * sends it. `title`: its chat's or task's, as it is now; null when it has none, or the reader can't open it any more.
+   */
+  run?: { kind: RunKind; chatId: string | null; taskId: string | null; agent: { id: string; name: string }; permissionMode?: "ask" | null; title?: string | null };
   /**
    * A local session's card (an agent signed in on someone's machine, no run): which agent asks,
    * on which device, "Claude Code on Alex's Mac" (contracts/agents-anywhere.md, "Attribution").
@@ -163,7 +194,7 @@ export interface Approval {
   plugins?: string[];
   /**
    * A write to an app account (contracts/plugins.md, "Approval cards for writes"): what goes out,
-   * shown as W125's card. Null on other cards.
+   * shown with everything that goes out. Null on other cards.
    */
   plugin?: PluginApproval | null;
   /** A card an agent asks that a lead started: the lead, for the Inbox's group (contracts/agent-swarms.md, "Approvals"). */
@@ -175,6 +206,26 @@ export interface Approval {
   pullRequest?: unknown;
   /** A plan the agent proposes (`propose_plan`, ./plan.ts): its steps, the mode after, and its answer. Null on other cards. */
   plan?: ApprovalPlan | null;
+  /**
+   * What it would give a routine more of (contracts/routines.md, "A routine's own rules"): `title` and
+   * `details` say it in words. It asks every time. `id` is null for a new routine with a name there is already.
+   */
+  routine?: { id: string | null; raises: string[] } | null;
+  /** A write to an app account: what became of it. Null on other cards, and once nobody knows any more (90 days). */
+  outcome?: ApprovalOutcome | null;
+}
+
+/**
+ * What became of a write (contracts/plugins.md, "What became of it"). A yes alone doesn't say that
+ * it went out: `sending` is on its way, `partly` some of it was, and `reason` is one plain sentence why not.
+ */
+export interface ApprovalOutcome {
+  state: "waiting" | "sending" | "sent" | "partly" | "failed" | "denied" | "expired" | "canceled";
+  /** Since when it is so. */
+  at: string;
+  reason: string | null;
+  /** Only the answer is missing (`failed`, `partly`): it may have gone out, so nobody should be told that it didn't. */
+  unsure?: true;
 }
 
 export type StepStatus = "ok" | "error" | "denied";
@@ -251,9 +302,11 @@ export type RunEvent = (
        * `waiting`: a write to an app account nobody answered while its call was held. The card stays
        * pending (`plugin.waiting`) and the run goes on (contracts/plugins.md, "Waiting actions").
        */
-      status: "allowed" | "denied" | "expired" | "waiting";
+      status: "allowed" | "denied" | "expired" | "canceled" | "waiting";
       decision: ApprovalDecision | null;
       by: PersonRef | null;
+      /** The newer card that took its place, with `canceled` (contracts/plugins.md, "Changing a card that waits"). */
+      replacedBy?: string;
       /** What the person said with the answer: a denial's reason. */
       message: string | null;
       /** A plan card's answer (./plan.ts). */
@@ -449,13 +502,31 @@ export function parseApproval(value: unknown): Approval | null {
     ...(hidden ? {} : withPlugin(data.plugin)),
     ...withSwarmFields(data, hidden),
     ...(hidden ? {} : withPlan(data.plan)),
+    ...(hidden ? {} : withRoutine(data.routine)),
+    ...(hidden ? {} : withOutcome(data.outcome)),
   };
+}
+
+const OUTCOMES: ReadonlySet<string> = new Set(["waiting", "sending", "sent", "partly", "failed", "denied", "expired", "canceled"]);
+
+function withOutcome(value: unknown): Pick<Approval, "outcome"> {
+  if (!value || typeof value !== "object") return {};
+  const { state, at, reason, unsure } = value as Data;
+  if (typeof state !== "string" || !OUTCOMES.has(state)) return {};
+  return { outcome: { state: state as ApprovalOutcome["state"], at: str(at) ?? "", reason: str(reason), ...(unsure === true ? { unsure } : {}) } };
 }
 
 /** A plan card's plan (./plan.ts); never on a card hidden from the reader. */
 function withPlan(value: unknown): { plan?: ApprovalPlan } {
   const plan = readApprovalPlan(value);
   return plan ? { plan } : {};
+}
+
+/** What a card would give a routine more of; never on a card hidden from the reader. */
+function withRoutine(value: unknown): { routine?: NonNullable<Approval["routine"]> } {
+  if (!value || typeof value !== "object") return {};
+  const { id, raises } = value as Data;
+  return { routine: { id: str(id), raises: Array.isArray(raises) ? raises.filter((raise): raise is string => typeof raise === "string") : [] } };
 }
 
 /** A lead's agent's card: its lead; a start card's and a merge card's own reading (features/swarms). */
@@ -559,13 +630,14 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
       const decision = str(data.decision);
       const status = str(data.status);
       // `waiting` comes with no decision: the card stays pending, past its call's hold.
-      const resolved: "allowed" | "denied" | "expired" | "waiting" =
-        status === "expired" || status === "denied" || status === "allowed" || status === "waiting"
+      const resolved: "allowed" | "denied" | "expired" | "canceled" | "waiting" =
+        status === "expired" || status === "denied" || status === "allowed" || status === "canceled" || status === "waiting"
           ? status
           : decision === "deny"
             ? "denied"
             : "allowed";
       const planAnswer = readPlanAnswer(data.planAnswer);
+      const replacedBy = resolved === "canceled" ? str(data.replacedBy) : null;
       return {
         type,
         seq,
@@ -575,6 +647,7 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
         by: person(data.by),
         message: str(data.message)?.trim() || null,
         ...(planAnswer ? { planAnswer } : {}),
+        ...(replacedBy ? { replacedBy } : {}),
       };
     }
     case "run.plan_approved":

@@ -1,30 +1,29 @@
-import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
+import { Button } from "@otterflo/ui/components/button";
+import { Kbd } from "@otterflo/ui/components/kbd";
+import { WorkingDots } from "@otterflo/ui/components/working-dots";
+import { cn } from "@otterflo/ui/lib/utils";
 
-/*
- * "<Agent> is designing" (W106): a blue strip over the top of the canvas while an agent's run
- * works in the design, with the halftone sea and Stop. Esc stops it too, once nothing is selected
- * (the design view reads the key, since Esc first clears a selection).
+/**
+ * "<Agent> is designing" (W106), over the canvas while an agent's run works in the design, with Stop.
+ * Esc stops it too, once nothing is picked (the design view reads the key, since Esc first clears a
+ * selection).
  */
 export function AgentBanner({ text, onStop, stopping }: { text: string; onStop: (() => void) | null; stopping: boolean }) {
   return (
     <div
       role="status"
-      className="pointer-events-auto flex h-7.5 items-center gap-2 rounded-md border border-tint-foreground/20 bg-tint pr-1 pl-2 text-xs text-tint-foreground shadow-xs"
+      className={cn("pointer-events-auto flex h-7 max-w-full items-center gap-2 rounded-lg bg-popover pl-2.5 text-xs text-popover-foreground shadow-floating", onStop ? "pr-0.5" : "pr-2.5")}
     >
-      <HalftoneSea state="working" size="header" />
-      <span className="truncate font-semibold">{text}</span>
-      <span className="flex-1" />
+      <WorkingDots label="" />
+      <span className="truncate font-medium text-foreground">{text}</span>
       {onStop ? (
-        <button
-          type="button"
-          onClick={onStop}
-          disabled={stopping}
-          className="flex h-5.5 shrink-0 items-center gap-1.5 rounded-sm border border-tint-foreground/20 bg-background pr-1 pl-1.75 font-medium text-tint-foreground outline-none hover:bg-tint focus-visible:border-tint-foreground disabled:opacity-60"
-        >
-          <span aria-hidden className="size-2 rounded-[2px] bg-tint-foreground" />
+        <Button variant="ghost" size="sm" onClick={onStop} disabled={stopping} className="gap-1.5 pr-1 pl-2 text-xs">
+          <span aria-hidden className="size-2 rounded-[2px] bg-current" />
           {stopping ? "Stopping…" : "Stop"}
-          <kbd className="flex h-3.5 items-center rounded-[4px] bg-tint px-1 font-sans text-2xs font-medium text-tint-foreground">Esc</kbd>
-        </button>
+          <Kbd variant="quiet" size="sm">
+            Esc
+          </Kbd>
+        </Button>
       ) : null}
     </div>
   );

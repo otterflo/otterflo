@@ -4,12 +4,12 @@ import { describe, expect, it } from "vitest";
 import { BudgetBar, BudgetGauge, MoneyField } from "../spend-bits";
 
 describe("a budget's marks", () => {
-  it("fills the gauge from the bottom as spend grows, yellow from 80%", () => {
+  it("fills the gauge from the bottom as spend grows, in one color until it is spent", () => {
     const at77 = renderToStaticMarkup(createElement(BudgetGauge, { percent: 77, level: "ok" }));
     expect(at77).toContain("M3.5 5.57H12.5");
     expect(at77).toContain("fill-primary");
     const at83 = renderToStaticMarkup(createElement(BudgetGauge, { percent: 83, level: "warning" }));
-    expect(at83).toContain("fill-warning");
+    expect(at83).toContain("fill-primary");
     expect(renderToStaticMarkup(createElement(BudgetGauge, { percent: 0, level: "ok" }))).not.toContain("<path");
   });
 

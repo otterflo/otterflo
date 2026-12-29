@@ -11,19 +11,20 @@ import {
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { Input } from "@otterflo/ui/components/input";
+import { HeaderButton } from "@otterflo/ui/components/page-header";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
+  AiChat02Icon,
   Delete02Icon,
   Download04Icon,
-  Folder01Icon,
   FolderMoveToIcon,
   HistoryIcon,
   HugeiconsIcon,
   Link01Icon,
-  MoreHorizontalIcon,
   PencilEdit02Icon,
   SmileIcon,
+  StarIcon,
+  StarOffIcon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
@@ -31,27 +32,34 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { childrenOf, getNode, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 import { FolderIconDialog, iconNodeId } from "@/features/icons";
+import { favoriteTarget } from "@/features/side-panel/favorite-target";
+import { useFavoriteActions, useFavorites } from "@/features/side-panel/favorites";
+import { useMoveToTeam, useWritableTeams } from "@/features/design/designs/to-team";
+import { useLeaveDeleted } from "../after-delete";
 import { DeleteDialog } from "../delete-dialog";
 import { displayName, fileRole, isDesignNode, isOneItemFolder, renamedName, renameParts } from "../display-name";
 import { fileLink } from "../explorer";
 import { filesStore } from "../files-store";
+import { TeamFolderSquare } from "../file-icon";
+import { FolderMark } from "../folder-mark";
 import { isPrivateRootId } from "../my-files";
 import { checkMove } from "../tree-ops";
 import { useFileActions } from "../use-file-actions";
 import { useCanWrite, useTeamsByRoot } from "../use-teams";
+import { askAboutFile } from "./ask-about-file";
 
 /*
- * The ··· at the end of the bar above an open file (First Light, "File header (unified)"): the
- * same items for every kind of file, in the same groups. Change icon, Copy link, Download and
- * Version history; Rename and Move to…; then Delete. A kind with items of its own (a design's
- * Undo and Redo, a page's Doc keys) puts them first, above a separator. What the person can't do
- * is there but disabled: a folder they can only read, a design's download and history.
+ * The ··· at the end of an open file's row: the same items for every kind of file, in the same groups.
+ * Ask about this file; Change icon, Favorites, Copy link, Download and Version history; Rename and
+ * Move to…; then Delete. A kind with items of its own (a design's Undo and Redo, a page's Markdown and
+ * Doc keys) puts them first, above a separator. What the person can't do is there but disabled: a
+ * folder they can only read, a design's download and history.
  *
- * Each item does what the tree's menu and the tab's menu do: Delete asks exactly as the tree
- * does, Version history opens the history drawer, Change icon is the tree's icon dialog.
+ * Each item does what the tree's menu and the open file's do: Delete asks exactly as the tree does,
+ * Version history opens what changed in it, Change icon is the tree's icon dialog.
  */
 
-export type FileMenuItemId = "change-icon" | "copy-link" | "download" | "history" | "rename" | "move" | "delete";
+export type FileMenuItemId = "ask" | "change-icon" | "favorite" | "copy-link" | "download" | "history" | "rename" | "move" | "delete";
 
 export interface FileMenuEntry {
   id: string;
@@ -66,6 +74,8 @@ export interface FileMenuEntry {
   shortcut?: string;
   disabled?: boolean;
   destructive?: boolean;
+  /** It puts the cursor somewhere else (the message box), so the menu doesn't take it back. */
+  leaves?: boolean;
   onSelect: () => void;
 }
 
@@ -77,13 +87,17 @@ export interface FileMenuAbilities {
   file: boolean;
   /** It can move: false for a project.md, which belongs to its project's folder. */
   move: boolean;
+  /** Whether it is one of their Favorites; null for what can't be. */
+  starred: boolean | null;
 }
 
 /** The common items, in their groups and order. */
 export function fileMenuGroups(can: FileMenuAbilities, on: Record<FileMenuItemId, () => void>): FileMenuEntry[][] {
   return [
+    [{ id: "ask", label: "Ask about this file", icon: AiChat02Icon, leaves: true, onSelect: on.ask }],
     [
       { id: "change-icon", label: "Change icon", icon: SmileIcon, disabled: !can.write, onSelect: on["change-icon"] },
+      ...(can.starred === null ? [] : [{ id: "favorite", label: can.starred ? "Remove from Favorites" : "Add to Favorites", icon: can.starred ? StarOffIcon : StarIcon, onSelect: on.favorite }]),
       { id: "copy-link", label: "Copy link", icon: Link01Icon, onSelect: on["copy-link"] },
       { id: "download", label: "Download", icon: Download04Icon, disabled: !can.file, onSelect: on.download },
       { id: "history", label: "Version history", icon: HistoryIcon, disabled: !can.file, onSelect: on.history },
@@ -99,24 +113,20 @@ export function fileMenuGroups(can: FileMenuAbilities, on: Record<FileMenuItemId
 /** The ··· button and its menu: the groups in order, with a separator between each. */
 export function FileMenuView({ groups, triggerRef, defaultOpen }: { groups: readonly (readonly FileMenuEntry[])[]; triggerRef?: Ref<HTMLButtonElement>; defaultOpen?: boolean }) {
   const shown = groups.filter((group) => group.length > 0);
+  const left = useRef(false);
   return (
-    <DropdownMenu defaultOpen={defaultOpen}>
-      <Tooltip>
-        <TooltipTrigger render={<DropdownMenuTrigger render={<Button ref={triggerRef} variant="ghost" size="icon" aria-label="More" />} />}>
-          <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
-        </TooltipTrigger>
-        <TooltipContent>More</TooltipContent>
-      </Tooltip>
-      <DropdownMenuContent align="end" className="w-56">
+    <DropdownMenu defaultOpen={defaultOpen} onOpenChange={(open) => open && (left.current = false)}>
+      <DropdownMenuTrigger render={<HeaderButton ref={triggerRef} label="More" />} />
+      <DropdownMenuContent align="end" className="w-56" finalFocus={() => !left.current}>
         {shown.map((group, index) => (
-          <FileMenuGroup key={group[0]!.id} group={group} separated={index > 0} />
+          <FileMenuGroup key={group[0]!.id} group={group} separated={index > 0} onPick={(entry) => (left.current = Boolean(entry.leaves))} />
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-function FileMenuGroup({ group, separated }: { group: readonly FileMenuEntry[]; separated: boolean }) {
+function FileMenuGroup({ group, separated, onPick }: { group: readonly FileMenuEntry[]; separated: boolean; onPick: (entry: FileMenuEntry) => void }) {
   return (
     <>
       {separated ? <DropdownMenuSeparator /> : null}
@@ -127,7 +137,10 @@ function FileMenuGroup({ group, separated }: { group: readonly FileMenuEntry[]; 
           disabled={entry.disabled}
           variant={entry.destructive ? "destructive" : undefined}
           className={entry.className}
-          onClick={entry.onSelect}
+          onClick={() => {
+            onPick(entry);
+            entry.onSelect();
+          }}
         >
           {entry.content ?? (
             <>
@@ -161,18 +174,25 @@ export function FileMenu({
   const { workspace } = useActiveWorkspace();
   const state = useTreeState();
   const actions = useFileActions();
+  const leave = useLeaveDeleted();
   const canWrite = useCanWrite();
   const { byRoot } = useTeamsByRoot();
+  const favorites = useFavorites(workspace.id);
+  const favoriteActions = useFavoriteActions(workspace.id);
   const [dialog, setDialog] = useState<"icon" | "rename" | "move" | "delete" | null>(null);
   const role = fileRole(node, state);
   const design = isDesignNode(node, state);
   // A project.md is its project, as the tree shows it: its icon and its name are the project folder's.
   const project = role === "project" && node.parentId ? (getNode(state, node.parentId) ?? null) : null;
   const named = project ?? node;
+  const star = favoriteTarget(node, state);
+  const starred = star ? favorites.isFavorite({ kind: "node", id: star.id }) : null;
 
   const groups = fileMenuGroups(
-    { write: canWrite(node.rootId, node.id), file: node.kind === "file" && !design, move: !project },
+    { write: canWrite(node.rootId, node.id), file: node.kind === "file" && !design, move: !project, starred },
     {
+      ask: () => askAboutFile(node.id),
+      favorite: () => star && favoriteActions.toggle({ kind: "node", id: star.id, name: displayName(star, state) }, Boolean(starred)),
       "change-icon": () => setDialog("icon"),
       "copy-link": () =>
         void navigator.clipboard
@@ -182,7 +202,7 @@ export function FileMenu({
       download: () => void actions.download(node.id),
       history: () => {
         actions.open(node.id);
-        filesStore(workspace.id).setHistoryOpen(true);
+        filesStore(workspace.id).openHistory(node.id);
       },
       rename: () => setDialog("rename"),
       move: () => setDialog("move"),
@@ -206,7 +226,9 @@ export function FileMenu({
         teamName={isPrivateRootId(node.rootId) ? null : (byRoot.get(node.rootId)?.name ?? getNode(state, node.rootId)?.name ?? "")}
         onClose={close}
         onDelete={async (gone) => {
-          if (await actions.remove(gone.id)) close();
+          if (!(await actions.remove(gone.id))) return;
+          close();
+          leave(gone, role === "task");
         }}
       />
     </>
@@ -214,7 +236,7 @@ export function FileMenu({
 }
 
 /** Rename, as the tree's rename field does it: the whole name, with the part before its ending selected. */
-function RenameDialog({ node, onClose }: { node: TreeNode | null; onClose: () => void }) {
+export function RenameDialog({ node, onClose }: { node: TreeNode | null; onClose: () => void }) {
   return (
     <Dialog open={node !== null} onOpenChange={(open) => !open && onClose()}>
       {node ? <RenameForm key={node.id} node={node} onClose={onClose} /> : null}
@@ -300,10 +322,11 @@ export function moveTargets(state: TreeState, node: TreeNode): MoveTarget[] {
 }
 
 /**
- * Move to…: a folder of the same team folder, picked from a list to search, as ⌘K looks. Moving
- * to another team folder stays in the tree, where dragging asks first when it ends sharing.
+ * Move to…: a folder of the same team folder, picked from a list to search, as ⌘K looks. From Private,
+ * where a new page starts, the team folders are in it too, and it asks first when that ends sharing.
+ * Moving from one team folder to another stays in the tree.
  */
-function MoveDialog({ node, onClose }: { node: TreeNode | null; onClose: () => void }) {
+export function MoveDialog({ node, onClose }: { node: TreeNode | null; onClose: () => void }) {
   const state = useTreeState();
   const actions = useFileActions();
   const [query, setQuery] = useState("");
@@ -313,33 +336,53 @@ function MoveDialog({ node, onClose }: { node: TreeNode | null; onClose: () => v
   const targets = useMemo(() => (node ? moveTargets(state, node) : []), [state, node]);
   const words = query.trim().toLowerCase();
   const matching = words ? targets.filter((target) => target.label.toLowerCase().includes(words)) : targets;
+  const writable = useWritableTeams();
+  const { move: moveToTeam, question } = useMoveToTeam();
+  const teams = current && isPrivateRootId(current.rootId) ? writable.filter(({ name }) => name.toLowerCase().includes(words)) : [];
   useEffect(() => {
     if (node) setQuery("");
   }, [node]);
 
   return (
-    <CommandDialog open={node !== null} onOpenChange={(open) => !open && onClose()} title={`Move “${current ? displayName(current, state) : ""}” to a folder`}>
-      <Command resetKey={query}>
-        <CommandInput autoFocus aria-label="Folder" placeholder={`Move “${current ? displayName(current, state) : ""}” to…`} value={query} onChange={(event) => setQuery(event.target.value)} />
-        <CommandList className="max-h-80">
-          {matching.length === 0 ? <CommandEmpty>No folder by that name</CommandEmpty> : null}
-          {matching.map((target) => (
-            <CommandItem
-              key={target.folder.id}
-              value={target.folder.id}
-              icon={<HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />}
-              onSelect={() => {
-                if (!node) return;
-                onClose();
-                void actions.move(node.id, target.folder.id);
-              }}
-            >
-              {target.label}
-            </CommandItem>
-          ))}
-        </CommandList>
-      </Command>
-    </CommandDialog>
+    <>
+      <CommandDialog open={node !== null} onOpenChange={(open) => !open && onClose()} title={`Move “${current ? displayName(current, state) : ""}” to a folder`}>
+        <Command resetKey={query}>
+          <CommandInput autoFocus aria-label="Folder" placeholder={`Move “${current ? displayName(current, state) : ""}” to…`} value={query} onChange={(event) => setQuery(event.target.value)} />
+          <CommandList className="max-h-80">
+            {matching.length + teams.length === 0 ? <CommandEmpty>{words ? "No folder by that name" : "There is no other folder here yet"}</CommandEmpty> : null}
+            {matching.map((target) => (
+              <CommandItem
+                key={target.folder.id}
+                value={target.folder.id}
+                icon={<FolderMark folder={target.folder} state={state} />}
+                onSelect={() => {
+                  if (!node) return;
+                  onClose();
+                  void actions.move(node.id, target.folder.id);
+                }}
+              >
+                {target.label}
+              </CommandItem>
+            ))}
+            {teams.map((team) => (
+              <CommandItem
+                key={team.id}
+                value={team.id}
+                icon={<TeamFolderSquare team={team} size={16} />}
+                onSelect={() => {
+                  if (!node) return;
+                  onClose();
+                  moveToTeam({ id: node.id, name: displayName(node, state) }, team);
+                }}
+              >
+                {team.name}
+              </CommandItem>
+            ))}
+          </CommandList>
+        </Command>
+      </CommandDialog>
+      {question}
+    </>
   );
 }
 

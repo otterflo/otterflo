@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { designDisplayName } from "@otterflo/design";
-import { AgentTile } from "@otterflo/ui/components/agent-tile";
+import { AgentAvatar } from "@otterflo/ui/components/agent-avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Comment01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
@@ -23,7 +23,8 @@ import { useDesignBuild, type DesignBuild } from "../activity/use-build";
 import { useFrameLoaders } from "../activity/use-frame-loaders";
 import { ArtboardHost } from "../canvas/artboard-host";
 import { withAssetUrls } from "../canvas/artboard-html";
-import { AgentOutline, ArtboardLabel, type AgentMark } from "../canvas/canvas";
+import { ArtboardLabel } from "../canvas/artboard-label";
+import { AgentOutline, type AgentMark } from "../canvas/canvas";
 import { CanvasController } from "../canvas/canvas-controller";
 import type { Rect } from "../canvas/geometry";
 import { commentKeys, commentsQuery } from "../comments/api";
@@ -38,9 +39,9 @@ import { coverLayout, coverSize, lastDesignChange } from "./preview-model";
  * (contracts/design.md, "Where a design opens"). Its first artboards are drawn the way the canvas
  * draws them (the same artboard host, sanitized HTML, kit and assets) and follow every change;
  * then its name, how many artboards it has, who changed it last, its open comments, and, on its
- * own, Open in Design (⌘↵, or a double click on the plate). While an agent works in it, the plate
- * shows it as the canvas does (W106): the banner with the halftone sea and Stop, the sea beside
- * the artboard it writes, its layers outlined in the agent blue with its cursor, and the halftone build.
+ * own, Open in Designs (⌘↵, or a double click on the plate). While an agent works in it, the plate
+ * shows it as the canvas does (W106): the banner with the moving dots and Stop, the dots beside
+ * the artboard it writes, its layers outlined in the blue of every mark on a design, with its cursor, and the halftone build.
  * Nothing is edited or saved here.
  */
 
@@ -122,7 +123,7 @@ export function DesignPreview({
 
 /**
  * The preview itself, from what the data side read (and the dev gallery's made-up designs,
- * ./dev-gallery.tsx): the plate, then the design's facts and Open in Design.
+ * ./dev-gallery.tsx): the plate, then the design's facts and Open in Designs.
  */
 export function DesignPreviewView({
   embedded = false,
@@ -157,7 +158,7 @@ export function DesignPreviewView({
   banner: ReactNode;
   change: { at: string; by: Author } | null;
   comments: ThreadCounts | null;
-  /** Open in Design, its main action; without it (inside Search's pane, which has its own Open) none. */
+  /** Open in Designs, its main action; without it (inside Search's pane, which has its own Open) none. */
   onOpen?: () => void;
 }) {
   return (
@@ -192,7 +193,7 @@ export function DesignPreviewView({
           </div>
           {onOpen ? (
             <Button shortcut="mod+enter" onClick={onOpen}>
-              Open in Design
+              Open in Designs
             </Button>
           ) : null}
         </div>
@@ -201,13 +202,13 @@ export function DesignPreviewView({
   );
 }
 
-/** Who changed the design last, and when: an agent with its sparkle, a person with their initial. */
+/** Who changed the design last, and when: an agent with its mark, a person with their initial. */
 function LastChange({ by, at: when }: { by: Author; at: string }) {
   const label = authorLabel(by);
   return (
     <span className="flex min-w-0 items-center gap-1.5" title={new Date(when).toLocaleString()}>
       {by.agent ? (
-        <AgentTile size="xs" />
+        <AgentAvatar agent={by.agent} size={16} />
       ) : (
         <span aria-hidden className="flex size-4 shrink-0 items-center justify-center rounded-full border border-border bg-background text-[9px] leading-3 font-semibold text-foreground">
           {by.name.trim().charAt(0).toUpperCase() || "?"}
@@ -296,13 +297,13 @@ function Plate({
       role="img"
       aria-label={`${label}: ${artboards.length === 1 ? "1 artboard" : `${artboards.length} artboards`}`}
       onDoubleClick={onOpen}
-      className="relative aspect-[2/1] max-h-[440px] min-h-56 w-full overflow-hidden rounded-xl border border-border bg-muted select-none dark:bg-sidebar"
+      className="relative aspect-[2/1] max-h-[440px] min-h-56 w-full overflow-hidden rounded-xl border border-line-raised bg-canvas select-none"
     >
       <div aria-hidden className="pointer-events-none absolute inset-0">
         {layout.covers.map((cover) => (
           <div
             key={cover.id}
-            className="absolute shadow-[0_1px_2px_rgb(14_15_18/0.08),0_6px_16px_rgb(14_15_18/0.08)]"
+            className="absolute shadow-[0_0_0_1px_rgb(14_15_18/0.08)]"
             style={{ left: cover.x, top: cover.y, width: cover.width, height: cover.height }}
           />
         ))}
@@ -327,23 +328,18 @@ function Plate({
 
       {/* Names over the covers and the agents' outlines, in the plate's pixels as on the canvas. */}
       <div aria-hidden className="pointer-events-none absolute inset-0">
-        {layout.covers.map((cover) => {
-          const artboard = byId.get(cover.id)!;
-          return (
-            <ArtboardLabel
-              key={cover.id}
-              artboard={cover.id}
-              name={artboard.tree.name ?? "Artboard"}
-              selected={false}
-              loader={frameLoaders.get(cover.id) ?? null}
-              size={cover.width >= 140 ? coverSize(artboard.tree, controller.size(cover.id)) : null}
-              // Too narrow for the name, the canvas's frame-size sea and its word: the row-size sea.
-              compact={cover.width < 200}
-              className={cover.width < 28 ? "invisible" : undefined}
-              style={{ left: cover.x, top: cover.y - 4, maxWidth: cover.width, transform: "translateY(-100%)" }}
-            />
-          );
-        })}
+        {layout.covers.map((cover, index) => (
+          <ArtboardLabel
+            key={cover.id}
+            artboard={cover.id}
+            number={artboards.length > 1 ? index + 1 : undefined}
+            name={byId.get(cover.id)!.tree.name ?? "Artboard"}
+            loader={frameLoaders.get(cover.id) ?? null}
+            width={cover.width}
+            className={cover.width < 28 ? "invisible" : undefined}
+            style={{ left: cover.x, top: cover.y - 4, transform: "translateY(-100%)" }}
+          />
+        ))}
         {marks
           .filter((mark) => mark.artboard && shown.has(mark.artboard))
           .map((mark, index) => (
@@ -357,7 +353,7 @@ function Plate({
         </div>
       ) : null}
       {layout.more > 0 ? <span className="absolute right-3 bottom-2.5 text-2xs font-medium text-muted-foreground">+{layout.more} more</span> : null}
-      {banner ? <div className="pointer-events-none absolute inset-x-3 top-3 z-10">{banner}</div> : null}
+      {banner ? <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex justify-center">{banner}</div> : null}
     </div>
   );
 }

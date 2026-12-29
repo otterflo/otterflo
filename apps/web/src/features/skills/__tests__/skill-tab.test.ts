@@ -3,7 +3,7 @@ import { at } from "@/lib/links";
 import { emptyTree, loadTree } from "@/lib/tree/tree-state";
 import { fullTree, node } from "@/test/fixtures";
 import { openingOf, ownOpening } from "@/shell/open-item";
-import { linkedTab, showsTarget } from "@/features/files/workbench";
+import { linkedTab, showsTarget } from "@/features/files/tab-address";
 import { skillTarget } from "../model";
 import { markNewSkill, takeNewSkill } from "../new-skills";
 import { skillTabTarget } from "../skill-page";

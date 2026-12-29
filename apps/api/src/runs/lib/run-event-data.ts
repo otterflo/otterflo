@@ -112,10 +112,11 @@ const inParts = <T>(list: readonly T[], most: number): T[][] => Array.from({ len
  * The events that count what a message tells a run of as used (RunsService.tellOf). None holds more
  * than is kept of one, so nothing it tells of goes uncounted.
  */
-export function toldEvents(roots: readonly string[], sources: readonly string[], accounts: readonly string[]): Array<{ type: 'recall.used' | 'plugin.used'; data: Record<string, unknown> }> {
+export function toldEvents(roots: readonly string[], sources: readonly string[], accounts: readonly string[], chats: readonly string[] = []): Array<{ type: 'recall.used' | 'plugin.used'; data: Record<string, unknown> }> {
   return [
     ...inParts(roots, MAX_VIEW_ROOTS).map((part) => ({ type: 'recall.used' as const, data: { roots: part, chats: [] } })),
     ...inParts(sources, MAX_USED_AT_ONCE).map((part) => ({ type: 'recall.used' as const, data: { roots: [], sources: part, chats: [] } })),
+    ...inParts(chats, MAX_USED_AT_ONCE).map((part) => ({ type: 'recall.used' as const, data: { roots: [], chats: part } })),
     ...inParts(accounts, MAX_USED_AT_ONCE).map((part) => ({ type: 'plugin.used' as const, data: { accounts: part } })),
   ];
 }
@@ -321,7 +322,7 @@ export function cleanApproval(value: unknown): RequestedApproval | null {
   };
 }
 
-const CARD_KINDS = ['start', 'ask_person', 'ask_to_merge', 'plan'];
+const CARD_KINDS = ['start', 'ask_person', 'ask_to_merge', 'plan', 'routine'];
 
 /** A card's data: an object with a known `kind`, as JSON, at most 128 KiB. */
 function cleanCard(value: unknown): ApprovalCard | null {

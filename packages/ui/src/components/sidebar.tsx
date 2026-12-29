@@ -30,8 +30,8 @@ import { SidebarLeftIcon } from "@hugeicons/core-free-icons"
 /*
  * Side panel (Paper boards 03 and W13): the sidebar gray with a hairline, 260 wide.
  * Panel header 32 with a 14px semibold title. Rows are 30 high at 14px with 16px muted icons
- * and radius 6 (rows that stack edge to edge take one step less). The selected row is the
- * blue tint with blue text. Section labels are 13px gray, sentence case.
+ * and radius 6 (rows that stack edge to edge take one step less). The selected row is
+ * gray, a step stronger than hover. Section labels are 13px gray, sentence case.
  */
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state"
@@ -103,9 +103,13 @@ function SidebarProvider({
   // ⌘B / Ctrl B toggles the sidebar.
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      // Taken by where you type: there it makes the words bold.
+      if (event.defaultPrevented) return
       if (
         event.key === SIDEBAR_KEYBOARD_SHORTCUT &&
-        (event.metaKey || event.ctrlKey)
+        (event.metaKey || event.ctrlKey) &&
+        // ⌥⌘B is another key.
+        !event.altKey
       ) {
         event.preventDefault()
         toggleSidebar()
@@ -499,7 +503,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  "peer/menu-button group/menu-button flex w-full items-center gap-1.5 overflow-hidden rounded-sm text-left text-sidebar-foreground outline-hidden transition-[width,height,padding,background-color] group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-has-data-[sidebar=menu-badge]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:rounded-md group-data-[collapsible=icon]:p-[7px]! group-data-[collapsible=icon]:[&>svg]:size-4.5 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-active:bg-tint data-active:focus-visible:bg-tint-hover data-active:text-selected-foreground data-active:hover:bg-tint [&>svg]:size-4 [&>svg]:shrink-0 [&>svg:not([class*='text-'])]:text-muted-foreground data-active:[&>svg:not([class*='text-'])]:text-selected-foreground [&>span:last-child]:truncate",
+  "peer/menu-button group/menu-button flex w-full items-center gap-1.5 overflow-hidden rounded-sm text-left text-sidebar-foreground outline-hidden transition-[width,height,padding,background-color] group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-has-data-[sidebar=menu-badge]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:rounded-md group-data-[collapsible=icon]:p-[7px]! group-data-[collapsible=icon]:[&>svg]:size-4.5 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-active:bg-selected-row data-active:focus-visible:bg-selected-row-hover data-active:text-foreground data-active:hover:bg-selected-row [&>svg]:size-4 [&>svg]:shrink-0 [&>svg:not([class*='text-'])]:text-muted-foreground data-active:[&>svg:not([class*='text-'])]:text-foreground [&>span:last-child]:truncate",
   {
     variants: {
       variant: {
@@ -606,7 +610,7 @@ function SidebarMenuAction({
   })
 }
 
-/** A count at the right of a row: 13px gray, blue on the selected row. */
+/** A count at the right of a row: 13px gray, ink on the selected row. */
 function SidebarMenuBadge({
   className,
   ...props
@@ -616,7 +620,7 @@ function SidebarMenuBadge({
       data-slot="sidebar-menu-badge"
       data-sidebar="menu-badge"
       className={cn(
-        "pointer-events-none absolute top-[5px] right-2 flex h-4 min-w-4 items-center justify-end text-xs text-muted-foreground tabular-nums select-none group-data-[collapsible=icon]:hidden peer-data-[size=sm]/menu-button:top-1 peer-data-[size=lg]/menu-button:top-2 peer-data-active/menu-button:text-selected-foreground",
+        "pointer-events-none absolute top-[5px] right-2 flex h-4 min-w-4 items-center justify-end text-xs text-muted-foreground tabular-nums select-none group-data-[collapsible=icon]:hidden peer-data-[size=sm]/menu-button:top-1 peer-data-[size=lg]/menu-button:top-2 peer-data-active/menu-button:text-foreground",
         className
       )}
       {...props}
@@ -640,7 +644,7 @@ function SidebarMenuSkeleton({
     <div
       data-slot="sidebar-menu-skeleton"
       data-sidebar="menu-skeleton"
-      className={cn(TREE_ROW_HEIGHT, "flex shrink-0 items-center gap-1.5 rounded-sm pr-1.5 pl-[26px]", className)}
+      className={cn(TREE_ROW_HEIGHT, "flex shrink-0 items-center gap-[7px] rounded-[9px] pr-2 pl-[calc(var(--tree-start,4px)+21px)]", className)}
       {...props}
     >
       {showIcon && (
@@ -707,7 +711,7 @@ function SidebarMenuSubButton({
     props: mergeProps<"a">(
       {
         className: cn(
-          "peer/menu-button flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm pr-2 pl-1.5 text-sidebar-foreground outline-hidden transition-colors group-data-[collapsible=icon]:hidden group-has-data-[sidebar=menu-badge]/menu-sub-item:pr-8 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[size=md]:h-[30px] data-[size=md]:text-sm data-[size=sm]:h-6 data-[size=sm]:text-xs data-active:bg-tint data-active:focus-visible:bg-tint-hover data-active:text-selected-foreground [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg:not([class*='text-'])]:text-muted-foreground data-active:[&>svg:not([class*='text-'])]:text-selected-foreground",
+          "peer/menu-button flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm pr-2 pl-1.5 text-sidebar-foreground outline-hidden transition-colors group-data-[collapsible=icon]:hidden group-has-data-[sidebar=menu-badge]/menu-sub-item:pr-8 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[size=md]:h-[30px] data-[size=md]:text-sm data-[size=sm]:h-6 data-[size=sm]:text-xs data-active:bg-selected-row data-active:focus-visible:bg-selected-row-hover data-active:text-foreground [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg:not([class*='text-'])]:text-muted-foreground data-active:[&>svg:not([class*='text-'])]:text-foreground",
           className
         ),
       },

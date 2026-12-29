@@ -76,15 +76,15 @@ export function inviteView(input: {
   return { kind: "ready", preview, email: me.email };
 }
 
-/** "Invite expires in 7 days", from the time it ends. */
+/** "Expires in 7 days", from the time it ends. */
 export function inviteExpiry(expiresAt: string | null, now: Date = new Date()): string | null {
   if (!expiresAt) return null;
   const left = new Date(expiresAt).getTime() - now.getTime();
   if (left <= 0) return null;
   const hours = Math.ceil(left / 3_600_000);
-  if (hours < 24) return hours === 1 ? "Invite expires in 1 hour" : `Invite expires in ${hours} hours`;
+  if (hours < 24) return hours === 1 ? "Expires in 1 hour" : `Expires in ${hours} hours`;
   const days = Math.round(left / 86_400_000);
-  return days === 1 ? "Invite expires tomorrow" : `Invite expires in ${days} days`;
+  return days === 1 ? "Expires tomorrow" : `Expires in ${days} days`;
 }
 
 /**

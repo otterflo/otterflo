@@ -2,6 +2,7 @@ import { ServiceUnavailableException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import { forbidden, invalid } from '../../../common/lib/errors.js';
 import type { MessageAttachment, MessageSentWith } from '../../entities/chat-message.entity.js';
+import { storedAbout } from '../message-about.js';
 import { batchInstruction, deliveryOf, movedStop, nextBatch, nextRunChoice, Offsets, refusedStart, sentSignedIn } from '../queued-messages.js';
 
 const ALEX = '3f8e1c2a-0000-4000-8000-0000000000a1';
@@ -75,6 +76,10 @@ describe('messages sent while an agent works', () => {
     // Their own file, or their choice, anywhere in the batch, signed in: the run reads My files.
     expect(nextRunChoice([message('1', ALEX, 'Go on.'), message('2', ALEX, 'This one.', signedIn(), [mine])]).myFiles).toBe(true);
     expect(nextRunChoice([message('1', ALEX, 'Go on.', signedIn({ id: 'otterflo', myFiles: true }))]).myFiles).toBe(true);
+    // The same when a message is about their own file, attached or not.
+    const aboutMine = { ...message('2', ALEX, 'Make it shorter.'), about: storedAbout('node', { id: 'n1', name: 'notes.md', file: mine }, []) };
+    expect(nextRunChoice([message('1', ALEX, 'Go on.'), aboutMine]).myFiles).toBe(true);
+    expect(nextRunChoice([{ ...aboutMine, sentWith: withKey() }]).myFiles).toBe(false);
     // A key never: its message keeps the key's own context.
     expect(nextRunChoice([message('1', ALEX, 'Go on.', withKey({ id: 'otterflo', myFiles: true }), [mine])])).toEqual({ agentId: 'otterflo', model: null, where: null, myFiles: false, effort: null, planFirst: false, permissionMode: null });
     // Nothing chosen: the chat's agent and the usual place.

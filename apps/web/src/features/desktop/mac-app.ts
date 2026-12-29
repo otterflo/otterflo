@@ -76,8 +76,6 @@ export interface DesktopAppOffer {
   note: string | null;
   /** Every release file, on GitHub. */
   allDownloads: string;
-  /** What the app makes of a workspace there: a drive in Finder on the Mac, a folder elsewhere. */
-  workspaceLine: string;
 }
 
 /** Where "Get the Mac app" goes: `VITE_MAC_APP_URL` when a build sets one, else the latest DMG. */
@@ -92,7 +90,7 @@ export function macAppUrl(env: Record<string, string | undefined>): string {
  */
 export function desktopAppOffer(env: Record<string, string | undefined>, inApp: boolean, os: BrowserOs, arch: "arm" | "x86" | null = null): DesktopAppOffer | null {
   if (inApp) return null;
-  const base = { os, allDownloads: ALL_DOWNLOADS_URL, note: null, workspaceLine: "Your workspace as a folder on your computer" };
+  const base = { os, allDownloads: ALL_DOWNLOADS_URL, note: null };
   switch (os) {
     case "macos":
       return {
@@ -103,7 +101,6 @@ export function desktopAppOffer(env: Record<string, string | undefined>, inApp: 
         downloads: [],
         needs: MAC_APP_NEEDS,
         short: MAC_APP_NEEDS_SHORT,
-        workspaceLine: "Your workspace as a drive in Finder",
       };
     case "windows": {
       const arm = arch === "arm";

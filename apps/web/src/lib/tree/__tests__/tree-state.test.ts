@@ -107,6 +107,30 @@ describe("paths", () => {
     expect(nodeAtPath(team, "/My files")).toBeUndefined();
   });
 
+  it("finds what others shared with the person, by the name it has for them", () => {
+    const theirs = "1c0d2e3f-4051-8b6c-8d7e-9f0a1b2c3d4e";
+    const shared = [
+      // Two people shared a folder of one name. The folder each is in isn't in this person's tree.
+      node({ id: "pitch", name: "Pitch", kind: "folder", parentId: "sams", rootId: theirs, path: "/Shared with you/Pitch" }),
+      node({ id: "photo", name: "photo.png", parentId: "pitch", rootId: theirs, path: "/Shared with you/Pitch/photo.png" }),
+      node({ id: "other", name: "Pitch", kind: "folder", parentId: "danas", rootId: theirs, path: "/Shared with you/Pitch (Dana Brooks)" }),
+      node({ id: "notes", name: "notes.md", parentId: "other", rootId: theirs, path: "/Shared with you/Pitch (Dana Brooks)/notes.md" }),
+    ];
+    const state = loadTree(emptyTree, fullTree([...sampleNodes(), ...shared]));
+    for (const { id, path } of shared) {
+      expect(pathOf(state, id)).toBe(path);
+      expect(nodeAtPath(state, path)?.id).toBe(id);
+    }
+    expect(nodeAtPath(state, "/shared with you/PITCH/Photo.png")?.id).toBe("photo");
+    for (const path of ["/Shared with you", "/Shared with you/Pitch/notes.md", "/Shared with you/photo.png", "/Shared with you/Marketing", "/Pitch"]) {
+      expect(nodeAtPath(state, path)).toBeUndefined();
+    }
+    // A team folder that has the name from before it was kept is found first, as in the storage service.
+    const team = loadTree(state, fullTree([...sampleNodes(), ...shared, node({ id: "t", name: "Shared with you", kind: "folder", path: "/Shared with you" })]));
+    expect(nodeAtPath(team, "/Shared with you")?.id).toBe("t");
+    expect(nodeAtPath(team, "/Shared with you/Pitch")).toBeUndefined();
+  });
+
   it("falls back to the server path when ancestors aren't visible", () => {
     const state = loadTree(emptyTree, fullTree([node({ id: "orphan", name: "a.md", parentId: "hidden", path: "/Secret/a.md" })]));
     expect(pathOf(state, "orphan")).toBe("/Secret/a.md");
@@ -118,6 +142,29 @@ describe("paths", () => {
     expect(nodeAtPath(state, "/Marketing/nope.md")).toBeUndefined();
     expect(findChild(state, "m", "BRIEF.MD")?.id).toBe("brief");
     expect(findChild(state, null, "sales")?.id).toBe("s");
+  });
+
+  it("finds a node by its new name once it has one, and in the earlier state by its old one", () => {
+    const before = loaded();
+    expect(findChild(before, "m", "brief.md")?.id).toBe("brief");
+    const after = applyEvent(before, event({ seq: 11, nodeId: "brief", kind: "rename", name: "Summary.md", path: "/Marketing/Summary.md", parentId: "m", rootId: "m" }));
+    expect(findChild(after, "m", "summary.md")?.id).toBe("brief");
+    expect(findChild(after, "m", "brief.md")).toBeUndefined();
+    expect(findChild(before, "m", "brief.md")?.id).toBe("brief");
+  });
+
+  it("reads a folder once, however many names are looked up in it", () => {
+    let readings = 0;
+    class Counted extends Set<string> {
+      override [Symbol.iterator]() {
+        readings += 1;
+        return super[Symbol.iterator]();
+      }
+    }
+    const state = loaded();
+    const tree: TreeState = { ...state, children: new Map(state.children).set("m", new Counted(state.children.get("m"))) };
+    expect(["brief.md", "Launch", "SKILL.md", "design.json"].map((name) => findChild(tree, "m", name)?.id)).toEqual(["brief", "m-launch", undefined, undefined]);
+    expect(readings).toBe(1);
   });
 
   it("lists ancestors from the share root down", () => {
@@ -233,6 +280,34 @@ describe("applying feed events", () => {
     expect(state.children.has("m-launch")).toBe(false);
     expect(names(childrenOf(state, "m"))).toEqual(["brief.md"]);
     expect(descendantIds(state, "m")).toEqual(["brief"]);
+  });
+
+  it("knows a folder that comes back brings what went with it, which its one event doesn't name", () => {
+    const gone = applyEvent(loaded(), event({ seq: 11, nodeId: "m-launch", kind: "delete", nodeKind: "folder", version: null }));
+    const back = event({ seq: 12, nodeId: "m-launch", kind: "restore", nodeKind: "folder", name: "Launch 2", path: "/Marketing/Launch 2", version: null });
+    expect(comesIntoView(gone, back)).toBe(true);
+    const state = applyEvent(gone, back);
+    expect(pathOf(state, "m-launch")).toBe("/Marketing/Launch 2");
+    expect(childrenOf(state, "m-launch")).toEqual([]);
+    // Still so when the folder is in the tree already, from the answer that brought it back.
+    expect(comesIntoView(state, back)).toBe(true);
+    // A file's restore says all there is: a rewind, or a deleted file that came back.
+    const rewound = event({ seq: 11, nodeId: "plan", kind: "restore", parentId: "m-launch", name: "plan.md", version: 4 });
+    expect(comesIntoView(loaded(), rewound)).toBe(false);
+    expect(comesIntoView(gone, event({ seq: 12, nodeId: "brief", kind: "restore", name: "brief.md" }))).toBe(false);
+  });
+
+  it("doesn't take a file that comes back for a new one", () => {
+    const gone = applyEvent(loaded(), event({ seq: 11, nodeId: "brief", kind: "delete" }));
+    const state = applyEvent(gone, event({ seq: 12, nodeId: "brief", kind: "restore", name: "brief.md", version: 7 }));
+    expect(getNode(state, "brief")).toMatchObject({ name: "brief.md", version: 7, updatedAt: "2026-11-21T12:00:00.000Z" });
+    // The event doesn't say when it was made; a new file's does.
+    expect(getNode(state, "brief")?.createdAt).toBeUndefined();
+    const made = applyEvent(gone, event({ seq: 12, nodeId: "new", kind: "create" }));
+    expect(getNode(made, "new")?.createdAt).toBe("2026-11-21T12:00:00.000Z");
+    // A rewind keeps what the tree knows.
+    const rewound = applyEvent(loaded(), event({ seq: 11, nodeId: "brief", kind: "restore", name: "brief.md", version: 2 }));
+    expect(getNode(rewound, "brief")?.createdAt).toBe("2026-11-20T09:00:00.000Z");
   });
 
   it("applies a restore as a new version", () => {

@@ -13,10 +13,10 @@ import { RecordRowSkeleton } from "./records/record-row";
 
 /*
  * Development only (`/dev/chat-items`, registered only in dev builds): the chat component library
- * (Paper "Chat · Record cards library", 01–05). Every kind of record as a closed row and open,
- * hover, loading, not shared and written as is, a range, a one-record answer (open by default),
- * a mixed list, mentions in a sentence, and lists that stay lists; light and dark side by side,
- * with Acme's made-up records (./fixtures.ts). Nothing here reaches the API: the records are in a
+ * of records. Every kind as a closed row and open, hover, loading, not shared and written as is, a
+ * range, a one-record answer (open by default), a mixed list, mentions in a sentence, and lists that
+ * stay lists; light and dark side by side, or one of them with `?theme=`, as narrow as `?width=` says.
+ * The records are Acme's made-up ones (./fixtures.ts). Nothing here reaches the API: they are in a
  * query cache of the gallery's own, and clicks only say where they would go.
  */
 
@@ -34,6 +34,8 @@ const TASKS_CLOSED = lines(
   `- [MKT-5](${U["MKT-5"]})`,
   `- [MKT-6](${U["MKT-6"]})`,
   `- [MKT-7](${U["MKT-7"]}) – [MKT-10](${U["MKT-10"]})`,
+  `- [MKT-12](${U["MKT-12"]})`,
+  `- [MKT-13](${U["MKT-13"]})`,
 );
 
 const WORK_CLOSED = lines(
@@ -94,14 +96,21 @@ const MENTIONS = lines(
 
 const STAYS_A_LIST = lines("A list with any other kind of item stays a list, with its records as mentions:", "", `- [MKT-2](${U["MKT-2"]}) is next.`, "- The press list moved.", `- See [Launch plan.md](${U.file}).`);
 
+/** `?width=360`: every answer as narrow as a chat of that width leaves it. */
+const width = Number(new URLSearchParams(globalThis.location?.search ?? "").get("width")) || null;
+
 function Answer({ text }: { text: string }) {
-  return <Markdown text={text} components={chatItemParts} rehypePlugins={itemPlugins({ origin: ORIGIN, slug: SLUG }, PREFIXES)} reading />;
+  return (
+    <div style={width ? { width } : undefined} className="max-w-full">
+      <Markdown text={text} components={chatItemParts} rehypePlugins={itemPlugins({ origin: ORIGIN, slug: SLUG }, PREFIXES)} size="chat" />
+    </div>
+  );
 }
 
 function Board({ theme, opened }: { theme: GalleryTheme; opened: string | null }) {
   return (
     <div className="flex flex-col gap-8" data-shot={`chat-items-${theme}`}>
-      <Group title="01 · Every kind, closed" note="One 38px row per record: arrow, icon, key and title, what else, a person or a picture, the one fact that matters.">
+      <Group title="01 · Every kind, closed" note="A row for each: its icon and name, then what else matters in quiet words, the fact that counts last, and a person or a picture. Two lines where the chat is narrow.">
         <Specimen label="Tasks, by status">
           <Answer text={TASKS_CLOSED} />
         </Specimen>
@@ -112,23 +121,23 @@ function Board({ theme, opened }: { theme: GalleryTheme; opened: string | null }
           <Answer text={OTHERS_CLOSED} />
         </Specimen>
       </Group>
-      <Group title="02 · Open: tasks and work" note="The agent's note, a glance at the record, then one main button.">
+      <Group title="02 · Open: tasks and work" note="The agent's note, a glance at the record, then where it leads.">
         {OPEN_WORK.map(([label, text]) => (
           <Specimen key={label} label={label}>
             <Answer text={text} />
           </Specimen>
         ))}
       </Group>
-      <Group title="03 · Open: files, chats, connections" note="Same shape: note, a glance at the thing itself, one main button.">
+      <Group title="03 · Open: files, chats, connections" note="The same shape: the note, a glance at the thing itself, then where it leads.">
         {OPEN_OTHERS.map(([label, text]) => (
           <Specimen key={label} label={label}>
             <Answer text={text} />
           </Specimen>
         ))}
       </Group>
-      <Group title="04 · States and inline mentions" note="Hover lights the row and shows the arrow that goes straight to the record.">
+      <Group title="04 · States and inline mentions" note="Under the pointer a row lights up, and an arrow that goes straight to the record takes the person's place.">
         <Specimen label="Hover (pinned here)">
-          <div className="[&_[data-record-go]]:opacity-100 [&_[data-record-kind]>div:first-child]:bg-accent/60">
+          <div className="[&_[data-record-kind]>div:first-child]:[--row:var(--accent)] [&_[data-record-lane]]:opacity-0 [&_span:has(>[data-record-go])]:opacity-100">
             <Answer text={lines(`- [MKT-2](${U["MKT-2"]})`, `- [MKT-11](${U["MKT-11"]})`)} />
           </div>
         </Specimen>

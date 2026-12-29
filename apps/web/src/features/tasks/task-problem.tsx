@@ -21,7 +21,7 @@ import type { AuthorRef, TaskSummary } from "./types";
 /*
  * W73a: a task file that doesn't read cleanly says so in plain words, with three ways out:
  * "Fix it" (the API rewrites the front matter from what it can read, else the last good read),
- * "Rewind to the last good version" (storage's restore), and "Open the file". After a fix the
+ * "Go back to the last good version" (storage's restore), and "Open the file". After a fix the
  * banner goes, a toast offers Undo (⌘Z), and the activity says "fixed the file" (W73b). Beside
  * "Fix it", "Fix with agent" asks the built-in agent to repair the file (contracts/agent-runs.md).
  */
@@ -74,7 +74,7 @@ export function TaskProblemBanner({
   updatedBy?: AuthorRef | null;
   /** Leave out where the file is already open. */
   onOpenFile?: () => void;
-  /** Runs before a fix or a rewind: the task file view saves (or drops) what's waiting. False stops. */
+  /** Runs before a fix or going back: the task file view saves (or drops) what's waiting. False stops. */
   beforeChange?: () => Promise<boolean>;
   className?: string;
 }) {
@@ -85,7 +85,7 @@ export function TaskProblemBanner({
   const syncNode = useSyncTaskNode();
   const node = useTaskNode(task);
   const canWrite = useCanWrite();
-  const [rewinding, setRewinding] = useState(false);
+  const [goingBack, setGoingBack] = useState(false);
   const nodeId = task.nodeId ?? node?.id ?? null;
   const name = task.id ?? pageStem(task.title);
 
@@ -124,23 +124,23 @@ export function TaskProblemBanner({
     });
   }
 
-  async function rewind() {
+  async function goBack() {
     const good = task.lastGoodVersion;
-    if (!nodeId || good === null || good === undefined || rewinding) return;
+    if (!nodeId || good === null || good === undefined || goingBack) return;
     if (beforeChange && !(await beforeChange())) return;
     const before = node?.version ?? undefined;
-    setRewinding(true);
+    setGoingBack(true);
     const ok = await actions.restore(nodeId, good);
-    setRewinding(false);
+    setGoingBack(false);
     if (!ok) return;
     refreshTaskFile(queryClient, workspace.id, task.id);
     if (before === undefined) {
-      toast.success(`Rewound ${name} to the last good version`);
+      toast.success(`${name} went back to the last good version`);
       return;
     }
     const undo = () => void undoTo(before);
     armUndoKey(undo);
-    toast.success(`Rewound ${name} to the last good version`, {
+    toast.success(`${name} went back to the last good version`, {
       action: {
         label: (
           <span className="flex items-center gap-1.5">
@@ -159,10 +159,10 @@ export function TaskProblemBanner({
   return (
     <div
       role="alert"
-      className={cn("flex w-full max-w-[600px] flex-col gap-2.5 rounded-lg border border-warning/30 bg-warning/8 px-3.5 py-3", className)}
+      className={cn("flex w-full max-w-[600px] flex-col gap-2.5 rounded-lg border border-destructive/25 bg-destructive/6 px-3.5 py-3", className)}
     >
       <div className="flex items-start gap-2.5">
-        <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="mt-px size-4 shrink-0 text-warning" />
+        <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="mt-px size-4 shrink-0 text-destructive" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <p className="text-sm leading-5 font-semibold text-foreground">{task.error}</p>
           {note ? <p className="text-xs text-muted-foreground">{note}</p> : null}
@@ -180,9 +180,9 @@ export function TaskProblemBanner({
           onFixed={() => refreshTaskFile(queryClient, workspace.id, task.id)}
         />
         {task.lastGoodVersion ? (
-          <Button variant="outline" loading={rewinding} disabled={!nodeId} onClick={() => void rewind()}>
+          <Button variant="outline" loading={goingBack} disabled={!nodeId} onClick={() => void goBack()}>
             <HugeiconsIcon icon={ArrowTurnBackwardIcon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
-            Rewind to the last good version
+            Go back to the last good version
           </Button>
         ) : null}
         {onOpenFile ? (

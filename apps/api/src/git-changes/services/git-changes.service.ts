@@ -552,7 +552,7 @@ export class GitChangesService implements OnModuleInit {
    */
   private async titlesFor(actor: Actor | null, turns: readonly GitTurnChange[], runs: ReadonlyMap<string, Run>): Promise<Map<string, string>> {
     const asked = [...runs.values()].filter((run) => run.messageId);
-    const hidden = actor && asked[0] ? await this.chats.hiddenNews(actor.userId, asked[0].workspaceId, asked.map((run) => run.messageId!)) : new Set<string>();
+    const hidden = actor && asked[0] ? await this.chats.hiddenNews(actor, asked[0].workspaceId, asked.map((run) => run.messageId!)) : new Set<string>();
     const reads = new Map<string, boolean>();
     const titles = new Map<string, string>();
     for (const turn of turns) {

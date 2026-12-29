@@ -1,16 +1,19 @@
-import type { useNavigate } from "@tanstack/react-router";
 import type { ComponentType } from "react";
-import type { IconSvgElement } from "@otterflo/ui/lib/icons";
+import type { ColorIconName } from "@otterflo/ui/lib/color-icons";
+import type { TagTone } from "@otterflo/ui/components/tag";
 import { matchesShortcut, type ShortcutPlatform } from "@otterflo/ui/lib/shortcuts";
+import type { AgentLogoProps } from "@/lib/agents";
+import type { BoxAbout } from "@/features/chats/box-about";
+import type { Target } from "@/lib/links";
 import type { OpenItem } from "@/shell/open-item";
 
 /*
- * Rows other features put in the Inbox (W24): budgets, requests to go over them, and whatever
- * comes next. A feature defines a row kind (its rows, how one draws, where ↵ leads) and
- * ./row-registry.ts lists the kinds. The Inbox puts every row, its own and theirs, in one list by
- * time, newest first, with one selection and one set of keys: J and K (or ↓ ↑) move, ↵ opens,
- * and the selected row's own buttons answer it or mark it done. Plain data, so the list's rules
- * are tested without a browser.
+ * What stands in the Inbox: an agent's cards, results to check, people who ask for something, budgets
+ * and limits, and whatever comes next. A feature defines a kind (its rows, how one reads as a line,
+ * the page of the open one) and ./row-registry.ts lists the kinds. The Inbox puts every row in one
+ * list by time, newest first: the side panel shows the lines and the page the one that is open.
+ * J and K (or ↓ ↑) move, ↵ opens where a row came from, and the open one's own buttons answer it.
+ * Plain data, so the list's rules are tested without a browser.
  */
 
 /** A row in the Inbox: a key unique across every kind, and when it entered the list (or left it, once handled). */
@@ -19,63 +22,140 @@ export interface InboxRow {
   at: string;
 }
 
-export type InboxNavigate = ReturnType<typeof useNavigate>;
+/** The picture at a row's left: an agent's face, a person's (their picture by their id, unless the item brings one), or an icon for what comes from no one. */
+export type InboxFace = { agent: AgentLogoProps["agent"] } | { person: { name: string; userId?: string | null; picture?: string | null } } | { icon: ColorIconName };
 
-/** Opens a task, a chat or a routine where it opens from the Inbox (shell/open-item.ts): its own activity. */
-export type InboxOpenItem = (item: OpenItem) => void;
+/**
+ * An item as one line, in plain data: the side panel draws it, and the page takes its words from
+ * it. Made from the item itself, never from a guess.
+ */
+export interface InboxLine {
+  face: InboxFace;
+  /** What it asks or says: `Send "Your notes are back"?` */
+  title: string;
+  /** Who or what it comes from: "Otterflo", "Casey Reed", "Routines". */
+  from: string;
+  /** Its chat, task or place ("Exports email"). Once handled, how it ended ("You: Same price"). */
+  note?: string | null;
+  /** Said only when it is news: "Late", "Over budget"; once handled "Sent". That it waits is the list's heading. */
+  tag?: { tone: TagTone; label: string } | null;
+  /** The team folder it is about; null for the person's own. */
+  teamId?: string | null;
+  /** The chat it came from, when the reader can open it: it stands beside the item. */
+  chatId?: string | null;
+}
+
+/** What a line needs that its item doesn't say. */
+export interface InboxLineContext {
+  viewerId: string;
+  /** It was handled: the line says how it ended. */
+  handled: boolean;
+  /** The team folder of a task (by its code), a chat or a routine; null when it has none, or before the web knows. */
+  teamOf: (of: { taskId?: string | null; chatId?: string | null; routineId?: string | null }) => string | null;
+}
+
+/** Where a place leads: a thing of the workspace, or any other page. */
+export type InboxLead = { item: OpenItem } | { target: Target; search?: Record<string, unknown> };
+
+/** Where an item came from or leads: ↵, a double click, the page's ··· and the button beside its answers. */
+export type InboxPlace = {
+  /** The button's words: "Open the task". */
+  label: string;
+} & InboxLead;
+
+/** One of the places over the open item: where it came from, then what it is. */
+export interface InboxCrumb {
+  label: string;
+  /** The picture before it: an icon, or the logo of an app. */
+  icon?: ColorIconName | { provider: string; name: string };
+  leads?: InboxLead;
+}
 
 /** What a row kind lists: what needs the person, and what they handled. */
 export interface InboxRows<T extends InboxRow> {
+  /** Everything that needs the person came, or won't. */
   loaded: boolean;
+  /** The same for what they handled. */
+  handledLoaded: boolean;
   needsYou: readonly T[];
   handled: readonly T[];
+  /** The list didn't come, so the Inbox may be missing some: what they are ("Budgets"), and how to try again. */
+  failed?: { what: string; retry: () => void } | null;
 }
 
 export interface InboxRowsOptions {
-  /** What handled rows to load: today's, every one (Done), or none (the badge). */
-  handled: "today" | "all" | null;
+  /** What handled rows to load: the latest few (the side panel's Done), every one (See all), or none (the badge). */
+  handled: "latest" | "all" | null;
   /** The page is open: refresh more often. */
   live?: boolean;
 }
 
-/** What the Inbox hands one of a kind's rows. */
-export interface InboxRowProps<T extends InboxRow> {
+/** What the page hands the view of the open item. */
+export interface InboxViewProps<T extends InboxRow> {
   item: T;
-  /** The Inbox's one selection. A selected row that waits for an answer opens up, with its keys. */
-  selected: boolean;
-  /** Listed under Handled today (or Done). */
+  line: InboxLine;
+  /** It was answered, or ended by itself: the view says how, and offers no answer. */
   handled: boolean;
-  onSelect: () => void;
-  /** ↵ and a double click: where the row leads (the kind's `open`). */
-  onOpen: () => void;
-  /** It left Needs you (answered, or marked done): the next row takes the selection. */
+  /** The person answered it: the next waiting item opens. */
   onAnswered: () => void;
 }
 
-/**
- * A kind of row another feature adds to the Inbox. Its rows come from no agent, so they show
- * under All and Done (and its own "From" entry, if it has one), never under Approvals, To review
- * or an agent.
- */
+/** Why something asks at all, for the page's ···: an app account's rule, and where it is set. */
+export interface InboxWhy {
+  words: string;
+  rules?: { label: string; target: Target; search?: Record<string, unknown> } | null;
+}
+
+/** Who items come from, for "From" in the side panel's menu (`?from=<id>`): an agent, or something such as Routines. */
+export interface InboxSender {
+  id: string;
+  label: string;
+  face: InboxFace;
+}
+
+/** A kind of row a feature adds to the Inbox. */
 export interface InboxRowKind<T extends InboxRow = InboxRow> {
   /** Stable id, such as `spend`. */
   id: string;
-  /**
-   * Where the side panel lists the kind under "From", beside the agents (`?from=<id>`), for
-   * kinds that come from something people think of as a sender, such as Routines (W51).
-   */
-  from?: { id: string; label: string; icon: IconSvgElement };
   /** The kind's rows, as a hook. The registry calls every kind's hook on every render, in order. */
   useRows: (options: InboxRowsOptions) => InboxRows<T>;
-  /** One row. It renders `role="listitem"` with `data-inbox-key` set to the row's key. */
-  Row: ComponentType<InboxRowProps<T>>;
-  /** Where ↵ leads from a row, if anywhere: a task, chat or routine through `openItem`, any other page with `navigate`. */
-  open?: (item: T, navigate: InboxNavigate, openItem: InboxOpenItem) => void;
+  /** The item as one line in the side panel. */
+  line: (item: T, context: InboxLineContext) => InboxLine;
+  /** The places over the open item, the last one the item itself: "Your chat › Question". */
+  crumbs: (item: T, line: InboxLine) => readonly InboxCrumb[];
+  /** Where it leads, or null. */
+  place?: (item: T) => InboxPlace | null;
+  /** Who it comes from, when people would look for it by that. */
+  sender?: (item: T) => InboxSender | null;
+  why?: (item: T, viewer: { admin: boolean; id: string }) => InboxWhy | null;
+  /** What a message written beside it is about. An agent's card is that only in the chat it came from. */
+  about?: (item: T, line: InboxLine) => Pick<BoxAbout, "kind" | "id" | "label" | "placeholder"> | null;
+  /** A yes to it goes out, so it is answered only once there was time to read it (./open-item.ts). */
+  goesOut?: (item: T) => boolean;
+  /** An agent asks this: what "Only approvals" keeps. */
+  approval?: boolean;
+  /** It holds other rows, by their keys: the cards of one lead's agents. They stand in it and not beside it. */
+  holds?: (item: T, key: string) => boolean;
+  /** The open item, filling the page. Loaded when the first one opens (./lazy-view.tsx), so the badge needs none of it. */
+  View: ComponentType<InboxViewProps<T>> & { preload?: () => Promise<void> };
 }
 
 /** Keeps a kind's own row type inside it; the registry holds kinds of every row type. */
 export function defineInboxRows<T extends InboxRow>(kind: InboxRowKind<T>): InboxRowKind {
   return kind as unknown as InboxRowKind;
+}
+
+/** The task or the chat a run came from, or null for neither. */
+export function runPlace(from: { taskId?: string | null; chatId?: string | null; title?: string | null } | null | undefined): InboxPlace | null {
+  if (from?.taskId) return { label: "Open the task", item: { kind: "task", id: from.taskId, title: from.title ?? null } };
+  if (from?.chatId) return { label: "Open the chat", item: { kind: "chat", chat: { id: from.chatId, title: from.title ?? null } } };
+  return null;
+}
+
+/** "You", or someone's first name, for how something ended. */
+export function whoDid(by: { userId: string; name: string } | null | undefined, viewerId: string): string | null {
+  if (!by) return null;
+  return by.userId === viewerId ? "You" : by.name.trim().split(/\s+/)[0] || null;
 }
 
 const time = (at: string): number => {

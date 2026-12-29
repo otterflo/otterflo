@@ -76,6 +76,11 @@ export function expiredResult(tool: string): CallToolResult {
   return toolError(`Nobody answered the approval for ${tool} within ${LOCAL_CARD_SECONDS / 60} minutes, so it did not run.`, 'expired');
 }
 
+/** A card another of the session's took the place of (contracts/plugins.md, "Changing a card that waits"). */
+export function replacedResult(by: string): CallToolResult {
+  return toolError(`Your newer card took this one's place, so it did not go out. Call check_approval with ${by} instead.`);
+}
+
 export function nobodyAnsweringResult(label: string, tool: string): CallToolResult {
   return toolError(`Nobody is answering approvals for ${label} right now, so ${tool} did not run.`);
 }

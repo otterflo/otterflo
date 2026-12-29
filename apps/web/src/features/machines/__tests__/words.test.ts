@@ -24,13 +24,14 @@ const machine = (overrides: Partial<Machine> = {}): Machine => ({
 });
 
 describe("a cloud machine's card", () => {
-  it("names its state, and colors it", () => {
-    expect(stateWord(machine({ state: "creating", signIn: "signed_out" }))).toEqual({ text: "Setting up", tone: "wait" });
+  it("names its state, and says when that waits for the person", () => {
+    expect(stateWord(machine({ state: "creating", signIn: "signed_out" }))).toEqual({ text: "Setting up", tone: "busy" });
     expect(stateWord(machine({ state: "ready" }))).toEqual({ text: "Ready", tone: "ok" });
     expect(stateWord(machine({ state: "ready", signIn: "signed_out" }))).toEqual({ text: "Not signed in", tone: "wait" });
-    expect(stateWord(machine({ state: "ready", signIn: "signing_in" }))).toEqual({ text: "Signing in", tone: "wait" });
+    expect(stateWord(machine({ state: "ready", signIn: "signing_in" }))).toEqual({ text: "Signing in", tone: "busy" });
     expect(stateWord(machine({ state: "paused" }))).toEqual({ text: "Paused", tone: "ok" });
-    expect(stateWord(machine({ state: "resuming" }))).toEqual({ text: "Waking up", tone: "wait" });
+    expect(stateWord(machine({ state: "paused", signIn: "signed_out" }))).toEqual({ text: "Paused", tone: "wait" });
+    expect(stateWord(machine({ state: "resuming" }))).toEqual({ text: "Waking up", tone: "busy" });
     expect(stateWord(machine({ off: { reason: "workspace", since: days(-1), deletesAt: days(6), message: "Off." } }))).toEqual({ text: "Off", tone: "off" });
   });
 

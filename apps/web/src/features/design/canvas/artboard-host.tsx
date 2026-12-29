@@ -1,7 +1,9 @@
+import { composing } from "@otterflo/ui/lib/composing";
 import { memo, useLayoutEffect, useRef, type CSSProperties } from "react";
 import type { BuildPhase } from "../activity/build-state";
 import type { CanvasController } from "./canvas-controller";
-import { applyBuild, drawnOids, registerBuildProperty, shadowContent } from "./artboard-html";
+import { applyBuild, drawnOids, keepOutOfTabs, registerBuildProperty, shadowContent } from "./artboard-html";
+import { giveKeyboardBack } from "./keyboard";
 import { textKey } from "./keys";
 
 /** A text layer being edited in place: committing hands back its new text. */
@@ -65,6 +67,7 @@ export const ArtboardHost = memo(function ArtboardHost({
     if (!shadow) return;
     if (editing && shadow.querySelector(`[data-oid="${CSS.escape(editing)}"]`)) return;
     shadow.innerHTML = shadowContent(html, css);
+    keepOutOfTabs(shadow);
     applyBuild(shadow, latestBuild.current);
     controller.rendered();
     if (onDrawn) {
@@ -121,20 +124,22 @@ export const ArtboardHost = memo(function ArtboardHost({
       if (done) return;
       done = true;
       const text = element.innerText.replace(/\n$/, "");
-      // A key ended the edit: the next one is the canvas's again. After a press the keyboard is with what was pressed.
-      if (ref.current?.shadowRoot?.activeElement === element) ref.current.closest<HTMLElement>("[tabindex]")?.focus({ preventScroll: true });
       element.contentEditable = "false";
       onCommitText(id, editing, keep && text !== before ? text : null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       event.stopPropagation();
-      // The key that ends or drops a word an input method is making is the method's own. Safari tells it by the key code only.
-      if (event.isComposing || event.keyCode === 229) return;
+      if (composing(event)) return;
       const action = textKey(event, element.closest("button") !== null);
       if (!action) return;
       event.preventDefault();
-      if (action.type === "write") document.execCommand("insertText", false, action.text);
-      else finish(true);
+      if (action.type === "write") {
+        document.execCommand("insertText", false, action.text);
+        return;
+      }
+      finish(true);
+      // The next key is the canvas's again.
+      giveKeyboardBack(ref.current);
     };
     const onBlur = () => finish(true);
     element.addEventListener("keydown", onKeyDown);
@@ -147,7 +152,8 @@ export const ArtboardHost = memo(function ArtboardHost({
     // onCommitText is stable for the canvas's life.
   }, [editing, id, controller]);
 
-  // The build's dots in the agent blue, the theme's primary (`--sea-build`): it
-  // reads on a light artboard and a dark one alike. Custom properties reach into the shadow root.
-  return <div ref={ref} data-artboard-host={id} style={{ left: x, top: y, "--otterflo-build-ink": "var(--sea-build)" } as CSSProperties} />;
+  // The build's dots in the blue of every mark on a design (`--design-mark`): it reads on a light
+  // artboard and a dark one alike. Custom properties reach into the shadow root, and so does the
+  // class: in high contrast the design keeps its own colors, as a picture does.
+  return <div ref={ref} data-artboard-host={id} className="forced-color-adjust-none" style={{ left: x, top: y, "--otterflo-build-ink": "var(--design-mark)" } as CSSProperties} />;
 });

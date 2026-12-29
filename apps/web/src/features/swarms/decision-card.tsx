@@ -1,23 +1,20 @@
-import { useState, type FormEvent } from "react";
+import { useContext, useState, type FormEvent } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { Card } from "@otterflo/ui/components/card";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { Input } from "@otterflo/ui/components/input";
-import {
-  Clock01Icon,
-  GitMergeIcon,
-  GitPullRequestIcon,
-  HugeiconsIcon,
-  Image01Icon,
-  MinusSignCircleIcon,
-  Tick02Icon,
-  UnavailableIcon,
-} from "@otterflo/ui/lib/icons";
+import { Clock01Icon, GitMergeIcon, HugeiconsIcon, MinusSignCircleIcon, Tick02Icon, UnavailableIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, type AgentLogoProps } from "@/lib/agents";
-import type { Approval, ApprovalDecision, PersonRef } from "@/features/chats/run-types";
+import { getNode } from "@/lib/tree/tree-state";
+import { AboutMark } from "@/features/chats/about-mark";
 import { toolName } from "@/features/chats/approval-text";
-import { PullTitleLink } from "@/features/github/pull/pull-link";
+import { ChatItemsChatContext } from "@/features/chats/item-cards/item-context";
+import { useTree } from "@/features/chats/item-cards/item-resolve";
+import type { Approval, ApprovalDecision, PersonRef } from "@/features/chats/run-types";
+import { Answers, OutcomeLine, useOnCardPage, useYes, WaitingCard } from "@/features/chats/waiting-card";
+import { PullTitleLink, WithItsPage } from "@/features/github/pull/pull-link";
 import { readAskPerson, readAskToMerge } from "./parse";
+import { QuestionPictures } from "./question-pictures";
 import type { AskPerson, AskToMerge } from "./types";
 import { linesText, mergeBranchesText } from "./words";
 
@@ -44,24 +41,17 @@ export interface DecisionCardProps {
   onOpenPath?: (path: string) => void;
 }
 
-function baseName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1) || path;
-}
-
-function Waiting({ approval }: { approval: Approval }) {
-  return (
-    <div className="flex items-center gap-1.5 text-xs font-medium text-warning">
-      <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-      Waiting for {firstName(approval.requestedFor.name)}
-    </div>
-  );
-}
-
 export function AskPersonCard({ approval, ask, agent, agentName, viewerId, deciding, onDecide, onOpenPath }: DecisionCardProps & { ask: AskPerson }) {
   const mine = approval.requestedFor.userId === viewerId;
+  const place = useQuestionPlace(ask.about, mine);
+  const here = useContext(ChatItemsChatContext);
+  // On its own page the answers are as large as what they decide, one under the other.
+  const page = useOnCardPage();
   const [other, setOther] = useState("");
   const busy = deciding !== undefined;
   const [chosen, setChosen] = useState<string | null>(null);
+  // One answer is filled, however many the agent called the main one.
+  const main = ask.options.findIndex((option) => option.primary);
   const choose = (label: string) => {
     setChosen(label);
     onDecide("allow_once", label);
@@ -71,65 +61,61 @@ export function AskPersonCard({ approval, ask, agent, agentName, viewerId, decid
     if (other.trim()) choose(other.trim());
   };
   return (
-    <Card data-approval-card={approval.id} aria-label={ask.title} className="gap-0 border-warning/55 bg-background">
-      <div className="flex flex-col gap-3 p-3.5">
-        <div className="flex items-start gap-3">
-          <AgentLogo agent={agent} size={28} builtInMark="sparkle" />
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="text-sm font-semibold text-foreground">{ask.title}</span>
-            <span className="text-xs text-muted-foreground">
-              {agentName} asks {mine ? "you" : firstName(approval.requestedFor.name)}
-            </span>
-          </div>
+    <WaitingCard
+      approval={approval}
+      viewerId={viewerId}
+      icon={<AgentLogo agent={agent} size={16} />}
+      title={<span dir="auto">{ask.title}</span>}
+      label={`${agentName} asks: ${ask.title}`}
+      note={place ? <AboutMark about={place} chatId={here ?? approval.run?.chatId ?? ""} /> : null}
+    >
+      {ask.summary ? (
+        <p dir="auto" className="text-sm leading-5 wrap-anywhere whitespace-pre-wrap text-foreground">
+          {ask.summary}
+        </p>
+      ) : null}
+      {ask.images.length ? <QuestionPictures images={ask.images} mine={mine} onOpenPath={onOpenPath} /> : null}
+      {mine && ask.options.length ? (
+        <div role="group" aria-label="Answers" className={cn("flex min-w-0 gap-2", page ? "flex-col" : "flex-wrap")}>
+          {ask.options.map((option, index) => (
+            <Button
+              key={index}
+              variant={index === main ? "default" : "outline"}
+              loading={busy && chosen === option.label}
+              disabled={busy}
+              onClick={() => choose(option.label)}
+              // An answer can be a sentence: all of it is there to read.
+              className={cn("h-auto max-w-full shrink text-left wrap-anywhere whitespace-normal", page ? "min-h-11 justify-start rounded-lg px-4 py-2.5 text-sm" : "min-h-7 py-1")}
+            >
+              {option.label}
+            </Button>
+          ))}
         </div>
-        {ask.summary ? <p className="text-sm leading-5 break-words whitespace-pre-wrap text-foreground">{ask.summary}</p> : null}
-        {ask.images.length ? (
-          <div className="flex flex-wrap gap-1.5">
-            {ask.images.map((image) => (
-              <button
-                key={image.path}
-                type="button"
-                disabled={!onOpenPath}
-                onClick={() => onOpenPath?.(image.path)}
-                title={image.alt ?? image.path}
-                className="flex h-6 max-w-60 items-center gap-1.5 rounded-sm border border-border bg-background px-1.5 text-xs text-foreground outline-none hover:bg-accent focus-visible:bg-accent"
-              >
-                <HugeiconsIcon icon={Image01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="truncate">{image.alt ?? baseName(image.path)}</span>
-              </button>
-            ))}
-          </div>
-        ) : null}
-        {mine ? (
-          <div className="flex flex-col gap-2">
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Answers">
-              {ask.options.map((option) => (
-                <Button
-                  key={option.label}
-                  variant={option.primary ? "default" : "outline"}
-                  loading={busy && chosen === option.label}
-                  disabled={busy}
-                  onClick={() => choose(option.label)}
-                >
-                  {option.label}
-                </Button>
-              ))}
-            </div>
-            {ask.other ? (
-              <form onSubmit={submitOther} className="flex items-center gap-2">
-                <Input aria-label="Another answer" placeholder="Other" value={other} disabled={busy} onChange={(event) => setOther(event.target.value)} className="h-7 flex-1" />
-                <Button type="submit" variant="outline" disabled={busy || !other.trim()} loading={busy && chosen === other.trim()}>
-                  Send
-                </Button>
-              </form>
-            ) : null}
-          </div>
-        ) : (
-          <Waiting approval={approval} />
-        )}
-      </div>
-    </Card>
+      ) : null}
+      {mine && ask.other ? (
+        <form onSubmit={submitOther} className="flex min-w-0 items-center gap-2">
+          <Input
+            dir="auto"
+            aria-label="Another answer"
+            placeholder="Other"
+            value={other}
+            disabled={busy}
+            onChange={(event) => setOther(event.target.value)}
+            className="h-7 min-w-0 flex-1"
+          />
+          <Button type="submit" variant="outline" disabled={busy || !other.trim()} loading={busy && chosen === other.trim()}>
+            Send
+          </Button>
+        </form>
+      ) : null}
+    </WaitingCard>
   );
+}
+
+/** The place a question is about. Somebody it doesn't ask, and who can't open the file, hears nothing of it. */
+function useQuestionPlace(about: AskPerson["about"], mine: boolean): AskPerson["about"] {
+  const tree = useTree();
+  return about && !about.hidden && (mine || getNode(tree, about.id)) ? about : null;
 }
 
 function checksWords(checks: NonNullable<AskToMerge["pullRequest"]>["checks"]): { text: string; tone: string } | null {
@@ -146,6 +132,7 @@ function checksWords(checks: NonNullable<AskToMerge["pullRequest"]>["checks"]): 
 }
 
 export function AskToMergeCard({ approval, merge, viewerId, deciding, onDecide }: DecisionCardProps & { merge: AskToMerge }) {
+  const { variant } = useYes();
   const mine = approval.requestedFor.userId === viewerId;
   const pr = merge.pullRequest;
   const checks = checksWords(pr?.checks ?? null);
@@ -154,50 +141,58 @@ export function AskToMergeCard({ approval, merge, viewerId, deciding, onDecide }
   const title = pr?.title ?? `Pull request #${merge.number}`;
   const branches = pr ? mergeBranchesText(pr) : null;
   return (
-    <Card data-approval-card={approval.id} aria-label={`Merge #${merge.number}?`} className="gap-0 border-warning/55 bg-background">
-      <div className="flex flex-col gap-3 p-3.5">
-        <div className="flex items-start gap-3">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-[7px] border border-border bg-muted">
-            <HugeiconsIcon icon={GitPullRequestIcon} strokeWidth={1.75} aria-hidden className="size-4 text-foreground" />
+    <WaitingCard
+      approval={approval}
+      viewerId={viewerId}
+      icon={<ColorIcon name="git" />}
+      title={
+        <>
+          Merge #{merge.number}{" "}
+          <PullTitleLink repo={merge.repo} path={merge.path} number={merge.number}>
+            {title}
+          </PullTitleLink>
+          ?
+        </>
+      }
+      label={`Merge #${merge.number}?`}
+      note={
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="flex min-w-0 flex-wrap gap-x-1.5">
+            {merge.repo ? <span className="wrap-anywhere">{merge.repo} </span> : null}
+            {checks ? <span className={checks.tone}>{checks.text} </span> : null}
+            {counts ? <span className="tabular-nums">{counts}</span> : null}
           </span>
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="text-sm font-semibold text-foreground">
-              Merge #{merge.number}{" "}
-              <PullTitleLink repo={merge.repo} path={merge.path} number={merge.number}>
-                {title}
-              </PullTitleLink>
-              ?
-            </span>
-            <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-              {merge.repo ? <span className="truncate">{merge.repo}</span> : null}
-              {checks ? <span className={cn("shrink-0", checks.tone)}>{checks.text}</span> : null}
-              {counts ? <span className="shrink-0 tabular-nums">{counts}</span> : null}
-            </span>
-            {branches ? <span className="truncate text-xs text-muted-foreground">{branches}</span> : null}
-            {pr?.fromFork ? <span className="text-xs font-medium text-destructive">From a fork</span> : null}
-          </div>
-        </div>
-        {merge.summary ? <p className="text-sm leading-5 break-words whitespace-pre-wrap text-foreground">{merge.summary}</p> : null}
-        {pr?.blocked ? (
-          <p className="text-xs text-muted-foreground">
-            <span className="font-medium text-foreground">Can't merge now.</span> {pr.blocked}
-          </p>
-        ) : mine ? (
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" shortcut="mod+backspace" loading={deciding === "deny"} disabled={busy} onClick={() => onDecide("deny")}>
-              Not yet
-            </Button>
-            <span className="flex-1" />
-            <Button shortcut="mod+enter" loading={deciding === "allow_once"} disabled={busy} onClick={() => onDecide("allow_once")}>
-              <HugeiconsIcon icon={GitMergeIcon} strokeWidth={1.75} data-icon="inline-start" />
-              Merge
-            </Button>
-          </div>
-        ) : (
-          <Waiting approval={approval} />
-        )}
-      </div>
-    </Card>
+          {branches ? <span className="wrap-anywhere">{branches}</span> : null}
+          {pr?.fromFork ? <span className="font-medium text-destructive">From a fork</span> : null}
+        </span>
+      }
+    >
+      {merge.summary ? (
+        <p dir="auto" className="text-sm leading-5 wrap-anywhere whitespace-pre-wrap text-foreground">
+          {merge.summary}
+        </p>
+      ) : null}
+      {pr?.blocked ? (
+        <p className="text-xs wrap-anywhere text-muted-foreground">
+          <span className="font-medium text-foreground">Can't merge now.</span> {pr.blocked}
+        </p>
+      ) : null}
+      {mine ? (
+        <Answers>
+          <WithItsPage repo={merge.repo} path={merge.path} number={merge.number}>
+            {(open) => (
+              <Button variant={open ? "outline" : variant} shortcut="mod+enter" loading={deciding === "allow_once"} disabled={busy || Boolean(pr?.blocked)} onClick={() => onDecide("allow_once")}>
+                <HugeiconsIcon icon={GitMergeIcon} strokeWidth={1.75} data-icon="inline-start" />
+                Merge
+              </Button>
+            )}
+          </WithItsPage>
+          <Button variant={pr?.blocked ? "outline" : "ghost"} shortcut="mod+backspace" loading={deciding === "deny"} disabled={busy} onClick={() => onDecide("deny")}>
+            Not yet
+          </Button>
+        </Answers>
+      ) : null}
+    </WaitingCard>
   );
 }
 
@@ -263,12 +258,8 @@ export function DecisionOutcomeRow({ approval, by, viewerId }: { approval: Appro
   const icon = approval.status === "allowed" || merged ? (merge ? GitMergeIcon : Tick02Icon) : approval.status === "expired" ? Clock01Icon : approval.status === "denied" ? UnavailableIcon : MinusSignCircleIcon;
   const title = merge ? `Merge #${merge.number}${merge.pullRequest ? ` ${merge.pullRequest.title}` : ""}?` : (ask?.title ?? approval.title);
   return (
-    <div className="flex h-8 items-center gap-2.5 rounded-lg border border-border px-2.5" aria-label={title}>
-      <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className={cn("size-4 shrink-0", approval.status === "allowed" || merged ? "text-success" : "text-muted-foreground")} />
-      <span className="min-w-0 flex-1 truncate text-sm text-foreground">{title}</span>
-      <span className="max-w-[55%] shrink-0 truncate text-xs text-muted-foreground" title={approval.message ?? undefined}>
-        {outcome}
-      </span>
-    </div>
+    <OutcomeLine icon={icon} good={approval.status === "allowed" || Boolean(merged)} label={title} outcome={outcome}>
+      {title}
+    </OutcomeLine>
   );
 }

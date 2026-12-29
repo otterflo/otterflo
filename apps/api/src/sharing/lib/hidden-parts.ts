@@ -238,6 +238,10 @@ export function hiddenChats(sourceChats: readonly string[] | null | undefined, r
   return (sourceChats ?? []).some((chatId) => !readable.has(chatId)) ? [ANOTHER_CHAT] : [];
 }
 
+/** How a chat a run was given words of stands among the folders it used: no share root's id starts like it. */
+const CHAT = 'chat:';
+const isChat = (place: string): boolean => place.startsWith(CHAT);
+
 /**
  * What hides a part from a reader: folder names (`sources`), data source names (`dataSources`),
  * and app accounts' handles (`plugins`, only when one hides it: contracts/chat-sharing.md, "Plugins").
@@ -278,6 +282,7 @@ export interface ChatWords {
   sourceRoots: readonly string[] | null;
   sourceUses: readonly string[] | null;
   pluginUses: readonly string[] | null;
+  sourceChats?: readonly string[] | null;
 }
 
 /**
@@ -307,10 +312,21 @@ export const unplacedNewsSql = (row: string): string => {
  * Otterflo"), and what a comment on a file asks an agent (contracts/design.md, "Asking an agent"). What a person writes
  * in the chat has none on record: it never hides.
  */
-export function newsHiddenBy(message: ChatWords, personRoots: readonly string[], reader: Reader, sources: SourceReader, plugins: PluginReader): HiddenBy | null {
+export function newsHiddenBy(
+  message: ChatWords,
+  personRoots: readonly string[],
+  reader: Reader,
+  sources: SourceReader,
+  plugins: PluginReader,
+  /** Of the chats it tells of, those the reader can read; none, unless given (fail closed). */
+  chats: ReadonlySet<string> = new Set(),
+): HiddenBy | null {
   if (message.role !== 'user') return null;
   const roots = unplacedNews(message) ? personRoots : (message.sourceRoots ?? []);
-  return hiddenBy(roots, messageUses(message.sourceUses, []), reader, sources, { accounts: message.pluginUses ?? [], reader: plugins });
+  const by = hiddenBy(roots, messageUses(message.sourceUses, []), reader, sources, { accounts: message.pluginUses ?? [], reader: plugins });
+  const told = hiddenChats(message.sourceChats, chats);
+  if (!told.length) return by;
+  return { sources: [...(by?.sources ?? []), ...told], dataSources: by?.dataSources ?? [], ...(by?.plugins ? { plugins: by.plugins } : {}) };
 }
 
 /** The roots an event recorded (`roots`); an event stored before sharing has none: every folder its person can open. */
@@ -407,6 +423,10 @@ const HIDDEN_CARD: Record<keyof ApprovalDto, true | null | false> = {
   input: false,
   plugin: false,
   plan: false,
+  // What a routine would get more of.
+  routine: false,
+  // What became of a write: never in an event, and its person's alone.
+  outcome: false,
 };
 
 function hiddenCard(approval: Record<string, unknown>, by: HiddenBy): Record<string, unknown> {
@@ -531,6 +551,8 @@ const isHelperTool = (tool: { name: string; server: string }): boolean => tool.s
  *   write card's own), what follows arrives hidden with its handle in `plugins`;
  * - reading what the agents the run started brought back (`run.woken`, a `get_helper_result` step)
  *   counts as using what they used: what follows is hidden as after a step that used it;
+ * - once the run was given words of a chat the reader can't read, or told that a message is about
+ *   one (`recall.used`), what follows arrives hidden with "another chat" in `sources`;
  * - changed files the reader can't open are left out.
  * `roots`, `sourceUses` and `pluginUses` (recorded by the API) never reach a client, nor do `plugin.used` and `recall.used`.
  */
@@ -553,6 +575,10 @@ export class RunEventsView {
   private readonly helperPaths = new Map<string, string>();
   /** `usedSources()` until a part or the context changes. */
   private sourceUsesSoFar: SourceUse[] | null = null;
+  /** Which of the chats the run was given words of the reader can read now; none, until told (fail closed). */
+  private readable: ReadonlySet<string> | 'all' = new Set();
+  /** Paths of files the run changed that have left the reader's sight since (left-files.ts). */
+  private left: ReadonlySet<string> = new Set();
 
   constructor(
     private reader: Reader,
@@ -569,12 +595,45 @@ export class RunEventsView {
 
   /** The reader's access as it is now, the data sources' rules and the run's calls, and the accounts they could use. What the run used is kept. */
   setReader(reader: Reader, sources?: SourceContext, plugins?: PluginReader): void {
-    this.reader = this.ownRun ? forOwnRun(reader) : reader;
+    this.reader = this.withChats(this.ownRun ? forOwnRun(reader) : reader);
     if (sources) {
       this.sourceContext = sources;
       this.sourceUsesSoFar = null;
     }
     if (plugins) this.plugins = plugins;
+  }
+
+  /**
+   * The reader, for whom a chat the run was given words of is one more place it used: what follows is
+   * hidden from them while they can't read it, as after a folder they can't open.
+   */
+  private withChats(reader: Reader): Reader {
+    const canRead = (place: string) => this.readable === 'all' || this.readable.has(place.slice(CHAT.length));
+    return {
+      ...reader,
+      canOpen: (place) => (isChat(place) ? canRead(place) : reader.canOpen(place)),
+      nameOf: (place) => (isChat(place) ? ANOTHER_CHAT : reader.nameOf(place)),
+    };
+  }
+
+  /** The run was given words of these chats: they count from here on. */
+  useChats(chatIds: readonly string[]): void {
+    this.use(chatIds.map((id) => `${CHAT}${id}`));
+  }
+
+  /** The chats the run was given words of so far. */
+  chatsUsed(): readonly string[] {
+    return this.used.filter(isChat).map((place) => place.slice(CHAT.length));
+  }
+
+  /** Which of `chatsUsed()` the reader can read now (chats/lib/readable-chats.ts); `all`: a task run's, whose readers it hides none from. */
+  setReadableChats(readable: ReadonlySet<string> | 'all'): void {
+    this.readable = readable;
+  }
+
+  /** What the run says it saved is told without these paths. */
+  leaveOut(left: ReadonlySet<string> | undefined): void {
+    if (left) this.left = left;
   }
 
   /** Whether the run used an app account the reader couldn't use. */
@@ -584,7 +643,7 @@ export class RunEventsView {
 
   /** Everything that hides the run's summary and error, its later messages and its cards from the reader. */
   contentHidden(): boolean {
-    return this.sourcesHidden() || this.pluginsHidden();
+    return this.sourcesHidden() || this.pluginsHidden() || hiddenRoots(this.used.filter(isChat), this.reader).length > 0;
   }
 
   /**
@@ -601,7 +660,7 @@ export class RunEventsView {
 
   /** Every share root the run used in the events seen so far. */
   usedRoots(): readonly string[] {
-    return this.used;
+    return this.used.filter((place) => !isChat(place));
   }
 
   /** The run itself, as the reader sees it after the events seen so far. */
@@ -721,9 +780,9 @@ export class RunEventsView {
     return tool && typeof data.title === 'string' ? { ...shown, title: plainTitle(data.title, tool.name) } : shown;
   }
 
-  /** What a run says it saved: only the files in folders the reader can open, as `runFor` gives them. */
+  /** What a run says it saved: only the files in folders the reader can open that haven't left since, as `runFor` gives them. */
   private withOpenFiles(data: Record<string, unknown>): Record<string, unknown> {
-    const open = (value: unknown) => strings(value).filter((path) => canOpenPath(path, this.reader));
+    const open = (value: unknown) => strings(value).filter((path) => canOpenPath(path, this.reader) && !this.left.has(path));
     return { ...data, ...('changedFiles' in data ? { changedFiles: open(data.changedFiles) } : {}), ...('conflicts' in data ? { conflicts: open(data.conflicts) } : {}) };
   }
 
@@ -760,7 +819,11 @@ export class RunEventsView {
     return this.helperPaths.get(id.trim().toUpperCase()) ?? '';
   }
 
-  view(event: StoredRunEvent): StoredRunEvent {
+  /**
+   * One event as the reader gets it. `itemName`: for a line about a thing without a file (a routine),
+   * its name now if the reader may open it now (ActionItemsService); without one the line is hidden.
+   */
+  view(event: StoredRunEvent, itemName: string | null = null): StoredRunEvent {
     const { type, data } = event;
     if (!isListed(type)) return { ...event, data: { hidden: true } };
     if (!isWorkedOut(type)) return event;
@@ -861,6 +924,8 @@ export class RunEventsView {
         // reader can't open is hidden, its name and undo included; the workspace's Guide shows to anyone.
         const path = typeof data.path === 'string' ? data.path : null;
         if (path && !canOpenPath(path, this.reader)) return { ...event, data: { tool: data.tool, hidden: true } };
+        // One about a thing without a file is stored without its name: whoever may open the thing gets it here.
+        if ('item' in data) return itemName ? { ...event, data: { ...data, item: { ...(data.item as object), name: itemName } } } : { ...event, data: { tool: data.tool, hidden: true } };
         return event;
       }
       case 'git.changes': {
@@ -877,10 +942,12 @@ export class RunEventsView {
         return { ...event, data: {} };
       }
       case 'recall.used': {
-        // What a recall returned, or a message told the run of, counts as used from here on, as a
-        // step that touched those folders (contracts/memory.md, "Hidden parts"). Never sent.
+        // What a recall returned, or a message told the run of or is about, counts as used from here
+        // on, as a step that touched those folders (contracts/memory.md, "Hidden parts";
+        // contracts/agent-runs.md, "What a message is about"). Never sent.
         this.use(recordedRoots(data, []));
         this.noteSources(`r:${event.seq}`, null, data);
+        this.useChats(strings(data.chats));
         return { ...event, data: {} };
       }
       case 'plugin.used': {

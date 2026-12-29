@@ -41,7 +41,7 @@ function setup(options: { seedTimeoutMs?: number } = {}) {
   const server = new FakeLiveServer({ authenticate: (token) => IDENTITIES[token] ?? null, files, seedTimeoutMs: options.seedTimeoutMs });
   cleanup.push(() => server.dispose());
 
-  const join = (token: string, tab: string, roomOptions: { node?: string; body?: "whole" | "description"; slowLoad?: number } = {}) => {
+  const join = (token: string, tab: string, roomOptions: { node?: string; body?: "whole" | "description"; slowLoad?: number; onLeftover?: (text: string, baseVersion: number) => void; flushDelay?: number; flushAtLatest?: number } = {}) => {
     const client = new LiveClient({
       tokens: { getToken: async () => ({ token, storageUrl: "http://storage.test", expiresAt: Infinity, refreshAt: Infinity }), invalidate: () => {} },
       tab,
@@ -62,7 +62,9 @@ function setup(options: { seedTimeoutMs?: number } = {}) {
         return found;
       },
       latestVersion: () => files.latest(node)?.version ?? null,
-      flushDelayMs: 15,
+      onLeftover: roomOptions.onLeftover,
+      flushDelayMs: roomOptions.flushDelay ?? 15,
+      flushAtLatestMs: roomOptions.flushAtLatest,
       syncBatchMs: 2,
       writerSettleMs: 40,
       seedBudgetMs: roomOptions.slowLoad ? roomOptions.slowLoad / 2 : 5_000,
@@ -98,6 +100,20 @@ function type(room: PageRoom, content: string): void {
 }
 
 describe("page rooms over the fake server", () => {
+  it("hands over what no version has yet when the page is deleted, and not when it is only left", async () => {
+    for (const gone of [true, false]) {
+      const { join } = setup();
+      const left: string[] = [];
+      const { room } = join("token-alex", "tab-alex-0009", { onLeftover: (words) => left.push(words) });
+      await until(() => phase(room) === "ready", "ready");
+      type(room, "Half a sentence");
+      await until(() => room.getSnapshot().unsaved, "words no version has");
+      room.dispose({ gone });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(left.length > 0 && left[0]!.includes("Half a sentence")).toBe(gone);
+    }
+  });
+
   it("seeds once, and two tabs converge on each other's edits", async () => {
     const { files, server, join } = setup();
     const alex = join("token-alex", "tab-alex-0001");
@@ -144,6 +160,36 @@ describe("page rooms over the fake server", () => {
     // The writer that hasn't typed saves again only when something changed.
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(files.versions(NODE)).toHaveLength(2);
+  });
+
+  it("saves somebody who writes on without a pause", async () => {
+    const { files, join } = setup();
+    const { room } = join("token-alex", "tab-alex-0010", { flushDelay: 60, flushAtLatest: 150 });
+    await until(() => phase(room) === "ready", "Alex's room");
+    let written = "";
+    for (let word = 0; word < 40; word++) {
+      written += ` word${word}`;
+      type(room, BASE.replace("Dec 25: launch.", `Dec 25: launch.${written}`));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const during = files.versions(NODE).length - 1;
+    expect(during).toBeGreaterThanOrEqual(1);
+    expect(during).toBeLessThanOrEqual(4);
+    await until(() => files.latest(NODE)!.text.includes("word39"), "the last words saved");
+  });
+
+  it("keeps what somebody writes in the paragraph an agent changes", async () => {
+    const { files, join } = setup();
+    const alex = join("token-alex", "tab-alex-0011", { flushDelay: 400 });
+    await until(() => phase(alex.room) === "ready", "Alex's room");
+    const sam = join("token-sam", "tab-sam-00011");
+    await until(() => phase(sam.room) === "ready", "Sam's room");
+    type(sam.room, BASE.replace("Dec 25: launch.", "Dec 25: launch. We tell Dana first, on Monday"));
+    await until(() => textOf(alex.room).includes("on Monday"), "Sam's words at the writer");
+    files.write(NODE, BASE.replace("Dec 25: launch.", "Dec 26: launch, checked."), AGENT);
+    const expected = "Dec 26: launch, checked. We tell Dana first, on Monday";
+    await until(() => textOf(sam.room).includes(expected) && textOf(alex.room).includes(expected), "both on both pages");
+    await until(() => files.latest(NODE)!.text.includes(expected), "a save with both");
   });
 
   it("merges an outside version into the live page, keeping the room's unsaved edits", async () => {
@@ -215,11 +261,16 @@ describe("page rooms over the fake server", () => {
     const samSession = sam.client.session!;
     server.closeSession(samSession, 1001, "restarting");
     await until(() => phase(sam.room) === "offline", "Sam offline");
+    expect(sam.room.holdsUnsent()).toBe(false);
     type(sam.room, BASE.replace("Dec 25: launch.", "Dec 25: launch, typed offline."));
+    // Closing the page now would lose them.
+    expect(sam.room.holdsUnsent()).toBe(true);
     await until(() => phase(sam.room) === "ready", "Sam back");
     // The same tab came back as the same session.
     expect(sam.client.session).toBe(samSession);
     await until(() => textOf(alex.room).includes("typed offline"), "the offline edit at Alex's");
+    // The first exchange after coming back can bring it to Alex just before Sam's tab sends it on its own.
+    await until(() => !sam.room.holdsUnsent(), "Sam's edit sent");
     expect(sam.room.getSnapshot().draft).toBeNull();
   });
 

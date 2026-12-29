@@ -990,6 +990,67 @@ async fn the_cursor_survives_a_restart() {
     );
 }
 
+#[tokio::test]
+async fn a_folder_brought_back_comes_with_everything_in_it() {
+    let account = account_or_skip!("brought-back");
+    let storage = account.storage().await;
+    let dir = temp_dir("brought-back");
+    let id = |node: &serde_json::Value| node["id"].as_str().unwrap().to_string();
+    let launch = id(&storage.create_folder(&account.marketing, "Launch").await);
+    let assets = id(&storage.create_folder(&launch, "Assets").await);
+    let logo = id(&storage.upload(&assets, "logo.svg", b"<svg/>").await);
+    let plan = id(&storage.upload(&launch, "plan.md", b"First").await);
+    assert_eq!(storage.save(&plan, 1, b"Second").await, 200);
+    let old = id(&storage.upload(&launch, "old.md", b"Old").await);
+
+    // Two drives have it. Only one is on while a file in it goes, then the folder.
+    let on = account.engine(&dir.join("on"), "Test Mac");
+    let off = account.engine(&dir.join("off"), "Another Mac");
+    on.enumerate_working_set(None).await.unwrap();
+    off.enumerate_working_set(None).await.unwrap();
+    let anchor = off.current_anchor().await.unwrap();
+    storage.delete(&old).await;
+    storage.delete(&launch).await;
+    let gone = on.enumerate_changes(&anchor).await.unwrap();
+    for id in [&launch, &assets, &logo, &plan, &old] {
+        assert!(gone.deleted.contains(id));
+    }
+    storage.undelete(&launch).await;
+
+    // The change feed has one line for all of it: the listing since is what names each file.
+    let all = |changes: &otterflo_sync::ChangeSet| {
+        let mut paths: Vec<String> = changes.updated.iter().map(|i| i.path.clone()).collect();
+        paths.sort();
+        paths
+    };
+    let expected = [
+        "/Marketing/Launch",
+        "/Marketing/Launch/Assets",
+        "/Marketing/Launch/Assets/logo.svg",
+        "/Marketing/Launch/plan.md",
+    ];
+    let back = on.enumerate_changes(&gone.anchor).await.unwrap();
+    assert_eq!(all(&back), expected);
+    assert!(back.deleted.is_empty(), "{:?}", back.deleted);
+    // The drive that was off all the time hears only what is true now.
+    let caught_up = off.enumerate_changes(&anchor).await.unwrap();
+    assert_eq!(all(&caught_up), expected);
+    assert_eq!(caught_up.deleted, [old]);
+
+    // Both have the newest version again, and older ones on request.
+    for engine in [&on, &off] {
+        let item = engine.item(&plan).await.unwrap();
+        assert_eq!(item.server_version, Some(2));
+        let newest = engine.fetch_contents(&plan, None, None).await.unwrap();
+        assert_eq!(std::fs::read(&newest.path).unwrap(), b"Second");
+        let first = engine.fetch_contents(&plan, Some(1), None).await.unwrap();
+        assert_eq!(std::fs::read(&first.path).unwrap(), b"First");
+        let anchor = engine.current_anchor().await.unwrap();
+        let none = engine.enumerate_changes(&anchor).await.unwrap();
+        assert!(none.updated.is_empty() && none.deleted.is_empty());
+    }
+}
+
 #[derive(Default)]
 struct Listener {
     signals: AtomicUsize,

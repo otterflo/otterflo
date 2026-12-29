@@ -1,22 +1,21 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { HugeiconsIcon, MessageCircleIcon } from "@otterflo/ui/lib/icons";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import type { Chat, Message } from "@/lib/api/types";
 import { chatHistory, chatMembersQuery, chatQuery, messagePagesQuery } from "../../../api";
 import { ONCE, useItems, useOpening } from "../../item-resolve";
 import { chatFacts } from "../../item-views";
-import { peopleLabel, shortAgo } from "../record-facts";
+import { peopleLabel, whenLabel } from "../record-facts";
 import { RecordInset, RecordPanel } from "../record-panel";
 import { RecordPerson, RecordRow, RecordRowLocked, RecordRowSkeleton } from "../record-row";
 import { isForbidden, type RecordKindProps } from "./common";
 
 /*
- * A chat's row (Paper "Chat · Record cards library", 01 and 03): its title, how many people are
- * in it, two of them, when it last moved. Open: the agent's note, the chat's last message (who and
- * what), Open chat.
+ * A chat's row: its title, how many people are in it, two of them, when it last moved. Open: the
+ * agent's note, the chat's last message (who and what), Open chat.
  */
 
-const ICON = <HugeiconsIcon icon={MessageCircleIcon} strokeWidth={1.5} aria-hidden />;
+const ICON = <ColorIcon name="chats" />;
 
 /** A message as one plain line: Markdown's marks and links' addresses left out. */
 export function plainLine(text: string, max = 220): string {
@@ -39,7 +38,7 @@ export function ChatRecord({ chatId, rowId, note, fallback }: RecordKindProps & 
   const people = members.data ? [members.data.creator, ...members.data.members.filter((member) => member.userId !== members.data!.creator.userId)] : [];
   const facts = chatFacts(chat.data, items.now);
   const go = opening({ kind: "chat", chat: chat.data });
-  const ago = shortAgo(chat.data.updatedAt, items.now);
+  const when = whenLabel(chat.data.updatedAt, items.now);
   return (
     <RecordRow
       id={rowId}
@@ -51,14 +50,14 @@ export function ChatRecord({ chatId, rowId, note, fallback }: RecordKindProps & 
       suffix={peopleLabel(people.length)}
       lane={
         people.length > 1 ? (
-          <span className="flex items-center [&>*+*]:-ml-1.5 [&>*]:ring-2 [&>*]:ring-card">
+          <span className="flex items-center [&>*+*]:-ml-[5px] [&>*]:ring-2 [&>*]:ring-(--row)">
             {people.slice(0, 2).map((person) => (
               <RecordPerson key={person.userId} person={{ type: "user", id: person.userId, name: person.name }} />
             ))}
           </span>
         ) : null
       }
-      trailing={ago ? { text: ago } : null}
+      trailing={when ? { text: when } : null}
       tooltip={[facts.title, ...facts.meta].join(" · ")}
     >
       <ChatPanel chat={chat.data} note={note} go={go} />
@@ -78,15 +77,14 @@ function ChatPanel({ chat, note, go }: { chat: Chat; note?: ReactNode; go: { hre
       {last ? (
         <RecordInset>
           <div className="flex items-start gap-2.5 px-3 py-2.5">
-          <span className="mt-px flex shrink-0">
             <RecordPerson person={{ type: last.author.agent ? "agent" : "user", id: last.author.agent?.id ?? last.author.userId ?? last.id, name: last.author.agent?.name ?? last.author.name }} />
-          </span>
-          <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-[13px] leading-[18px]">
-              <span className="font-medium text-foreground">{last.author.agent?.name ?? last.author.name}</span>
-              <span className="text-muted-foreground"> · last message</span>
-            </span>
-              <span className="line-clamp-2 text-[13px] leading-[18px] text-foreground/80">{plainLine(last.content)}</span>
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-[12px] leading-4 text-muted-foreground">
+                <span className="font-medium text-foreground">{last.author.agent?.name ?? last.author.name}</span> · last message
+              </span>
+              <span dir="auto" className="line-clamp-2 text-left text-sm wrap-anywhere text-foreground">
+                {plainLine(last.content)}
+              </span>
             </span>
           </div>
         </RecordInset>

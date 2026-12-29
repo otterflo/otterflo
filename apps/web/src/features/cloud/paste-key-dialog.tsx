@@ -1,9 +1,9 @@
 import { useId, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
 import { Input } from "@otterflo/ui/components/input";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Add01Icon, AlertCircleIcon, ClipboardIcon, HugeiconsIcon, Key01Icon, WifiDisconnected01Icon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, AlertCircleIcon, ClipboardIcon, HugeiconsIcon, WifiDisconnected01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { usePasteKey } from "./api";
 import { CloudTile } from "./cloud-bits";
@@ -42,43 +42,36 @@ function PasteKeyContent({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <DialogContent className="gap-0 p-0 sm:max-w-[560px]">
-      <div className="flex items-start gap-3 px-5 pt-5 pb-1 pr-12">
-        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-foreground">
-          <HugeiconsIcon icon={Key01Icon} strokeWidth={1.6} className="size-4.5" />
+    <DialogContent className="sm:max-w-[580px]">
+      <DialogHeader>
+        <DialogTitle>Paste a key</DialogTitle>
+        <DialogDescription>For a server where you can’t sign in to app.otterflo.com in a browser.</DialogDescription>
+      </DialogHeader>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line-raised px-3.5 py-3">
+        <span className="flex shrink-0 items-center gap-2">
+          <CloudTile size={26} />
+          <span className="flex flex-col">
+            <span className="text-xs font-medium text-foreground">Linked servers</span>
+            <span className="text-2xs text-muted-foreground">app.otterflo.com</span>
+          </span>
         </span>
-        <div className="flex min-w-0 flex-col gap-1">
-          <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">Paste a key</DialogTitle>
-          <DialogDescription className="text-sm text-muted-foreground">For a server where you can’t sign in to app.otterflo.com in a browser.</DialogDescription>
-        </div>
-      </div>
-      <div className="px-5 pt-4">
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-border px-3.5 py-3">
-          <span className="flex shrink-0 items-center gap-2">
-            <CloudTile size={26} />
-            <span className="flex flex-col">
-              <span className="text-xs font-medium text-foreground">Linked servers</span>
-              <span className="text-2xs text-muted-foreground">app.otterflo.com</span>
-            </span>
+        <StepArrow />
+        <span className="flex shrink-0 items-center gap-2">
+          <span aria-hidden className="flex size-6.5 items-center justify-center rounded-[7px] bg-muted text-foreground">
+            <HugeiconsIcon icon={Add01Icon} strokeWidth={2} className="size-3.5" />
           </span>
-          <StepArrow />
-          <span className="flex shrink-0 items-center gap-2">
-            <span aria-hidden className="flex size-6.5 items-center justify-center rounded-[7px] bg-muted text-foreground">
-              <HugeiconsIcon icon={Add01Icon} strokeWidth={2} className="size-3.5" />
-            </span>
-            <span className="text-xs font-medium text-foreground">Add a server with a key</span>
+          <span className="text-xs font-medium text-foreground">Add a server with a key</span>
+        </span>
+        <StepArrow />
+        <span className="flex shrink-0 items-center gap-2">
+          <span aria-hidden className="flex size-6.5 items-center justify-center rounded-[7px] bg-muted text-foreground">
+            <HugeiconsIcon icon={ClipboardIcon} strokeWidth={1.8} className="size-3.5" />
           </span>
-          <StepArrow />
-          <span className="flex shrink-0 items-center gap-2">
-            <span aria-hidden className="flex size-6.5 items-center justify-center rounded-[7px] bg-muted text-foreground">
-              <HugeiconsIcon icon={ClipboardIcon} strokeWidth={1.8} className="size-3.5" />
-            </span>
-            <span className="text-xs font-medium text-foreground">Paste it here</span>
-          </span>
-        </div>
+          <span className="text-xs font-medium text-foreground">Paste it here</span>
+        </span>
       </div>
       <form
-        className="flex flex-col gap-2 px-5 pt-4.5"
+        className="flex flex-col gap-2"
         onSubmit={(event) => {
           event.preventDefault();
           submit();
@@ -113,10 +106,10 @@ function PasteKeyContent({ onClose }: { onClose: () => void }) {
             setKey(event.key.length === 1 ? event.key : "");
             if (paste.isError) paste.reset();
           }}
-          className={cn("h-9 text-sm", problem?.tone === "warning" && "border-border")}
+          size="lg"
         />
         {problem ? (
-          <p id={hintId} className={cn("flex items-start gap-1.5 text-xs", problem.tone === "warning" ? "text-warning" : "text-destructive")}>
+          <p id={hintId} className={cn("flex items-start gap-1.5 text-xs", problem.tone === "warning" ? "text-foreground" : "text-destructive")}>
             <HugeiconsIcon icon={problem.tone === "warning" ? WifiDisconnected01Icon : AlertCircleIcon} strokeWidth={2} aria-hidden className="mt-px size-3.5 shrink-0" />
             {problem.text}
           </p>
@@ -126,20 +119,20 @@ function PasteKeyContent({ onClose }: { onClose: () => void }) {
           </p>
         )}
       </form>
-      <div className="mt-5 flex items-center gap-2 rounded-b-xl border-t border-border bg-sidebar px-5 py-3">
-        <span className="min-w-0 flex-1 text-xs text-muted-foreground">Checked with Otterflo Cloud before it’s kept.</span>
-        <DialogClose render={<Button variant="outline" className="h-8 px-3" disabled={paste.isPending} />}>Cancel</DialogClose>
-        <Button className="h-8 px-3" loading={paste.isPending} disabled={!key.trim()} onClick={submit}>
+      <DialogFooter>
+        <span className="mr-auto text-xs text-muted-foreground">Checked with Otterflo Cloud before it’s kept.</span>
+        <DialogClose render={<Button variant="outline" shortcut="escape" disabled={paste.isPending} />}>Cancel</DialogClose>
+        <Button shortcut="mod+enter" loading={paste.isPending} disabled={!key.trim()} onClick={submit}>
           Check and link
         </Button>
-      </div>
+      </DialogFooter>
     </DialogContent>
   );
 }
 
 function StepArrow() {
   return (
-    <svg aria-hidden width="18" height="10" viewBox="0 0 40 12" className="shrink-0" fill="none" stroke="var(--color-border-focus)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg aria-hidden width="18" height="10" viewBox="0 0 40 12" className="shrink-0" fill="none" stroke="var(--line-number)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M2 6H36M32 2L36 6L32 10" />
     </svg>
   );

@@ -4,6 +4,7 @@
 
 import type { PermissionMode, RunBudget, RunMode, RunModel, RunWhere } from '../../runs/lib/run-types.js';
 import type { Effort } from '../../runs/lib/effort.js';
+import type { MessageAboutInput } from '../../chats/lib/message-about.js';
 import { AUTO_MODEL } from '../../model-providers/lib/routing-catalog.js';
 import type { BudgetState } from './spend-types.js';
 
@@ -39,8 +40,13 @@ export const DECIDING_MS = 2 * 60_000;
 /** What a stopped chat run is asked when it carries on: a message from its person. */
 export const CARRY_ON = 'Carry on where you stopped.';
 
+/** The API key a request was asked for with; absent when its person asked signed in. The run starts as the key would have started it. */
+interface AskedWithKey {
+  apiKey?: { id: string; name: string };
+}
+
 /** The run a request starts, as it was checked when the person asked. */
-export interface TaskStart {
+export interface TaskStart extends AskedWithKey {
   kind: 'task';
   taskId: string;
   /** The task's title and folder when the person asked, for the approver's card. */
@@ -60,9 +66,11 @@ export interface TaskStart {
   planFirst?: boolean;
   /** The run asks before every change (contracts/agent-runs.md, "Ask"). Absent without it. */
   permissionMode?: PermissionMode;
+  /** What the person asks for now, their comment once the run starts (contracts/tasks-api.md, "Words for the agent"). Absent without it. */
+  note?: string;
 }
 
-export interface ChatStart {
+export interface ChatStart extends AskedWithKey {
   kind: 'chat';
   chatId: string;
   /** The chat's title when the person asked: shown to them, never to the approver. */
@@ -70,6 +78,8 @@ export interface ChatStart {
   /** The message to send, which starts the run. */
   content: string;
   attachments: Array<{ nodeId: string }>;
+  /** What the message is about (contracts/product-api.md, "What a message is about"), checked when it is sent. Absent without it. */
+  about?: MessageAboutInput;
   agent: { id: string; name: string };
   /** As TaskStart's. */
   model: RunModel;

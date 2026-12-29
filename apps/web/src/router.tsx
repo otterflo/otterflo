@@ -7,11 +7,15 @@ import {
   notFound,
   Outlet,
   redirect,
+  type RouterHistory,
 } from "@tanstack/react-router";
+import { afterSignIn } from "@/features/auth/after-sign-in";
 import { ForgotPasswordPage, ResetPasswordPage } from "@/features/auth/reset-password";
 import { SignInPage } from "@/features/auth/sign-in";
-import { CreateWorkspacePage } from "@/features/onboarding/create-workspace";
+import { arriveWithChat, followChats } from "@/features/chats/beside/arrive";
+import { carryChat, restoresScroll, validateChatSearch } from "@/features/chats/beside/route";
 import { onboardingResume } from "@/features/onboarding/api";
+import { goesOnWithSetup } from "@/features/onboarding/left-setup";
 import { addressQuery } from "@/features/workspaces/api";
 import { WorkspaceGateView, type WorkspaceGate } from "@/features/workspaces/gate";
 import { WorkspacePicker } from "@/features/workspaces/picker-page";
@@ -21,13 +25,14 @@ import type { Me } from "@/lib/api/types";
 import { legacyTarget, safePath } from "@/lib/links";
 import { recordLocation } from "@/lib/navigation-trail";
 import { ShellLayout } from "@/shell/app-frame";
+import { AppFailed, NoAddressHere } from "@/shell/no-page";
+import { watchPageCode } from "@/shell/page-code";
 import { desktopBridge } from "@/features/desktop/bridge";
 import { desktopRoutes } from "@/features/desktop/routes";
 import { searchRoute } from "@/features/search/route";
 import { activities } from "@/shell/registry";
 import { activityRoutes } from "@/shell/routes";
 import { loadMe, safeRedirect } from "./routes/guards";
-import { Placeholder } from "./routes/placeholder";
 
 export interface RouterContext {
   queryClient: QueryClient;
@@ -35,8 +40,8 @@ export interface RouterContext {
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: Outlet,
-  notFoundComponent: () => <Placeholder title="Page not found" />,
-  errorComponent: () => <Placeholder title="Something went wrong" />,
+  notFoundComponent: NoAddressHere,
+  errorComponent: AppFailed,
 });
 
 /** Signed in with a workspace, or off to sign in (back here after) or onboarding. */
@@ -69,10 +74,7 @@ async function skipIfSignedIn(queryClient: QueryClient, search: AuthSearch): Pro
   // The Otterflo app signs in through the browser (contracts/desktop.md), on its first-run page.
   if (desktopBridge()) throw redirect({ to: "/desktop/setup" });
   const me = await loadMe(queryClient).catch(() => null);
-  if (!me) return;
-  // An invite takes them in without a workspace of their own.
-  if (me.workspaces.length === 0 && !search.redirect?.startsWith("/invite/")) throw redirect({ to: "/onboarding" });
-  throw redirect({ href: search.redirect ?? "/" });
+  if (me) throw redirect({ href: afterSignIn(me, search.redirect) });
 }
 
 const signInRoute = createRoute({
@@ -120,8 +122,9 @@ const onboardingRoute = createRoute({
     const me = await loadMe(context.queryClient);
     if (!me) throw redirect({ to: "/sign-in", search: { redirect: location.href } });
     if (me.workspaces.length === 0) return;
-    // A workspace whose onboarding isn't finished carries on here after a reload.
-    const resume = await onboardingResume(context.queryClient);
+    // A workspace whose onboarding isn't finished carries on here after a reload. Without an answer the page offers another try.
+    const resume = await onboardingResume(context.queryClient).catch(() => undefined);
+    if (resume === undefined) return;
     if (!resume?.onboarding || resume.onboarding.step === "finished") throw redirect({ to: "/" });
   },
   component: lazyRouteComponent(() => import("@/features/onboarding/route"), "OnboardingRoute"),
@@ -131,10 +134,9 @@ const newWorkspaceRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/workspaces/new",
   beforeLoad: async ({ context, location }) => {
-    const me = await loadMe(context.queryClient);
-    if (!me) throw redirect({ to: "/sign-in", search: { redirect: location.href } });
+    await requireWorkspaces(context.queryClient, location.href);
   },
-  component: CreateWorkspacePage,
+  component: lazyRouteComponent(() => import("@/features/onboarding/route"), "NewWorkspaceRoute"),
 });
 
 // An emailed invite (W25), signed in or out, with or without a workspace yet.
@@ -191,12 +193,14 @@ const linkDoneRoute = createRoute({
 /**
  * `/`: the last workspace this browser used, or the only one, at its home; old `/?file=` links
  * open their file there. Otherwise the picker, here (W90), or at `/workspaces` for an old link.
+ * A new company's setup that was left in the middle goes on first.
  */
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
   beforeLoad: async ({ context, location }) => {
     const me = await requireWorkspaces(context.queryClient, location.href);
+    if (!location.searchStr && (await goesOnWithSetup(context.queryClient, me))) throw redirect({ to: "/onboarding", replace: true });
     const decision = homeDecision(me, "/", location.searchStr);
     if (decision && "go" in decision) throw redirect({ href: decision.go, replace: true });
     if (decision && decision.pick) throw redirect({ to: "/workspaces", search: { next: decision.pick }, replace: true });
@@ -268,11 +272,15 @@ function WorkspaceGateRoute() {
 const shellRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   id: "shell",
+  // The chat beside the page, `?chat=`: every link takes it along, and a section can open with it (features/chats/beside).
+  validateSearch: validateChatSearch,
+  search: { middlewares: [carryChat] },
+  beforeLoad: ({ context, location }) => arriveWithChat(context, location),
   component: ShellLayout,
 });
 
-// Activities come from shell/registry.ts: shell ones sit in the shell, page ones fill the frame.
-const activityTree = activityRoutes(activities, { shell: shellRoute, page: workspaceRoute });
+// Every section of shell/registry.ts, beside the left menu and its side panel.
+const sections = activityRoutes(activities, shellRoute);
 
 // Dev only: the component gallery for packages/ui. Production builds leave it out.
 const devRoutes = import.meta.env.DEV
@@ -281,6 +289,12 @@ const devRoutes = import.meta.env.DEV
         getParentRoute: () => rootRoute,
         path: "/dev/components",
         component: lazyRouteComponent(() => import("./routes/dev/components"), "ComponentsGallery"),
+      }),
+      // The parts every page is made of, in every state, and one page put together from them (routes/dev/parts.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/parts",
+        component: lazyRouteComponent(() => import("./routes/dev/parts"), "PartsGallery"),
       }),
       createRoute({
         getParentRoute: () => rootRoute,
@@ -299,7 +313,13 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/shell",
         component: lazyRouteComponent(() => import("./routes/dev/shell-gallery"), "ShellGallery"),
       }),
-      // Every document block, light and dark, with an agent's change and its pill (features/files/editor/page/dev-gallery.tsx).
+      // The side panel's rows: chats in every state and width, team folders as a filter, every folder's color (features/side-panel/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/side-panel",
+        component: lazyRouteComponent(() => import("@/features/side-panel/dev-gallery"), "SidePanelGallery"),
+      }),
+      // What changed last in a page, and every block of one, light and dark (features/files/editor/page/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
         path: "/dev/documents",
@@ -311,29 +331,23 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/file-bar",
         component: lazyRouteComponent(() => import("@/features/files/editor/bar-gallery"), "FileBarGallery"),
       }),
-      // A sheet with an agent's changes: the marks, the footer's Rewind and Keep, what others see (features/files/editor/sheet/dev-gallery.tsx).
+      // A sheet with what changed last in it, to edit and to read (features/files/editor/sheet/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
         path: "/dev/sheets",
         component: lazyRouteComponent(() => import("@/features/files/editor/sheet/dev-gallery"), "SheetsGallery"),
       }),
-      // Built-in lookups' pages (P9 to P11) and Discover's compact card in every state (features/lookups/dev-gallery.tsx).
+      // Built-in Lookups' pages and their card among apps in every state (features/lookups/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
         path: "/dev/lookups",
         component: lazyRouteComponent(() => import("@/features/lookups/dev-gallery"), "LookupsGallery"),
       }),
-      // Discover's boards on made-up data (P12 to P15; features/plugins/discover/dev-gallery.tsx).
+      // The left menu and the workspace row in every state, for review (shell/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
-        path: "/dev/discover",
-        component: lazyRouteComponent(() => import("@/features/plugins/discover/dev-gallery"), "DiscoverGallery"),
-      }),
-      // The activity bar with each kind of item open, for review (shell/dev-gallery.tsx).
-      createRoute({
-        getParentRoute: () => rootRoute,
-        path: "/dev/activity-bar",
-        component: lazyRouteComponent(() => import("./shell/dev-gallery"), "ActivityBarGallery"),
+        path: "/dev/frame",
+        component: lazyRouteComponent(() => import("./shell/dev-gallery"), "FrameGallery"),
       }),
       // A person's cloud machine in every state, for review (features/machines/dev-gallery.tsx).
       createRoute({
@@ -341,11 +355,17 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/machines",
         component: lazyRouteComponent(() => import("@/features/machines/dev-gallery"), "MachinesGallery"),
       }),
-      // The activity bar's Running item, its popover, the run sheet, end-of-run toasts and Keep all (features/runs/dev-gallery.tsx).
+      // The agents at work in the workspace row, their list, the run sheet, end-of-run toasts (features/runs/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
         path: "/dev/running",
         component: lazyRouteComponent(() => import("@/features/runs/dev-gallery"), "RunningGallery"),
+      }),
+      // Code: a changed file's lines, a change in every state, its cards and lists (features/code/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/code",
+        component: lazyRouteComponent(() => import("@/features/code/dev-gallery"), "CodeGallery"),
       }),
       // A chat's branch strip and the Code card's watch in every state (features/github/dev-gallery.tsx).
       createRoute({
@@ -353,17 +373,11 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/github",
         component: lazyRouteComponent(() => import("@/features/github/dev-gallery"), "GithubGallery"),
       }),
-      // The repo page's tabs and its pull request list (G9, G12), light and dark (features/github/repo-page-dev-gallery.tsx).
+      // A repository's page: its code, pull requests and branches, light and dark (features/github/repo-page-dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
         path: "/dev/github-repo-page",
         component: lazyRouteComponent(() => import("@/features/github/repo-page-dev-gallery"), "GithubRepoPageGallery"),
-      }),
-      // The pull request page in every state: G3, G4 and their side frames (features/github/pull/dev-gallery.tsx).
-      createRoute({
-        getParentRoute: () => rootRoute,
-        path: "/dev/github-pull",
-        component: lazyRouteComponent(() => import("@/features/github/pull/dev-gallery"), "GithubPullGallery"),
       }),
       // The chat component library: records in chat answers, every kind closed and open, their states and mentions (features/chats/item-cards/dev-gallery.tsx).
       createRoute({
@@ -401,7 +415,7 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/design-preview",
         component: lazyRouteComponent(() => import("@/features/design/preview/dev-gallery"), "DesignPreviewGallery"),
       }),
-      // A run replayed from made-up events through the real run view, from send to Keep (features/chats/run-view-gallery.tsx).
+      // A run replayed from made-up events through the real run view, from send to done (features/chats/run-view-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
         path: "/dev/run-view",
@@ -413,11 +427,11 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/agents",
         component: lazyRouteComponent(() => import("@/features/swarms/dev-gallery"), "AgentsGallery"),
       }),
-      // Each color theme on the same file tree, light and dark (routes/dev/themes-gallery.tsx).
+      // The colorful icons, light and dark: every drawing, the left menu, the otter, team folders, files and roles (routes/dev/icons.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
-        path: "/dev/themes",
-        component: lazyRouteComponent(() => import("./routes/dev/themes-gallery"), "ThemesGallery"),
+        path: "/dev/icons",
+        component: lazyRouteComponent(() => import("./routes/dev/icons"), "IconsGallery"),
       }),
       // Every place the halftone sea says an agent is working, working and waiting (routes/dev/halftone-gallery.tsx).
       createRoute({
@@ -476,20 +490,34 @@ const routeTree = rootRoute.addChildren([
   // The Otterflo app's own pages: first run (D10) and the menu bar extra (D12).
   ...desktopRoutes(rootRoute),
   // `/search` was a page: it opens the ⌘K palette over Home now (features/search/route.ts).
-  workspaceRoute.addChildren([shellRoute.addChildren(activityTree.shell), ...activityTree.page, searchRoute(workspaceRoute)]),
+  workspaceRoute.addChildren([shellRoute.addChildren(sections), searchRoute(workspaceRoute)]),
   ...devRoutes,
   legacyRoute,
 ]);
 
-export function createAppRouter(queryClient: QueryClient) {
+/** What a test sets, which has no window: a history of its own, and that it isn't a server. */
+interface WithoutWindow {
+  history?: RouterHistory;
+  origin?: string;
+  isServer?: boolean;
+  scrollRestoration?: boolean;
+}
+
+export function createAppRouter(queryClient: QueryClient, withoutWindow: WithoutWindow = {}) {
   const router = createRouter({
     routeTree,
     context: { queryClient },
     defaultPreload: "intent",
-    scrollRestoration: true,
+    // A page is back where it was scrolled, except while only the chat beside it changes.
+    scrollRestoration: restoresScroll,
+    ...withoutWindow,
   });
   // Where this tab has been, for Design's way back (lib/navigation-trail.ts).
   router.subscribe("onResolved", ({ toLocation }) => recordLocation({ href: toLocation.href, pathname: toLocation.pathname }));
+  // Which chat is beside the page, for links and for arriving in a section.
+  followChats(router, queryClient);
+  // A page whose code can't be fetched, offline above all.
+  watchPageCode();
   return router;
 }
 

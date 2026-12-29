@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyTree, loadTree } from "@/lib/tree/tree-state";
 import { fullTree, node } from "@/test/fixtures";
+import { listEverything } from "../brand-kits";
 import { listDesigns } from "../list";
 import { designPanelGroups } from "../panel-groups";
 
@@ -61,5 +62,25 @@ describe("Design's side panel", () => {
     expect(groups.shared.map((design) => design.node.id)).toEqual(["d5"]);
     const all = [...groups.teams.flatMap((group) => [...group.items, ...group.projects.flatMap((project) => project.items)]), ...groups.private, ...groups.shared];
     expect(all.map((design) => design.node.id)).not.toContain("d6");
+  });
+
+  it("keeps the order it is given, newest first, and lists brand kits among the designs", () => {
+    const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T09:00:00Z`;
+    const inM = (partial: Parameters<typeof node>[0]) => node({ rootId: "m", ...partial });
+    const state = loadTree(
+      emptyTree,
+      fullTree([
+        node({ id: "m", name: "Marketing", kind: "folder" }),
+        inM({ id: "old", name: "Old post", kind: "folder", parentId: "m" }),
+        inM({ id: "old-m", name: "design.json", parentId: "old", updatedAt: at(2) }),
+        inM({ id: "tide", name: "Tide brand", kind: "folder", parentId: "m" }),
+        inM({ id: "tide-t", name: "tokens.json", parentId: "tide", updatedAt: at(9) }),
+        inM({ id: "new", name: "New post", kind: "folder", parentId: "m" }),
+        inM({ id: "new-m", name: "design.json", parentId: "new", updatedAt: at(12) }),
+      ]),
+    );
+    const [marketing] = designPanelGroups(state, teams.slice(0, 1), listEverything(state, "Acme")).teams;
+    expect(marketing!.items.map((design) => design.node.id)).toEqual(["new", "tide", "old"]);
+    expect(marketing!.count).toBe(3);
   });
 });

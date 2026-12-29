@@ -4,19 +4,15 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { toast } from "@otterflo/ui/components/sonner";
 import {
   ArrowUpRight01Icon,
-  BubbleChatIcon,
-  CheckListIcon,
   Clock01Icon,
   Delete02Icon,
-  File02Icon,
   HugeiconsIcon,
   LockIcon,
   MoreHorizontalIcon,
   PencilEdit01Icon,
   Share08Icon,
-  Task01Icon,
-  type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
+import { AnyIcon, type AnyIconValue } from "@/features/icons/any-icon";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useOpenItem } from "@/shell/use-open-item";
 import { memoryClient, memoryPartsQuery, useMemorySettle } from "./api";
@@ -34,11 +30,11 @@ import type { Memory } from "./types";
  * Share for one's own, and Open source.
  */
 
-const ICONS: Record<SourceIcon, IconSvgElement> = {
-  chat: BubbleChatIcon,
-  task: Task01Icon,
-  file: File02Icon,
-  run: CheckListIcon,
+const ICONS: Record<SourceIcon, AnyIconValue> = {
+  chat: "chats",
+  task: "tasks",
+  file: "doc",
+  run: "agent",
   person: PencilEdit01Icon,
   hidden: LockIcon,
 };
@@ -82,7 +78,7 @@ export function MemoryChipView({ icon, label }: { icon: SourceIcon | null; label
       data-memory-chip=""
       className="mx-1 inline-flex h-5 max-w-[260px] translate-y-[-1px] items-center gap-1 rounded-sm bg-muted px-1.5 align-middle text-[11.5px] leading-4 whitespace-nowrap text-muted-foreground select-none"
     >
-      {icon ? <HugeiconsIcon icon={ICONS[icon]} strokeWidth={1.75} aria-hidden className="size-3 shrink-0" /> : null}
+      {icon ? <AnyIcon icon={ICONS[icon]} strokeWidth={1.75} className="size-3" /> : null}
       <span className="truncate">{label}</span>
     </span>
   );
@@ -125,7 +121,7 @@ function FactMenu({ memory, saveNow }: { memory: Memory; saveNow?: () => void })
               type="button"
               data-memory-more=""
               aria-label={`More for “${memory.text}”`}
-              className="inline-flex size-5 shrink-0 translate-y-[-1px] items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity outline-none hover:bg-muted hover:text-foreground focus-visible:opacity-100 data-[popup-open]:opacity-100"
+              className="inline-flex size-5 shrink-0 translate-y-[-1px] items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity outline-none hover:bg-accent hover:text-foreground focus-visible:opacity-100 data-[popup-open]:opacity-100"
             />
           }
         >

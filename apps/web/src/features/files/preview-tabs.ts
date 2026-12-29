@@ -1,9 +1,8 @@
 import { isBoolean, useStoredState } from "@/lib/local-storage";
 
 /**
- * "Open in preview tabs" (Settings › Account › Appearance), on this device: a single click in the
- * side panel opens a file (./tabs.ts) or a chat (features/chats/chat-tabs.ts) in its pane's preview
- * tab. Off, everything opened sticks.
+ * "Open in preview tabs" (Settings › Account), on this device: a single click in the
+ * side panel opens a file in the preview tab (./tabs.ts). Off, everything opened sticks.
  */
 export const PREVIEW_TABS_KEY = "otterflo.files.preview-tabs";
 

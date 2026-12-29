@@ -3,7 +3,8 @@ import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { toast } from "@otterflo/ui/components/sonner";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
-import { HugeiconsIcon, InformationCircleIcon, AgentSparkleIcon } from "@otterflo/ui/lib/icons";
+import { OtterFace } from "@otterflo/ui/components/otter-face";
+import { HugeiconsIcon, InformationCircleIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useRun } from "@/features/chats/use-runs";
@@ -18,7 +19,7 @@ import { busyRunOf, fixKey, type FixState, outcomeOf, rememberedFix, rememberFix
  * Fix with agent (contracts/agent-runs.md, "Fix with agent"): beside the other ways out of a file
  * that reads as broken. Pressed, it turns into "Otterflo is fixing it…" while the built-in agent's
  * run goes, and that opens the run in the run sheet (features/runs): its steps, what it does now,
- * Stop. Then the file shows the agent's edit for Keep or Rewind, as any agent edit, or the run's
+ * Stop. Then a bar in the file stands beside what changed, or the run's
  * one sentence shows where the button was. Hidden when the workspace turns `fix_file` Off, or the
  * person can't change the file.
  */
@@ -72,7 +73,7 @@ export function FixWithAgentView({
   }
   return (
     <Button variant={variant} size={size} className={className} onClick={onFix}>
-      <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
+      <OtterFace size={16} data-icon="inline-start" />
       Fix with agent
     </Button>
   );

@@ -128,7 +128,7 @@ export function SchematicView({ netlist, selection, onSelect }: { netlist: Netli
   return (
     <div
       ref={container}
-      className="relative h-full min-h-0 w-full min-w-0 cursor-default overflow-hidden bg-muted select-none [--sch-wire:#0F766E] dark:bg-sidebar dark:[--sch-wire:#5EC4B6]"
+      className="relative h-full min-h-0 w-full min-w-0 cursor-default overflow-hidden bg-canvas select-none [--sch-wire:#0F766E] dark:[--sch-wire:#5EC4B6]"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -204,7 +204,7 @@ const Shapes = memo(function Shapes({ shapes, selection }: { shapes: SchematicSh
               dominantBaseline="central"
               className={cn(
                 "tabular-nums",
-                selectedText ? "fill-primary" : s.role === "value" || s.role === "pin-number" || s.role === "group" ? "fill-muted-foreground" : "fill-foreground",
+                selectedText ? "fill-link" : s.role === "value" || s.role === "pin-number" || s.role === "group" ? "fill-muted-foreground" : "fill-foreground",
                 dim && "opacity-40",
               )}
             >
@@ -212,10 +212,10 @@ const Shapes = memo(function Shapes({ shapes, selection }: { shapes: SchematicSh
             </text>
           );
         }
-        const stroke = on ? "stroke-primary" : STROKE[s.role];
+        const stroke = on ? "stroke-link" : STROKE[s.role];
         const width = s.role === "wire" || s.role === "body" ? 1.4 : 1.1;
         if (s.kind === "circle") {
-          const fillClass = s.role === "junction" ? (on ? "fill-primary" : "fill-(--sch-wire)") : s.fill ? (on ? "fill-primary" : "fill-foreground") : "fill-none";
+          const fillClass = s.role === "junction" ? (on ? "fill-link" : "fill-(--sch-wire)") : s.fill ? (on ? "fill-link" : "fill-foreground") : "fill-none";
           return <circle key={i} {...data} cx={s.cx} cy={s.cy} r={s.r} strokeWidth={width} className={cn(stroke, fillClass, dim && "opacity-40")} />;
         }
         const d = s.points.map((p, j) => `${j ? "L" : "M"}${p[0]} ${p[1]}`).join("") + (s.closed ? "Z" : "");

@@ -5,6 +5,7 @@ import { HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AGENT_COLOR, personColor, withAlpha } from "@/lib/live/colors";
 import type { PersonPresence } from "@/lib/live/presence";
+import { pageInk } from "@/lib/page-ink";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode } from "@/lib/tree/tree-state";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
@@ -132,7 +133,7 @@ function PersonRow({ person, line }: { person: PersonPresence; line: string | nu
         </>
       }
       line={ownLine ? <span className="truncate">{ownLine}</span> : null}
-      action={person.isMe ? null : <FollowButton following={following} color={color} onFollow={() => session?.startFollowing(target)} onStop={() => session?.stopFollowing("escape")} name={person.name} />}
+      action={person.isMe ? null : <FollowButton following={following} color={pageInk(color)} onFollow={() => session?.startFollowing(target)} onStop={() => session?.stopFollowing("escape")} name={person.name} />}
     />
   );
 }

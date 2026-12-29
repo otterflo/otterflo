@@ -1,10 +1,12 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
-import { HugeiconsIcon, Sun03Icon } from "@otterflo/ui/lib/icons";
+import { Tag } from "@otterflo/ui/components/tag";
+import { Sun03Icon } from "@otterflo/ui/lib/icons";
+import { SettingsRow } from "@/features/settings/settings-page";
 import type { KeepAwake } from "./types";
 import { KEEP_AWAKE_OPTIONS, keepAwakeLabel, keepAwakeNote } from "./words";
 
 /*
- * "Keep this computer awake for runs" on D19's card (contracts/run-locations.md, "Keeping a Mac
+ * "Keep this computer awake for runs", a row of D19's card (contracts/run-locations.md, "Keeping a Mac
  * awake"): the four values in plain words, "Keeping this computer awake" while the app holds its power
  * assertion, and what it can't do: closing the lid still puts it to sleep.
  */
@@ -24,11 +26,22 @@ export function KeepAwakeControl({
   onChange?: (value: KeepAwake) => void;
 }) {
   return (
-    <div className="flex flex-col gap-[5px]">
-      <span className="text-xs text-muted-foreground">Keep this computer awake for runs</span>
+    <SettingsRow
+      label="Keep this computer awake for runs"
+      description={
+        <>
+          {keepAwakeNote(next ?? null)}
+          {keepingAwake ? (
+            <Tag tone="green" icon={Sun03Icon} className="my-1 flex w-fit">
+              Keeping this computer awake
+            </Tag>
+          ) : null}
+        </>
+      }
+    >
       <Select value={value} items={Object.fromEntries(KEEP_AWAKE_OPTIONS.map((option) => [option.value, option.label]))} onValueChange={(next) => next && onChange?.(next as KeepAwake)} disabled={disabled || !onChange}>
-        <SelectTrigger aria-label="Keep this computer awake for runs" className="h-[26px] w-fit min-w-[200px] rounded-sm text-sm">
-          <SelectValue>{(current: KeepAwake) => keepAwakeLabel(current)}</SelectValue>
+        <SelectTrigger aria-label="Keep this computer awake for runs" className="w-full">
+          <SelectValue>{(current: KeepAwake) => <span className="truncate">{keepAwakeLabel(current)}</span>}</SelectValue>
         </SelectTrigger>
         <SelectContent>
           {KEEP_AWAKE_OPTIONS.map((option) => (
@@ -38,13 +51,6 @@ export function KeepAwakeControl({
           ))}
         </SelectContent>
       </Select>
-      {keepingAwake ? (
-        <span className="flex items-center gap-1.5 text-xs font-medium text-success">
-          <HugeiconsIcon icon={Sun03Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0" />
-          Keeping this computer awake
-        </span>
-      ) : null}
-      <span className="max-w-[260px] text-xs text-muted-foreground">{keepAwakeNote(next ?? null)}</span>
-    </div>
+    </SettingsRow>
   );
 }

@@ -9,6 +9,7 @@
     "ask_person": { "source": "otterflo", "readOnly": false, "default": "allowed" },
     "brand_mentions": { "source": "otterflo", "readOnly": true, "default": "allowed" },
     "business_listing": { "source": "otterflo", "readOnly": true, "default": "allowed" },
+    "change_plugin_rules": { "source": "otterflo", "readOnly": false, "default": "ask", "takes": ["ask", "off"] },
     "clinical_trials": { "source": "otterflo", "readOnly": true, "default": "allowed" },
     "close_card": { "source": "otterflo", "readOnly": false, "default": "allowed" },
     "comment_on_pull_request": { "source": "otterflo", "readOnly": false, "default": "ask" },

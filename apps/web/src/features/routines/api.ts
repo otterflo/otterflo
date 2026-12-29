@@ -1,7 +1,11 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { queryKeys } from "@/lib/api/queries";
+import type { Message } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
-import type { Run } from "@/features/tasks/types";
+import { chatKeys } from "@/features/chats/api";
+import { runKeys } from "@/features/runs/api";
+import { clock } from "./cron";
 import type {
   CopyGroup,
   CreateRoutineInput,
@@ -13,14 +17,15 @@ import type {
   PluginTriggerAccounts,
   Routine,
   RoutineNotice,
+  RoutineVersion,
   UpdateRoutineInput,
   WebhookSecret,
 } from "./types";
 
 /*
  * The routines API (contracts/routines.md) on the app's API client: the list, one routine, its
- * firings, the actions on it, and the Inbox's notices. Runs are read with the runs endpoints
- * (contracts/agent-runs.md), for the time and cost a firing's run took.
+ * firings, the actions on it, and the Inbox's notices. What a run wrote is read from its chat
+ * (contracts/product-api.md), by who can open that.
  */
 
 const ws = (workspaceId: string) => `/v1/workspaces/${encodeURIComponent(workspaceId)}`;
@@ -55,18 +60,20 @@ export function createRoutinesApi(request: Requester) {
       return request<Firing[]>("GET", one(routineId, `/firings${query ? `?${query}` : ""}`));
     },
     firing: (routineId: string, firingId: string) => request<Firing>("GET", one(routineId, `/firings/${encodeURIComponent(firingId)}`)),
+    /** What was changed about it, the newest first. The server keeps the newest 200, which is also the most one answer holds. */
+    versions: (routineId: string) => request<{ items: RoutineVersion[]; hasMore: boolean }>("GET", one(routineId, "/versions?limit=200")),
     /** The caller's routines that differ only by their folder (contracts/routines.md, "Combining copies"). */
     combinable: (workspaceId: string) => request<CopyGroup[]>("GET", `${ws(workspaceId)}/routines/combinable`),
     /** One routine with a lane per copy, in `folder`; the copies are paused, never deleted. */
     combine: (workspaceId: string, input: { routineIds: string[]; name?: string; folder: { teamId: string; projectId?: string | null }; keeper?: KeeperInput | null }) =>
       request<Routine>("POST", `${ws(workspaceId)}/routines/combine`, input),
-    /** W152's picker: the accounts a routine of the caller's in this folder could start on. */
+    /** The accounts a routine of the caller's in this folder could start on. */
     pluginAccounts: (workspaceId: string, folder: { teamId: string; projectId?: string | null }, action: "chat" | "task" = "chat") => {
       const params = new URLSearchParams({ teamId: folder.teamId, action });
       if (folder.projectId) params.set("projectId", folder.projectId);
       return request<PluginTriggerAccounts>("GET", `${ws(workspaceId)}/routines/plugin-accounts?${params}`);
     },
-    /** W153's "9 emails from the last 7 days match". */
+    /** "9 emails from the last 7 days match", for conditions still being written. */
     pluginPreview: (workspaceId: string, input: { accountId: string; event: PluginEvent; conditions: PluginCondition[] }) =>
       request<PluginPreview>("POST", `${ws(workspaceId)}/routines/plugin-preview`, input),
     notices: (workspaceId: string, options: { status?: "open" | "handled" | "all"; since?: string; limit?: number } = {}) => {
@@ -79,10 +86,12 @@ export function createRoutinesApi(request: Requester) {
     },
     markNoticesDone: (workspaceId: string, input: { noticeIds: string[] } | { all: true }) =>
       request<{ noticeIds: string[] }>("POST", `${ws(workspaceId)}/inbox/routines/done`, input),
-    run: (runId: string) => request<Run>("GET", `/v1/runs/${encodeURIComponent(runId)}`),
-    /** Runs going now: the whole workspace's for owners and admins, else the caller's. */
-    activeRuns: (workspaceId: string, mine: boolean) =>
-      request<Run[]>("GET", `${ws(workspaceId)}/runs?status=active&limit=200${mine ? "&startedBy=me" : ""}`),
+    /** Marks results checked, by their runs: only what waits for the caller. Answers with those it marked (contracts/product-api.md, "Inbox"). */
+    checkResults: (workspaceId: string, runIds: readonly string[]) => request<{ runIds: string[] }>("POST", `${ws(workspaceId)}/inbox/done`, { runIds }),
+    /** It waits to be checked again. */
+    uncheckResult: (workspaceId: string, runId: string) => request<void>("DELETE", `${ws(workspaceId)}/inbox/done/${encodeURIComponent(runId)}`),
+    /** What was said in one run of a chat. */
+    runMessages: (chatId: string, runId: string) => request<Message[]>("GET", `/v1/chats/${encodeURIComponent(chatId)}/messages?${new URLSearchParams({ run: runId })}`),
   };
 }
 
@@ -91,12 +100,14 @@ export const routinesApi = createRoutinesApi((method, path, body) => api.request
 // Run now ------------------------------------------------------------------------------------
 
 /**
- * How "Run now" went (contracts/routines.md, "Endpoints"). There is no queue: while the last run
- * is still going the firing is recorded as skipped (`409`, `still_running`); with today's runs
- * used up, `429` (`daily_limit`). Both come with the firing they recorded.
+ * How "Run now" went (contracts/routines.md, "Endpoints"). While its last run is still going the
+ * start is recorded as skipped (`409`, `still_running`). While someone else's run is going in its
+ * chat it is too, and then it waits: it starts by itself when the chat is free, within the hour.
+ * With today's runs used up it is a `429` (`daily_limit`). Each comes with the start it recorded.
  */
 export type RunNowOutcome =
   | { kind: "started"; firing: Firing }
+  | { kind: "waits"; firing: Firing; message: string }
   | { kind: "failed_to_start"; firing: Firing; message: string }
   | { kind: "still_running"; firing: Firing | null; message: string }
   | { kind: "daily_limit"; firing: Firing | null; message: string }
@@ -116,33 +127,36 @@ export function nextUtcMidnight(now: Date = new Date()): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
 }
 
-/** "Runs again at 01:00", in the reader's own clock. */
-function resetsAt(now: Date): string {
+/** When today's runs start again, in the reader's own clock: "7:00 PM". */
+export function resetsAt(now: Date = new Date()): string {
   const at = nextUtcMidnight(now);
-  return at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: false });
+  return clock(at.getHours(), at.getMinutes());
 }
+
+const stillRunning = (firing: Firing | null): RunNowOutcome =>
+  firing?.retryUntil
+    ? { kind: "waits", firing, message: "Someone is at work in its chat. This starts by itself when the chat is free, within the hour." }
+    : { kind: "still_running", firing, message: "Its last run is still going. Try again when it ends." };
+
+const usedUp = (firing: Firing | null, now: Date): RunNowOutcome => ({
+  kind: "daily_limit",
+  firing,
+  message: `Today's runs are used up. It can run again after ${resetsAt(now)}.`,
+});
 
 export function runNowOutcome(result: { firing: Firing } | { error: unknown }, now: Date = new Date()): RunNowOutcome {
   if ("firing" in result) {
     const { firing } = result;
     if (firing.status === "failed_to_start") return { kind: "failed_to_start", firing, message: firing.error || "The run couldn't start." };
-    if (firing.status === "skipped" && firing.reason === "still_running") {
-      return { kind: "still_running", firing, message: "Its last run is still going. Try again when it ends." };
-    }
-    if (firing.status === "skipped" && firing.reason === "daily_limit") {
-      return { kind: "daily_limit", firing, message: `Today's runs are used up. It can run again after ${resetsAt(now)}.` };
-    }
+    if (firing.status === "skipped" && firing.reason === "still_running") return stillRunning(firing);
+    if (firing.status === "skipped" && firing.reason === "daily_limit") return usedUp(firing, now);
     return { kind: "started", firing };
   }
   const { error } = result;
   const extra = details(error);
   const firing = isFiring(extra?.firing) ? extra.firing : null;
-  if (isApiError(error) && error.status === 409 && (extra?.reason === "still_running" || extra?.reason === undefined)) {
-    return { kind: "still_running", firing, message: "Its last run is still going. Try again when it ends." };
-  }
-  if (isApiError(error) && error.status === 429) {
-    return { kind: "daily_limit", firing, message: `Today's runs are used up. It can run again after ${resetsAt(now)}.` };
-  }
+  if (isApiError(error) && error.status === 409 && (extra?.reason === "still_running" || extra?.reason === undefined)) return stillRunning(firing);
+  if (isApiError(error) && error.status === 429) return usedUp(firing, now);
   return { kind: "error", message: errorText(error) };
 }
 
@@ -167,9 +181,8 @@ export const routineKeys = {
   list: (workspaceId: string) => ["routines", workspaceId, "list"] as const,
   detail: (workspaceId: string, routineId: string) => ["routines", workspaceId, "detail", routineId] as const,
   firings: (workspaceId: string, routineId: string) => ["routines", workspaceId, "firings", routineId] as const,
+  versions: (workspaceId: string, routineId: string) => ["routines", workspaceId, "versions", routineId] as const,
   notices: (workspaceId: string) => ["routines", workspaceId, "notices"] as const,
-  run: (runId: string) => ["routines", "run", runId] as const,
-  activeRuns: (workspaceId: string) => ["routines", workspaceId, "active-runs"] as const,
   pluginAccounts: (workspaceId: string, teamId: string, projectId: string | null, action: string) => ["routines", workspaceId, "plugin-accounts", teamId, projectId, action] as const,
   pluginPreview: (workspaceId: string, input: unknown) => ["routines", workspaceId, "plugin-preview", JSON.stringify(input)] as const,
   firing: (routineId: string, firingId: string) => ["routines", "firing", routineId, firingId] as const,
@@ -185,7 +198,7 @@ export const combinableQuery = (workspaceId: string) =>
     retry: false,
   });
 
-/** W152's picker, for a folder and an action. */
+/** The accounts a routine could start on, for a folder and an action. */
 export const pluginAccountsQuery = (workspaceId: string, folder: { teamId: string; projectId?: string | null }, action: "chat" | "task") =>
   queryOptions({
     queryKey: routineKeys.pluginAccounts(workspaceId, folder.teamId, folder.projectId ?? null, action),
@@ -193,7 +206,7 @@ export const pluginAccountsQuery = (workspaceId: string, folder: { teamId: strin
     staleTime: 30_000,
   });
 
-/** W153's preview of a plugin trigger (the API keeps the count 5 minutes too). */
+/** What a plugin trigger would have started on lately (the API keeps the count 5 minutes too). */
 export const pluginPreviewQuery = (workspaceId: string, input: { accountId: string; event: PluginEvent; conditions: PluginCondition[] }) =>
   queryOptions({
     queryKey: routineKeys.pluginPreview(workspaceId, input),
@@ -202,7 +215,7 @@ export const pluginPreviewQuery = (workspaceId: string, input: { accountId: stri
     retry: false,
   });
 
-/** One firing: a run's "Started by" (W155). */
+/** One firing: a run's "Started by". */
 export const firingQuery = (routineId: string, firingId: string) =>
   queryOptions({
     queryKey: routineKeys.firing(routineId, firingId),
@@ -228,29 +241,36 @@ export const routineQuery = (workspaceId: string, routineId: string) =>
     retry: (count, error) => !(isApiError(error) && (error.status === 404 || error.status === 403)) && count < 2,
   });
 
+/** How many starts are read at once. The server keeps the newest 500. */
+export const FIRINGS_PAGE = 100;
+
 export const firingsQuery = (workspaceId: string, routineId: string) =>
   queryOptions({
     queryKey: routineKeys.firings(workspaceId, routineId),
-    queryFn: () => routinesApi.firings(routineId, { limit: 100 }),
+    queryFn: () => routinesApi.firings(routineId, { limit: FIRINGS_PAGE }),
     refetchInterval: 15_000,
   });
 
-/** One run, for a firing's time, cost and result. Runs the reader can't see come back as errors. */
-export const runQuery = (runId: string, active = false) =>
+/**
+ * Every change of a routine, the newest first. The routine says when there is a new one (`changedAt`), and
+ * then it is read again. Until that is there, the ones known stay on screen.
+ */
+export const versionsQuery = (workspaceId: string, { id, changedAt }: Pick<Routine, "id" | "changedAt">) =>
   queryOptions({
-    queryKey: routineKeys.run(runId),
-    queryFn: () => routinesApi.run(runId),
-    staleTime: active ? 0 : 5 * 60_000,
-    refetchInterval: active ? 5_000 : false,
-    retry: false,
+    queryKey: [...routineKeys.versions(workspaceId, id), changedAt ?? null] as const,
+    queryFn: async () => (await routinesApi.versions(id)).items,
+    enabled: Boolean(changedAt),
+    staleTime: Infinity,
+    placeholderData: (known, from) => (from?.queryKey[3] === id ? known : undefined),
   });
 
-export const activeRunsQuery = (workspaceId: string, mine: boolean) =>
+/** What a run that is over wrote in its routine's chat. Refreshed with the rest of that chat. */
+export const runMessagesQuery = (chatId: string, runId: string) =>
   queryOptions({
-    queryKey: [...routineKeys.activeRuns(workspaceId), mine] as const,
-    queryFn: () => routinesApi.activeRuns(workspaceId, mine),
-    refetchInterval: 10_000,
-    retry: false,
+    queryKey: [...queryKeys.messages(chatId), "run", runId] as const,
+    queryFn: () => routinesApi.runMessages(chatId, runId),
+    staleTime: 5 * 60_000,
+    retry: 1,
   });
 
 // Changes ------------------------------------------------------------------------------------
@@ -282,6 +302,8 @@ export function useRoutineAction(workspaceId: string, action: "pause" | "resume"
   const store = useStoreRoutine(workspaceId);
   const queryClient = useQueryClient();
   return useMutation({
+    // One after the other: the switch pressed twice ends where it was pressed last.
+    scope: { id: `routine-state:${workspaceId}` },
     mutationFn: (routineId: string) => routinesApi[action](routineId),
     onSuccess: (routine) => {
       store(routine);
@@ -326,11 +348,10 @@ export function useRunNow(workspaceId: string) {
         return runNowOutcome({ error });
       }
     },
-    onSettled: (_, __, routineId) => {
-      void queryClient.invalidateQueries({ queryKey: routineKeys.firings(workspaceId, routineId) });
-      void queryClient.invalidateQueries({ queryKey: routineKeys.detail(workspaceId, routineId) });
-      void queryClient.invalidateQueries({ queryKey: routineKeys.list(workspaceId) });
-      void queryClient.invalidateQueries({ queryKey: routineKeys.activeRuns(workspaceId) });
+    onSettled: () => {
+      // What runs now as well: the new run shows on the page at once.
+      const running = [runKeys.running(workspaceId), chatKeys.activeRuns(workspaceId, "all"), chatKeys.activeRuns(workspaceId, "me")];
+      for (const queryKey of [routineKeys.all(workspaceId), ...running]) void queryClient.invalidateQueries({ queryKey });
     },
   });
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyTree, loadTree } from "@/lib/tree/tree-state";
 import { fullTree, node } from "@/test/fixtures";
-import { designFiles, freeArtboardId, freeAssetName, kitFile, kitFiles, orderArtboards } from "../design-files";
+import { designFiles, freeArtboardId, freeAssetName, kitFile, kitFiles, orderArtboards, orderWith } from "../design-files";
 
 const tree = loadTree(
   emptyTree,
@@ -78,6 +78,13 @@ describe("a design's files", () => {
       { id: "d", name: "Banner" },
     ];
     expect(orderArtboards(artboards, ["b", "missing", "a", "b"], (artboard) => artboard.name).map((artboard) => artboard.id)).toEqual(["b", "a", "d", "c"]);
+  });
+
+  it("puts an artboard that comes back where it was, and a new one at the end", () => {
+    expect(orderWith(["b", "c"], "a", 0)).toEqual(["a", "b", "c"]);
+    expect(orderWith(["b", "c", "a"], "a", 1)).toEqual(["b", "a", "c"]);
+    expect(orderWith(["b", "c"], "a")).toEqual(["b", "c", "a"]);
+    expect(orderWith(["b"], "a", 5)).toEqual(["b", "a"]);
   });
 
   it("finds the brand kit and its files", () => {

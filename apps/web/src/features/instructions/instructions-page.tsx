@@ -37,22 +37,27 @@ export function InstructionsPage() {
         </>
       }
     >
-      {layers.isError ? <LoadError error={layers.error} onRetry={() => void layers.refetch()} /> : null}
-      <SettingsSection title="Instructions for every agent" aside={manage ? "Owners and admins change them" : "Owners and admins change them; suggest a change for their approval"}>
-        <LayerCard
-          workspaceId={workspace.id}
-          scope="workspace"
-          layer={shared}
-          canEdit={manage}
-          onSuggest={shared ? () => setSuggesting({ scope: "workspace", team: null, content: shared.content, version: shared.version }) : undefined}
-        />
-      </SettingsSection>
+      {layers.isError ? (
+        <LoadError error={layers.error} onRetry={() => void layers.refetch()} />
+      ) : (
+        <SettingsSection title="Instructions for every agent" aside={manage ? "Owners and admins change them" : "Owners and admins change them; suggest a change for their approval"}>
+          <LayerCard
+            workspaceId={workspace.id}
+            scope="workspace"
+            layer={shared}
+            canEdit={manage}
+            onSuggest={shared ? () => setSuggesting({ scope: "workspace", team: null, content: shared.content, version: shared.version }) : undefined}
+          />
+        </SettingsSection>
+      )}
       <SettingsSection title="Your team folders' notes" aside="Each team folder's AGENTS.md, changed in Files">
         <TeamInstructionsSection workspaceId={workspace.id} />
       </SettingsSection>
-      <SettingsSection title="Only for you" aside="Your own agents read these; nobody else's do">
-        <LayerCard workspaceId={workspace.id} scope="personal" layer={layers.data?.personal} canEdit />
-      </SettingsSection>
+      {layers.isError ? null : (
+        <SettingsSection title="Only for you" aside="Your own agents read these; nobody else's do">
+          <LayerCard workspaceId={workspace.id} scope="personal" layer={layers.data?.personal} canEdit />
+        </SettingsSection>
+      )}
       <SuggestDialog workspaceId={workspace.id} target={suggesting} onClose={() => setSuggesting(null)} />
     </SettingsPage>
   );

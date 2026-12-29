@@ -39,7 +39,7 @@ export const lookupsAt = {
   discoverApp: (provider: string): Target => ({ to: `${WORKSPACE}/plugins/discover/$provider`, params: { provider } }),
 };
 
-/** P9 and P10 (P11 is P10 with its menu open), under the Plugins activity's layout route. */
+/** The two pages, under the Plugins activity's layout route. */
 export function lookupsRoutes(parent: AnyRoute) {
   return [
     createRoute({

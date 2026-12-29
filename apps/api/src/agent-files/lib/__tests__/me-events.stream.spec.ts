@@ -73,6 +73,14 @@ describe('streamMeEvents', () => {
     f.res.emit('close');
   });
 
+  it('sends an event without a number without an id, so the client keeps the last one it has', async () => {
+    const f = fakes();
+    await streamMeEvents({ req: f.req, res: f.res, subscribe: f.subscribe, lastId: async () => 7, missed });
+    f.emit({ id: null, type: 'chat.messages.updated', data: { workspaceId: 'ws1', chatId: 'c1' } });
+    expect(f.written).toEqual([': connected\nretry: 5000\nid: 7\n\n', 'event: chat.messages.updated\ndata: {"workspaceId":"ws1","chatId":"c1"}\n\n']);
+    f.res.emit('close');
+  });
+
   it('keeps what arrives while it starts, and sends it after the first frame', async () => {
     const f = fakes();
     let release: (value: number) => void = () => undefined;

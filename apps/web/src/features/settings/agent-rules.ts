@@ -218,11 +218,8 @@ export const DEFAULT_RUN_MODE: RunMode = "auto";
 /** What the default mode does, for the page that says runs start in it. */
 export const DEFAULT_RUN_MODE_TEXT = "Changes you can undo run on their own. Deleting, sending, spending and sharing access ask first.";
 
-export const RULE_OPTIONS: readonly { value: ToolRuleValue; label: string }[] = [
-  { value: "allowed", label: "Allowed" },
-  { value: "ask", label: "Ask" },
-  { value: "off", label: "Off" },
-];
+/** The rules a tool can have, the loosest first. `ruleWords` has their words. */
+export const RULE_OPTIONS: readonly { value: ToolRuleValue }[] = [{ value: "allowed" }, { value: "ask" }, { value: "off" }];
 
 /** The rules a tool takes: the API's `takes`, or all three from an older server. */
 export function ruleTakes(tool: ToolInfo): readonly ToolRuleValue[] {
@@ -263,7 +260,7 @@ export function workspaceRule(
   return { rule: settle(tool, tool.default ?? (tool.readOnly ? "allowed" : "ask")), own: false };
 }
 
-export type RuleOption = { value: ToolRuleValue; label: string };
+export type RuleOption = { value: ToolRuleValue };
 
 /** The choices to offer for a tool: the rules it `takes`, in the page's order. */
 export function ruleOptionsFor(tool: ToolInfo): readonly RuleOption[] {
@@ -338,6 +335,28 @@ export function groupRuleChanges(group: ToolGroup, rule: ToolRuleValue): { tool:
   return changes;
 }
 
+/** The workspace's rules once these changes are saved, for the page to show meanwhile. */
+export function rulesAfter(
+  rules: readonly ToolRule[],
+  changes: readonly { tool: string; rule: ToolRuleValue | null }[],
+): ToolRule[] {
+  const changed = new Set(changes.map((change) => change.tool));
+  return [
+    ...rules.filter((rule) => rule.personal || !changed.has(rule.tool)),
+    ...changes.flatMap(({ tool, rule }) => (rule === null ? [] : [{ tool, rule, personal: false, updatedAt: "" }])),
+  ];
+}
+
+/** A group's tools under the category each names, in their order; one part without a category when none does. */
+export function toolsByCategory(tools: readonly ToolGroupTool[]): { category: string | null; tools: ToolGroupTool[] }[] {
+  const parts = new Map<string | null, ToolGroupTool[]>();
+  for (const item of tools) {
+    const category = item.tool.category ?? null;
+    parts.set(category, [...(parts.get(category) ?? []), item]);
+  }
+  return [...parts].map(([category, tools]) => ({ category, tools }));
+}
+
 /** The people who always allow any of these tools for themselves, each once. */
 export function alwaysAllowedByAny(tools: readonly string[], overrides: readonly ToolRuleOverride[]): ToolRuleOverride["user"][] {
   const people = new Map<string, ToolRuleOverride["user"]>();
@@ -357,7 +376,7 @@ export function alwaysAllowedBy(tool: string, overrides: readonly ToolRuleOverri
 export interface AgentRow {
   id: string;
   name: string;
-  /** The agents list's logo name (lib/agents draws it); null draws the sparkle. */
+  /** The agents list's logo name (lib/agents draws it); null draws the plain face. */
   logo: string | null;
   kind: AgentKind;
   builtIn: boolean;

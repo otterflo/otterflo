@@ -3,7 +3,8 @@
  * Prices come in micro-dollars (1 cent = 10,000), money in cents to 4 decimals.
  */
 import { formatCents } from "@/features/spend/money";
-import type { Answerer, LookupCategory, LookupPrice, LookupUnit } from "./types";
+import { firstName } from "@/lib/storage/authors";
+import type { Answerer, LookupCategory, LookupPrice, LookupUnit, TeamLookupRow } from "./types";
 
 const MICROS_PER_CENT = 10_000;
 
@@ -42,10 +43,9 @@ export function unitLabel(unit: LookupUnit, per?: number): string {
 }
 
 /**
- * P10's Per call column. One price: "0.2¢", with its unit when it isn't a call ("2¢ per 10"); the
- * column's header already says "per call". A range takes two lines: what most calls cost ("usually
- * 0.085¢", said only when the service says so) or the least one can ("from 0.1¢"), over the most
- * ("up to 2.5¢"), which is what a call holds.
+ * One price: "0.2¢", with its unit when it isn't a call ("2¢ per 10"). A range comes in two parts:
+ * what most calls cost ("usually 0.085¢", said only when the service says so) or the least one can
+ * ("from 0.1¢"), and the most ("up to 2.5¢"), which is what a call holds.
  */
 export function priceLines(price: LookupPrice | null): { price: string; most: string | null } {
   if (!price) return { price: "—", most: null };
@@ -60,6 +60,15 @@ export function priceLines(price: LookupPrice | null): { price: string; most: st
   if (least >= most) return { price: `${centsLabel(price.micros)}${unit}`, most: null };
   const low = price.usualMicros === undefined ? `from ${centsLabel(least)}` : `usually ${centsLabel(price.usualMicros)}`;
   return { price: low, most: `up to ${centsLabel(most, true)}${unit}` };
+}
+
+/** A price as a row writes it: "0.1¢ a call", "usually 0.085¢, up to 2.5¢ a call", "0.2¢ per 10". */
+export function priceWords(price: LookupPrice | null): string | null {
+  if (!price) return null;
+  const { price: low, most } = priceLines(price);
+  // "from" without a most is priced by the call in one way and by the page in another.
+  const each = price.unit === "call" && (most || !low.startsWith("from")) ? " a call" : "";
+  return `${most ? `${low}, ${most}` : low}${each}`;
 }
 
 /** Money as the account pages write it: "$7.31", "$0.04". */
@@ -78,27 +87,25 @@ export function countLabel(count: number): string {
   return COUNT.format(count);
 }
 
-/** "1 lookup", "3,461 lookups". */
+/** How many there are: "1 lookup", "58 lookups". */
 export function lookupsCount(count: number): string {
   return `${countLabel(count)} ${count === 1 ? "lookup" : "lookups"}`;
 }
 
-/** P9's card line: "10 lookups · from 0.1¢". */
-export function categoryLine(category: Pick<LookupCategory, "lookups" | "fromMicros">): string {
-  return category.fromMicros === null ? lookupsCount(category.lookups) : `${lookupsCount(category.lookups)} · from ${centsLabel(category.fromMicros)}`;
+/** How often agents used them: "1 call", "3,461 calls". */
+export function callsCount(count: number): string {
+  return `${countLabel(count)} ${count === 1 ? "call" : "calls"}`;
 }
 
-/** "9 of 10 on". */
-export function onLine(on: number, of: number): string {
-  return `${countLabel(on)} of ${countLabel(of)} on`;
+/** How many of a category's lookups agents can use: "17 lookups", or "16 of 17 on" when some are off. */
+export function usableLine({ lookupsOn, available }: Pick<LookupCategory, "lookupsOn" | "available">): string {
+  return lookupsOn === available ? lookupsCount(available) : `${countLabel(lookupsOn)} of ${countLabel(available)} on`;
 }
 
-/** The first word of a name: "Alex Morgan" → "Alex". */
-export function firstName(name: string): string {
-  return name.trim().split(/\s+/)[0] ?? name;
-}
-
-const SHORT_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+/** The reader's own day. */
+const SHORT_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+/** The server's month starts at midnight UTC. */
+const LONG_DATE = new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 
 /** "Off · by Alex, Dec 10", or "Off" when the API doesn't say who. */
 export function offLine(category: Pick<LookupCategory, "offBy" | "offAt">): string {
@@ -110,15 +117,26 @@ export function offLine(category: Pick<LookupCategory, "offBy" | "offAt">): stri
   return "Off";
 }
 
-/** P10's team folder row: "18 · $0.07". */
-export function usageLine(calls: number, cents: number): string {
-  return `${countLabel(calls)} · ${moneyLabel(cents)}`;
+/** What a team folder used of a category this month: "18 calls · $0.07". Null where it used none. */
+export function usageLine(calls: number, cents: number): string | null {
+  return calls === 0 ? null : `${callsCount(calls)} · ${moneyLabel(cents)}`;
 }
 
-/**
- * P11's line under an answerer, whose own name is the line above it: "HubSpot · shared account,
- * added by Dana".
- */
+/** Which team folders use a category: "Used by everyone", "Used by 3 of 4 folders", "Used by Marketing". */
+export function foldersLine(teams: ReadonlyArray<Pick<TeamLookupRow, "name" | "on">>): string {
+  const on = teams.filter((team) => team.on);
+  if (on.length === teams.length) return "Used by everyone";
+  if (on.length === 0) return "Used by nobody";
+  return on.length === 1 ? `Used by ${on[0]!.name}` : `Used by ${countLabel(on.length)} of ${countLabel(teams.length)} folders`;
+}
+
+/** When the month's cap starts over: "January 1". */
+export function resetDay(resetsAt: string): string {
+  const day = new Date(resetsAt);
+  return Number.isNaN(day.getTime()) ? "the 1st" : LONG_DATE.format(day);
+}
+
+/** The line under an account, whose own name is the line above it: "HubSpot · shared account, added by Dana". */
 export function answererLine(answerer: Pick<Answerer, "providerName" | "owner" | "createdBy">): string {
   const whose = answerer.owner.kind === "workspace" ? "shared account" : `${firstName(answerer.owner.name)}'s account`;
   return answerer.createdBy ? `${answerer.providerName} · ${whose}, added by ${firstName(answerer.createdBy.name)}` : `${answerer.providerName} · ${whose}`;

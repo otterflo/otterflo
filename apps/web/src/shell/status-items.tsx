@@ -5,10 +5,10 @@ import { useSyncActivity } from "./runtime/workspace-runtime";
 import { StatusIcon } from "./status-icon";
 
 /*
- * The status items (W04), now in the footer row, left of help, or at the bottom of the
- * activity bar while the side panel is hidden (2026-12-08: there's no status bar). Each is a
- * small icon with its words in the tooltip, and renders nothing when it has nothing to say: all
- * files synced shows nothing at all.
+ * The status items (W04), in the workspace row, left of help, or over the workspace's square while
+ * the side panel is hidden (./workspace-row.tsx; there's no status bar). Each is a small icon with
+ * its words in the tooltip, and renders nothing when it has nothing to say: all files synced shows
+ * nothing at all.
  */
 
 function plural(count: number, one: string, many: string): string {

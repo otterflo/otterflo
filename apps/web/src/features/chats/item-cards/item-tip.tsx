@@ -3,11 +3,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 /*
- * What a mention says when the pointer rests on it (Paper "Tasks · Smart links", L3): the item's
- * title and its facts ("In progress · Alex Morgan · Due Jan 8"), or a file's path. One tip for the
- * whole app, mounted once in the shell (shell/app-frame.tsx) and told by data attributes, so a
- * long answer or page with many mentions sets up none of its own. The words are also the link's
- * description for screen readers (./item-card.tsx).
+ * What a mention says when the pointer rests on it: the item's title and its facts ("In progress ·
+ * Alex Morgan · Due Jan 8"), or a file's path. One tip for the whole app, mounted once in the shell
+ * (shell/app-frame.tsx) and told by data attributes, so a long answer or page with many mentions sets
+ * up none of its own. The words are also the link's description for screen readers (./item-card.tsx).
  */
 
 const DELAY = 400;
@@ -85,7 +84,7 @@ function TipCard({ tip }: { tip: Tip }) {
       ref={ref}
       aria-hidden
       style={{ left: place?.x ?? 0, top: place?.y ?? 0, visibility: place ? "visible" : "hidden" }}
-      className="pointer-events-none fixed z-50 flex w-max max-w-90 flex-col rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs leading-4.5 text-popover-foreground shadow-popover"
+      className="pointer-events-none fixed z-50 flex w-max max-w-90 flex-col rounded-md border border-line-raised bg-popover px-2.5 py-1.5 text-xs leading-4.5 text-popover-foreground shadow-popover"
     >
       {tip.title ? <span className="text-[13px] font-medium wrap-anywhere">{tip.title}</span> : null}
       {tip.meta ? <span className="text-muted-foreground wrap-anywhere">{tip.meta}</span> : null}

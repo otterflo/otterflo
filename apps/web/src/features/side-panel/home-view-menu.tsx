@@ -5,9 +5,11 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode } from "@/lib/tree/tree-state";
 import { filesStore, useFilesState } from "@/features/files/files-store";
+import { sectionOf } from "./collapse-folders";
+import { useOpenSection } from "./ui-settings";
 
 /**
- * Home's side panel ··· (its view actions; the workspace's own items are the footer's menu):
+ * Home's side panel ··· (its view actions; the workspace's own items are in the menu at the bottom left):
  * show the open file, expand or collapse every section, and refresh. Folder actions (new file,
  * new folder, collapse, new team folder, show hidden files) are on Team Folders' and Private's own
  * headers and ··· menus (the founder, 2026-12-13).
@@ -18,10 +20,12 @@ export function HomeViewMenuItems({ sectionItems }: { sectionItems: ReactNode })
   const files = useFilesState(workspace.id);
   const session = useWorkspaceStorage();
   const store = filesStore(workspace.id);
+  const openSection = useOpenSection(workspace.id);
   const open = files.tabs.active ? getNode(state, files.tabs.active) : undefined;
 
   const showOpenFile = () => {
     if (!open) return;
+    openSection(sectionOf(state, open.id));
     store.expand(ancestorsOf(state, open.id).map((ancestor) => ancestor.id));
     store.select(open.id);
     requestAnimationFrame(() =>

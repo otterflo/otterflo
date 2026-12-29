@@ -15,14 +15,15 @@ import { Input } from "@otterflo/ui/components/input";
 import { toast } from "@otterflo/ui/components/sonner";
 import type { Team } from "@/lib/api/types";
 import { TeamFolderSquare } from "@/features/files/file-icon";
-import { usePutAudiences, type Audience } from "./api";
-import { audienceProblem, audiencesInput } from "./rules";
+import { useChangeAudiences, type Audience } from "./api";
+import { queryErrorText } from "./errors";
+import { audienceProblem } from "./rules";
 
 export type AudienceDialogState = { mode: "add" } | { mode: "edit"; audience: Audience };
 
 /**
- * Add an audience, or rename one and change its teams (W38, "Add audience"). The list is saved
- * as a whole. A new audience goes last, the least open, and starts with Everyone else's levels.
+ * Adds an audience, or renames one and changes its team folders. A new one goes last, the least open, and
+ * starts with what everyone else sees.
  */
 export function AudienceDialog({
   state,
@@ -77,27 +78,32 @@ function AudienceForm({
   onClose: () => void;
 }) {
   const editing = state.mode === "edit" ? state.audience : null;
-  const put = usePutAudiences(sourceId);
+  const save = useChangeAudiences(sourceId);
   const [name, setName] = useState(editing?.name ?? "");
   const [teamIds, setTeamIds] = useState<string[]>(editing?.teamIds ?? []);
   const [error, setError] = useState<string | null>(null);
-  const others = audiences.filter((audience) => audience.id !== editing?.id);
+  /** What is wrong with it beside the others in the list, as it is on screen or as it was just read. */
+  const problemIn = (list: readonly Audience[]) => audienceProblem(name, teamIds, list.filter((audience) => audience.id !== editing?.id));
 
   async function submit() {
-    const problem = audienceProblem(name, teamIds, editing ? others : audiences);
+    const problem = problemIn(audiences);
     if (problem) {
       setError(problem);
       return;
     }
-    const next = editing
-      ? audiences.map((audience) => (audience.id === editing.id ? { ...audience, name: name.trim(), teamIds } : audience))
-      : [...audiences, { name: name.trim(), teamIds, dbRole: null }];
+    const next = { name: name.trim(), teamIds };
     try {
-      await put.mutateAsync(audiencesInput(next));
-      toast.success(editing ? `Saved ${name.trim()}` : `Added ${name.trim()}`);
+      await save.mutateAsync((list) => {
+        const late = problemIn(list);
+        if (late) throw new Error(late);
+        if (!editing) return [...list, { ...next, dbRole: null }];
+        if (!list.some((audience) => audience.id === editing.id)) throw new Error("Someone removed this audience. Add it again to have it back.");
+        return list.map((audience) => (audience.id === editing.id ? { ...audience, ...next } : audience));
+      });
+      toast.success(editing ? `Saved ${next.name}` : `Added ${next.name}`);
       onClose();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't save. Try again.");
+      setError(queryErrorText(caught));
     }
   }
 
@@ -106,7 +112,7 @@ function AudienceForm({
       <DialogHeader>
         <DialogTitle>{editing ? `Edit ${editing.name}` : "Add audience"}</DialogTitle>
         <DialogDescription>
-          People in these teams get this audience's view, unless an audience higher in the list has one of their teams.
+          People in these team folders get this view, unless one higher in the list has a team folder of theirs too.
         </DialogDescription>
       </DialogHeader>
       <form
@@ -135,11 +141,11 @@ function AudienceForm({
         </Field>
         <Field>
           <FieldLabel id="audience-teams">Team Folders</FieldLabel>
-          <div role="group" aria-labelledby="audience-teams" className="flex max-h-56 flex-col overflow-y-auto rounded-md border border-border">
+          <div role="group" aria-labelledby="audience-teams" className="flex max-h-56 flex-col overflow-y-auto rounded-lg border border-input">
             {teams.map((team) => {
               const checked = teamIds.includes(team.id);
               return (
-                <label key={team.id} className="flex h-8 shrink-0 cursor-default items-center gap-2.5 border-b border-border px-2.5 last:border-b-0 hover:bg-accent has-[:focus-visible]:bg-accent">
+                <label key={team.id} className="flex h-9 shrink-0 cursor-default items-center gap-2.5 border-b border-line-subtle px-3 last:border-b-0 hover:bg-accent has-[:focus-visible]:bg-accent pointer-coarse:h-11">
                   <Checkbox
                     checked={checked}
                     onCheckedChange={(next) => {
@@ -161,7 +167,7 @@ function AudienceForm({
       </form>
       <DialogFooter>
         <DialogClose render={<Button variant="outline" shortcut="escape" />}>Cancel</DialogClose>
-        <Button type="submit" form="audience-form" shortcut="mod+enter" loading={put.isPending}>
+        <Button type="submit" form="audience-form" shortcut="mod+enter" loading={save.isPending}>
           {editing ? "Save" : "Add audience"}
         </Button>
       </DialogFooter>

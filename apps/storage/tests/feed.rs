@@ -202,6 +202,64 @@ async fn events_say_which_run_made_them() {
     assert_eq!(mine["by"]["agent"]["id"], "claude-code");
 }
 
+/// Bringing a folder back is one event, a `restore` of the folder, whatever is in it. Whoever
+/// can't list its team folder hears of neither the delete nor the return.
+#[tokio::test]
+async fn a_folder_brought_back_is_one_restore() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let marketing = app.root("Marketing").await; // 1
+    let finance = app.root("Finance").await; // 2
+    let launch = id(&app.folder(&token, marketing, "Launch").await["id"]); // 3
+    app.upload(&token, launch, "plan.md", None, b"# Plan").await; // 4
+    let old = app.upload(&token, launch, "old.md", None, b"old").await; // 5
+    let addr = serve(app.router.clone()).await;
+    let viewer = |root| app.token_for(root, &["list"]);
+    let mut team = connect(addr, "since=5", &viewer(marketing)).await;
+    let mut other = connect(addr, "since=5", &viewer(finance)).await;
+
+    let old = old["node"]["id"].as_str().unwrap().to_string();
+    for node in [old, launch.to_string()] {
+        app.send(
+            axum::http::Method::DELETE,
+            &format!("/v1/nodes/{node}"),
+            Some(&token),
+            None,
+            axum::body::Body::empty(),
+        )
+        .await; // 6, 7
+    }
+    let back = app
+        .send(
+            axum::http::Method::POST,
+            &format!("/v1/nodes/{launch}/undelete"),
+            Some(&token),
+            None,
+            axum::body::Body::empty(),
+        )
+        .await; // 8
+    assert_eq!(back.status, 201, "{}", back.text());
+    app.folder(&token, marketing, "Next").await; // 9
+    app.folder(&token, finance, "Budgets").await; // 10
+
+    for (seq, kind) in [(6, "delete"), (7, "delete"), (8, "restore"), (9, "create")] {
+        let event = next_event(&mut team).await;
+        assert_eq!((&event["seq"], &event["kind"]), (&seq.into(), &kind.into()));
+        if kind == "restore" {
+            assert_eq!(event["nodeId"], launch.to_string());
+            assert_eq!(event["nodeKind"], "folder");
+            assert_eq!(event["parentId"], marketing.to_string());
+            assert_eq!(event["rootId"], marketing.to_string());
+            assert_eq!(event["name"], "Launch");
+            assert_eq!(event["path"], "/Marketing/Launch");
+            for none in ["version", "size", "mediaType", "fromRootId"] {
+                assert_eq!(event[none], Value::Null, "{none}");
+            }
+        }
+    }
+    assert_eq!(next_event(&mut other).await["seq"], 10);
+}
+
 #[tokio::test]
 async fn moves_between_roots_reach_viewers_of_either_root() {
     let app = TestApp::new().await;
@@ -464,9 +522,15 @@ async fn a_private_roots_events_reach_only_a_token_naming_it() {
             serde_json::json!({ "rootId": private, "name": "Chat files x", "private": true }),
         )
         .await; // 2
-    assert_eq!(made.status, axum::http::StatusCode::CREATED, "{}", made.text());
+    assert_eq!(
+        made.status,
+        axum::http::StatusCode::CREATED,
+        "{}",
+        made.text()
+    );
     let chat = app.token_for(private, &["list", "read", "write"]);
-    app.upload(&chat, private, "secret.md", None, b"# Secret").await; // 3
+    app.upload(&chat, private, "secret.md", None, b"# Secret")
+        .await; // 3
     app.folder(&token, marketing, "Docs").await; // 4
     let addr = serve(app.router.clone()).await;
 

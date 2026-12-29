@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { localDateTime, slotText } from './cron.js';
 import { pluginSummary, readCallFor } from './plugin-triggers.js';
-import { type FiringChange, type FiringKind, type FiringPayload, type FiringPlugin, type GithubFiring, LIMITS, type Trigger } from './routine-types.js';
+import { type FiringChange, type FiringKind, type FiringPayload, type FiringPlugin, type GithubFiring, LIMITS, shownChange, type Trigger } from './routine-types.js';
 
 /** What fired one firing, as the run and the firing's summary read it. */
 export interface FiringContext {
@@ -81,7 +81,7 @@ export function triggerData(ctx: FiringContext): Record<string, unknown> {
     case 'event':
       return {
         trigger: 'event',
-        changes: (ctx.changes ?? []).map(({ key: _key, ...change }) => change),
+        changes: (ctx.changes ?? []).map(shownChange),
         total: ctx.total ?? ctx.changes?.length ?? 0,
       };
     case 'webhook':

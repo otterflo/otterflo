@@ -37,9 +37,9 @@ Choose **Allow**. The page says **Claude Code is connected to Acme** and hands t
 ## What Claude Code can do then
 
 - **It works as you.** It reaches the folders, tasks, routines, designs and databases you can open, and nothing else. Database columns stay masked as they are for you.
-- **Your rules hold.** Each tool follows your agent rules (Settings › Agent rules): Allowed runs, Ask asks first, Off isn't offered. A new connection works in **Auto**: changes you can undo run, and deleting, sending, spending and sharing access ask ([What agents do on their own](agent-rules.md)).
+- **Your rules hold.** Each tool follows your agent rules (Settings › Agent rules): **Always allow** runs, **Ask first** asks, **Blocked** isn't offered. A new connection works in **Auto**: changes you can undo run, and deleting, sending, spending and sharing access ask ([What agents do on their own](agent-rules.md)).
 - **It asks you** in Claude Code, or as a card in your Inbox.
-- **Its edits are labeled** "Claude Code on Work laptop" in each file's history, with Keep and Rewind.
+- **Its edits are labeled** "Claude Code on Work laptop" in [History](history.md) and in each file's own history, with **Undo just this** for each.
 - **No key in the agent.** Claude Code keeps its own sign-in and renews it. A connection unused for 90 days ends: run `/mcp` and sign in again.
 
 ## Connected agents

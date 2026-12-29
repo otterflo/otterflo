@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chainTo, deeperTarget, normalizeSelection, pickTarget } from "../hit-test";
+import { chainTo, deeperTarget, normalizeSelection, pickTarget, pickThrough } from "../hit-test";
 
 /*
  *   art (artboard)
@@ -39,6 +39,14 @@ describe("which layer a click picks", () => {
 
   it("goes back to the top level outside the selection's frame", () => {
     expect(pickTarget(["art", "leaf"], ["headline"], parentOf)).toBe("leaf");
+  });
+
+  it("picks a layer of an artboard that is picked, and drags the artboard from there", () => {
+    expect(pickTarget(onLabel, ["art"], parentOf)).toBe("art");
+    expect(pickThrough(onLabel, ["art"], parentOf)).toBe("copy");
+    expect(pickThrough(["art"], ["art"], parentOf)).toBe("art");
+    // A picked layer keeps what is inside it.
+    expect(pickThrough(onLabel, ["copy"], parentOf)).toBe("copy");
   });
 
   it("goes one level deeper on a double-click", () => {

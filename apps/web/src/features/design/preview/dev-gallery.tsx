@@ -13,7 +13,7 @@ import { DesignPreviewView } from "./design-preview";
 /*
  * Development only (`/dev/design-preview`, registered only in dev builds): a design's preview, as
  * Search's preview pane shows a design result (contracts/design.md, "Where a design opens"); on
- * its own it has Open in Design. Made-up artboards for Acme, drawn by the canvas's own artboard
+ * its own it has Open in Designs. Made-up artboards for Acme, drawn by the canvas's own artboard
  * host: quiet, with an agent at work (banner, the sea beside its artboard, its layers outlined,
  * the build's dot screen), with more artboards than the plate shows, and empty. Light and dark,
  * for review and screenshots.
@@ -106,14 +106,14 @@ function Preview(props: Partial<Parameters<typeof DesignPreviewView>[0]> & { art
 
 function QuietBoard() {
   return (
-    <Specimen label="Selected in Files: the covers, who changed it last, its comments, Open in Design (⌘↵)">
+    <Specimen label="Selected in Files: the covers, who changed it last, its comments, Open in Designs (⌘↵)">
       <Preview artboards={[POST, STORY, WIDE]} />
     </Specimen>
   );
 }
 
 function WorkingBoard() {
-  // The agent writes the story: its headline and line build as a dot screen, outlined in the agent blue.
+  // The agent writes the story: its headline and line build as a dot screen, outlined in the design mark's blue.
   const writing = useMemo(() => new Map<string, BuildPhase>([["head02", "writing"], ["body02", "writing"]]), []);
   const build = useMemo<DesignBuild>(() => ({ phasesOf: (id) => (id === STORY.id ? writing : NOTHING), drawn: () => undefined }), [writing]);
   const loaders = useMemo(() => new Map<string, FrameLoaderPhase>([[STORY.id, "working"]]), []);

@@ -50,20 +50,20 @@ function render(element: ReturnType<typeof createElement>, cloud?: CloudLink): s
 const card = (status: GithubStatus | null, manage = true) => createElement(GithubCard, { status, manage, workspaceName: "Acme", workspaceId: "ws_1" });
 const cloud: GithubStatus = { configured: true, provider: "cloud", actsAs: "app", installation: null };
 
-describe("GitHub through Otterflo's App (W134)", () => {
+describe("GitHub through Otterflo's App", () => {
   it("installs Otterflo's app through Otterflo Cloud, with nothing to register here", () => {
     const html = render(card(cloud));
     expect(html).toContain("Not connected");
     expect(html).toContain("Through Otterflo Cloud");
     expect(html).toContain("Put Acme’s repos in Files with Otterflo’s GitHub App. Otterflo Cloud asks you to confirm, then GitHub opens.");
-    expect(html).toMatch(/<button[^>]*>Install on GitHub/);
+    expect(html).toMatch(/<button[^>]*>(?:<[^>]+>)*Install on GitHub/);
     for (const step of ["Install Otterflo’s app", "Pick repos to share", "Put each one in a folder"]) expect(html).toContain(step);
     expect(html).toContain("Push to its own otterflo/… branches");
-    expect(html).toContain("Sees repos you didn&#x27;t pick");
+    expect(html).toContain("Sees repos you didn’t pick");
     expect(html).toContain("otterflo[bot]</span>. Commits stay “Agent for Alex Morgan”.");
   });
 
-  it("keeps W113a as it was for the server's own App", () => {
+  it("says nothing of the cloud for the server's own App", () => {
     const html = render(card({ ...cloud, provider: "direct" }));
     expect(html).not.toContain("Through Otterflo Cloud");
     expect(html).not.toContain("otterflo[bot]");

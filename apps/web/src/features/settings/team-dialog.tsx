@@ -11,22 +11,21 @@ import {
 } from "@otterflo/ui/components/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
-import { RadioGroup, RadioGroupItem } from "@otterflo/ui/components/radio-group";
 import { toast } from "@otterflo/ui/components/sonner";
-import { TEAM_COLORS, teamGradient, type TeamColor } from "@otterflo/ui/lib/team-colors";
-import { cn } from "@otterflo/ui/lib/utils";
 import { isApiError } from "@/lib/http/errors";
+import { TeamFolderSquare } from "@/features/files/file-icon";
+import { IconPicker, useSetTeamIcon } from "@/features/icons";
 import { TeamInstructionsLine } from "@/features/instructions/team-instructions";
 import { TeamMemoryLine } from "@/features/memory/team-memory-line";
 import { useCreateTeam, useUpdateTeam, type SettingsTeam } from "./api";
-import { normalizeTeamKey, suggestTeamKey, teamKeyProblem, teamNameProblem } from "./team-form";
+import { nextTeamColor, normalizeTeamKey, suggestTeamKey, teamKeyProblem, teamNameProblem } from "./team-form";
 
-export type TeamDialogState = { mode: "create" } | { mode: "edit"; team: SettingsTeam; focus: "name" | "key" };
+export type TeamDialogState = { mode: "create" } | { mode: "edit"; team: SettingsTeam; focus: "name" | "icon" | "key" };
 
 type Errors = Partial<Record<"name" | "key" | "form", string>>;
 
 /**
- * Create a team, or rename, recolor and re-key one (W10). A key another team holds comes back
+ * Create a team, or rename one and change its icon and its key (W10). A key another team holds comes back
  * as 409, shown under the key.
  */
 export function TeamDialog({
@@ -78,12 +77,16 @@ function TeamDialogContent({
   const editing = state.mode === "edit" ? state.team : null;
   const create = useCreateTeam(workspaceId);
   const update = useUpdateTeam(workspaceId);
+  const setTeamIcon = useSetTeamIcon();
   const [name, setName] = useState(editing?.name ?? "");
-  const [color, setColor] = useState<TeamColor>(editing?.color ?? "indigo");
+  const [icon, setIcon] = useState<string | null>(editing?.customIcon ?? null);
+  const [picking, setPicking] = useState(state.mode === "edit" && state.focus === "icon");
   const [key, setKey] = useState(editing?.key ?? "");
   const [errors, setErrors] = useState<Errors>({});
   const keyInput = useRef<HTMLInputElement>(null);
-  const busy = create.isPending || update.isPending;
+  const iconButton = useRef<HTMLButtonElement>(null);
+  const color = nextTeamColor(teams);
+  const busy = create.isPending || update.isPending || setTeamIcon.isPending;
 
   const takenKeys = teams.filter((team) => team.id !== editing?.id).map((team) => team.key);
   const suggestion = editing ? "" : suggestTeamKey(name, takenKeys);
@@ -105,16 +108,19 @@ function TeamDialogContent({
       if (editing) {
         const changes = {
           ...(trimmed !== editing.name ? { name: trimmed } : {}),
-          ...(color !== editing.color ? { color } : {}),
           ...(typedKey !== editing.key ? { key: typedKey } : {}),
         };
         if (Object.keys(changes).length > 0) {
           await update.mutateAsync({ teamId: editing.id, ...changes });
-          toast.success(`Saved ${trimmed}`);
         }
+        const newIcon = icon !== (editing.customIcon ?? null);
+        if (newIcon) await setTeamIcon.mutateAsync({ teamId: editing.id, icon });
+        if (newIcon || Object.keys(changes).length > 0) toast.success(`Saved ${trimmed}`);
         onClose();
       } else {
         const team = await create.mutateAsync({ name: trimmed, color, ...(typedKey ? { key: typedKey } : {}) });
+        // The team folder is there either way; its icon can be picked again. The hook says what went wrong.
+        if (icon) await setTeamIcon.mutateAsync({ teamId: team.id, icon }).catch(() => undefined);
         toast.success(`Created ${team.name}`);
         onCreated(team);
         onClose();
@@ -130,7 +136,7 @@ function TeamDialogContent({
   return (
     <DialogContent
       className="sm:max-w-[480px]"
-      initialFocus={state.mode === "edit" && state.focus === "key" ? keyInput : undefined}
+      initialFocus={state.mode === "edit" ? { name: undefined, icon: iconButton, key: keyInput }[state.focus] : undefined}
     >
       <DialogHeader>
         <DialogTitle>{editing ? `Edit ${editing.name}` : "New team folder"}</DialogTitle>
@@ -149,67 +155,54 @@ function TeamDialogContent({
       >
         <Field data-invalid={errors.name ? true : undefined}>
           <FieldLabel htmlFor="team-name">Name</FieldLabel>
-          <Input
-            id="team-name"
-            autoFocus={!(state.mode === "edit" && state.focus === "key")}
-            autoComplete="off"
-            placeholder="Marketing"
-            maxLength={64}
-            value={name}
-            aria-invalid={errors.name ? true : undefined}
-            onChange={(event) => {
-              setName(event.target.value);
-              if (errors.name) setErrors((previous) => ({ ...previous, name: undefined }));
-            }}
-          />
+          <div className="flex items-center gap-2">
+            <IconPicker
+              folder
+              value={icon}
+              onPick={setIcon}
+              open={picking}
+              onOpenChange={setPicking}
+              trigger={
+                <button ref={iconButton} type="button" aria-label="Change icon" className="shrink-0 rounded-md outline-none hover:opacity-90 focus-visible:bg-accent">
+                  <TeamFolderSquare team={{ ...(editing ?? { color }), customIcon: icon }} size={28} />
+                </button>
+              }
+            />
+            <Input
+              id="team-name"
+              autoFocus={state.mode === "create" || state.focus === "name"}
+              autoComplete="off"
+              placeholder="Marketing"
+              maxLength={64}
+              value={name}
+              aria-invalid={errors.name ? true : undefined}
+              onChange={(event) => {
+                setName(event.target.value);
+                if (errors.name) setErrors((previous) => ({ ...previous, name: undefined }));
+              }}
+            />
+          </div>
           <FieldError>{errors.name}</FieldError>
         </Field>
 
-        <div className="grid grid-cols-[minmax(0,1fr)_128px] gap-4">
-          <Field>
-            <FieldLabel id="team-color-label">Color</FieldLabel>
-            <RadioGroup
-              aria-labelledby="team-color-label"
-              value={color}
-              onValueChange={(value) => setColor(value as TeamColor)}
-              className="flex h-8 items-center gap-2"
-            >
-              {TEAM_COLORS.map((key) => {
-                const swatch = teamGradient(key);
-                return (
-                  <RadioGroupItem
-                    key={key}
-                    value={key}
-                    aria-label={swatch.label}
-                    style={{ backgroundImage: swatch.gradient }}
-                    className={cn(
-                      "size-6 rounded-sm border-transparent transition-[filter] hover:brightness-95 focus-visible:border-transparent focus-visible:brightness-90 data-checked:border-transparent focus-visible:data-checked:border-transparent",
-                      "[&_[data-slot=radio-group-indicator]>span]:size-2",
-                      key === "saffron" && "[&_[data-slot=radio-group-indicator]>span]:bg-foreground",
-                    )}
-                  />
-                );
-              })}
-            </RadioGroup>
-          </Field>
-          <Field data-invalid={errors.key ? true : undefined}>
-            <FieldLabel htmlFor="team-key">Task key</FieldLabel>
-            <Input
-              ref={keyInput}
-              id="team-key"
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={5}
-              placeholder={suggestion || "MKT"}
-              value={key}
-              aria-invalid={errors.key ? true : undefined}
-              onChange={(event) => {
-                setKey(event.target.value.toUpperCase().replace(/[^A-Z]/g, ""));
-                if (errors.key) setErrors((previous) => ({ ...previous, key: undefined }));
-              }}
-            />
-          </Field>
-        </div>
+        <Field data-invalid={errors.key ? true : undefined}>
+          <FieldLabel htmlFor="team-key">Task key</FieldLabel>
+          <Input
+            ref={keyInput}
+            id="team-key"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={5}
+            placeholder={suggestion || "MKT"}
+            value={key}
+            aria-invalid={errors.key ? true : undefined}
+            onChange={(event) => {
+              setKey(event.target.value.toUpperCase().replace(/[^A-Z]/g, ""));
+              if (errors.key) setErrors((previous) => ({ ...previous, key: undefined }));
+            }}
+            className="w-32"
+          />
+        </Field>
         {errors.key ? (
           <FieldError>{errors.key}</FieldError>
         ) : (

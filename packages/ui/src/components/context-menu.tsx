@@ -5,6 +5,7 @@ import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu
 import { cn } from "cn"
 
 import { menuPopupClassName } from "@otterflo/ui/components/dropdown-menu"
+import { afterMenu } from "@otterflo/ui/lib/focus-back"
 import { usePortalContainer } from "@otterflo/ui/lib/portal-container"
 
 /*
@@ -27,6 +28,7 @@ function ContextMenuContent({
   alignOffset = 2,
   side = "right",
   sideOffset = 0,
+  finalFocus,
   ...props
 }: ContextMenuPrimitive.Popup.Props &
   Pick<ContextMenuPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset">) {
@@ -40,7 +42,7 @@ function ContextMenuContent({
         side={side}
         sideOffset={sideOffset}
       >
-        <ContextMenuPrimitive.Popup data-slot="context-menu-content" className={cn(menuPopupClassName, className)} {...props} />
+        <ContextMenuPrimitive.Popup data-slot="context-menu-content" className={cn(menuPopupClassName, className)} finalFocus={afterMenu(finalFocus)} {...props} />
       </ContextMenuPrimitive.Positioner>
     </ContextMenuPrimitive.Portal>
   )

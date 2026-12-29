@@ -10,13 +10,15 @@ import {
   AlertDialogTitle,
 } from "@otterflo/ui/components/alert-dialog";
 import { toast } from "@otterflo/ui/components/sonner";
+import { CUT, showCutText } from "@otterflo/ui/lib/cut-text";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import type { RunState } from "@/features/chats/run-state";
+import { AgentMark } from "./agent-mark";
 import { useLeadAgents, useStopAgents } from "./api";
 import { liveRows } from "./events";
 import { runSwarmFields } from "./parse";
-import { isHiddenHelper, type HelperRow } from "./types";
-import { hiddenRowText, isGoing, rowText, rowWords, stopQuestion } from "./words";
+import { helperKey, isHiddenHelper, type HelperRow } from "./types";
+import { hiddenRowText, isGoing, rowWords, stopQuestion, type RowPerson } from "./words";
 
 /*
  * The stop confirm ("What people see"): stopping a lead stops the subagents it started too, so its
@@ -24,29 +26,25 @@ import { hiddenRowText, isGoing, rowText, rowWords, stopQuestion } from "./words
  * Their saved work stays. A lead with no subagent going stops at once, as any run does.
  */
 
-export interface StopConfirmViewProps {
-  leadAgent: string;
-  /** The agents going now. */
-  rows: readonly HelperRow[];
-}
-
-/** The confirm's list: each agent going, with its task and its state. */
-export function StopConfirmList({ rows }: { rows: readonly HelperRow[] }) {
+/** The confirm's list: each agent going, with its task and how it stands. */
+export function StopConfirmList({ rows, person = null }: { rows: readonly HelperRow[]; person?: RowPerson | null }) {
   return (
-    <ul aria-label="Subagents that stop" className="flex max-h-48 flex-col overflow-y-auto rounded-md border border-border">
-      {rows.map((row, index) =>
-        isHiddenHelper(row) ? (
-          <li key={row.key} className="flex h-8 items-center gap-2 border-b border-border px-2.5 text-xs text-muted-foreground last:border-b-0">
-            {hiddenRowText(row.team)}
-          </li>
-        ) : (
-          <li key={`${row.helper}-${index}`} className="flex h-8 items-center gap-2 border-b border-border px-2.5 text-xs last:border-b-0">
-            <span className="w-14 shrink-0 text-muted-foreground tabular-nums">{row.task.id}</span>
-            <span className="min-w-0 flex-1 truncate text-foreground">{row.task.title}</span>
-            <span className="shrink-0 text-muted-foreground">{rowText(rowWords(row))}</span>
-          </li>
-        ),
-      )}
+    <ul aria-label="Subagents that stop" className="flex min-w-0 flex-col rounded-lg border border-line-raised py-1">
+      {rows.map((row) => (
+        <li key={helperKey(row)} onPointerEnter={showCutText} className="flex min-h-8 min-w-0 items-center gap-2.5 px-3 text-sm">
+          <AgentMark row={row} person={person} />
+          {isHiddenHelper(row) ? (
+            <span className="min-w-0 text-muted-foreground">{hiddenRowText(row.team)}</span>
+          ) : (
+            <>
+              <span {...CUT} className="min-w-0 flex-1 truncate">
+                <span className="text-muted-foreground tabular-nums">{row.task.id}</span> {row.task.title}
+              </span>
+              {row.state === "working" ? null : <span className="shrink-0 text-[12px] leading-4 text-muted-foreground">{rowWords(row, person).label}</span>}
+            </>
+          )}
+        </li>
+      ))}
     </ul>
   );
 }
@@ -61,8 +59,8 @@ export interface StopConfirm {
   stopping: boolean;
 }
 
-/** The stop confirm for a lead, with the agents it started (`rows`, as its card has them). */
-export function useStopConfirm({ runId, leadAgent, rows }: { runId: string | null | undefined; leadAgent: string; rows: readonly HelperRow[] }): StopConfirm {
+/** The stop confirm for a lead, with the agents it started (`rows`, as its card has them). `person`: whom their cards wait for. */
+export function useStopConfirm({ runId, leadAgent, rows, person }: { runId: string | null | undefined; leadAgent: string; rows: readonly HelperRow[]; person?: RowPerson | null }): StopConfirm {
   const { workspace } = useActiveWorkspace();
   const stopAgents = useStopAgents(workspace.id);
   const [open, setOpen] = useState<{ stop?: () => void | Promise<unknown> } | null>(null);
@@ -93,7 +91,7 @@ export function useStopConfirm({ runId, leadAgent, rows }: { runId: string | nul
           <AlertDialogTitle>{stopQuestion(leadAgent, going.length)}</AlertDialogTitle>
           <AlertDialogDescription>Their saved work stays, on their tasks.</AlertDialogDescription>
         </AlertDialogHeader>
-        <StopConfirmList rows={going} />
+        <StopConfirmList rows={going} person={person} />
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
@@ -117,10 +115,12 @@ export function useStopConfirm({ runId, leadAgent, rows }: { runId: string | nul
 
 /** A chat's run: its Stop asks first while agents it started are going. */
 export function useRunStopConfirm(run: Pick<RunState, "runId" | "run" | "swarm">): StopConfirm {
+  const { me } = useActiveWorkspace();
   const leads = Boolean(runSwarmFields(run.run).swarm) || (run.swarm?.order.length ?? 0) > 0;
   const agents = useLeadAgents(run.runId || null, { enabled: leads, live: run.swarm });
   const rows = agents.rows.length ? agents.rows : liveRows(run.swarm);
-  return useStopConfirm({ runId: run.runId, leadAgent: run.run?.agent.name || "The agent", rows });
+  const by = run.run?.startedBy;
+  return useStopConfirm({ runId: run.runId, leadAgent: run.run?.agent.name || "The agent", rows, person: by ? { name: by.name, isViewer: by.userId === me.user.id } : null });
 }
 
 /** A task's running run, by its id: its Stop asks first while agents it started are going. */

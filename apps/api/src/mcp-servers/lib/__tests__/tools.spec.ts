@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createValidationPipe } from '../../../common/lib/validation.js';
 import { UpdateServerDto } from '../../dto/mcp-servers.dto.js';
-import { canonicalJson, listedTool, listedTools, looserTool, planListing, ruleUnder, startingRule, TOOL_STATES, toolHash, toolKind, toolRule } from '../tools.js';
+import { canonicalJson, listedTool, listedTools, looserTool, planListing, ruleUnder, startingRule, TOOL_STATES, toolHash, toolKind, toolRule, toolRuleChanges } from '../tools.js';
 
 const tool = (name: string, extra: Record<string, unknown> = {}) => listedTool({ name, description: `Does ${name}.`, inputSchema: { type: 'object' }, ...extra })!;
 
@@ -80,6 +80,32 @@ describe('custom plugins: tools', () => {
     expect(looserTool(waits, { ...waits, state: 'active' })).toBe(true);
     // Off now either way, but reviewed later it would run.
     expect(looserTool(waits, { ...waits, rule: null })).toBe(true);
+  });
+
+  it('says what changed for agents in its tools, under the workspace’s policy', () => {
+    type Tool = Parameters<typeof toolRuleChanges>[0][number];
+    const named = (name: string, extra: Partial<Tool> = {}): Tool => ({ name, title: null, state: 'active', rule: null, annotations: {}, ...extra });
+    const said = (before: Tool[], after: Tool[], policy: Partial<Parameters<typeof toolRuleChanges>[2]> = {}) =>
+      toolRuleChanges(before, after, { before: policy.before ?? {}, after: policy.after ?? policy.before ?? {} }).map((one) => `${one.label}: ${one.from} → ${one.to}`);
+
+    // By its title, else its name; what it starts with counts, and saying it again is no change.
+    expect(toolRuleChanges([named('search', { title: 'Find contacts' })], [named('search', { title: 'Find contacts', rule: 'off' })], { before: {}, after: {} })).toEqual([
+      { ability: null, api: 'search', label: 'Find contacts', from: 'allowed', to: 'off' },
+    ]);
+    expect(said([named('delete', { annotations: { destructiveHint: true } }), named('move', { rule: 'ask' })], [named('delete', { annotations: { destructiveHint: true }, rule: 'ask' }), named('move')])).toEqual(['move: ask → allowed']);
+    // Off until it is reviewed, whatever its rule is or the policy says; the review is the change.
+    const waits = named('export', { state: 'suspicious' });
+    expect(said([waits], [{ ...waits, rule: 'ask' }])).toEqual([]);
+    expect(said([waits], [waits], { after: { export: { kind: 'lock', rule: 'ask' } } })).toEqual([]);
+    expect(said([waits], [named('export', { rule: 'allowed' })], { before: { export: { kind: 'floor', rule: 'ask' } } })).toEqual(['export: off → ask']);
+    // A tool that came or went is none.
+    expect(said([named('search')], [named('export', { rule: 'off' })])).toEqual([]);
+    // A name every object knows is a tool's name like any other.
+    expect(said([named('constructor')], [named('constructor', { rule: 'ask' })])).toEqual(['constructor: allowed → ask']);
+    // The policy alone, in the tools' order.
+    const both = [named('search'), named('move', { rule: 'ask' })];
+    expect(said(both, both, { after: { move: { kind: 'lock', rule: 'off' }, search: { kind: 'floor', rule: 'needs_approval' } } })).toEqual(['search: allowed → needs_approval', 'move: ask → off']);
+    expect(said(both, both, { before: { move: { kind: 'floor', rule: 'ask' } }, after: {} })).toEqual([]);
   });
 
   it('plans a listing: new tools active when trusted, pending otherwise; changed ones pending; poisoned ones suspicious', () => {

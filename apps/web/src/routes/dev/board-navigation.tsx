@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,6 +17,7 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
 } from "@otterflo/ui/components/dropdown-menu";
+import { OtterFace } from "@otterflo/ui/components/otter-face";
 import { Separator } from "@otterflo/ui/components/separator";
 import {
   Sidebar,
@@ -34,30 +36,24 @@ import {
   SidebarTitle,
 } from "@otterflo/ui/components/sidebar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import {
   Add01Icon,
   ArrowDown01Icon,
   ArrowRight01Icon,
-  ChartIncreaseIcon,
-  CheckListIcon,
   CommandIcon,
   Delete02Icon,
-  Folder01Icon,
   HistoryIcon,
-  Home01Icon,
   HugeiconsIcon,
   Link01Icon,
   Logout01Icon,
-  Megaphone01Icon,
   PencilEdit02Icon,
   Settings01Icon,
-  SourceCodeIcon,
   Sun03Icon,
   TaskDone01Icon,
   UserAdd01Icon,
 } from "@otterflo/ui/lib/icons";
-import { OtterAgentIcon } from "@otterflo/ui/components/agent-tile";
+import { TeamFolderSquare } from "@/features/files/file-icon";
+import { ProjectsIcon, TasksIcon } from "@/features/tasks/work-icons";
 import { BoardBody, Caption, Group, PinnedExamplesContext } from "./gallery-kit";
 
 function TabsSpecimens() {
@@ -180,8 +176,8 @@ function ContextMenu() {
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem>
-            <OtterAgentIcon />
-            Ask an agent
+            <OtterFace size={16} />
+            Ask Otterflo
             <DropdownMenuShortcut>⌘J</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuItem>
@@ -218,10 +214,10 @@ function ContextMenu() {
 }
 
 const TEAMS = [
-  { name: "General", color: "saffron", icon: Home01Icon },
-  { name: "Marketing", color: "indigo", icon: Megaphone01Icon, open: true },
-  { name: "Sales", color: "violet", icon: ChartIncreaseIcon },
-  { name: "Development", color: "magenta", icon: SourceCodeIcon },
+  { name: "General", color: "saffron", icon: "home" },
+  { name: "Marketing", color: "indigo", icon: "megaphone", open: true },
+  { name: "Sales", color: "violet", icon: "chart" },
+  { name: "Development", color: "magenta", icon: "code" },
 ] as const;
 
 function TasksPanel() {
@@ -260,21 +256,21 @@ function TasksPanel() {
                         strokeWidth={1.75}
                         className="size-3.5! w-4"
                       />
-                      <TeamSquare color={team.color} icon={team.icon} size={16} />
+                      <TeamFolderSquare team={team} />
                       <span>{team.name}</span>
                     </SidebarMenuButton>
                     {"open" in team ? (
                       <SidebarMenuSub>
                         <SidebarMenuSubItem>
                           <SidebarMenuSubButton href="#tasks" isActive>
-                            <HugeiconsIcon icon={CheckListIcon} strokeWidth={1.5} />
+                            <TasksIcon />
                             <span>Tasks</span>
                           </SidebarMenuSubButton>
                           <SidebarMenuBadge>9</SidebarMenuBadge>
                         </SidebarMenuSubItem>
                         <SidebarMenuSubItem>
                           <SidebarMenuSubButton href="#projects" className="font-medium">
-                            <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
+                            <ProjectsIcon />
                             <span>Projects</span>
                           </SidebarMenuSubButton>
                           <SidebarMenuBadge>3</SidebarMenuBadge>
@@ -294,7 +290,7 @@ function TasksPanel() {
                 ].map(([name, count]) => (
                   <SidebarMenuItem key={name}>
                     <SidebarMenuButton className={name === "Q1 renewals" ? "bg-sidebar-accent font-medium" : "font-medium"}>
-                      <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
+                      <ColorIcon name="project" />
                       <span>{name}</span>
                     </SidebarMenuButton>
                     <SidebarMenuBadge>{count}</SidebarMenuBadge>
@@ -312,7 +308,7 @@ function TasksPanel() {
 export function NavigationBoard() {
   return (
     <BoardBody>
-      <Group title="Tabs" note="The selected tab is blue. Segmented tabs (28) switch views of one thing; line tabs (32) sit on a panel edge.">
+      <Group title="Tabs" note="The open tab is raised or underlined, at the same weight. Segmented tabs (28) switch views of one thing; line tabs (32) sit on a panel edge.">
         <TabsSpecimens />
       </Group>
       <Group title="Dropdown and context menu" note="Radius 10 with a 4px inset, so items are 6. Items are 26 at 13px. Icons muted, shortcuts right, destructive last.">
@@ -321,11 +317,11 @@ export function NavigationBoard() {
           <ContextMenu />
         </div>
       </Group>
-      <Group title="Sidebar" note="The side panel on the sidebar gray: a 32 header, 26 rows at 13px, 12px section labels. The open view is tinted.">
+      <Group title="Sidebar" note="The side panel on the sidebar gray: a 32 header, 26 rows at 13px, 12px section labels. The open view is gray.">
         <div className="flex flex-wrap items-start gap-8">
           <TasksPanel />
           <div className="flex max-w-[280px] flex-col gap-2 text-xs text-muted-foreground">
-            <span>Rows: My tasks (medium), team rows with chevron and team square, a selected sub-row with its count in indigo.</span>
+            <span>Rows: My tasks (medium), team rows with chevron and icon, a selected sub-row with its count.</span>
             <Separator />
             <span>"Q1 renewals" shows the hover fill.</span>
           </div>

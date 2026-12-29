@@ -88,9 +88,9 @@ export function CadViewport(props: Props) {
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(frame);
-    // Light, dark and the color themes switch on <html>: read the colors again.
+    // Light and dark switch on <html>: read the colors again.
     const themes = new MutationObserver(() => made.setPalette(readPalette(frame)));
-    themes.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "style"] });
+    themes.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
     const stopView = made.onViewChange((preset) => latest.current.onViewChange(preset));
     setScene(made);
     return () => {
@@ -183,7 +183,7 @@ export function CadViewport(props: Props) {
       ref={frameRef}
       className={cn(
         "relative min-h-0 min-w-0 flex-1 overflow-hidden outline-none",
-        "[--cad-edge:#1d2129] [--cad-grid-major:var(--border-focus)] [--cad-grid:var(--border)] [--cad-select:var(--primary)] dark:[--cad-edge:#0b0c0e] dark:[--cad-select:var(--link)]",
+        "[--cad-edge:#1d2129] [--cad-grid-major:var(--line-number)] [--cad-grid:var(--border)] [--cad-select:var(--link)] dark:[--cad-edge:#0b0c0e]",
         props.measuring && "cursor-crosshair",
         props.className,
       )}
@@ -218,13 +218,13 @@ export function CadViewport(props: Props) {
                 textAnchor="middle"
                 dominantBaseline="central"
                 fill="currentColor"
-                stroke="var(--cad-halo)"
+                stroke="var(--canvas)"
                 strokeWidth={4}
                 strokeLinejoin="round"
                 paintOrder="stroke"
                 fontSize={11}
                 fontWeight={500}
-                className="[--cad-halo:var(--muted)] [font-variant-numeric:tabular-nums] dark:[--cad-halo:var(--sidebar)]"
+                className="tabular-nums"
               >
                 {formatMillimeters(line.value)}
               </text>
@@ -271,7 +271,7 @@ function MeasureChip({ scene, a, b }: { scene: CadScene; a: Vec3; b: Vec3 }) {
   const delta = sub(b, a).map((v) => Math.abs(v));
   return (
     <div
-      className="pointer-events-none absolute flex -translate-x-1/2 -translate-y-[calc(100%+10px)] flex-col items-center rounded-md border border-border bg-popover px-2 py-1 text-popover-foreground shadow-popover"
+      className="pointer-events-none absolute flex -translate-x-1/2 -translate-y-[calc(100%+10px)] flex-col items-center rounded-md border border-line-raised bg-popover px-2 py-1 text-popover-foreground shadow-popover"
       style={{ left: (pa.x + pb.x) / 2, top: (pa.y + pb.y) / 2 }}
     >
       <span className="text-xs font-semibold tabular-nums">{formatMillimeters(distance(a, b))}</span>

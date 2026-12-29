@@ -8,9 +8,11 @@ import type { RoutineDto } from '../dto/routines.dto.js';
 import type { CombineRoutinesDto, CopyGroupDto } from '../dto/routine-lanes.dto.js';
 import { Routine } from '../entities/routine.entity.js';
 import { asLaneTemplate, type CopyCandidate, copyDifference, groupCopies, LANE_TASK_ACTION, nameWithoutFolder } from '../lib/lanes.js';
+import { lockRoutine } from '../lib/routine-lock.js';
 import { LIMITS } from '../lib/routine-types.js';
+import { byActor, recordVersion } from '../lib/routine-versions.js';
 import { RoutineFoldersService, type TeamFolder } from './routine-folders.service.js';
-import { lockRoutine, RoutinesService } from './routines.service.js';
+import { RoutinesService } from './routines.service.js';
 
 /**
  * Combining copies (contracts/routines.md, "Combining copies"): a person's routines that differ
@@ -100,13 +102,15 @@ export class RoutineCopiesService {
 
   /** Pauses the copies as combined into `into`, each under its lock, if they are still the caller's and not combined already. */
   private async pauseCopies(tx: EntityManager, actor: Actor, copies: CopyCandidate[], into: Routine): Promise<void> {
-    for (const copy of copies) {
+    // In the order of their ids, as everything that locks several routines does.
+    for (const copy of [...copies].sort((a, b) => (a.id < b.id ? -1 : 1))) {
       await lockRoutine(tx, copy.id);
       const fresh = await tx.findOneBy(Routine, { id: copy.id });
       if (!fresh || fresh.ownerId !== actor.userId) throw conflict(`${copy.name} changed hands meanwhile, so it wasn't combined. Try again.`);
       // `into` was made from what the copy was when it was read.
       if (!fresh.combinedIntoId && fresh.updatedAt.getTime() !== copy.updatedAt.getTime()) throw conflict(`${copy.name} changed meanwhile, so it wasn't combined. Try again.`);
       if (fresh.combinedIntoId) throw conflict(`${copy.name} was combined into another routine meanwhile.`);
+      await recordVersion(tx, { routine: fresh, kind: 'paused', reason: 'combined', by: byActor(actor) });
     }
     await tx.update(
       Routine,

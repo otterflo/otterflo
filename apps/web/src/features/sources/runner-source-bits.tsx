@@ -1,26 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { Link } from "@tanstack/react-router";
+import { useState, type FormEvent } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { FieldError } from "@otterflo/ui/components/field";
+import { RadioCard, RadioCardIndicator, RadioGroup } from "@otterflo/ui/components/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { toast } from "@otterflo/ui/components/sonner";
-import {
-  Alert02Icon,
-  CloudIcon,
-  Copy01Icon,
-  File01Icon,
-  GlobeIcon,
-  HugeiconsIcon,
-  LockKeyIcon,
-  RefreshIcon,
-  ServerStack01Icon,
-  Shield01Icon,
-  UserIcon,
-  type IconSvgElement,
-} from "@otterflo/ui/lib/icons";
+import { Tag } from "@otterflo/ui/components/tag";
+import { Alert02Icon, CloudIcon, GlobeIcon, HugeiconsIcon, ServerStack01Icon, Tick02Icon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useRunners } from "@/features/runners/api";
+import { runnersAt } from "@/features/runners/routes";
 import { RunnerMark } from "@/features/runners/runner-mark";
 import { INSTALLED_RUNNER, sourcesFilePath, sourcesSnippet, type SourceSettings } from "@/features/runners/setup-commands";
 import { presenceOf } from "@/features/runners/status";
@@ -31,12 +22,11 @@ import type { ConnectFrom, ConnectFromChoice } from "./connect-from";
 import { ConnectionField } from "./connection-form";
 import { queryErrorText } from "./errors";
 import { RUNNER_LOGIN, runnerProblem, sourceRunnerState, type SourceRunnerState } from "./runner-source";
-import { DatabaseTile } from "./source-bits";
+import { CopyButton } from "./source-bits";
 
 /*
- * Databases a remote runner serves (W103, W104): where the connection lives (Otterflo or a
- * runner), the runner picker, the entry for the runner's sources file, and the fix for a source
- * whose runner was removed or is offline.
+ * Databases that a runner of the workspace's own serves: where the connection is kept (Otterflo or a runner),
+ * which runner, the entry for that runner's sources file, and what helps when the runner is gone.
  */
 
 export type { ConnectFrom } from "./connect-from";
@@ -44,50 +34,31 @@ export type { ConnectFrom } from "./connect-from";
 const CHOICE_ICONS: Record<ConnectFromChoice["icon"], IconSvgElement> = { cloud: CloudIcon, globe: GlobeIcon, server: ServerStack01Icon };
 
 /**
- * W104's two cards, in the order `connectFromOffer` gives (./connect-from.ts): Otterflo keeps the
- * connection, or a runner does and the password stays there. Hosted Otterflo names them for
- * where the database is, the runner first.
+ * The two ways to reach a database, in the order `connectFromOffer` gives (./connect-from.ts): Otterflo keeps
+ * the connection, or a runner does and the password stays there. Hosted Otterflo names them for where the
+ * database is, the runner first.
  */
 export function ConnectFromCards({ choices, value, onChange }: { choices: readonly ConnectFromChoice[]; value: ConnectFrom; onChange: (next: ConnectFrom) => void }) {
-  const cards = choices.map((choice) => ({ ...choice, icon: CHOICE_ICONS[choice.icon], note: choice.lock ? LockKeyIcon : null }));
   return (
-    <div role="radiogroup" aria-label="Connect from" className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-      {cards.map((card) => {
-        const checked = card.id === value;
-        return (
-          <label
-            key={card.id}
-            className={cn(
-              "flex cursor-default items-start gap-3 rounded-xl border px-3.5 py-3 transition-colors",
-              checked
-                ? "border-primary bg-tint has-[:focus-visible]:bg-tint-hover"
-                : "border-border bg-background hover:bg-accent has-[:focus-visible]:border-border-focus has-[:focus-visible]:bg-accent",
-            )}
-          >
-            <input type="radio" className="sr-only" name="connect-from" value={card.id} checked={checked} onChange={() => onChange(card.id)} />
-            <span
-              aria-hidden
-              className={cn(
-                "mt-0.5 flex size-3.5 shrink-0 items-center justify-center rounded-full border",
-                checked ? "border-primary bg-primary" : "border-border-focus",
-              )}
-            >
-              {checked ? <span className="size-1.5 rounded-full bg-white" /> : null}
-            </span>
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span className={cn("flex items-center gap-1.5 text-sm font-semibold", checked ? "text-tint-foreground" : "text-foreground")}>
-                <HugeiconsIcon icon={card.icon} strokeWidth={1.75} aria-hidden className="size-4" />
-                {card.title}
+    <RadioGroup aria-label="Connect from" value={value} onValueChange={(next) => onChange(next as ConnectFrom)} className="grid-cols-1 @min-[560px]/page:grid-cols-2">
+      {choices.map(({ id, title, body, icon }) => (
+        <RadioCard key={id} value={id} className="flex-row items-start gap-3 rounded-xl px-4 py-3">
+          <HugeiconsIcon icon={CHOICE_ICONS[icon]} strokeWidth={1.75} aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="text-sm text-foreground">{title}</span>
+            <span className="text-xs text-muted-foreground">{body}</span>
+          </span>
+          {/* Its room is there before it is chosen, so the words don't move. */}
+          <span className="mt-0.5 flex size-4 shrink-0">
+            <RadioCardIndicator>
+              <span className="flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground">
+                <HugeiconsIcon icon={Tick02Icon} strokeWidth={3} aria-hidden className="size-2.5" />
               </span>
-              <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                {card.note ? <HugeiconsIcon icon={card.note} strokeWidth={1.75} aria-hidden className="size-3" /> : null}
-                {card.body}
-              </span>
-            </span>
-          </label>
-        );
-      })}
-    </div>
+            </RadioCardIndicator>
+          </span>
+        </RadioCard>
+      ))}
+    </RadioGroup>
   );
 }
 
@@ -96,7 +67,7 @@ function RunnerLabel({ runner }: { runner: Runner }) {
   const presence = presenceOf(runner);
   return (
     <span className="flex min-w-0 items-center gap-2">
-      <RunnerMark name={runner.name} presence={presence} />
+      <RunnerMark presence={presence} />
       <span className="truncate">{runner.name}</span>
       {presence === "never" ? (
         <span className="shrink-0 text-xs text-muted-foreground">Hasn’t connected yet</span>
@@ -107,35 +78,29 @@ function RunnerLabel({ runner }: { runner: Runner }) {
   );
 }
 
-/**
- * The runner a database goes through. One that never connected can't be picked: Otterflo can't
- * reach it yet. `exclude` leaves a runner out (the one a source has now).
- */
+/** The runner a database goes through. One that never connected can't be picked: Otterflo can't reach it yet. */
 export function RunnerSelect({
   runners,
   value,
   onChange,
-  exclude,
   id,
   className,
 }: {
   runners: readonly Runner[];
   value: string | null;
   onChange: (runnerId: string) => void;
-  exclude?: string | null;
   id?: string;
   className?: string;
 }) {
-  const shown = runners.filter((runner) => runner.id !== exclude);
-  const items = Object.fromEntries(shown.map((runner) => [runner.id, runner.name]));
-  const current = shown.find((runner) => runner.id === value);
+  const items = Object.fromEntries(runners.map((runner) => [runner.id, runner.name]));
+  const current = runners.find((runner) => runner.id === value);
   return (
     <Select value={value} items={items} onValueChange={(next) => next && onChange(String(next))}>
       <SelectTrigger id={id} aria-label="Runner" className={cn("h-8 w-full", className)}>
         <SelectValue placeholder="Pick a runner">{() => (current ? <RunnerLabel runner={current} /> : <span className="text-muted-foreground">Pick a runner</span>)}</SelectValue>
       </SelectTrigger>
       <SelectContent>
-        {shown.map((runner) => (
+        {runners.map((runner) => (
           <SelectItem key={runner.id} value={runner.id} disabled={!runner.lastSeenAt}>
             <RunnerLabel runner={runner} />
           </SelectItem>
@@ -150,19 +115,11 @@ export function firstServingRunner(runners: readonly Runner[]): Runner | null {
   return runners.find((runner) => runner.status === "online" && runner.lastSeenAt) ?? runners.find((runner) => runner.lastSeenAt) ?? null;
 }
 
-function copy(text: string, what: string) {
-  void navigator.clipboard
-    .writeText(text)
-    .then(() => toast.success(`${what} copied`))
-    .catch(() => toast.error(`Couldn't copy the ${what.toLowerCase()}. Select it instead.`));
-}
-
 /**
- * The runner's sources file with this database in it (W104): the file's path and Copy, the entry
- * keyed by the source's id, then where the password is and which login it uses. Before the source
- * is saved it has no id: `onSave` saves it, and the id fills in. `installed`: a runner the one
- * command installed (hosted Otterflo's way in), with its files where the script puts them and its
- * password in its settings file, read when it starts.
+ * This database's entry in the runner's sources file: where the file is and Copy, the entry under the database's
+ * id, then where the password is and which login it uses. Before it is saved it has no id: `onSave` saves it, and
+ * the id fills in. `installed`: a runner the one command installed (hosted Otterflo's way in), with its files
+ * where the script puts them and its password in its settings file, read when it starts.
  */
 export function SourcesSnippet({
   sourceId,
@@ -177,115 +134,74 @@ export function SourcesSnippet({
   saving?: boolean;
   installed?: boolean;
 }) {
-  const text = sourceId ? sourcesSnippet(sourceId, settings) : "";
-  const id = sourceId ?? "…";
   const path = installed ? INSTALLED_RUNNER.sourcesFile : sourcesFilePath("macos");
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-col overflow-hidden rounded-xl border border-border">
-        <div className="flex h-10 items-center gap-2 border-b border-border bg-background pr-1.5 pl-3">
-          <HugeiconsIcon icon={File01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <code className="min-w-0 flex-1 truncate text-xs text-foreground">{path}</code>
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-col overflow-hidden rounded-xl border border-line-raised">
+        <div className="flex min-h-11 items-center gap-2 bg-background py-1.5 pr-2 pl-4">
+          <code title={path} className="min-w-0 flex-1 truncate font-mono text-[12px] text-foreground">
+            {path}
+          </code>
           {sourceId ? (
-            <Button variant="outline" size="sm" shortcut="shift+mod+c" onClick={() => copy(text, "Settings")}>
-              <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3" />
-              Copy
-            </Button>
+            <CopyButton text={sourcesSnippet(sourceId, settings)} what="settings" shortcut="shift+mod+c" />
           ) : onSave ? (
-            <Button size="sm" loading={saving} onClick={onSave}>
+            <Button variant="outline" size="sm" loading={saving} onClick={onSave}>
               Save it to get its id
             </Button>
           ) : null}
         </div>
-        <pre className="overflow-x-auto bg-[#0E0F12] px-4 py-3.5 font-mono text-xs leading-[21px] text-[#E8E8EC] dark:bg-[#121314]">
-          <span className="block">{`{ "sources": {`}</span>
-          <span className="block">
-            {"  "}
-            <span className={sourceId ? "text-[#9BABFD]" : "text-[#8E8E96]"}>{JSON.stringify(id)}</span>
-            {": {"}
-          </span>
-          <span className="block">
-            {`    "host": ${JSON.stringify(settings.host)}, "port": ${settings.port}, "database": ${JSON.stringify(settings.database)},`}
-          </span>
-          <span className="block">
-            {`    "user": ${JSON.stringify(settings.user)}, `}
-            <span className="text-[#FBBF24]">{`"passwordEnv": ${JSON.stringify(settings.passwordEnv)}`}</span>
-            {`, "sslMode": ${JSON.stringify(settings.sslMode)}`}
-          </span>
-          <span className="block">{"  }"}</span>
-          <span className="block">{"} }"}</span>
+        <pre tabIndex={0} aria-label="The entry" className="overflow-x-auto bg-commands px-4 py-3 font-mono text-[12px] leading-5 text-commands-foreground outline-none">
+          {sourcesSnippet(sourceId ?? "…", settings)}
         </pre>
       </div>
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        <span className="flex items-center gap-1.5">
-          <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="size-3" />
-          Password in <code className="text-foreground">{settings.passwordEnv}</code>
+      <ul className="flex flex-col gap-0.5 text-xs text-muted-foreground [&_code]:font-mono [&_code]:text-[12px] [&_code]:text-foreground">
+        <li>
+          The password goes in <code>{settings.passwordEnv}</code> {installed ? <>in <code>{INSTALLED_RUNNER.envFile}</code>.</> : "on that machine."}
           {installed ? (
             <>
-              in <code className="text-foreground">{INSTALLED_RUNNER.envFile}</code>
+              {" "}
+              Then run <code>{INSTALLED_RUNNER.restart}</code>
             </>
-          ) : (
-            "on that machine"
-          )}
-        </span>
-        {installed ? (
-          <span className="flex items-center gap-1.5">
-            <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.75} aria-hidden className="size-3" />
-            Then <code className="font-mono text-2xs text-foreground">{INSTALLED_RUNNER.restart}</code>
-          </span>
-        ) : null}
-        <span className="flex items-center gap-1.5">
-          <HugeiconsIcon icon={UserIcon} strokeWidth={1.75} aria-hidden className="size-3" />
-          Login <code className="text-foreground">{settings.user || RUNNER_LOGIN}</code>
-        </span>
-        {sourceId ? <SetupScriptLink sourceId={sourceId} /> : null}
-      </p>
+          ) : null}
+        </li>
+        <li>
+          It signs in as <code>{settings.user || RUNNER_LOGIN}</code>.{sourceId ? <SetupScriptLink sourceId={sourceId} /> : null}
+        </li>
+      </ul>
     </div>
   );
 }
 
-/** Copies the setup script (GET /v1/plugins/databases/:id/setup-script): it names `otterflo_reader`. */
+/** Copies the script that makes that login (GET /v1/plugins/databases/:id/setup-script). */
 function SetupScriptLink({ sourceId }: { sourceId: string }) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
+  async function copy() {
+    setBusy(true);
+    try {
+      await navigator.clipboard.writeText(await queryClient.fetchQuery(setupScriptQuery(sourceId)));
+      toast.success("Setup script copied");
+    } catch (error) {
+      toast.error("Couldn’t copy the setup script", { description: queryErrorText(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
-    <button
-      type="button"
-      disabled={busy}
-      className="rounded-sm font-medium text-link outline-none hover:underline focus-visible:underline disabled:opacity-60"
-      onClick={() => {
-        setBusy(true);
-        queryClient
-          .fetchQuery(setupScriptQuery(sourceId))
-          .then((script) => copy(script, "Setup script"))
-          .catch((error: unknown) => toast.error("Couldn't get the setup script", { description: queryErrorText(error) }))
-          .finally(() => setBusy(false));
-      }}
-    >
-      Setup script
-    </button>
+    <>
+      {" "}
+      <button type="button" disabled={busy} onClick={() => void copy()} className="rounded-sm text-link outline-none hover:underline focus-visible:underline disabled:opacity-60">
+        Copy the script that makes it
+      </button>
+    </>
   );
 }
 
-/** The tone of the Unreachable badge: warning, as W103's tree draws it. */
-export function UnreachableBadge({ className, compact = false }: { className?: string; compact?: boolean }) {
-  // The tree's trailing slot holds one 16px signal: the triangle alone there, named for hover and screen readers.
-  if (compact) {
-    return (
-      <span role="img" aria-label="Unreachable" title="Unreachable" className={cn("inline-flex size-4 shrink-0 items-center justify-center text-warning", className)}>
-        <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="size-3.5" />
-      </span>
-    );
-  }
+/** In the side panel: a database that can't be reached. Its page says why. */
+export function Unreachable({ className }: { className?: string }) {
   return (
-    <span
-      className={cn(
-        "inline-flex h-[18px] shrink-0 items-center gap-1 rounded-sm bg-warning/12 px-1.5 text-2xs font-medium whitespace-nowrap text-warning",
-        className,
-      )}
-    >
-      <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="size-3" />
-      Unreachable
+    <span role="img" aria-label="Can’t be reached" title="Can’t be reached" className={cn("inline-flex size-4 shrink-0 items-center justify-center text-destructive", className)}>
+      <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="size-3.5" />
     </span>
   );
 }
@@ -302,35 +218,43 @@ export function useSourceRunner(source: Pick<Source, "runner" | "status" | "stat
   return { state: sourceRunnerState(source, listed), runners, manage: allowed };
 }
 
+const lateWords = (state: SourceRunnerState, manage: boolean): string => {
+  if (state === "offline") return manage ? "Nobody can use it until the runner is back. Start it again on its machine, or give the database another one." : "Nobody can use it until the runner is back. An owner or admin can start it again.";
+  return manage ? "Nobody can use it until another runner serves it, or Otterflo keeps its connection." : "Nobody can use it until an owner or admin gives it another one.";
+};
+
 /**
- * W103: a database whose runner was removed or is offline. Owners and admins give it another
- * runner ("Move it") or go back to a connection Otterflo keeps; everyone else sees that it is
- * unreachable, and who can fix it.
+ * A database whose runner was removed or is offline: what that means and, for owners and admins, the two ways
+ * out. Another runner serves it, or Otterflo keeps its connection.
  */
 export function RunnerFixCard({ source, className }: { source: Source; className?: string }) {
   const { workspace } = useActiveWorkspace();
   const { state, runners, manage } = useSourceRunner(source);
   const update = useUpdateSource(workspace.id);
   const others = runners.filter((runner) => runner.id !== source.runner?.id);
-  const [runnerId, setRunnerId] = useState<string | null>(() => firstServingRunner(others)?.id ?? null);
-  const [withConnection, setWithConnection] = useState(false);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(false);
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
-  const picked = others.find((runner) => runner.id === runnerId) ?? null;
-  const headline = runnerProblem(source, state) ?? source.statusMessage ?? "Its runner can't reach it";
+  const picked = others.find((runner) => runner.id === (chosen ?? firstServingRunner(others)?.id)) ?? null;
+  const turn = (toConnection: boolean) => {
+    setConnecting(toConnection);
+    setProblem(null);
+  };
 
   async function move() {
     if (!picked) return;
     setProblem(null);
     try {
       await update.mutateAsync({ sourceId: source.id, runnerId: picked.id });
-      toast.success(`${source.name} goes through ${picked.name} now`, { description: "Add its settings to that runner's sources file, then check it." });
+      toast.success(`${source.name} goes through ${picked.name} now`, { description: "Add its settings to that runner’s sources file, then check it." });
     } catch (error) {
       setProblem(queryErrorText(error));
     }
   }
 
-  async function saveConnection() {
+  async function connect(event: FormEvent) {
+    event.preventDefault();
     const parsed = parseConnectionString(text);
     if ("problem" in parsed) {
       setProblem(parsed.problem);
@@ -339,128 +263,122 @@ export function RunnerFixCard({ source, className }: { source: Source; className
     setProblem(null);
     try {
       await update.mutateAsync({ sourceId: source.id, runnerId: null, connection: connectionInput(parsed) });
-      toast.success(`Otterflo keeps ${source.name}'s connection now`, { description: "Check it before anyone queries it." });
+      toast.success(`Otterflo keeps the connection of ${source.name} now`, { description: "Check it before anyone uses it." });
     } catch (error) {
       setProblem(queryErrorText(error));
     }
   }
 
   return (
-    <section
-      aria-label={`${source.name}: unreachable`}
-      className={cn("flex w-full max-w-[520px] flex-col gap-3 rounded-xl border border-warning/40 bg-warning/4 p-3.5", className)}
-    >
-      <div className="flex items-start gap-2.5">
-        <DatabaseTile size={28} />
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
-            {source.name}
-            <span className="font-normal text-muted-foreground">·</span>
-            Unreachable
-          </span>
-          <span className="text-xs text-muted-foreground">{headline}</span>
+    <section aria-label={`${source.name} can’t be reached`} className={cn("flex w-full min-w-0 items-start gap-3 rounded-xl border border-line-raised bg-background px-4 py-3", className)}>
+      <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
+        <div className="flex flex-col gap-0.5">
+          <p className="text-sm wrap-anywhere text-foreground">{runnerProblem(source, state) ?? source.statusMessage ?? "Its runner can’t reach it"}</p>
+          <p className="text-xs text-muted-foreground">{lateWords(state, manage)}</p>
         </div>
+        {!manage ? null : connecting ? (
+          <form className="flex flex-col gap-2" onSubmit={(event) => void connect(event)}>
+            <ConnectionField id={`fix-connection-${source.id}`} label="Connection string" value={text} onChange={setText} invalid={Boolean(problem)} />
+            {problem ? <FieldError>{problem}</FieldError> : null}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="submit" size="sm" variant="outline" loading={update.isPending}>
+                Save the connection
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => turn(false)}>
+                Back
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {others.length ? (
+                <>
+                  <div className="w-52 max-w-full">
+                    <RunnerSelect runners={others} value={picked?.id ?? null} onChange={setChosen} className="h-6" />
+                  </div>
+                  <Button size="sm" variant="outline" disabled={!picked} loading={update.isPending} onClick={() => void move()}>
+                    Move it
+                  </Button>
+                </>
+              ) : (
+                <Button size="sm" variant="outline" nativeButton={false} render={<Link {...runnersAt("plugins").add()} />}>
+                  Add a runner
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => turn(true)}>
+                Use a connection instead
+              </Button>
+            </div>
+            {problem ? <FieldError>{problem}</FieldError> : null}
+          </div>
+        )}
       </div>
-
-      {!manage ? (
-        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-          Owners and admins can fix this.
-        </p>
-      ) : withConnection ? (
-        <div className="flex flex-col gap-2">
-          <span className="text-xs text-muted-foreground">Otterflo keeps the connection instead, encrypted</span>
-          <ConnectionField id={`fix-connection-${source.id}`} value={text} onChange={setText} invalid={Boolean(problem)} />
-          {problem ? <FieldError>{problem}</FieldError> : null}
-          <div className="flex items-center gap-2">
-            <Button size="sm" loading={update.isPending} onClick={() => void saveConnection()}>
-              Save the connection
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setWithConnection(false)}>
-              Back
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-2">
-          <label htmlFor={`fix-runner-${source.id}`} className="text-xs text-muted-foreground">
-            {state === "offline" ? "Give it another runner, or start this one again" : "Give it another runner"}
-          </label>
-          {others.length ? (
-            <RunnerSelect id={`fix-runner-${source.id}`} runners={others} value={runnerId} onChange={setRunnerId} />
-          ) : (
-            <p className="text-xs text-muted-foreground">No other runner yet. Add one in Settings › Runners, or use a connection.</p>
-          )}
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <HugeiconsIcon icon={File01Icon} strokeWidth={1.75} aria-hidden className="size-3 shrink-0" />
-            Add its settings to that runner’s <code className="text-foreground">sources.json</code>
-          </p>
-          {problem ? <FieldError>{problem}</FieldError> : null}
-          <div className="flex items-center gap-2">
-            <Button size="sm" disabled={!picked} loading={update.isPending} onClick={() => void move()}>
-              Move it
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setWithConnection(true)}>
-              Use a connection instead
-            </Button>
-          </div>
-        </div>
-      )}
     </section>
   );
 }
 
 /**
- * Access's Connection section for a database a runner serves: which runner, and Move to another.
- * The connection itself lives in that runner's sources file, never here.
+ * The connection of a database that a runner serves: which runner, and another one for it. The connection itself
+ * is in that runner's sources file, never here.
  */
-export function ServedByRunner({ source, children }: { source: Source; children?: ReactNode }) {
+export function ServedByRunner({ source }: { source: Source }) {
   const { workspace } = useActiveWorkspace();
   const { state, runners } = useSourceRunner(source);
   const update = useUpdateSource(workspace.id);
   const current = runners.find((runner) => runner.id === source.runner?.id) ?? null;
+  const others = runners.filter((runner) => runner.id !== source.runner?.id);
   const [runnerId, setRunnerId] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const target = runners.find((runner) => runner.id === runnerId && runner.id !== source.runner?.id) ?? null;
+  const target = others.find((runner) => runner.id === runnerId) ?? null;
+  // While it is gone, the page says so over its tabs, and what helps.
+  const gone = state === "removed" || state === "offline";
 
-  if (state === "removed" || state === "offline") return <RunnerFixCard source={source} />;
+  function move() {
+    if (!target) return;
+    setProblem(null);
+    update.mutate(
+      { sourceId: source.id, runnerId: target.id },
+      {
+        onSuccess: () => {
+          setRunnerId(null);
+          toast.success(`${source.name} goes through ${target.name} now`, { description: "Add its settings to that runner’s sources file, then check it." });
+        },
+        onError: (error) => setProblem(queryErrorText(error)),
+      },
+    );
+  }
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-3 rounded-xl border border-border px-3.5 py-2.5">
-        {current ? <RunnerMark name={current.name} presence={presenceOf(current)} /> : null}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm font-medium">{source.runner?.name}</span>
-          <span className="text-xs text-muted-foreground">Serves it from its sources file. The password never reaches Otterflo.</span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl border border-line-raised bg-background px-4 py-3">
+        {current ? <RunnerMark presence={presenceOf(current)} /> : null}
+        <div className="min-w-0 flex-[1_1_240px]">
+          <p className="flex min-w-0 items-center gap-2 text-sm">
+            {current ? (
+              <Link {...runnersAt("plugins").runner(current)} className="min-w-0 truncate rounded-sm outline-none hover:underline focus-visible:underline">
+                {current.name}
+              </Link>
+            ) : (
+              <span className="min-w-0 truncate">{source.runner?.name}</span>
+            )}
+            {gone ? <Tag tone="gray">{state === "removed" ? "Removed" : "Offline"}</Tag> : null}
+          </p>
+          <p className="text-xs text-muted-foreground">Its sources file has the connection. The password never reaches Otterflo.</p>
         </div>
-        <div className="w-56 shrink-0">
-          <RunnerSelect runners={runners} value={runnerId} onChange={setRunnerId} exclude={source.runner?.id} />
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={!target}
-          loading={update.isPending}
-          onClick={() => {
-            if (!target) return;
-            setProblem(null);
-            update.mutate(
-              { sourceId: source.id, runnerId: target.id },
-              {
-                onSuccess: () => {
-                  setRunnerId(null);
-                  toast.success(`Moved to ${target.name}`, { description: "Add its settings to that runner's sources file, then check it." });
-                },
-                onError: (error) => setProblem(queryErrorText(error)),
-              },
-            );
-          }}
-        >
-          Move
-        </Button>
+        {others.length && !gone ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="w-48">
+              <RunnerSelect runners={others} value={runnerId} onChange={setRunnerId} className="h-6" />
+            </div>
+            <Button variant="outline" size="sm" disabled={!target} loading={update.isPending} onClick={move}>
+              Move it
+            </Button>
+          </div>
+        ) : null}
       </div>
       {problem ? <FieldError>{problem}</FieldError> : null}
-      {children}
     </div>
   );
 }

@@ -5,7 +5,9 @@ import { Button, buttonVariants } from "@otterflo/ui/components/button";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Switch } from "@otterflo/ui/components/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
+import { Tag } from "@otterflo/ui/components/tag";
+import { CUT, showCutText } from "@otterflo/ui/lib/cut-text";
 import {
   Add01Icon,
   AiMagicIcon,
@@ -16,7 +18,6 @@ import {
   HardDriveIcon,
   HugeiconsIcon,
   InformationCircleIcon,
-  Invoice01Icon,
   Mail01Icon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
@@ -24,8 +25,21 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { cloudLinkQuery } from "@/features/cloud/api";
-import { OutMark, StatusWord } from "@/features/cloud/cloud-bits";
-import { EmptyBox, LoadError, SettingsPage, SettingsSection } from "@/features/settings/settings-page";
+import { OutMark, StatusTag } from "@/features/cloud/cloud-bits";
+import {
+  CardHead,
+  CardHeadSkeleton,
+  CardStrip,
+  EmptyBox,
+  LoadError,
+  NarrowLine,
+  SettingsCard,
+  SettingsPage,
+  SettingsRow,
+  SettingsSection,
+  SettingsTable,
+  SkeletonRows,
+} from "@/features/settings/settings-page";
 import { billingKeys, billingQuery, invalidateBilling, invoicesQuery, ledgerQuery, plansQuery, usePortal, useSetAutoTopUp, useSetPlan } from "./api";
 import { CreditDialog, PlanDialog } from "./billing-dialogs";
 import {
@@ -123,7 +137,7 @@ export function BillingPage() {
                 onUpgrade={actions.upgradeToPro ? () => setPlanOpen({ initial: "pro" }) : null}
               />
               <LedgerSection workspaceId={workspace.id} />
-              <InvoicesSection workspaceId={workspace.id} />
+              <InvoicesSection workspaceId={workspace.id} canPay={data.canManage} />
               <PaymentSection billing={data} canManage={actions.portal} busy={portal.isPending} onManage={openPortal} />
             </>
           ) : null}
@@ -171,15 +185,9 @@ function useStripeReturn(workspaceId: string) {
 
 function PageSkeleton() {
   return (
-    <div aria-hidden className="flex flex-col gap-8">
-      <div className="flex h-[104px] items-center gap-3.5 rounded-xl border border-border px-5">
-        <Skeleton className="size-10 rounded-lg" />
-        <div className="flex flex-col gap-2">
-          <Skeleton className="h-3 w-48" />
-          <Skeleton className="h-2.5 w-72" />
-        </div>
-      </div>
-      <div className="grid grid-cols-3 gap-3">
+    <div aria-hidden className="flex flex-col gap-[34px]">
+      <CardHeadSkeleton />
+      <div className={METERS}>
         {[0, 1, 2].map((index) => (
           <Skeleton key={index} className="h-[88px] rounded-xl" />
         ))}
@@ -190,18 +198,18 @@ function PageSkeleton() {
 
 /** Off hosted: a self-hosted server's plan is its Otterflo account's, managed on app.otterflo.com. */
 function NotHosted({ selfHosted }: { selfHosted: boolean }) {
-  return (
-    <div className="flex items-center gap-3.5 rounded-xl border border-border px-5 py-4">
-      <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.6} aria-hidden className="size-4.5 shrink-0 text-muted-foreground" />
-      <p className="min-w-0 flex-1 text-sm text-muted-foreground">
-        {selfHosted ? "This server’s plan is its Otterflo account’s, managed on app.otterflo.com." : "Billing is for workspaces on hosted Otterflo."}
-      </p>
-      {selfHosted ? (
-        <Link {...at.settings("otterflo-cloud")} className={cn(buttonVariants({ variant: "outline" }), "h-8 shrink-0 px-3")}>
+  return selfHosted ? (
+    <EmptyBox
+      action={
+        <Link {...at.settings("otterflo-cloud")} className={cn(buttonVariants({ variant: "outline" }))}>
           Otterflo Cloud
         </Link>
-      ) : null}
-    </div>
+      }
+    >
+      This server’s plan is its Otterflo account’s, managed on app.otterflo.com.
+    </EmptyBox>
+  ) : (
+    <EmptyBox>Billing is for workspaces on hosted Otterflo.</EmptyBox>
   );
 }
 
@@ -229,40 +237,47 @@ function PlanSection({
   const selling = billing.mode === "billing";
   return (
     <SettingsSection title="Plan">
-      <div className="flex flex-col rounded-xl border border-border bg-background">
-        <div className="flex items-center gap-3.5 py-4 pr-4 pl-5">
-          <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <HugeiconsIcon icon={Coins01Icon} strokeWidth={1.7} className="size-5" />
-          </span>
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <div className="flex items-center gap-2">
-              <h2 className="truncate text-[15px] leading-[22px] font-semibold text-foreground">{planHeadline(plan)}</h2>
-              <StatusWord tone={word.tone}>{word.text}</StatusWord>
-            </div>
-            <p className="text-xs text-muted-foreground">
+      <SettingsCard>
+        <CardHead
+          mark={
+            <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground">
+              <HugeiconsIcon icon={Coins01Icon} strokeWidth={1.6} className="size-5" />
+            </span>
+          }
+          title={planHeadline(plan)}
+          // On Free the name says it all.
+          status={word.text === planHeadline(plan) ? null : <StatusTag tone={word.tone}>{word.text}</StatusTag>}
+          line={
+            <>
               {seatsLine(plan)}
               {selling ? ` · ${periodLabel(plan.periodStart, plan.periodEnd)}` : null}
-            </p>
-          </div>
-          {upgradeToPro ? (
-            <Button className="h-8 shrink-0 px-3" onClick={() => onChange("pro")}>
-              Upgrade to Pro
-            </Button>
-          ) : null}
-          {canChange ? (
-            <Button variant={upgradeToPro ? "outline" : "default"} className="h-8 shrink-0 px-3" onClick={() => onChange()}>
-              Change plan
-            </Button>
-          ) : null}
-        </div>
-        {pastDue ? <Strip tone="destructive" icon={Alert02Icon}>{pastDue}</Strip> : null}
-        {scheduled ? (
-          <Strip tone="muted" icon={InformationCircleIcon} action={canChange ? <KeepPlanButton billing={billing} /> : null}>
-            {scheduled}
-          </Strip>
+            </>
+          }
+          action={
+            canChange || upgradeToPro ? (
+              <>
+                {upgradeToPro ? <Button onClick={() => onChange("pro")}>Upgrade to Pro</Button> : null}
+                {canChange ? (
+                  <Button variant={upgradeToPro ? "outline" : "default"} onClick={() => onChange()}>
+                    Change plan
+                  </Button>
+                ) : null}
+              </>
+            ) : null
+          }
+        />
+        {pastDue ? (
+          <CardStrip role="alert" tone="red" icon={Alert02Icon}>
+            {pastDue}
+          </CardStrip>
         ) : null}
-        {note ? <Strip tone="muted" icon={InformationCircleIcon}>{note}</Strip> : null}
-      </div>
+        {scheduled ? (
+          <CardStrip icon={InformationCircleIcon} action={canChange ? <KeepPlanButton billing={billing} /> : null}>
+            {scheduled}
+          </CardStrip>
+        ) : null}
+        {note ? <CardStrip icon={InformationCircleIcon}>{note}</CardStrip> : null}
+      </SettingsCard>
     </SettingsSection>
   );
 }
@@ -278,7 +293,6 @@ function KeepPlanButton({ billing }: { billing: WorkspaceBilling }) {
     <Button
       variant="outline"
       size="sm"
-      className="h-7 shrink-0 px-2.5 text-sm"
       loading={setPlan.isPending}
       onClick={() =>
         setPlan.mutate(
@@ -298,46 +312,37 @@ function KeepPlanButton({ billing }: { billing: WorkspaceBilling }) {
   );
 }
 
-/** A line under a card, on the sidebar gray (or the destructive tint). */
-function Strip({ tone, icon, action, children }: { tone: "muted" | "destructive"; icon: IconSvgElement; action?: ReactNode; children: ReactNode }) {
-  return (
-    <div
-      role={tone === "destructive" ? "alert" : undefined}
-      className={cn("flex items-center gap-2.5 border-t py-2.5 pr-4 pl-5 last:rounded-b-xl", tone === "destructive" ? "border-destructive/20 bg-destructive/5" : "border-border bg-sidebar")}
-    >
-      <HugeiconsIcon icon={icon} strokeWidth={1.7} aria-hidden className={cn("size-3.75 shrink-0", tone === "destructive" ? "text-destructive" : "text-muted-foreground")} />
-      <span className={cn("min-w-0 flex-1 text-xs", tone === "destructive" ? "text-foreground" : "text-muted-foreground")}>{children}</span>
-      {action}
-    </div>
-  );
-}
-
 // Allowances -------------------------------------------------------------------------------------
+
+/** Three cards side by side, one under the other in a narrow page. */
+const METERS = "grid grid-cols-3 gap-3 @max-[620px]/page:grid-cols-1";
 
 function AllowancesSection({ billing }: { billing: WorkspaceBilling }) {
   const meters = allowanceMeters(billing.allowances);
   return (
     <SettingsSection title="Allowances" aside={billing.mode === "billing" ? periodLabel(billing.plan.periodStart, billing.plan.periodEnd) : undefined}>
-      <ul className="grid grid-cols-3 gap-3">
+      <ul className={METERS}>
         {meters.map((entry) => (
           <MeterCard key={entry.key} entry={entry} />
         ))}
       </ul>
-      <p className="px-1 text-xs text-muted-foreground">{allowancesNote(billing)}</p>
+      <p className="text-xs text-muted-foreground">{allowancesNote(billing)}</p>
     </SettingsSection>
   );
 }
 
+/** What is used of one allowance. The bar keeps its color until it is full, then it is red. */
 function MeterCard({ entry }: { entry: AllowanceMeter }) {
-  const bar = entry.tone === "full" ? "bg-destructive" : entry.tone === "warning" ? "bg-warning" : "bg-primary";
   return (
-    <li className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-border px-4 py-3.5">
+    <li className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-line-raised bg-card px-4 py-3.5 @max-[760px]/page:px-3.5">
       <span className="flex items-center gap-2">
-        <HugeiconsIcon icon={METER_ICONS[entry.key]} strokeWidth={1.6} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        <span className="text-sm font-medium text-foreground">{entry.label}</span>
-        {entry.tone === "full" ? <span className="ml-auto text-2xs font-medium text-destructive">Used up</span> : null}
+        <HugeiconsIcon icon={METER_ICONS[entry.key]} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 text-sm text-foreground">{entry.label}</span>
       </span>
-      <span className="text-md font-semibold text-foreground tabular-nums">{meterFigure(entry)}</span>
+      <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <span className="text-md font-semibold text-foreground tabular-nums">{meterFigure(entry)}</span>
+        {entry.tone === "full" ? <Tag tone="red">Used up</Tag> : null}
+      </span>
       {entry.percent !== null ? (
         <span
           role="meter"
@@ -345,9 +350,9 @@ function MeterCard({ entry }: { entry: AllowanceMeter }) {
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={entry.percent}
-          className="flex h-1 overflow-hidden rounded-[2px] bg-border"
+          className="flex h-1 overflow-hidden rounded-[2px] bg-meter-track"
         >
-          <span className={cn("h-1 rounded-[2px]", bar)} style={{ width: `${entry.percent}%` }} />
+          <span className={cn("h-1 rounded-[2px]", entry.tone === "full" ? "bg-destructive" : "bg-primary")} style={{ width: `${entry.percent}%` }} />
         </span>
       ) : null}
     </li>
@@ -379,44 +384,45 @@ function CreditSection({
   const offLine = autoTopUpOffLine(credit, plans);
   return (
     <SettingsSection title="Credit">
-      <div className="flex flex-col rounded-xl border border-border bg-background">
-        <div className="flex items-center gap-4 py-4 pr-4 pl-5">
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <SettingsCard>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-border px-5 py-4 last:border-b-0">
+          <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-0.5">
             <span className={cn("text-xl leading-7 font-semibold tabular-nums", negative ? "text-destructive" : "text-foreground")}>{formatMicros(credit.balanceMicros)}</span>
             <span className="text-xs text-muted-foreground">{balanceNote(billing)}</span>
           </div>
           {canBuy ? (
-            <Button className="h-8 shrink-0 px-3" disabled={!plans} onClick={onAdd}>
-              <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
+            <Button variant="outline" disabled={!plans} onClick={onAdd}>
+              <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" />
               Add credit
             </Button>
           ) : onUpgrade ? (
-            <Button variant="outline" className="h-8 shrink-0 px-3" onClick={onUpgrade}>
+            <Button variant="outline" onClick={onUpgrade}>
               Upgrade to Pro
             </Button>
           ) : null}
         </div>
         {free ? null : (
-          <div className="flex items-center gap-3 rounded-b-xl border-t border-border bg-sidebar py-3 pr-4 pl-5">
-            <div className="flex min-w-0 flex-1 flex-col gap-px">
-              <span className="text-sm text-foreground">Auto top-up</span>
-              <span className={cn("text-xs", offLine ? "text-warning" : "text-muted-foreground")}>{offLine ?? autoTopUpLine(plans)}</span>
-            </div>
+          <SettingsRow
+            label="Auto top-up"
+            // Off by itself is worth reading; how it works is the quiet line.
+            description={offLine ? <span className="text-foreground">{offLine}</span> : autoTopUpLine(plans)}
+            controlWidth="auto"
+          >
             <Switch
               aria-label={`Auto top-up ${credit.autoTopUp.on ? "on" : "off"}`}
               checked={credit.autoTopUp.on}
-              disabled={!canSwitch || setAuto.isPending}
+              disabled={!canSwitch}
               title={!canSwitch ? "Only owners can change it" : !billing.card && !credit.autoTopUp.on ? "Needs a saved card" : undefined}
               onCheckedChange={(on) =>
-                setAuto.mutate(on, {
-                  onSuccess: () => toast.success(on ? "Auto top-up is on" : "Auto top-up is off"),
-                  onError: (error) => toast.error(`Couldn’t turn auto top-up ${on ? "on" : "off"}`, { description: billingProblem(error) }),
-                })
+                setAuto.mutateAsync(on).then(
+                  () => toast.success(on ? "Auto top-up is on" : "Auto top-up is off"),
+                  (error: unknown) => toast.error(`Couldn’t turn auto top-up ${on ? "on" : "off"}`, { description: billingProblem(error) }),
+                )
               }
             />
-          </div>
+          </SettingsRow>
         )}
-      </div>
+      </SettingsCard>
     </SettingsSection>
   );
 }
@@ -425,44 +431,48 @@ function LedgerSection({ workspaceId }: { workspaceId: string }) {
   const ledger = useInfiniteQuery(ledgerQuery(workspaceId));
   const entries = ledgerEntries(ledger.data?.pages);
   return (
-    <SettingsSection title="Credit history" inset="md">
+    <SettingsSection title="Credit history">
       {ledger.isPending ? (
-        <Skeleton className="h-24 rounded-xl" />
+        <SkeletonRows rows={2} height="h-11" />
       ) : ledger.isError ? (
         <LoadError error={new Error(billingProblem(ledger.error))} onRetry={() => void ledger.refetch()} />
       ) : entries.length === 0 ? (
-        <EmptyBox icon={Coins01Icon} className="h-[120px]">
-          No credit bought or used yet.
-        </EmptyBox>
+        <EmptyBox>No credit bought or used yet.</EmptyBox>
       ) : (
-        <div className="flex flex-col gap-2">
-          <Table className="table-fixed">
+        <>
+          <SettingsTable className="[&_:is(th,td):last-child]:pr-5">
             <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="w-[120px] pl-2 font-normal">Date</TableHead>
-                <TableHead className="px-0 font-normal">What</TableHead>
-                <TableHead className="w-[120px] pr-2 text-right font-normal">Amount</TableHead>
+              <TableRow>
+                <TableHead>What</TableHead>
+                <TableHead className="w-[120px] @max-[620px]/page:hidden">Date</TableHead>
+                <TableHead className="w-[120px] text-right">Amount</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {entries.map((entry) => (
-                <TableRow key={entry.id}>
-                  <TableCell className="pl-2 text-muted-foreground">{shortDate(entry.at)}</TableCell>
-                  <TableCell className="truncate px-0">
-                    {LEDGER_REASONS[entry.reason] ?? entry.reason}
-                    {entry.note ? <span className="text-muted-foreground"> · {entry.note}</span> : null}
-                  </TableCell>
-                  <TableCell className={cn("pr-2 text-right tabular-nums", entry.amountMicros >= 0 ? "text-success" : "text-foreground")}>{ledgerAmount(entry)}</TableCell>
-                </TableRow>
-              ))}
+              {entries.map((entry) => {
+                const what = LEDGER_REASONS[entry.reason] ?? entry.reason;
+                return (
+                  <TableRow key={entry.id} className="hover:bg-transparent">
+                    <TableCell onPointerEnter={showCutText} className="py-2">
+                      <span {...CUT} className="block truncate">
+                        {what}
+                        {entry.note ? <span className="text-muted-foreground"> · {entry.note}</span> : null}
+                      </span>
+                      <NarrowLine>{shortDate(entry.at)}</NarrowLine>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground @max-[620px]/page:hidden">{shortDate(entry.at)}</TableCell>
+                    <TableCell className={cn("text-right tabular-nums", entry.amountMicros >= 0 ? "text-success" : "text-foreground")}>{ledgerAmount(entry)}</TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
-          </Table>
+          </SettingsTable>
           {ledger.hasNextPage ? (
-            <Button variant="ghost" size="sm" className="self-start" loading={ledger.isFetchingNextPage} onClick={() => void ledger.fetchNextPage()}>
+            <Button variant="outline" size="sm" className="self-start" loading={ledger.isFetchingNextPage} onClick={() => void ledger.fetchNextPage()}>
               Show older
             </Button>
           ) : null}
-        </div>
+        </>
       )}
     </SettingsSection>
   );
@@ -470,29 +480,27 @@ function LedgerSection({ workspaceId }: { workspaceId: string }) {
 
 // Invoices and payment ---------------------------------------------------------------------------
 
-function InvoicesSection({ workspaceId }: { workspaceId: string }) {
+function InvoicesSection({ workspaceId, canPay }: { workspaceId: string; canPay: boolean }) {
   const invoices = useQuery(invoicesQuery(workspaceId));
   const list = invoices.data?.invoices ?? [];
   return (
-    <SettingsSection title="Invoices" count={invoices.data ? list.length : undefined} inset="md">
+    <SettingsSection title="Invoices" count={list.length || undefined}>
       {invoices.isPending ? (
-        <Skeleton className="h-24 rounded-xl" />
+        <SkeletonRows rows={2} height="h-11" />
       ) : invoices.isError ? (
         <LoadError error={new Error(billingProblem(invoices.error))} onRetry={() => void invoices.refetch()} />
       ) : list.length === 0 ? (
-        <EmptyBox icon={Invoice01Icon} className="h-[120px]">
-          No invoices yet.
-        </EmptyBox>
+        <EmptyBox>No invoices yet.</EmptyBox>
       ) : (
-        <Table className="table-fixed">
+        <SettingsTable>
           <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead className="w-[120px] pl-2 font-normal">Date</TableHead>
-              <TableHead className="w-[160px] px-0 font-normal">Invoice</TableHead>
-              <TableHead className="px-0 font-normal">Period</TableHead>
-              <TableHead className="w-[100px] px-0 text-right font-normal">Total</TableHead>
-              <TableHead className="w-[96px] pl-4 font-normal">Status</TableHead>
-              <TableHead className="w-[112px] pr-2 font-normal">
+            <TableRow>
+              <TableHead>Invoice</TableHead>
+              <TableHead className="w-[180px] @max-[760px]/page:hidden">Period</TableHead>
+              <TableHead className="w-[110px] @max-[620px]/page:hidden">Date</TableHead>
+              <TableHead className="w-[90px] text-right @max-[620px]/page:hidden">Total</TableHead>
+              <TableHead className="w-[92px] pl-3! @max-[420px]/page:w-[74px] @max-[420px]/page:pl-0!">Status</TableHead>
+              <TableHead className="w-[104px] @max-[420px]/page:w-[100px]">
                 <span className="sr-only">Links</span>
               </TableHead>
             </TableRow>
@@ -500,17 +508,30 @@ function InvoicesSection({ workspaceId }: { workspaceId: string }) {
           <TableBody>
             {list.map((invoice) => {
               const status = INVOICE_STATUS[invoice.status];
+              const total = formatPrice(invoice.totalCents);
+              const period = periodLabel(invoice.periodStart, invoice.periodEnd);
               return (
-                <TableRow key={invoice.id}>
-                  <TableCell className="pl-2 text-muted-foreground">{shortDate(invoice.createdAt)}</TableCell>
-                  <TableCell className="truncate px-0">{invoice.number ?? "Invoice"}</TableCell>
-                  <TableCell className="truncate px-0 text-muted-foreground">{periodLabel(invoice.periodStart, invoice.periodEnd)}</TableCell>
-                  <TableCell className="px-0 text-right tabular-nums">{formatPrice(invoice.totalCents)}</TableCell>
-                  <TableCell className="pl-4">
-                    <StatusWord tone={status.tone}>{status.text}</StatusWord>
+                <TableRow key={invoice.id} className="hover:bg-transparent">
+                  <TableCell onPointerEnter={showCutText} className="py-2">
+                    <span {...CUT} className="block truncate">
+                      {invoice.number ?? "Invoice"}
+                    </span>
+                    <NarrowLine under={760}>
+                      <span className="hidden @max-[620px]/page:inline">
+                        {total} · {shortDate(invoice.createdAt)} ·{" "}
+                      </span>
+                      {period}
+                    </NarrowLine>
                   </TableCell>
-                  <TableCell className="pr-2">
-                    <span className="flex items-center justify-end gap-3">
+                  <TableCell className="text-muted-foreground @max-[760px]/page:hidden">{period}</TableCell>
+                  <TableCell className="text-muted-foreground @max-[620px]/page:hidden">{shortDate(invoice.createdAt)}</TableCell>
+                  <TableCell className="text-right tabular-nums @max-[620px]/page:hidden">{total}</TableCell>
+                  <TableCell className="pl-3! @max-[420px]/page:pl-0!">
+                    {/* One that is due waits only for the people who can pay it. */}
+                    <StatusTag tone={status.tone === "warning" && !canPay ? "muted" : status.tone}>{status.text}</StatusTag>
+                  </TableCell>
+                  <TableCell>
+                    <span className="flex items-center justify-end gap-3 @max-[420px]/page:gap-2">
                       {invoice.hostedUrl ? <InvoiceLink href={invoice.hostedUrl}>View</InvoiceLink> : null}
                       {invoice.pdfUrl ? <InvoiceLink href={invoice.pdfUrl}>PDF</InvoiceLink> : null}
                     </span>
@@ -519,7 +540,7 @@ function InvoicesSection({ workspaceId }: { workspaceId: string }) {
               );
             })}
           </TableBody>
-        </Table>
+        </SettingsTable>
       )}
     </SettingsSection>
   );
@@ -538,29 +559,26 @@ function PaymentSection({ billing, canManage, busy, onManage }: { billing: Works
   const card = cardLine(billing.card);
   return (
     <SettingsSection title="Payment">
-      <div className="flex flex-col rounded-xl border border-border">
-        <PaymentRow icon={CreditCardIcon} label="Card" value={card ?? "No card saved"} />
-        <PaymentRow icon={Mail01Icon} label="Billing email" value={billing.billingEmail ?? "None yet"} />
+      <SettingsCard>
+        <SettingsRow icon={CreditCardIcon} label="Card">
+          <span className="text-sm text-muted-foreground">{card ?? "No card saved"}</span>
+        </SettingsRow>
+        <SettingsRow icon={Mail01Icon} label="Billing email">
+          <span className="text-sm wrap-anywhere text-muted-foreground">{billing.billingEmail ?? "None yet"}</span>
+        </SettingsRow>
         {canManage ? (
-          <div className="flex items-center gap-2.5 rounded-b-xl border-t border-border bg-sidebar py-2.5 pr-4 pl-5">
-            <span className="min-w-0 flex-1 text-xs text-muted-foreground">Change the card, the billing email and details, and download receipts on Stripe.</span>
-            <Button variant="outline" size="sm" className="h-7 shrink-0 px-2.5 text-sm" loading={busy} onClick={onManage}>
-              Manage card and invoices
-              <OutMark className="text-muted-foreground" />
-            </Button>
-          </div>
+          <CardStrip
+            action={
+              <Button variant="outline" size="sm" loading={busy} onClick={onManage}>
+                Manage card and invoices
+                <OutMark className="text-muted-foreground" />
+              </Button>
+            }
+          >
+            Change the card, the billing email and details, and download receipts on Stripe.
+          </CardStrip>
         ) : null}
-      </div>
+      </SettingsCard>
     </SettingsSection>
-  );
-}
-
-function PaymentRow({ icon, label, value }: { icon: IconSvgElement; label: string; value: string }) {
-  return (
-    <div className="flex min-h-12 items-center gap-2.5 border-b border-border px-5 py-2 last:border-b-0">
-      <HugeiconsIcon icon={icon} strokeWidth={1.6} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-      <span className="w-32 shrink-0 text-sm text-foreground">{label}</span>
-      <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{value}</span>
-    </div>
   );
 }

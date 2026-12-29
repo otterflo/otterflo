@@ -7,6 +7,7 @@ import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query
 import { env } from "@/env";
 import { api } from "@/lib/api";
 import { errorFromResponse, networkError } from "@/lib/http/errors";
+import { audiencesInput, type NewAudience } from "./rules";
 
 const ws = (workspaceId: string) => `/v1/workspaces/${encodeURIComponent(workspaceId)}`;
 const src = (sourceId: string) => `/v1/plugins/databases/${encodeURIComponent(sourceId)}`;
@@ -473,15 +474,20 @@ export function useTestSource(workspaceId: string) {
   });
 }
 
-export function usePutAudiences(sourceId: string) {
+/**
+ * Changes the list of audiences: a name, team folders, the order, one more, one less. The list is saved
+ * whole, so it is read once more and the change is made to that. A list from the screen can be minutes old,
+ * and saving it would take away what someone else added meanwhile.
+ */
+export function useChangeAudiences(sourceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (audiences: AudienceInput[]) => api.request<Audience[]>("PUT", `${src(sourceId)}/audiences`, { audiences }),
-    onSuccess: () => {
-      // New audiences start with the default audience's levels: the rules change too.
-      void queryClient.invalidateQueries({ queryKey: sourceKeys.rules(sourceId) });
-      void queryClient.invalidateQueries({ queryKey: ["sources", sourceId] });
+    mutationFn: async (change: (audiences: readonly Audience[]) => readonly NewAudience[]) => {
+      const rules = await queryClient.fetchQuery({ ...rulesQuery(sourceId), staleTime: 0 });
+      return api.request<Audience[]>("PUT", `${src(sourceId)}/audiences`, { audiences: audiencesInput(change(rules.audiences)) });
     },
+    // New audiences start with the default audience's levels: the rules change too.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: sourceKeys.source(sourceId) }),
   });
 }
 

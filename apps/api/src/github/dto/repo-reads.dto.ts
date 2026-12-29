@@ -162,7 +162,7 @@ export class RepoBranchDto {
   @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'Its newest commit’s date.' })
   updatedAt: string | null;
 
-  @ApiProperty({ description: "A run's git_push card for it waits for a person." })
+  @ApiProperty({ description: "A run's git_push card for it waits for a person. False for a chat the caller can't open, whatever waits there." })
   waitingPush: boolean;
 
   @ApiProperty({ type: Number, nullable: true, description: 'The commits that waiting push holds: those not on GitHub yet. Null when no push waits or its card doesn’t say.' })
@@ -171,7 +171,7 @@ export class RepoBranchDto {
   @ApiProperty({ type: TaskRefDto, nullable: true })
   task: TaskRefDto | null;
 
-  @ApiProperty({ type: ChatRefDto, nullable: true, description: "A chat's branch (2026-12-18)." })
+  @ApiProperty({ type: ChatRefDto, nullable: true, description: "A chat's branch (2026-12-18). Null for a chat the caller can't open: its branch is listed only once it reached GitHub." })
   chat: ChatRefDto | null;
 
   @ApiProperty({ type: MadeByDto, nullable: true })

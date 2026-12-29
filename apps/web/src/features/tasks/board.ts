@@ -13,8 +13,8 @@ export const BOARD_STATUSES: readonly TaskStatus[] = ["backlog", "todo", "in_pro
 /** List groups in order of attention (W14): what waits for a person first, finished work last. */
 export const LIST_STATUSES: readonly TaskStatus[] = ["in_review", "in_progress", "todo", "backlog", "done", "canceled"];
 
-/** Groups the list folds until opened. */
-export const FOLDED_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>(["done", "canceled"]);
+/** Groups the list folds until opened: what nobody has to do now. */
+export const FOLDED_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>(["backlog", "done", "canceled"]);
 
 /** Statuses of work that is still open. */
 export const OPEN_STATUSES: readonly TaskStatus[] = ["backlog", "todo", "in_progress", "in_review"];
@@ -57,12 +57,13 @@ export function needsFixing(task: Pick<TaskSummary, "error">): boolean {
 }
 
 /**
- * Tasks by status, each column in board order. Files with no ID or no status go in the "Needs
- * fixing" group instead (`unplacedTasks`): a task never disappears from the board.
+ * Tasks by status, each column in board order, or in the order they come in where the page has one of its
+ * own (`as given`: by due date). Files with no ID or no status go in the "Needs fixing" group instead
+ * (`unplacedTasks`): a task never disappears from the board.
  */
-export function groupByStatus<T extends TaskSummary>(tasks: readonly T[]): Map<TaskStatus, T[]> {
+export function groupByStatus<T extends TaskSummary>(tasks: readonly T[], order: "board" | "as given" = "board"): Map<TaskStatus, T[]> {
   const groups = new Map<TaskStatus, T[]>(TASK_STATUSES.map((status) => [status, []]));
-  for (const task of sortTasks(tasks)) {
+  for (const task of order === "board" ? sortTasks(tasks) : tasks) {
     if (task.status && task.id) groups.get(task.status)?.push(task);
   }
   return groups;
@@ -86,10 +87,11 @@ export function sameTask(a: Pick<TaskSummary, "id" | "nodeId">, b: Pick<TaskSumm
   return a.id !== null && a.id === b.id;
 }
 
-/** What a drop changes: the rank, and the status when the card changed column. */
+/** What a drop changes: the status when the card changed column, and the rank where a column has places. */
 export interface DropPlan {
   status?: TaskStatus;
-  rank: string;
+  /** Left out where a column is in another order than its own, such as by due date: the server then puts the task last in its column. */
+  rank?: string;
 }
 
 /** A rank between the neighbors at `index`, skipping ranks that are missing, invalid or tied. */
@@ -141,27 +143,23 @@ export function planDrop(
   return sameColumn ? { rank } : { status, rank };
 }
 
-/** The list fields of a task. */
-export function toSummary(task: TaskSummary): TaskSummary {
+/**
+ * A drop into a column whose cards stand in an order of their own, by due date: it changes the
+ * status and nothing else, since a place in there means nothing. Null when the card is in it already.
+ */
+export function planStatus(dragged: Pick<TaskSummary, "status">, status: TaskStatus): DropPlan | null {
+  return dragged.status === status ? null : { status };
+}
+
+/** What a list shows of a task: everything but what only the task's own answer holds. */
+export function toSummary(task: TaskSummary | Task): TaskSummary {
+  const { description: _description, version: _version, updatedBy: _updatedBy, ...summary } = task as Task;
   return {
-    id: task.id,
-    title: task.title,
-    status: task.status,
-    priority: task.priority,
-    assignee: task.assignee,
-    labels: task.labels,
-    due: task.due,
-    rank: task.rank,
-    teamId: task.teamId,
-    projectId: task.projectId,
-    path: task.path,
-    updatedAt: task.updatedAt,
-    error: task.error,
+    ...summary,
     nodeId: task.nodeId ?? null,
     recovered: task.recovered ?? false,
     lastGoodVersion: task.lastGoodVersion ?? null,
     unreadFields: task.unreadFields ?? [],
-    running: task.running,
     lastRun: task.lastRun ?? null,
     createdAt: task.createdAt ?? null,
     createdBy: task.createdBy ?? null,
@@ -176,16 +174,17 @@ export function patchTask(tasks: readonly TaskSummary[], taskId: string, patch: 
 }
 
 /**
- * The list with a task replaced by a newer copy (a server answer), in board order again. An
- * answer without `lastRun` (an older server) keeps the one the list had.
+ * The list with a newer copy of a task (a server answer) laid over the one it had, in board order
+ * again. What the answer doesn't say stays as the list had it, so a card never loses its picture, its
+ * agent or its tag for a moment after a save.
  */
 export function replaceTask(tasks: readonly TaskSummary[], next: TaskSummary | Task): TaskSummary[] {
   const summary = toSummary(next);
-  const carriesRun = (next as Partial<TaskSummary>).lastRun !== undefined;
+  const said = Object.fromEntries(Object.entries(summary).filter(([field]) => next[field as keyof TaskSummary] !== undefined));
   const nodeOf = (task: TaskSummary) => task.nodeId ?? null;
   const matches = (task: TaskSummary) =>
     summary.nodeId && nodeOf(task) ? nodeOf(task) === summary.nodeId : task.id === summary.id && (!task.error || tasks.filter((item) => item.id === summary.id).length === 1);
-  return sortTasks(tasks.map((task) => (matches(task) ? (carriesRun ? summary : { ...summary, lastRun: task.lastRun ?? null }) : task)));
+  return sortTasks(tasks.map((task) => (matches(task) ? { ...task, ...said } : task)));
 }
 
 /** Whether a task's due date has passed (and it is still open). `today` is YYYY-MM-DD. */

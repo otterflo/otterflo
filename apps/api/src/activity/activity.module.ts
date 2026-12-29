@@ -9,8 +9,8 @@ import { SkillsModule } from '../skills/skills.module.js';
 import { TasksModule } from '../tasks/tasks.module.js';
 
 /**
- * The activity log, fed by storage change events. No endpoint yet; the UI will read it later. And a
- * second look at the folders' moves in it, after an update (SecondLookService).
+ * The activity log, fed by storage change events. Files Home and History read it (files-home/,
+ * history/). And a second look at the folders' moves in it, after an update (SecondLookService).
  */
 @Module({
   imports: [TypeOrmModule.forFeature([Activity]), SeatsModule, SearchModule, TasksModule, SkillsModule],

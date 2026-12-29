@@ -53,6 +53,19 @@ describe("images in a page", () => {
     });
   });
 
+  it("reads the image beside a page in a folder somebody shared", () => {
+    const shared = loadTree(tree, {
+      full: false,
+      cursor: "2",
+      removed: [],
+      nodes: [
+        { ...node("pitch", "Pitch", "sharers", "folder"), path: "/Shared with you/Pitch" },
+        { ...node("photo", "photo.png", "pitch"), path: "/Shared with you/Pitch/photo.png" },
+      ],
+    } as never);
+    expect(imageSource("photo.png", "/Shared with you/Pitch/plan.md", shared, policy, base)).toMatchObject({ kind: "file", node: { id: "photo" } });
+  });
+
   it("never loads a remote image: it becomes a link showing its host", () => {
     expect(imageSource("https://evil.example/collect?d=secret", "/Marketing/launch-plan.md", tree, policy, base)).toEqual({
       kind: "link",

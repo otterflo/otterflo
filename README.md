@@ -1,13 +1,13 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/readme-banner-dark.png">
-    <img alt="Otterflo: files, tools and agents, in one place." src="docs/brand/readme-banner-light.png" width="100%">
+    <img alt="Otterflo. Six otters float side by side and hold on to each other." src="docs/brand/readme-banner-light.png" width="100%">
   </picture>
 </p>
 
 # Otterflo
 
-One shared workspace for a team and its AI agents. Team folders, synced tools and chats live in one file tree. Any agent (Claude Code, Codex, OpenCode, Cursor, Gemini CLI or your own) works in it with the access of the person who asked, and every change can be kept or rewound.
+One shared workspace for a team and its AI agents. Team folders, synced tools and chats live in one file tree. Any agent (Claude Code, Codex, OpenCode, Cursor, Gemini CLI or your own) works in it with the access of the person who asked. Every change is in History, and can be undone there.
 
 **Status:** pre-alpha. Expect breaking changes.
 
@@ -15,7 +15,7 @@ One shared workspace for a team and its AI agents. Team folders, synced tools an
 
 Otterflo runs at https://app.otterflo.com. The [guide](docs/guide/README.md) covers the first steps for people who use it:
 
-- [Getting started](docs/guide/getting-started.md): an account, your first workspace and Files Home.
+- [Getting started](docs/guide/getting-started.md): an account, your first workspace and your first day.
 - [Connect Claude Code](docs/guide/connect-claude-code.md) and other agents to your workspace.
 - [The desktop app](docs/guide/desktop-app.md): every workspace on your computer, as a drive in Finder or a workspace folder. For Macs with Apple silicon on macOS 13 or later ([DMG](https://releases.otterflo.com/desktop/Otterflo.dmg)), Windows 11 on x64 and Arm ([x64](https://releases.otterflo.com/desktop/Otterflo_x64-setup.exe), [Arm](https://releases.otterflo.com/desktop/Otterflo_arm64-setup.exe); unsigned for now), and Linux on x64 and Arm (.deb, .rpm and AppImage); every file is also on each [GitHub release](https://github.com/otterflo/otterflo/releases/latest).
 - [The runner](docs/guide/runner.md): a database on your own network, read through a runner next to it.
@@ -28,7 +28,7 @@ Things you run or ship live in `apps/`. Shared libraries live in `crates/` (Rust
 |---|---|---|---|
 | `apps/web` | The workbench: file tree, chat and previews. The same bundle runs inside the desktop app | React, Vite, shadcn/ui | In progress |
 | `apps/api` | Product API: accounts, workspaces, teams, chats, plugins (app accounts through Otterflo Cloud's connect service or on the server, GitHub, databases), the Otterflo Cloud link, access tokens and the MCP server | NestJS | In progress |
-| `apps/storage` | Storage service: file tree, uploads, versions, Rewind and the live change feed, on a local folder, S3, R2 or B2 | Rust, axum | In progress |
+| `apps/storage` | Storage service: file tree, uploads, versions, undo and the live change feed, on a local folder, S3, R2 or B2 | Rust, axum | In progress |
 | `apps/agent` | The built-in agent as its own sandbox image, speaking ACP to the runner | TypeScript, Pi SDK | In progress |
 | `apps/runner` | Carries out every agent run: a sandbox per conversation (a chat or a task, plus its person), paused between runs, the model, git, storage and package registry proxies, events and approvals. Later it also runs inside a company's own network, next to its database and tools, and gives agents read-only, masked access | Rust | In progress |
 | `apps/desktop` | Desktop app for macOS, Windows and Linux: the workbench, with the workspace mounted as a folder | Tauri, Rust | In progress: macOS (Apple silicon) ships with each release |

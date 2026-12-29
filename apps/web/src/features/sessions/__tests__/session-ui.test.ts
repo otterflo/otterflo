@@ -4,40 +4,37 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/http/errors";
 import { SessionMarkerView } from "../session-marker";
-import { pausedTooltip, startFreshCopy, startFreshFailure } from "../session-state";
+import { MARKER_LABELS, pausedTooltip, startFreshCopy, startFreshFailure } from "../session-state";
 import { StartFreshLabel, StartFreshPanels } from "../start-fresh";
 import { session } from "./session-fixture";
 
-/* W118 as it renders (server-side, no browser): the marker's three states, the menu item and the confirmation's columns. */
+/* As it renders (server-side, no browser): the header's one mark, the menu item and what the confirmation lists. */
 
 const html = (element: ReactElement) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, element));
 const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
-describe("the marker in the chat and task headers", () => {
-  it("is a green dot for Ready", () => {
-    const ready = html(createElement(SessionMarkerView, { session: session({ state: "ready" }) }));
-    expect(text(ready)).toBe("Ready");
-    expect(ready).toContain("bg-success");
-  });
-
-  it("is a hollow ring for Paused, which says when on hover", () => {
-    const paused = html(createElement(SessionMarkerView, { session: session({ state: "paused" }) }));
-    expect(text(paused)).toBe("Paused");
-    expect(paused).toContain("border-border-focus");
-    expect(paused).toContain("aria-label=\"Paused since");
-    expect(paused).toContain("Your next message picks up right here");
-  });
-
-  it("is a blue spinner for Resuming", () => {
-    const resuming = html(createElement(SessionMarkerView, { session: session({ state: "resuming" }) }));
+describe("the mark in the chat and task headers", () => {
+  it("says that the session is on its way back, in quiet words beside a busy sign", () => {
+    const resuming = html(createElement(SessionMarkerView, { session: session({ state: "resuming" }), working: true }));
     expect(text(resuming)).toBe("Resuming");
-    expect(resuming).toContain("text-primary");
+    expect(resuming).toContain('role="status"');
     expect(resuming).toContain("animate-spin");
   });
 
-  it("shows nothing without a live session", () => {
-    expect(html(createElement(SessionMarkerView, { session: null }))).toBe("");
-    expect(html(createElement(SessionMarkerView, { session: session({ state: "gone" }) }))).toBe("");
+  it("is a sign alone where there is no room for words, which it says to screen readers and on hover", () => {
+    const sign = html(createElement(SessionMarkerView, { session: session({ state: "resuming" }), compact: true }));
+    expect(text(sign)).toBe("");
+    expect(sign).toContain('aria-label="Resuming: Picking up where it left off."');
+    expect(sign).toContain('tabindex="0"');
+  });
+
+  it("shows nothing while it rests, or without one", () => {
+    for (const compact of [false, true]) {
+      for (const state of ["ready", "paused", "gone"] as const) {
+        expect(html(createElement(SessionMarkerView, { session: session({ state }), compact }))).toBe("");
+      }
+      expect(html(createElement(SessionMarkerView, { session: null, compact }))).toBe("");
+    }
   });
 });
 
@@ -50,15 +47,18 @@ describe("Start fresh", () => {
     const panels = html(createElement(StartFreshPanels, { kind: "chat" }));
     expect(text(panels)).toBe("Stays This chat Saved files Branch and commits Cleared Installed tools Unsaved scratch work Open programs");
     expect(panels.match(/<svg/g)).toHaveLength(6);
-    expect(panels).toContain("bg-[#F0FDF4]");
-    expect(panels).toContain("bg-muted");
+    expect(panels.match(/<ul aria-labelledby=/g)).toHaveLength(2);
   });
 });
 
 describe("the screens never say sandbox", () => {
-  it("not in the marker, the tooltip, the menu, the confirmation or a refusal", () => {
+  it("not in the mark, the tooltip, the menu, the confirmation or a refusal", () => {
     const shown = [
-      ...(["ready", "paused", "resuming"] as const).map((state) => html(createElement(SessionMarkerView, { session: session({ state }) }))),
+      ...(["ready", "paused", "resuming"] as const).flatMap((state) => [
+        MARKER_LABELS[state],
+        // Its name for screen readers too, which `text` leaves out.
+        ...[false, true].map((compact) => html(createElement(SessionMarkerView, { session: session({ state }), compact }))),
+      ]),
       JSON.stringify(pausedTooltip(session({ state: "paused" }))),
       ...(["chat", "task"] as const).flatMap((kind) => [
         html(createElement(StartFreshLabel, { kind })),
@@ -68,6 +68,6 @@ describe("the screens never say sandbox", () => {
       JSON.stringify(startFreshFailure(new ApiError("api", 409, "conflict", "The sandbox is busy."))),
       JSON.stringify(startFreshFailure(new ApiError("api", 500, "server_error", "Sandbox gone."))),
     ];
-    for (const markup of shown) expect(text(markup).toLowerCase()).not.toContain("sandbox");
+    for (const markup of shown) expect(markup.toLowerCase()).not.toContain("sandbox");
   });
 });

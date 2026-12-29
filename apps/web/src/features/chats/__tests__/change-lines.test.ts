@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { diffSheet } from "@/features/files/diff";
 import {
   artboardChange,
   artboardName,
@@ -9,14 +10,12 @@ import {
   layerAt,
   listText,
   pageChange,
-  sheetChange,
   sheetPlace,
   textChange,
 } from "../change-lines";
 
 /*
- * The review card's second line (First Light, "File review" and the split views): what an agent
- * changed, counted as the Keep bar counts it, and where.
+ * What changed in a file, in a few words: how many changes, and where the first one is.
  */
 
 const BRIEF = [
@@ -41,6 +40,7 @@ describe("the line", () => {
   it("counts changes, then says where", () => {
     expect(changesText(1)).toBe("1 change");
     expect(changesText(3)).toBe("3 changes");
+    expect(changesText(1200)).toBe("1,200 changes");
     expect(changeLine("page", { created: false, count: 1, where: "Shipping deadline" })).toBe("1 change · Shipping deadline");
     expect(changeLine("sheet", { created: false, count: 3, where: "Column E" })).toBe("3 changes · Column E");
     expect(changeLine("page", { created: false, count: 2, where: null })).toBe("2 changes");
@@ -93,6 +93,7 @@ describe("a page", () => {
   it("reads headings as words, never inside code or the front matter", () => {
     expect(headingText("**Shipping** [deadline](https://acme.example) `v2`")).toBe("Shipping deadline v2");
     expect(headingText("The _new_ cutoff ##")).toBe("The new cutoff ##");
+    expect(headingText("\\[Draft\\] Plan \\*")).toBe("[Draft] Plan *");
     const text = ["---", "# not: a heading", "---", "## Real", "```", "# not one either", "```", "text"].join("\n");
     expect(headingAbove(text, 8)).toBe("Real");
     expect(headingAbove("## Closing hashes ##\nline", 2)).toBe("Closing hashes");
@@ -109,14 +110,15 @@ describe("other text", () => {
 
 describe("a sheet", () => {
   const HEAD = ["SKU", "Item", "Finish", "On hand", "Reorder"];
+  const placeOf = (was: string[][], is: string[][]) => sheetPlace(diffSheet(was, is).cells, is);
   const before = [HEAD, ["DN-01", "Dinner plate", "Oat", "16", "0"], ["PA-02", "Pasta bowl", "Moss", "24", "0"], ["SR-03", "Serving platter", "Ink", "28", "0"]];
 
   it("names one column by its header, and its letter when it has none", () => {
     const after = before.map((row, index) => (index === 0 ? row : [...row.slice(0, 4), String(10 + index)]));
-    expect(sheetChange(before, after)).toEqual({ created: false, count: 3, where: "Reorder" });
+    expect(placeOf(before, after)).toBe("Reorder");
     const bare = [["", "", "", "", ""], ...before.slice(1)];
     const bareAfter = [bare[0]!, ...after.slice(1)];
-    expect(sheetChange(bare, bareAfter).where).toBe("Column E");
+    expect(placeOf(bare, bareAfter)).toBe("Column E");
   });
 
   it("names a few columns together, by letter unless every one has a header", () => {
@@ -129,18 +131,14 @@ describe("a sheet", () => {
 
   it("names rows when the changes span more columns, as the table numbers them", () => {
     const after = [...before, ["LN-01", "Linen napkin", "Flax", "128", "0"], ["LN-02", "Linen napkin", "Moss", "86", "0"]];
-    expect(sheetChange(before, after)).toEqual({ created: false, count: 10, where: "Rows 4 and 5" });
+    expect(placeOf(before, after)).toBe("Rows 4 and 5");
     expect(sheetPlace(new Set(["7:0", "7:1", "7:2", "7:3"]), before)).toBe("Row 7");
     expect(sheetPlace(new Set(["2:0", "3:1", "5:2", "9:3"]), before)).toBe("Rows 2 to 9");
     expect(sheetPlace(new Set(["0:0", "0:1", "0:2", "0:3"]), before)).toBe("Header row");
   });
 
-  it("counts rows taken out, with nothing to name", () => {
-    expect(sheetChange(before, before.slice(0, 3))).toEqual({ created: false, count: 1, where: null });
-  });
-
-  it("is new when there was no version before", () => {
-    expect(sheetChange(null, before)).toEqual({ created: true, count: 0, where: null });
+  it("has nothing to name for rows taken out", () => {
+    expect(placeOf(before, before.slice(0, 3))).toBeNull();
   });
 });
 

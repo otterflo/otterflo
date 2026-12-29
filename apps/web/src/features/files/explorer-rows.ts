@@ -5,15 +5,17 @@ import type { EditIntent } from "./files-store";
 /**
  * One line of the explorer: a node, the field for naming a new one, a teamspace's Plugins row
  * (contracts/side-panel.md), the one row that is no file: a link to the teamspace's plugins; the
- * databases mounted in a teamspace (`sources`); or one of a teamspace's two labels (2026-12-08,
- * as in every activity's side panel): "Projects", which stands for its real Projects folder, and
- * "Not in a project" over the rest. Labels aren't rows: keys and clicks pass them by.
+ * databases mounted in a teamspace (`sources`); the place for its first files, or for somebody's
+ * first ones (`drop`); or one of a teamspace's two labels (2026-12-08, as in every activity's side panel):
+ * "Projects", which stands for its real Projects folder, and "Not in a project" over the rest.
+ * Labels aren't rows: keys and clicks pass them by.
  */
 export type ExplorerRow =
   | { type: "node"; node: TreeNode; depth: number }
   | { type: "create"; parentId: string; kind: "file" | "folder"; depth: number }
   | { type: "plugins"; root: TreeNode; depth: number }
   | { type: "sources"; root: TreeNode; depth: number }
+  | { type: "drop"; root: TreeNode; depth: number }
   | { type: "heading"; heading: "projects"; root: TreeNode; folder: TreeNode; depth: number }
   | { type: "heading"; heading: "rest"; root: TreeNode; depth: number };
 
@@ -25,6 +27,10 @@ export interface ExplorerRowOptions {
   pluginsFor?: (root: TreeNode) => boolean;
   /** Roots that start, when open, with the databases mounted in them (a `sources` line). */
   sourcesFor?: (root: TreeNode) => boolean;
+  /** Roots that say where the first files go, when open and empty (a `drop` line). */
+  dropsFor?: (root: TreeNode) => boolean;
+  /** Roots that say it under what is in them too: somebody new hasn't brought in any files yet. */
+  firstFilesFor?: (root: TreeNode) => boolean;
   /**
    * Roots whose Projects folder shows as the "Projects" label, its projects right under it, then
    * "Not in a project" over the rest (the teamspaces; Private stays as it is).
@@ -80,9 +86,11 @@ export function explorerRows(
     const projects = folder ? shown(folder) : [];
     const plugins = Boolean(options.pluginsFor?.(root));
     const sources = Boolean(options.sourcesFor?.(root));
+    const drop = creating?.parentId !== root.id && Boolean((all.length === 0 && options.dropsFor?.(root)) || options.firstFilesFor?.(root));
     if (!folder || (projects.length === 0 && creating?.parentId !== folder.id)) {
       if (sources) rows.push({ type: "sources", root, depth });
       contents(root, depth);
+      if (drop) rows.push({ type: "drop", root, depth });
       if (plugins) rows.push({ type: "plugins", root, depth });
       return;
     }
@@ -90,10 +98,11 @@ export function explorerRows(
     creatingIn(folder, depth);
     for (const project of projects) visit(project, depth);
     const rest = all.filter((child) => child.id !== folder.id);
-    if (rest.length > 0 || plugins || sources || creating?.parentId === root.id) rows.push({ type: "heading", heading: "rest", root, depth });
+    if (rest.length > 0 || plugins || sources || drop || creating?.parentId === root.id) rows.push({ type: "heading", heading: "rest", root, depth });
     if (sources) rows.push({ type: "sources", root, depth });
     creatingIn(root, depth);
     for (const child of rest) visit(child, depth);
+    if (drop) rows.push({ type: "drop", root, depth });
     if (plugins) rows.push({ type: "plugins", root, depth });
   };
   const visit = (node: TreeNode, depth: number) => {
@@ -115,23 +124,49 @@ export function explorerRows(
   return rows;
 }
 
+/**
+ * The explorer's lines by team folder, for the box around each. Lines that come before any team
+ * folder, which are Private's, stay together with no folder (`root` null).
+ */
+export function rowsByTeam(rows: readonly ExplorerRow[]): { root: TreeNode | null; rows: ExplorerRow[] }[] {
+  const groups: { root: TreeNode | null; rows: ExplorerRow[] }[] = [];
+  for (const row of rows) {
+    const root = row.type === "node" && row.node.parentId === null ? row.node : null;
+    if (root || groups.length === 0) groups.push({ root, rows: [row] });
+    else groups[groups.length - 1]!.rows.push(row);
+  }
+  return groups;
+}
+
 /** A teamspace's Projects folder (`projects` right in its folder, any case; contracts/tasks-api.md), if it has one. */
 export function projectsFolderIn(state: TreeState, root: TreeNode, children: readonly TreeNode[] = childrenOf(state, root.id)): TreeNode | undefined {
   return children.find((child) => child.kind === "folder" && child.name.toLowerCase() === "projects" && !isDesignNode(child, state));
 }
 
+/** The folder a drop on a node's row lands in: a folder's own, else the one it is in (a design counts as a file). */
+export const dropFolderOfNode = (state: TreeState, node: TreeNode): string | null =>
+  node.kind === "folder" && !isOneItemFolder(node, state) ? node.id : node.parentId;
+
+/** What a place in the tree is about: its row's file or folder, else the team folder whose box it is in (its edge, its Plugins row). */
+export const nodeIdAt = (place: Pick<Element, "closest">): string | null =>
+  place.closest("[data-node-id]")?.getAttribute("data-node-id") ?? place.closest("[data-root-id]")?.getAttribute("data-root-id") ?? null;
+
 /**
- * The folder a drop on a line lands in: a folder row's own folder (a design counts as a file, so
- * its folder), the "Projects" label's real Projects folder; nothing for the other lines.
+ * Answers a drag over a line or a box, and says whether it may land there. A folder the person can't change
+ * answers too, with no: otherwise the list around it would take the drop, for another folder.
  */
-export function dropFolderOf(state: TreeState, row: ExplorerRow): string | null {
-  if (row.type === "heading") return row.heading === "projects" ? row.folder.id : null;
-  if (row.type !== "node") return null;
-  return row.node.kind === "folder" && !isOneItemFolder(row.node, state) ? row.node.id : row.node.parentId;
+export function answerDrag(event: { preventDefault(): void; stopPropagation(): void; dataTransfer: { dropEffect: string } }, effect: "move" | "copy", allowed: boolean): boolean {
+  event.preventDefault();
+  event.stopPropagation();
+  event.dataTransfer.dropEffect = allowed ? effect : "none";
+  return allowed;
 }
 
 /** A hidden file or folder's name: one starting with a dot. */
 export const isHiddenName = (name: string): boolean => name.startsWith(".");
+
+/** How a hidden file's row is dimmed while it shows: a little less where the row has a color of its own, or its name couldn't be read there. */
+export const HIDDEN_ROW = "faded hover:opacity-70 focus-visible:opacity-70 aria-selected:opacity-70 data-menu-open:opacity-70";
 
 /** The row to focus after pressing ← on `id`: its folder, unless it is an open folder (then it closes). */
 export function parentRowId(state: TreeState, id: string): string | null {

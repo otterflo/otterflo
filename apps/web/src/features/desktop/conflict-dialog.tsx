@@ -1,21 +1,25 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
+import { Badge } from "@otterflo/ui/components/badge";
 import { Button } from "@otterflo/ui/components/button";
-import { Dialog, DialogClose, DialogContent, DialogTitle } from "@otterflo/ui/components/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
+import { RadioCard, RadioGroup } from "@otterflo/ui/components/radio-group";
+import { Segmented } from "@otterflo/ui/components/segmented";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { Alert02Icon, CloudIcon, Clock01Icon, HugeiconsIcon, LaptopIcon } from "@otterflo/ui/lib/icons";
+import { CloudIcon, Clock01Icon, HugeiconsIcon, LaptopIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { authorLabel } from "@/lib/storage/authors";
+import { clockTime } from "@/lib/time";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import type { Version } from "@/lib/storage/types";
 import { nodeAtPath } from "@/lib/tree/tree-state";
-import { Segmented } from "@/features/settings/segmented";
+import { ChosenMark } from "@/features/settings/settings-page";
 import type { SyncConflict } from "./bridge";
 import { ClaudeCodeMark } from "./claude-code-actions";
 import { baseName, choiceLabel, headingOf, onlyDifferences, sideBySide, teamFolder, type ConflictChoice, type ConflictLine } from "./conflict";
-import { driveFor, timeOfDay } from "./format";
+import { driveFor } from "./format";
 import { panels, usePanels } from "./panels";
 import { useDesktopDrives, useSyncStatus } from "./queries";
 
@@ -35,19 +39,22 @@ export function ConflictDialog() {
 
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? panels.openConflict() : panels.closeConflict())}>
-      <DialogContent showCloseButton={false} className="flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[940px]">
-        {first && drive ? (
+      {first && drive ? (
+        // As high as the screen lets it be: the two versions scroll, and what is decided stays in view.
+        <DialogContent showCloseButton={false} className="flex max-h-[85vh] flex-col sm:max-w-[940px]">
           <Resolve key={first.copy} conflict={first} driveName={drive.name} />
-        ) : (
-          <div className="flex flex-col gap-3 p-6">
+        </DialogContent>
+      ) : (
+        <DialogContent showCloseButton={false}>
+          <DialogHeader>
             <DialogTitle>No conflicts in {workspace.name}</DialogTitle>
-            <p className="text-sm text-muted-foreground">Every file here matches Otterflo.</p>
-            <div className="flex justify-end">
-              <DialogClose render={<Button variant="outline" shortcut="escape" />}>Close</DialogClose>
-            </div>
-          </div>
-        )}
-      </DialogContent>
+            <DialogDescription>Every file here matches Otterflo.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose render={<Button variant="outline" shortcut="escape" />}>Close</DialogClose>
+          </DialogFooter>
+        </DialogContent>
+      )}
     </Dialog>
   );
 }
@@ -119,32 +126,28 @@ function Resolve({ conflict, driveName }: { conflict: SyncConflict; driveName: s
 
   return (
     <>
-      <header className="flex items-center gap-3 border-b border-border px-5 py-4">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-warning/30 bg-warning/10">
-          <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="size-4 text-warning" />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-4">
+        <DialogHeader className="flex-1">
           <DialogTitle className="truncate">{name} changed in two places</DialogTitle>
-          <span className="truncate text-xs text-muted-foreground">
+          <DialogDescription className="truncate">
             {[folder, `${driveName} drive`, "nothing is lost until you choose"].filter(Boolean).join(" · ")}
-          </span>
-        </div>
+          </DialogDescription>
+        </DialogHeader>
         <Segmented
-          size="sm"
           label="Show"
           value={view}
           onChange={setView}
-          options={[
+          items={[
             { value: "side", label: "Side by side" },
             { value: "diff", label: "Only differences" },
           ]}
         />
-      </header>
-      <div className="grid min-h-0 flex-1 grid-cols-2 overflow-hidden">
+      </div>
+      <div className="grid min-h-0 flex-1 grid-cols-2 overflow-hidden rounded-lg border border-line-raised">
         <Column
           icon={CloudIcon}
           title="In Otterflo"
-          by={otterfloBy ? `${authorLabel(otterfloBy)} · ${timeOfDay(loaded.data!.otterflo.latest!.createdAt)}` : null}
+          by={otterfloBy ? `${authorLabel(otterfloBy)} · ${clockTime(loaded.data!.otterflo.latest!.createdAt)}` : null}
           agent={Boolean(otterfloBy?.agent)}
           lines={sides ? shown(sides.otterflo) : null}
           tone="removed"
@@ -153,7 +156,7 @@ function Resolve({ conflict, driveName }: { conflict: SyncConflict; driveName: s
         <Column
           icon={LaptopIcon}
           title="On this computer"
-          by={macBy ? `${authorLabel(macBy)} · ${timeOfDay(loaded.data!.mac.latest!.createdAt)}` : null}
+          by={macBy ? `${authorLabel(macBy)} · ${clockTime(loaded.data!.mac.latest!.createdAt)}` : null}
           agent={Boolean(macBy?.agent)}
           lines={sides ? shown(sides.mac) : null}
           tone="added"
@@ -161,33 +164,30 @@ function Resolve({ conflict, driveName }: { conflict: SyncConflict; driveName: s
           className="border-l border-border"
         />
       </div>
-      <footer className="flex flex-col gap-3 border-t border-border px-5 py-4">
-        <div role="radiogroup" aria-label="Which version" className="grid grid-cols-[1.4fr_1fr_1fr] gap-2.5">
-          <ChoiceCard
-            checked={choice === "both"}
-            onSelect={() => setChoice("both")}
-            title="Keep both"
-            badge="Safest"
-            text={
-              <>
-                This computer’s version is saved as <code>{copyName}</code>
-              </>
-            }
-          />
-          <ChoiceCard checked={choice === "otterflo"} onSelect={() => setChoice("otterflo")} title="Use Otterflo’s" text="This computer’s change goes to history" />
-          <ChoiceCard checked={choice === "mac"} onSelect={() => setChoice("mac")} title="Use this computer’s" text={`${theirName}’s change goes to history`} />
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="flex flex-1 items-center gap-1.5 text-xs text-muted-foreground">
-            <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-            Either way, both versions stay in the file’s history.
-          </span>
-          <DialogClose render={<Button variant="outline" shortcut="escape" />}>Decide later</DialogClose>
-          <Button shortcut="mod+enter" disabled={busy || (choice !== "both" && !loaded.data)} onClick={() => void decide()}>
-            {choiceLabel(choice)}
-          </Button>
-        </div>
-      </footer>
+      <RadioGroup aria-label="Which version" value={choice} onValueChange={(value) => setChoice(value as ConflictChoice)} className="shrink-0 grid-cols-[1.4fr_1fr_1fr] gap-2.5">
+        <ChoiceCard
+          value="both"
+          title="Keep both"
+          badge="Safest"
+          text={
+            <>
+              This computer’s version is saved as <code>{copyName}</code>
+            </>
+          }
+        />
+        <ChoiceCard value="otterflo" title="Use Otterflo’s" text="This computer’s change goes to history" />
+        <ChoiceCard value="mac" title="Use this computer’s" text={`${theirName}’s change goes to history`} />
+      </RadioGroup>
+      <DialogFooter className="shrink-0">
+        <span className="mr-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+          <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+          Either way, both versions stay in the file’s history.
+        </span>
+        <DialogClose render={<Button variant="outline" shortcut="escape" />}>Decide later</DialogClose>
+        <Button shortcut="mod+enter" loading={busy} disabled={choice !== "both" && !loaded.data} onClick={() => void decide()}>
+          {choiceLabel(choice)}
+        </Button>
+      </DialogFooter>
     </>
   );
 }
@@ -241,8 +241,8 @@ function Column({
                 className={cn(
                   "border-l-2 border-transparent px-5 py-[5px] text-sm leading-5 whitespace-pre-wrap",
                   heading && "pt-3 font-semibold",
-                  line.changed && tone === "removed" && "border-destructive bg-destructive/8",
-                  line.changed && tone === "added" && "border-success bg-success/8",
+                  line.changed && tone === "removed" && "border-destructive bg-diff-removed",
+                  line.changed && tone === "added" && "border-success bg-diff-added",
                   line.text === "…" && !line.changed && "text-muted-foreground",
                 )}
               >
@@ -256,41 +256,17 @@ function Column({
   );
 }
 
-function ChoiceCard({
-  checked,
-  onSelect,
-  title,
-  badge,
-  text,
-}: {
-  checked: boolean;
-  onSelect: () => void;
-  title: string;
-  badge?: string;
-  text: React.ReactNode;
-}) {
+function ChoiceCard({ value, title, badge, text }: { value: ConflictChoice; title: string; badge?: string; text: ReactNode }) {
   return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={checked}
-      onClick={onSelect}
-      className={cn(
-        "flex items-start gap-2.5 rounded-lg px-3.5 py-3 text-left outline-none transition-colors",
-        checked ? "border-[1.5px] border-primary" : "border border-border hover:border-border-focus focus-visible:border-border-focus",
-      )}
-    >
-      <span
-        aria-hidden
-        className={cn("mt-px size-4 shrink-0 rounded-full bg-background", checked ? "border-[4.5px] border-primary" : "border-[1.5px] border-border-focus")}
-      />
-      <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="flex items-center gap-2 text-sm font-semibold">
+    <RadioCard value={value} className="flex-row items-start gap-2.5 px-3.5 py-3">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
           {title}
-          {badge ? <span className="rounded-[4px] bg-tint px-1.5 text-2xs leading-[18px] font-semibold text-primary">{badge}</span> : null}
+          {badge ? <Badge variant="secondary">{badge}</Badge> : null}
         </span>
-        <span className="text-xs text-muted-foreground">{text}</span>
+        <span className="text-xs wrap-anywhere text-muted-foreground">{text}</span>
       </span>
-    </button>
+      <ChosenMark />
+    </RadioCard>
   );
 }

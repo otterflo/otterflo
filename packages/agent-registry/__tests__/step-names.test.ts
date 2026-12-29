@@ -62,6 +62,8 @@ describe("tasks", () => {
       "Moving MKT-1 to In review",
       "Moved MKT-1 to In review",
     ]);
+    // By its name in the app, not the word in the file.
+    expect(names(otterflo("update_task", "Update task", { input: { id: "MKT-1", status: "todo" } }))).toEqual(["Moving MKT-1 to To do", "Moved MKT-1 to To do"]);
     expect(names(otterflo("update_task", "Update task MKT-1"))).toEqual(["Updating MKT-1", "Updated MKT-1"]);
     expect(many(otterflo("update_task", "Update task"), 3)).toBe("Updated 3 tasks");
   });
@@ -134,6 +136,17 @@ describe("design", () => {
     expect(many(otterflo("design_set_text", "x"), 5)).toBe("Wrote 5 pieces of text");
     expect(names(otterflo("design_update_styles", "x", { summary: "4 layers" }))).toEqual(["Restyling layers", "Restyled 4 layers"]);
     expect(groupName([otterflo("design_update_styles", "x", { summary: "4 layers" }), otterflo("design_update_styles", "x", { summary: "8 layers" })])).toBe("Restyled 12 layers");
+  });
+
+  it("says so when a whole artboard was deleted, not only layers, also among other changes", () => {
+    const layers = otterflo("design_delete_nodes", "x", { input: { artboard: "Story", oids: ["a1b2c3", "d4e5f6"] } });
+    const story = otterflo("design_delete_nodes", "x", { input: { artboard: "Story", oids: ["k3f9x2ab"] } });
+    expect(names(layers)).toEqual(["Deleting layers", "Deleted layers"]);
+    expect(names(otterflo("design_delete_nodes", "x"))).toEqual(["Deleting layers", "Deleted layers"]);
+    expect(names(story)).toEqual(["Deleting an artboard", "Deleted an artboard"]);
+    expect(many(layers, 3)).toBe("Changed layers 3 times");
+    expect(many(story, 2)).toBe("Deleted 2 artboards");
+    expect(groupName([layers, story, otterflo("design_move_nodes", "x", { input: { oids: ["a1b2c3"] } })])).toBe("Changed layers twice, deleted an artboard");
   });
 });
 
@@ -223,6 +236,12 @@ describe("apps and keys", () => {
       "Used STRIPE_SECRET_KEY",
     ]);
     expect(many(otterflo("use_secret", "x"), 2)).toBe("Used 2 keys");
+  });
+
+  it("changes what agents may do with an app, without a word of which one", () => {
+    const step = otterflo("change_plugin_rules", "Change what agents may do", { input: { plugin: "Sam's LinkedIn", changes: [{ ability: "post", rule: "allowed" }] } });
+    expect(names(step)).toEqual(["Changing what agents may do", "Changed what agents may do"]);
+    expect(many(step, 2)).toBe("Changed what agents may do twice");
   });
 });
 

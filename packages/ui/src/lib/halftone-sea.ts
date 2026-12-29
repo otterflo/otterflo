@@ -3,22 +3,25 @@
  * dots under a moving surface, the mark that an agent is working. Plain TypeScript: the dots are
  * worked out without a canvas, and the loop takes what to draw, so both are tested on their own.
  *
- * Rules (the founder's, 2026-12-03): dots mean an agent is working, here, now, never a texture;
- * small and contained; blue while working, gray and flat when done; a run that waits for the
+ * Rules: dots mean an agent is working, here, now, never a texture;
+ * small and contained; the main color while working, gray and flat when done; a run that waits for the
  * person keeps its sea and its words turn amber; the tide rises only with real progress; under
  * reduced motion, one still frame.
  */
 
-export type SeaSize = "glyph" | "icon" | "row" | "header" | "frame"
+export type SeaSize = "dots" | "dots-lg" | "glyph" | "row" | "header" | "frame"
 
 /**
- * CSS pixels, and the dot spacing (pitch) for each size: `glyph` fills a 16px icon slot (a list
- * row's mark, a step's state), `icon` the activity bar's item, `row` a line of 12px text, `header`
- * a header or banner, `frame` a design's artboard label on the canvas.
+ * CSS pixels, and the dot spacing (pitch) for each size: `dots` and `dots-lg` are `WorkingDots`, at
+ * the end of a row and beside a title, `glyph` fills a 16px icon slot (a list row's mark, a step's
+ * state), `row` a line of 12px text, `header` a header or banner, `frame` a design's artboard label on
+ * the canvas. Three rows of dots are too few for a sea that is 40% air, so the smallest two fill nearly
+ * to the top (`air`).
  */
-export const SEA_SIZES: Record<SeaSize, { width: number; height: number; pitch: number }> = {
+export const SEA_SIZES: Record<SeaSize, { width: number; height: number; pitch: number; air?: number }> = {
+  dots: { width: 14, height: 12, pitch: 3.5, air: 0.1 },
+  "dots-lg": { width: 20, height: 17, pitch: 5, air: 0.1 },
   glyph: { width: 16, height: 12, pitch: 2.2 },
-  icon: { width: 22, height: 16, pitch: 2.4 },
   row: { width: 22, height: 12, pitch: 2.2 },
   header: { width: 34, height: 18, pitch: 2.8 },
   frame: { width: 64, height: 28, pitch: 3.4 },
@@ -40,6 +43,8 @@ export interface SeaOptions {
   progress?: number | null
   /** Done: a flat, still surface. */
   flat?: boolean
+  /** The share of the height above the water while no progress is known: 0.4. */
+  air?: number
 }
 
 /**
@@ -57,7 +62,7 @@ export function seaDots(width: number, height: number, pitch: number, time: numb
   const rMax = Math.min(cw, ch) * 0.48
   const wavelength = Math.max(width * 0.7, pitch * 7)
   const progress = typeof options.progress === "number" && Number.isFinite(options.progress) ? Math.min(1, Math.max(0, options.progress)) : null
-  const base = progress !== null ? height * (1 - (0.15 + 0.85 * progress)) : height * 0.4
+  const base = progress !== null ? height * (1 - (0.15 + 0.85 * progress)) : height * (options.air ?? 0.4)
   const dots: SeaDot[] = []
   for (let i = 0; i < cols; i++) {
     const x = (i + 0.5) * cw

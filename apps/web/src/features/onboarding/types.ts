@@ -50,6 +50,12 @@ export interface LogoCandidate {
   source: FindingSource;
 }
 
+/** A page of the company's own website, found on its homepage: at most one of each kind. */
+export interface CompanyLink {
+  kind: "help" | "docs" | "changelog" | "blog" | "pricing" | "careers";
+  url: string;
+}
+
 export interface LookupFindings {
   name: { value: string; short: string; source: FindingSource } | null;
   logo: (LogoCandidate & { mediaType: string; width: number | null; height: number | null; preview: string }) | null;
@@ -60,6 +66,8 @@ export interface LookupFindings {
   tools: DetectedTool[];
   enrichment: { size: string | null; location: string | null; industry: string | null; source: FindingSource } | null;
   pages: Array<{ url: string; title: string | null }>;
+  /** Lookups from before the API had them leave it out. */
+  links?: CompanyLink[];
 }
 
 export type LookupStatus = "needs_website" | "running" | "done" | "failed";
@@ -83,17 +91,17 @@ export interface Lookup {
 
 export type BusinessType = "software" | "agency" | "ecommerce" | "healthcare" | "services" | "nonprofit" | "education" | "other";
 
-// The findings as W55's cards ---------------------------------------------------------------
+// The findings, one by one ---------------------------------------------------------------------
 
-/** W55's cards. Tools aren't a card: they show read only on the Tools step. */
+/** What the person sees of a lookup, and can change before anything is made. */
 export type FindingKind = "name" | "logo" | "colors" | "business_type" | "description" | "enrichment";
 
 export type LogoChoice = { from: "lookup" } | { url: string } | { data: string; mediaType: string };
 
 export type FindingValue =
   | { kind: "name"; name: string; shortName: string }
-  /** `previewUrl` is what the card shows: the lookup's preview, or the dropped file. */
-  | { kind: "logo"; choice: LogoChoice; previewUrl: string }
+  /** `previewUrl` is where the page gets one that is on the server already. A file they gave is in `choice` whole. */
+  | { kind: "logo"; choice: LogoChoice; previewUrl: string | null }
   | { kind: "colors"; colors: string[]; accent: string }
   | { kind: "business_type"; value: BusinessType; label: string }
   | { kind: "description"; value: string }
@@ -102,7 +110,8 @@ export type FindingValue =
 export interface Finding {
   kind: FindingKind;
   value: FindingValue;
-  source: FindingSource;
+  /** Null for what the person typed, and for a company that is confirmed already. */
+  source: FindingSource | null;
 }
 
 // Onboarding state ----------------------------------------------------------------------------
@@ -119,6 +128,8 @@ export interface OnboardingState {
   company: {
     name: string;
     shortName: string;
+    /** The workspace's address, `/w/{slug}`. Older servers leave it out. */
+    slug?: string;
     domain: string | null;
     website: string | null;
     description: string | null;
@@ -126,6 +137,8 @@ export interface OnboardingState {
     colors: string[];
     logo: { url: string; path: string | null } | null;
     tools: DetectedTool[];
+    /** Empty when the homepage named none. Older servers leave it out. */
+    links?: CompanyLink[];
     enrichment: LookupFindings["enrichment"];
     blank: boolean;
     lookupId: string | null;
@@ -177,6 +190,24 @@ export interface CompanyInput {
   slug?: string;
 }
 
+/**
+ * `PATCH /v1/workspaces/:id/onboarding/company`: only what changes, at least one of them. A field
+ * left out stays as it is.
+ */
+export interface CompanyChange {
+  name?: string;
+  /** The workspace's name. */
+  shortName?: string;
+  slug?: string;
+  /** Null takes the line away. */
+  description?: string | null;
+  businessType?: BusinessType;
+  /** All of them, the main one first. An empty list takes them away. */
+  colors?: string[];
+  /** A dropped file, or null to take the logo away. */
+  logo?: { data: string; mediaType: string } | null;
+}
+
 export interface SuggestedTeam {
   key: string;
   name: string;
@@ -213,37 +244,6 @@ export interface PeopleSuggestions {
   domain: string | null;
   suggested: Colleague[];
   domainJoin: DomainJoin;
-}
-
-export interface DatabaseInput {
-  name: string;
-  teamId?: string;
-  connection: { host: string; port?: number; database: string; user: string; password?: string | null; sslMode?: "disable" | "prefer" | "require" };
-  schemas?: string[];
-}
-
-export interface PersonalColumn {
-  schema: string;
-  table: string;
-  column: string;
-  type: string;
-  mask: "email" | "phone" | "card" | "name" | "full";
-  reason: string;
-  /** Older APIs leave these out: every column they listed looked personal, masked. */
-  kind?: "personal" | "secret";
-  /** What Everyone gets unless the person changes it (the recommended rules). */
-  level?: "masked" | "hidden";
-}
-
-export interface DatabaseResult {
-  source: import("@/features/sources/api").Source;
-  check: import("@/features/sources/api").SourceCheck;
-  personal: PersonalColumn[];
-  columns: number;
-}
-
-export interface DatabaseRulesInput {
-  columns?: Array<{ schema: string; table: string; column: string; level: "visible" | "masked" | "hidden"; mask?: PersonalColumn["mask"] }>;
 }
 
 export interface TeamsResult {

@@ -23,6 +23,7 @@ const HOUR_MS = 60 * 60 * 1000;
 export class FeedbackService {
   private readonly logger = new Logger(FeedbackService.name);
   private readonly inbox: string | null;
+  private readonly webUrl: string;
   /** Emails still going out, for the tests and a clean shutdown. */
   private readonly sending = new Set<Promise<void>>();
 
@@ -33,6 +34,7 @@ export class FeedbackService {
     private readonly mail: MailService,
   ) {
     this.inbox = supportInbox(env);
+    this.webUrl = env.WEB_URL;
   }
 
   async send(actor: Actor, body: SendFeedbackDto): Promise<FeedbackSentDto> {
@@ -112,7 +114,7 @@ export class FeedbackService {
       return;
     }
     try {
-      await this.mail.send({ to: this.inbox, replyTo: input.person.email, ...feedbackEmail(input) });
+      await this.mail.send({ to: this.inbox, replyTo: input.person.email, ...feedbackEmail(input, this.webUrl) });
       await this.dataSource.query(`UPDATE "feedback" SET "emailed_at" = now() WHERE "id" = $1`, [input.id]);
     } catch (error) {
       this.logger.warn(`Feedback ${input.id} is kept but not emailed: ${error instanceof Error ? error.message : String(error)}`);

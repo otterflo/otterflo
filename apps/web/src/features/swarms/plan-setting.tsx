@@ -1,6 +1,6 @@
 import { Switch } from "@otterflo/ui/components/switch";
-import { Alert02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
-import { SettingsCard, SettingsRow, SettingsSection } from "@/features/settings/settings-page";
+import { Alert02Icon } from "@otterflo/ui/lib/icons";
+import { PageNote, SettingsCard, SettingsRow, SettingsSection } from "@/features/settings/settings-page";
 
 /*
  * "Subagents my runs start may use my plan" (contracts/agent-swarms.md, "Plans"; the person's run
@@ -16,7 +16,7 @@ export function helpersOnMyPlan(order: object): boolean | null {
   return typeof value === "boolean" ? value : null;
 }
 
-export function HelpersOnMyPlanSetting({ order, saving, onChange }: { order: object; saving: boolean; onChange: (on: boolean) => void }) {
+export function HelpersOnMyPlanSetting({ order, onChange }: { order: object; onChange: (on: boolean) => void }) {
   const on = helpersOnMyPlan(order);
   if (on === null) return null;
   return (
@@ -28,15 +28,14 @@ export function HelpersOnMyPlanSetting({ order, saving, onChange }: { order: obj
           description="Only for runs you start yourself, on the same computer or cloud machine, and each start asks you first."
           controlWidth="auto"
         >
-          <Switch aria-labelledby="helpers-on-my-plan-label" checked={on} disabled={saving} onCheckedChange={(checked) => onChange(Boolean(checked))} />
+          <Switch aria-labelledby="helpers-on-my-plan-label" checked={on} onCheckedChange={(checked) => onChange(Boolean(checked))} />
         </SettingsRow>
-        {on ? (
-          <p className="flex items-start gap-1.5 px-3.5 py-2 text-xs text-warning">
-            <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-            <span>Several sessions at once draw on one plan's limits, which assume one person's ordinary use. Your workspace's keys stay the default.</span>
-          </p>
-        ) : null}
       </SettingsCard>
+      {on ? (
+        <PageNote icon={Alert02Icon}>
+          Several sessions at once draw on one plan's limits, which assume one person's ordinary use. Your workspace's keys stay the default.
+        </PageNote>
+      ) : null}
     </SettingsSection>
   );
 }

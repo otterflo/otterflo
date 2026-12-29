@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { agentSettingsQuery } from "@/features/settings/api";
+import { SettingsRow } from "@/features/settings/settings-page";
 import { hasHelpersSettings, parseHelpersSettings } from "./parse";
 
 /*
@@ -25,13 +26,9 @@ export function AgentsItMayStartView({ value, most, onChange }: { value: number;
   const choices = helperChoices(most, value);
   const text = (count: number) => (count === 0 ? "None" : String(count));
   return (
-    <div className="flex min-h-13 items-center gap-4 border-b border-border px-3 py-2 last:border-b-0">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-sm text-foreground">Subagents it may start</span>
-        <span className="text-xs text-muted-foreground">Each run may split its work into tasks and start up to this many subagents, from its own budget</span>
-      </div>
+    <SettingsRow label="Subagents it may start" description="A run may split its work into tasks and start this many, from its own budget" controlWidth="auto">
       <Select value={String(value)} items={Object.fromEntries(choices.map((count) => [String(count), text(count)]))} onValueChange={(next) => next !== null && next !== undefined && onChange(Number(next))}>
-        <SelectTrigger aria-label="Subagents it may start" className="w-36">
+        <SelectTrigger aria-label="Subagents it may start" className="w-30">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -42,11 +39,11 @@ export function AgentsItMayStartView({ value, most, onChange }: { value: number;
           ))}
         </SelectContent>
       </Select>
-    </div>
+    </SettingsRow>
   );
 }
 
-/** In a routine's form, under Limits (routines/form-page.tsx). */
+/** In a routine's settings, under Limits (routines/form-runs.tsx). */
 export function AgentsItMayStart({ value, onChange, routine }: { value: number; onChange: (value: number) => void; routine: { limits: object } | null }) {
   const { workspace } = useActiveWorkspace();
   const settings = useQuery({ ...agentSettingsQuery(workspace.id), staleTime: 30_000 });

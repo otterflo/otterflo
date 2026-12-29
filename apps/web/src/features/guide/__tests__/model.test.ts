@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Team } from "@/lib/api/types";
 import type { InstructionsRequest } from "@/features/instructions/types";
-import { editedLine, guideSuggestions, guideTeams, newTeamNotes, savedTeamNotes, suggestionAdds, suggestionQuote, suggestionTitle, teamNotesBody } from "../model";
+import { guideSuggestions, newTeamNotes, notesLabel, savedTeamNotes, skillDay, skillsNewestFirst, skillWho, suggestionAdds, suggestionQuote, suggestionTitle, teamNotesBody, teamNotesShown } from "../model";
 
 /*
  * The Guide (3R5Y-0): which teamspaces show, what a suggestion's banner says, who edited a part
@@ -40,18 +40,6 @@ const request = (over: Partial<InstructionsRequest>): InstructionsRequest => ({
   ...over,
 });
 
-describe("the Guide's teamspaces", () => {
-  it("shows the ones the person is in, General first, in the API's order after it", () => {
-    const shown = guideTeams([
-      team({ id: "a", name: "Fernway" }),
-      team({ id: "b", name: "Coppervale", isMember: false }),
-      team({ id: "c", name: "Studio" }),
-      team({ id: "g", name: "General", isGeneral: true }),
-    ]);
-    expect(shown.map((one) => one.name)).toEqual(["General", "Fernway", "Studio"]);
-  });
-});
-
 describe("a suggestion's banner", () => {
   it("lists only requests that wait for the person, newest first", () => {
     const shown = guideSuggestions([
@@ -78,21 +66,6 @@ describe("a suggestion's banner", () => {
   });
 });
 
-describe("who edited a part last", () => {
-  const now = new Date("2026-12-08T12:00:00.000Z");
-  it("names them and when, after who it is for", () => {
-    const author = { name: "Sam Taylor", agent: null, device: null };
-    expect(editedLine("For everyone", author, "2026-12-08T11:30:00.000Z", now)).toBe("For everyone · Sam Taylor edited 30 min ago");
-    expect(editedLine("For everyone", { ...author, agent: { id: "claude-code", name: "Claude Code" } }, "2026-12-08T11:30:00.000Z", now)).toBe(
-      "For everyone · Claude Code for Sam Taylor edited 30 min ago",
-    );
-  });
-
-  it("says only who it is for before anyone wrote any", () => {
-    expect(editedLine("For everyone", null, null, now)).toBe("For everyone");
-  });
-});
-
 describe("a teamspace's notes", () => {
   it("leave out a first heading that only repeats the teamspace's name", () => {
     expect(teamNotesBody("# Fernway\n\nPlainspoken and outdoorsy.", "Fernway")).toBe("Plainspoken and outdoorsy.");
@@ -104,5 +77,34 @@ describe("a teamspace's notes", () => {
     expect(savedTeamNotes("# Fernway\n\nOld.", "Fernway", "New words.")).toBe("# Fernway\n\nNew words.\n");
     expect(savedTeamNotes("Old.", "Fernway", "New words.")).toBe("New words.\n");
     expect(newTeamNotes("Fernway", "  Forest green.  ")).toBe("# Fernway\n\nForest green.\n");
+  });
+
+  it("keep every line's number while they are read, so a mark beside a line stands beside that line", () => {
+    expect(teamNotesShown("# Fernway\n\nPlainspoken.", "Fernway").split("\n")).toEqual(["", "", "Plainspoken."]);
+    expect(teamNotesShown("# Voice\n\nPlainspoken.", "Fernway")).toBe("# Voice\n\nPlainspoken.");
+  });
+
+  it("are counted with what agents remember there, and none are nothing to say", () => {
+    expect(notesLabel(true, 4)).toBe("5 notes");
+    expect(notesLabel(true, 0)).toBe("1 note");
+    expect(notesLabel(false, 1)).toBe("1 note");
+    expect(notesLabel(false, 0)).toBeNull();
+  });
+});
+
+describe("a skill's row", () => {
+  const by = (over: object) => ({ userId: "u1", name: "Blake Parker", agent: null, ...over });
+
+  it("says whom it is from in a word", () => {
+    expect(skillWho({ kind: "person", by: by({}), importedFrom: null })).toBe("Blake");
+    expect(skillWho({ kind: "agent", by: by({ agent: { id: "claude-code", name: "Claude Code" } }), importedFrom: null })).toBe("Claude Code for Blake");
+    expect(skillWho({ kind: "import", by: by({}), importedFrom: { kind: "github", repo: "acme/skills" } as never })).toBe("GitHub");
+    expect(skillWho({ kind: "import", by: by({}), importedFrom: { kind: "catalog" } as never })).toBe("Otterflo");
+  });
+
+  it("is from the day it changed last, the newest first", () => {
+    const at = (updatedAt: string) => ({ updatedAt });
+    expect(skillDay(at(new Date(2026, 11, 3, 23, 30).toISOString()))).toBe("2026-12-03");
+    expect(skillsNewestFirst([at("2026-12-03T09:00:00.000Z"), at("2026-12-08T09:00:00.000Z")]).map((skill) => skill.updatedAt)).toEqual(["2026-12-08T09:00:00.000Z", "2026-12-03T09:00:00.000Z"]);
   });
 });

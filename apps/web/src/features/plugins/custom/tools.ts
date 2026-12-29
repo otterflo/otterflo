@@ -1,11 +1,10 @@
 /*
- * Custom plugins' words and rules (P21, P21b, P22), plain for the tests: what kind of tool each is,
- * the rule it starts with, the line a server's page shows under its name, the "changed its tools"
- * banner, and a server as the side panel's strips draw it.
+ * Custom plugins' words and rules, plain for the tests: what kind of tool each is, the rule agents meet and
+ * how a pick is saved, what changed about the rules, and what stands in the way of using the plugin.
  */
-import type { Rule } from "../types";
-import type { StripPlugin } from "../panel-groups";
-import type { McpConnection, McpServer, McpServerListItem, McpServerPage, McpServerTool, McpSharing, McpTool, McpToolAnnotations } from "./types";
+import { canPick, effectiveRule, RULES, type HeldRule } from "@otterflo/ui/lib/rule-words";
+import type { Rule, RuleChangeLine } from "../types";
+import type { McpConnection, McpServer, McpServerPage, McpServerTool, McpSharing, McpTool, McpToolAnnotations } from "./types";
 
 /** What a tool does, from the server's hints: reads, changes, or deletes. */
 export type ToolKind = "reads" | "changes" | "deletes";
@@ -18,66 +17,130 @@ export function toolKind(annotations: McpToolAnnotations | null | undefined): To
 
 const KIND_LABEL: Record<ToolKind, string> = { reads: "Reads", changes: "Changes", deletes: "Deletes" };
 
-/** Whether a tool waits for an owner or admin (Off until reviewed). */
+/** Whether a tool waits for an owner or admin, blocked until one has looked. */
 export function isPending(tool: Pick<McpTool, "state">): boolean {
   return tool.state === "pending_new" || tool.state === "pending_changed" || tool.state === "suspicious";
 }
 
-/**
- * The rule a tool starts with (contract, "Starting rules"): reads run; deletes ask first; any other
- * change runs (auto by default); a tool waiting for a review, or a suspicious one, is Off.
- */
+/** The rule a tool has while nobody set one: a read goes ahead, a delete asks first, and any other change asks in the modes where changes ask. */
 export function startingRule(tool: Pick<McpTool, "annotations" | "state">): Rule {
   if (isPending(tool)) return "off";
   const kind = toolKind(tool.annotations);
-  return kind === "deletes" ? "ask" : "allowed";
+  return kind === "reads" ? "allowed" : kind === "deletes" ? "ask" : "needs_approval";
 }
 
-/** What a reviewer's choice starts on: the rule the tool would start with were it reviewed (suspicious ones stay Off). */
+/** What a reviewer's choice starts on: the rule it would have were it reviewed. A suspicious one stays blocked. */
 export function reviewStartRule(tool: Pick<McpTool, "annotations" | "state">): Rule {
   if (tool.state === "suspicious") return "off";
   return startingRule({ annotations: tool.annotations, state: "active" });
 }
 
-/**
- * The label at a row's right: New (blue) and Changed (amber) while waiting, else the tool's kind.
- * A suspicious tool keeps its kind; its row goes amber and says why.
- */
-export function toolLabel(tool: Pick<McpTool, "annotations" | "state">): { text: string; tone: "muted" | "primary" | "warning" } {
-  if (tool.state === "pending_new") return { text: "New", tone: "primary" };
-  if (tool.state === "pending_changed") return { text: "Changed", tone: "warning" };
-  return { text: KIND_LABEL[toolKind(tool.annotations)], tone: "muted" };
+/** A tool with a rule, as far as it is known: Check server's have none yet. */
+type Ruled = Pick<McpTool, "annotations" | "state"> & Partial<Pick<McpServerTool, "rule" | "ruleSet" | "policy">>;
+
+/** The server says "allowed" also for a changing tool that nobody set a rule for. That one asks in the modes where changes ask. */
+const followsMode = (tool: Ruled) => toolKind(tool.annotations) === "changes" && !tool.ruleSet;
+
+/** The tool's own rule as agents meet it, before the workspace's. */
+export function shownRule(tool: Ruled): Rule {
+  if (isPending(tool)) return "off";
+  const rule = tool.rule ?? startingRule(tool);
+  return rule === "allowed" && followsMode(tool) ? "needs_approval" : rule;
 }
 
-/** Whether the row is amber: a changed tool, or one whose description reads like instructions to an agent. */
-export function isWarningRow(tool: Pick<McpTool, "state">): boolean {
-  return tool.state === "suspicious" || tool.state === "pending_changed";
+/** The workspace's lock or floor on it. While a tool waits for its review it is blocked, whatever they say. */
+export function heldOf(tool: Ruled): HeldRule | null {
+  if (!tool.policy || isPending(tool)) return null;
+  return tool.policy.kind === "lock" && tool.policy.rule === "allowed" && followsMode(tool) ? { kind: "lock", rule: "needs_approval" } : tool.policy;
 }
 
-/** The line under a tool's name: its description, or why it waits. */
+/** Whether a tool left blocked in its review goes on waiting: once reviewed it would have the rule the workspace locks, which lets agents use it. */
+export const staysWaiting = (tool: Ruled, rule: Rule): boolean => rule === "off" && tool.policy?.kind === "lock" && tool.policy.rule !== "off";
+
+/** The workspace's lock or floor as it counts for a tool once the rule picked for it is saved. */
+export const reviewHeld = (tool: Ruled, rule: Rule): HeldRule | null => (staysWaiting(tool, rule) ? null : (tool.policy ?? null));
+
+/** "Always allow" on a changing tool is kept only by a review, which not everyone who sets its rules may do. */
+export function takesOf(tool: Ruled, canReview: boolean): readonly Rule[] {
+  if (isPending(tool) && !canReview) return ["off"];
+  return canReview || toolKind(tool.annotations) !== "changes" || shownRule(tool) === "allowed" ? RULES : RULES.filter((rule) => rule !== "allowed");
+}
+
+/** Picked rules, by how each is saved: as a review where the tool waits for one or only a review keeps it. */
+export function savesOf(picks: Readonly<Record<string, Rule>>, tools: readonly McpServerTool[]): { set: Record<string, Rule>; review: Record<string, Rule> } {
+  const saves: { set: Record<string, Rule>; review: Record<string, Rule> } = { set: {}, review: {} };
+  for (const [name, rule] of Object.entries(picks)) {
+    const tool = tools.find((each) => each.name === name);
+    if (!tool) continue;
+    const reviews = isPending(tool) || (rule === "allowed" && toolKind(tool.annotations) === "changes");
+    saves[reviews ? "review" : "set"][name] = rule;
+  }
+  return saves;
+}
+
+/** What waits, or what stands out about a tool that doesn't say it by itself. */
+export function toolTag(tool: Pick<McpTool, "annotations" | "state">): { label: string; tone: "blue" | "red" | "gray" } | null {
+  if (tool.state === "suspicious") return { label: "Suspicious", tone: "red" };
+  if (tool.state === "pending_new") return { label: "New", tone: "blue" };
+  if (tool.state === "pending_changed") return { label: "Changed", tone: "blue" };
+  return toolKind(tool.annotations) === "deletes" ? { label: KIND_LABEL.deletes, tone: "gray" } : null;
+}
+
+/** The line under a tool's name: what it says it does, or why it waits. */
 export function toolLine(tool: Pick<McpTool, "state" | "description" | "reason">): string {
   const description = tool.description?.trim() ?? "";
-  if (tool.state === "suspicious") {
-    return `${tool.reason?.trim() || "Its description reads like instructions to an agent."} Off until you’ve read it.`;
-  }
-  if (tool.state === "pending_changed") return `Changed: ${tool.reason?.trim() || description || "its description or inputs changed."} Off until reviewed.`;
-  if (tool.state === "pending_new") return `New: ${description ? lowerFirst(description.replace(/\.$/, "")) : "a tool it didn’t list before"}. Off until reviewed.`;
+  const reason = tool.reason?.trim();
+  if (tool.state === "suspicious") return `${reason || "Its description reads like instructions to an agent."} Blocked until someone allows it.`;
+  if (tool.state === "pending_changed") return reason ? reason.replace(/^./, (first) => first.toUpperCase()) : description || "Its description or inputs changed.";
   return description;
 }
 
-const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+/** Its tools under "Reads" and "Changes", in the server's order. */
+export function toolsByKind<Of extends Pick<McpTool, "annotations">>(tools: readonly Of[]): { title: "Reads" | "Changes"; tools: Of[] }[] {
+  const reads = tools.filter((tool) => toolKind(tool.annotations) === "reads");
+  const changes = tools.filter((tool) => toolKind(tool.annotations) !== "reads");
+  return [
+    { title: "Reads" as const, tools: reads },
+    { title: "Changes" as const, tools: changes },
+  ].filter((part) => part.tools.length > 0);
+}
 
-/** The rules of the tools Check server found, by name: what Add sends. */
-export function startingRules(tools: readonly McpTool[]): Record<string, Rule> {
-  return Object.fromEntries(tools.map((tool) => [tool.name, startingRule(tool)]));
+// What changed ----------------------------------------------------------------------------------
+
+/**
+ * The lines of its rules' History. They too say "allowed" for a changing tool without a rule of its own, so
+ * only the newest "allowed" of one that has a rule is surely "Always allow".
+ */
+export function serverLines(lines: readonly RuleChangeLine[], tools: readonly McpServerTool[]): RuleChangeLine[] {
+  return lines.flatMap((line) => {
+    const tool = tools.find((each) => each.name === line.api);
+    if (!tool || toolKind(tool.annotations) !== "changes") return [line];
+    const isNewest = !lines.some((other) => other.api === line.api && Date.parse(other.at) > Date.parse(line.at));
+    const from = line.from === "allowed" ? "needs_approval" : line.from;
+    const to = line.to === "allowed" && !(isNewest && tool.ruleSet) ? "needs_approval" : line.to;
+    return from === to ? [] : [{ ...line, from, to }];
+  });
+}
+
+/** The picks that put a save back as it was. Null where that can't be: a rule is another one by now, or the workspace decides it. */
+export function undoTools(lines: readonly RuleChangeLine[], tools: readonly McpServerTool[], canReview: boolean): Record<string, Rule> | null {
+  const back: Record<string, Rule> = {};
+  for (const line of lines) {
+    const tool = tools.find((each) => each.name === line.api);
+    if (!tool || line.policy || isPending(tool)) return null;
+    const held = heldOf(tool);
+    if (effectiveRule(shownRule(tool), held) !== line.to || !canPick(line.from, held) || !takesOf(tool, canReview).includes(line.from)) return null;
+    back[tool.name] = line.from;
+  }
+  return lines.length ? back : null;
 }
 
 // Sharing ---------------------------------------------------------------------------------------
 
 export const SHARING_CHOICES: ReadonlyArray<{ value: McpSharing; title: string; line: string }> = [
-  { value: "shared", title: "Shared with the team", line: "You sign in once; the folders you pick use your sign-in" },
-  { value: "each_person", title: "Each person signs in", line: "Agents use the sign-in of whoever they work for; people connect theirs when first asked" },
-  { value: "only_me", title: "Only me", line: "Only agents working for you; share it later from its page" },
+  { value: "shared", title: "Shared with the team", line: "You sign in once, and the team folders you pick use your sign-in." },
+  { value: "each_person", title: "Each person signs in", line: "Agents use the sign-in of whoever they work for. People sign in when first asked." },
+  { value: "only_me", title: "Only me", line: "Only agents that work for you use it." },
 ];
 
 export function sharingWords(sharing: McpSharing): string {
@@ -124,11 +187,14 @@ export function nameProblem(value: string): string | null {
   return null;
 }
 
-// A server's page -------------------------------------------------------------------------------
+// Its page -------------------------------------------------------------------------------
+
+/** "5 tools". */
+export const toolCount = (tools: number): string => `${tools.toLocaleString("en-US")} ${tools === 1 ? "tool" : "tools"}`;
 
 /** "Signed in as sam@acme.example · 5 tools", or without whom. */
 export function signedInLine(connection: Pick<McpConnection, "handle"> | null, tools: number): string {
-  const count = `${tools.toLocaleString("en-US")} ${tools === 1 ? "tool" : "tools"}`;
+  const count = toolCount(tools);
   return connection?.handle ? `Signed in as ${connection.handle} · ${count}` : `Signed in · ${count}`;
 }
 
@@ -138,32 +204,12 @@ export function andList(names: readonly string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-/**
- * The status in P22's line: Connected (green), Needs signing in again (amber), Not signed in, or
- * Waiting for approval / Declined.
- */
-export function serverStatus(page: Pick<McpServerPage, "server" | "myConnection">): { text: string; tone: "success" | "warning" | "muted" } {
-  if (page.server.status === "pending_approval") return { text: "Waiting for an owner or admin", tone: "warning" };
-  if (page.server.status === "declined") return { text: "Declined", tone: "muted" };
-  if (page.server.auth === "none") return { text: "Connected", tone: "success" };
-  if (page.myConnection?.status === "needs_reconnect") return { text: "Needs signing in again", tone: "warning" };
-  if (page.myConnection) return { text: "Connected", tone: "success" };
-  return { text: page.server.sharing === "shared" ? "Not signed in yet" : "You haven’t signed in", tone: "muted" };
-}
-
-/** P22's line after the status: "each person signs in · 4 of 9 in Fernway and Studio · added by Sam Taylor". */
-export function serverFacts(page: Pick<McpServerPage, "server" | "connections" | "people">, viewerId: string): string[] {
-  const { server } = page;
+/** How many people signed in, for the page's Details: "4 of 9 in Fernway and Studio". */
+export function signedInWords({ server, connections, people }: Pick<McpServerPage, "server" | "connections" | "people">): string | null {
+  if (server.auth === "none" || server.sharing !== "each_person") return null;
   const folders = andList((server.usedBy ?? []).map((entry) => entry.name));
-  const facts: string[] = [sharingWords(server.sharing)];
-  if (server.sharing === "each_person") {
-    const signedIn = page.people ? `${page.connections} of ${page.people}` : `${page.connections} signed in`;
-    facts.push(folders ? `${signedIn} in ${folders}` : signedIn);
-  } else if (server.sharing === "shared" && folders) {
-    facts.push(`for ${folders}`);
-  }
-  if (server.createdBy) facts.push(`added by ${server.createdBy.userId === viewerId ? "you" : server.createdBy.name}`);
-  return facts;
+  const count = people ? `${connections} of ${people}` : `${connections} signed in`;
+  return folders ? `${count} in ${folders}` : count;
 }
 
 /** A tool's "when it changed", as the banner says it: "today", "yesterday", "on Dec 18". */
@@ -179,8 +225,8 @@ export function whenWords(iso: string | null | undefined, now = new Date()): str
 }
 
 /**
- * P22's banner, when tools wait: "Acme CRM changed its tools yesterday" / "1 new and 1 changed.
- * They stay off until an owner or admin looks; the other 4 keep working." Null when none wait.
+ * What is said while tools wait: "Acme CRM changed its tools yesterday", "1 new and 1 changed. They stay
+ * blocked until an owner or admin looks; the other 4 keep working." Null when none wait.
  */
 export function changeBanner(name: string, tools: readonly McpServerTool[], now = new Date()): { title: string; line: string; count: number } | null {
   const waiting = tools.filter(isPending);
@@ -195,77 +241,15 @@ export function changeBanner(name: string, tools: readonly McpServerTool[], now 
   const pronoun = waiting.length === 1 ? "It stays" : "They stay";
   return {
     title: `${name} changed its tools${when ? ` ${when}` : ""}`,
-    line: `${andList(parts).replace(/^./, (first) => first.toUpperCase())}. ${pronoun} off until an owner or admin looks${others > 0 ? `; the other ${others} keep${others === 1 ? "s" : ""} working` : ""}.`,
+    line: `${andList(parts).replace(/^./, (first) => first.toUpperCase())}. ${pronoun} blocked until an owner or admin looks${others > 0 ? `; the other ${others} keep${others === 1 ? "s" : ""} working` : ""}.`,
     count: waiting.length,
   };
 }
 
-/** The words a new chat starts with for a server (Use in a chat): the server by its name, which agents pick it by. */
-export function serverChatText(server: Pick<McpServer, "name">): string {
-  return `Use ${server.name} to `;
-}
-
-// The Plugins page and side panel ----------------------------------------------------------------
-
-/** A custom server's key, as policy and the strips use it: `mcp:<id>`. */
+/** A custom server's key, where a provider's id stands for other plugins: `mcp:<id>`. */
 export const customKey = (serverId: string) => `mcp:${serverId}`;
 
-/** Whether a strip's provider is a custom server's key: it draws the generic plug tile. */
-export const isCustomKey = (provider: string) => provider.startsWith("mcp:");
-
-/** Servers people use: added and on (not waiting or declined). */
-export function liveServers<T extends Pick<McpServer, "status">>(servers: readonly T[]): T[] {
-  return servers.filter((server) => server.status === "active");
-}
-
-/** A server as a strip draws it: the plug tile, its name, and how it's shared. */
-export function serverStrip(server: McpServerListItem): StripPlugin {
-  return {
-    provider: customKey(server.id),
-    providerName: server.name,
-    group: "more",
-    ...(server.sharing === "each_person" ? { mode: "each_person" as const } : {}),
-  };
-}
-
-/** A team folder's custom servers: the ones whose folders name it, on. */
-export function teamServers(teamId: string, servers: readonly McpServerListItem[]): StripPlugin[] {
-  return liveServers(servers)
-    .filter((server) => server.sharing !== "only_me" && server.usedBy?.some((entry) => entry.teamId === teamId))
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map(serverStrip);
-}
-
-/** "Shared with everyone": the servers shared with the team, by name. */
-export function sharedServers(servers: readonly McpServerListItem[]): StripPlugin[] {
-  return liveServers(servers)
-    .filter((server) => server.sharing === "shared")
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map(serverStrip);
-}
-
-/** A list row's second line: "5 tools · each person signs in", with what waits. */
-export function serverListLine(server: McpServerListItem): string {
-  const tools = server.toolCount;
-  return [
-    typeof tools === "number" ? `${tools.toLocaleString("en-US")} ${tools === 1 ? "tool" : "tools"}` : null,
-    sharingWords(server.sharing),
-    server.pendingCount ? `${server.pendingCount} to review` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-/** A list row's status: waiting, connected, or not signed in. */
-export function serverListStatus(server: McpServerListItem): { text: string; tone: "success" | "warning" | "muted" } {
-  if (server.status === "pending_approval") return { text: "Waiting for approval", tone: "warning" };
-  if (server.status === "declined") return { text: "Declined", tone: "muted" };
-  if (server.pendingCount) return { text: `${server.pendingCount} ${server.pendingCount === 1 ? "tool" : "tools"} to review`, tone: "warning" };
-  if (server.auth === "none" || server.connected) return { text: "Connected", tone: "success" };
-  return { text: "Not signed in", tone: "muted" };
-}
-
-/** Whether a server matches the Plugins page's search. */
+/** Whether a server matches what is looked for on the Plugins page. */
 export function serverMatches(server: Pick<McpServer, "name" | "url">, query: string): boolean {
   const words = query.trim().toLowerCase();
   return !words || `${server.name} ${server.url}`.toLowerCase().includes(words);

@@ -80,8 +80,8 @@ const SKILL_FILE = "skill.md";
 
 /**
  * A skill (contracts/skills.md, "The skill folder"): a folder holding `SKILL.md` (any case). Files
- * shows it as one item, with the wand, that opens the skill's page; on the Mac's drive it stays a
- * plain folder. A design is never a skill, and without the tree nothing can tell.
+ * shows it as one item, with the open book, that opens the skill's page; on the Mac's drive it stays
+ * a plain folder. A design is never a skill, and without the tree nothing can tell.
  */
 export function isSkillNode(node: Pick<TreeNode, "id" | "kind" | "name"> | null | undefined, state?: TreeState | null): boolean {
   if (!node || node.kind !== "folder" || !state || isDesignNode(node, state)) return false;

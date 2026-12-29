@@ -6,6 +6,8 @@ import { HugeiconsIcon, Image01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { env } from "@/env";
 import { AppLinksContext, isPlainClick } from "./app-links";
+import { remarkHtmlWords } from "./html-words";
+import { MARKDOWN_BODY, markdownSize, type MarkdownSize } from "./size";
 import { decideImage, imageOrigins, markdownUrlTransform, type ImagePolicy } from "./urls";
 
 /*
@@ -13,7 +15,8 @@ import { decideImage, imageOrigins, markdownUrlTransform, type ImagePolicy } fro
  * descriptions and comments. Reading text at 13px on a 20px line (docs/design.md), small
  * headings, gray bullets, the system monospace for code blocks, 28px table rows.
  *
- * - Raw HTML is ignored, and links keep react-markdown's URL check (no `javascript:`); they open
+ * - Raw HTML is ignored (in a chat its words stay: ./html-words.ts), and links keep react-markdown's
+ *   URL check (no `javascript:`); they open
  *   in a new tab with no referrer, except links to the workspace's items inside a workspace,
  *   which open in this tab where they open from the activity it shows (./app-links.ts).
  * - Images load only from the app, the storage service, `data:` and `blob:` (./urls.ts). Any
@@ -44,15 +47,11 @@ export interface MarkdownProps {
   components?: (parts: Components) => Components;
   /** Rehype plugins that run before the parts draw, such as marking item links. Keep the list stable. */
   rehypePlugins?: Options["rehypePlugins"];
-  /**
-   * Chat's reading size: 14px text on a 22px line, 12px between paragraphs, headings a step up.
-   * Without it, the compact 14/20 of lists, cards and previews.
-   */
+  /** How large it reads (./size.ts); `compact` without it. */
+  size?: MarkdownSize;
+  /** The same as `size="reading"`. */
   reading?: boolean;
 }
-
-/** The body text of each size: the compact one, or chat's reading size. */
-export const markdownBody = (reading = false) => (reading ? "text-reading tracking-[-0.01em]" : "text-sm leading-5");
 
 type HastElement = NonNullable<ExtraProps["node"]>;
 type HastChild = HastElement["children"][number];
@@ -76,7 +75,7 @@ function itemText(node: HastChild): string {
 }
 
 const linkClassName =
-  "rounded-[2px] text-link underline-offset-4 outline-none hover:underline focus-visible:text-primary-hover focus-visible:underline focus-visible:decoration-2 dark:focus-visible:text-link";
+  "rounded-[2px] text-link underline-offset-4 outline-none hover:underline focus-visible:underline focus-visible:decoration-2";
 
 function pageOrigin(): string {
   const origin = globalThis.location?.origin;
@@ -111,7 +110,7 @@ function MarkdownLink({ className, href, children, ...props }: ComponentProps<"a
   );
 }
 
-/** A section heading in reading (## and a lone bold line): 18/26 semibold, 28px before it (12 gap + 16). */
+/** A section heading of a whole text (## and a lone bold line): 18/26 semibold, 28px before it (12 gap + 16). */
 const SECTION_HEADING = "pt-4 text-[18px] leading-[26px] font-semibold tracking-[-0.01em] text-foreground first:pt-0 [&>strong]:font-semibold";
 
 type HastLike = { type: string; tagName?: string; value?: string; children?: HastLike[] };
@@ -136,25 +135,40 @@ export interface ComponentOptions {
   policy: ImagePolicy;
   base: string;
   onToggleTask?: (line: number) => void;
+  size?: MarkdownSize;
   reading?: boolean;
 }
 
+/** A table's cell with more than a few words in it: wide enough to read, however many columns there are. */
+const WORDY = 24;
+
+const lengthOf = (node: HastLike): number =>
+  node.type === "text" ? (node.value ?? "").trim().length : (node.children ?? []).reduce((sum, child) => sum + lengthOf(child), 0);
+
 /** How each Markdown element draws. Exported for the tests. */
-export function markdownComponents({ policy, base, onToggleTask, reading = false }: ComponentOptions): Components {
-  const body = markdownBody(reading);
+export function markdownComponents({ policy, base, onToggleTask, ...options }: ComponentOptions): Components {
+  const size = markdownSize(options);
+  const body = MARKDOWN_BODY[size];
+  const chat = size === "chat";
+  // A whole text, with headings that stand out: not a list's or a card's.
+  const whole = size !== "compact";
+  // An item's bullet and a quote's line stand where its own words begin.
+  const dir = chat ? "auto" : undefined;
+  // A cell breaks between words, so a table with many columns scrolls and none is a letter wide.
+  const cell = (node: HastLike | undefined) => (chat ? cn("wrap-break-word", node && lengthOf(node) > WORDY && "min-w-32") : undefined);
   return {
-    // Reading (chat answers; Paper "Chat answers · reading hierarchy", B): a section's heading clearly
-    // above the text, with 28px before it (the 12px gap and 16 of its own) and none at the top.
+    // A whole text: a section's heading clearly above the text, with 28px before it (the 12px gap
+    // and 16 of its own) and none at the top.
     h1: ({ node: _node, className, ...props }) => (
-      <h3 className={cn(reading ? "pt-4 text-xl leading-7 font-semibold tracking-[-0.01em] first:pt-0" : "pt-1 text-md leading-5 font-semibold", className)} {...props} />
+      <h3 className={cn(whole ? "pt-4 text-xl leading-7 font-semibold tracking-[-0.01em] first:pt-0" : "pt-1 text-md leading-5 font-semibold", className)} {...props} />
     ),
-    h2: ({ node: _node, className, ...props }) => <h4 className={cn(reading ? SECTION_HEADING : "pt-1 text-sm font-semibold", className)} {...props} />,
+    h2: ({ node: _node, className, ...props }) => <h4 className={cn(whole ? SECTION_HEADING : "pt-1 text-sm font-semibold", className)} {...props} />,
     h3: ({ node: _node, className, ...props }) => (
-      <h5 className={cn(reading ? "pt-2 text-[15px] leading-[22px] font-semibold first:pt-0" : "text-sm font-semibold", className)} {...props} />
+      <h5 className={cn(whole ? "pt-2 font-semibold first:pt-0" : "text-sm font-semibold", size === "reading" && "text-[15px] leading-[22px]", chat && "text-[16px] leading-6", className)} {...props} />
     ),
-    h4: ({ node: _node, className, ...props }) => <h6 className={cn(reading ? "text-reading font-semibold" : "text-sm font-semibold", className)} {...props} />,
+    h4: ({ node: _node, className, ...props }) => <h6 className={cn(whole ? body : "text-sm", "font-semibold", className)} {...props} />,
     p: ({ node, className, ...props }) =>
-      reading && node && isBoldHeading(node) ? (
+      whole && node && isBoldHeading(node) ? (
         // A short line that is all bold ("**Setup**"), as models often write a section's name: read as one.
         <p className={cn(SECTION_HEADING, className)} {...props} />
       ) : (
@@ -195,16 +209,16 @@ export function markdownComponents({ policy, base, onToggleTask, reading = false
       );
     },
     ul: ({ node: _node, className, ...props }) => (
-      <ul className={cn("flex list-disc flex-col pl-5 marker:text-muted-foreground", reading ? "gap-1 [&_ul]:list-[circle] [&_ul]:pt-1" : "gap-1", className)} {...props} />
+      <ul className={cn("flex list-disc flex-col gap-1 marker:text-muted-foreground", !chat && "ps-5", whole && "[&_ul]:list-[circle] [&_ul]:pt-1", className)} {...props} />
     ),
     ol: ({ node: _node, className, ...props }) => (
-      <ol className={cn("flex list-decimal flex-col pl-5 marker:text-muted-foreground", reading ? "gap-1 [&_ol]:pt-1 [&_ul]:pt-1" : "gap-1", className)} {...props} />
+      <ol className={cn("flex list-decimal flex-col gap-1 marker:text-muted-foreground", !chat && "ps-5", whole && "[&_ol]:pt-1 [&_ul]:pt-1", className)} {...props} />
     ),
     li: ({ node, className, children, ...props }) => {
       const checkbox = node ? taskCheckbox(node) : null;
       if (!node || !checkbox) {
         return (
-          <li className={cn(body, className)} {...props}>
+          <li dir={dir} className={cn(body, chat && "ms-5", className)} {...props}>
             {children}
           </li>
         );
@@ -214,13 +228,13 @@ export function markdownComponents({ policy, base, onToggleTask, reading = false
       const line = node.position?.start.line;
       const toggle = onToggleTask && line ? () => onToggleTask(line) : undefined;
       return (
-        <li className={cn("flex list-none items-start gap-1.5", body, className)} {...props}>
+        <li dir={dir} className={cn("flex list-none items-start gap-1.5", body, chat && "ms-5", className)} {...props}>
           <Checkbox
             checked={checkbox.properties.checked === true}
             disabled={!toggle}
             onCheckedChange={toggle}
             aria-label={itemText(node).replace(/\s+/g, " ").trim() || "Checklist item"}
-            className={cn("-ml-5 size-3.5 rounded-[4px]", reading ? "mt-[4px]" : "mt-[3px]")}
+            className={cn("-ms-5 size-3.5 rounded-[4px]", size === "compact" && "mt-[3px]", size === "reading" && "mt-[4px]", chat && "mt-[5px]")}
           />
           <div className="min-w-0 flex-1">{children}</div>
         </li>
@@ -229,13 +243,17 @@ export function markdownComponents({ policy, base, onToggleTask, reading = false
     // GFM's own checkbox: the item above draws the kit's instead.
     input: () => null,
     blockquote: ({ node: _node, className, ...props }) => (
-      <blockquote className={cn("border-l-2 border-border pl-3 text-muted-foreground", className)} {...props} />
+      <blockquote dir={dir} className={cn("border-s-2 border-border ps-3 text-muted-foreground", whole && "flex flex-col gap-2", className)} {...props} />
     ),
     code: ({ node: _node, className, ...props }) => (
       <code
         className={cn(
           "rounded-[4px] border border-border bg-muted px-1 py-px [pre_&]:border-0 [pre_&]:font-mono [pre_&]:bg-transparent [pre_&]:p-0",
-          reading ? "text-[13px] [pre_&]:text-code" : "text-xs [pre_&]:text-code",
+          size === "compact" && "text-xs",
+          size === "reading" && "text-[13px]",
+          // A step below the words it stands in, a heading's too.
+          chat && "text-[0.93em]",
+          "[pre_&]:text-code",
           className,
         )}
         {...props}
@@ -252,20 +270,22 @@ export function markdownComponents({ policy, base, onToggleTask, reading = false
         <table className={cn("w-full border-collapse text-sm", className)} {...props} />
       </div>
     ),
-    th: ({ node: _node, className, ...props }) => (
-      <th className={cn("h-7 border-b border-border px-2 text-left text-xs font-medium text-muted-foreground", className)} {...props} />
+    th: ({ node, className, ...props }) => (
+      <th className={cn("h-7 border-b border-border px-2 text-start text-xs font-medium text-muted-foreground", cell(node), className)} {...props} />
     ),
-    td: ({ node: _node, className, ...props }) => <td className={cn("h-7 border-b border-border px-2", className)} {...props} />,
+    td: ({ node, className, ...props }) => <td className={cn("h-7 border-b border-border px-2", chat && "py-1", cell(node), className)} {...props} />,
     hr: ({ node: _node, className, ...props }) => <hr className={cn("border-border", className)} {...props} />,
   };
 }
 
-const plugins = [remarkGfm];
+const plugins: Options["remarkPlugins"] = [remarkGfm];
+/** In a chat nothing of what was written goes missing. */
+const chatPlugins: Options["remarkPlugins"] = [remarkGfm, remarkHtmlWords];
 
 /** The Markdown tree with the app's rules. Exported for the tests. */
-export function markdownElement(text: string, parts: Components, rehypePlugins?: Options["rehypePlugins"]) {
+export function markdownElement(text: string, parts: Components, rehypePlugins?: Options["rehypePlugins"], size: MarkdownSize = "compact") {
   return (
-    <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehypePlugins} components={parts} urlTransform={markdownUrlTransform} skipHtml>
+    <ReactMarkdown remarkPlugins={size === "chat" ? chatPlugins : plugins} rehypePlugins={rehypePlugins} components={parts} urlTransform={markdownUrlTransform} skipHtml>
       {text}
     </ReactMarkdown>
   );
@@ -279,8 +299,9 @@ const MarkdownRenderer = memo(function MarkdownRenderer({
   onToggleTask,
   components,
   rehypePlugins,
-  reading = false,
+  ...options
 }: MarkdownProps) {
+  const size = markdownSize(options);
   const page = base ?? pageOrigin();
   // The newest handler, read when a box is ticked. The parts depend only on whether ticking is
   // on: new parts would remount every element and drop the focus on the box just ticked.
@@ -294,13 +315,13 @@ const MarkdownRenderer = memo(function MarkdownRenderer({
       policy: { origins: origins ?? imageOrigins([pageOrigin(), env.storageUrl]) },
       base: page,
       onToggleTask: tickable ? (line) => toggleTask.current?.(line) : undefined,
-      reading,
+      size,
     });
     return components ? components(own) : own;
-  }, [origins, page, tickable, components, reading]);
+  }, [origins, page, tickable, components, size]);
   return (
-    <div className={cn("flex min-w-0 flex-col break-words text-foreground", reading ? "gap-3" : "gap-2.5", markdownBody(reading), className)}>
-      {markdownElement(text, parts, rehypePlugins)}
+    <div className={cn("flex min-w-0 flex-col break-words text-foreground", size === "compact" ? "gap-2.5" : "gap-3", MARKDOWN_BODY[size], className)}>
+      {markdownElement(text, parts, rehypePlugins, size)}
     </div>
   );
 });

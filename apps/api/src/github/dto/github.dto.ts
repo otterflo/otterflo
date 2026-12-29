@@ -37,14 +37,14 @@ export class OpenChatPullRequestDto {
   @IsUUID('all')
   mountId: string;
 
-  @ApiProperty({ required: false, maxLength: 250, description: "Default: the chat's title." })
+  @ApiProperty({ required: false, maxLength: 250, description: "Default: AI's, else its newest commit. Never the chat's title: whoever reads GitHub isn't whoever reads the chat." })
   @IsOptional()
   @Trim()
   @IsString()
   @Length(1, 250)
   title?: string;
 
-  @ApiProperty({ required: false, maxLength: 60000, description: "Markdown. Default: the latest run's summary and a link to the chat." })
+  @ApiProperty({ required: false, maxLength: 60000, description: "Markdown. Default: AI's, else the latest run's summary, with a link to the chat." })
   @IsOptional()
   @IsString()
   @MaxLength(60_000)

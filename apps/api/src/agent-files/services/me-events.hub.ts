@@ -9,7 +9,8 @@ import { EVENT_SEQ_TTL_SECONDS, eventSeqKey, ME_EVENTS_CHANNEL } from '../lib/no
  * (contracts/github.md, "REST for repo work"). `github.changes.updated`: a turn's changes, an undo
  * or a push (contracts/git-changes.md, "Events"); `github.pull.updated`: parts of a pull request's
  * page (contracts/pull-request-review.md, "Events and caching"); `github.account.updated`: the
- * person's own GitHub sign-in (contracts/github-accounts.md, "Events").
+ * person's own GitHub sign-in (contracts/github-accounts.md, "Events"). `chat.messages.updated`:
+ * someone wrote in a chat they share (ChatEventsService).
  */
 export type MeEventType =
   | 'agent-files'
@@ -18,11 +19,12 @@ export type MeEventType =
   | 'github.branch.updated'
   | 'github.changes.updated'
   | 'github.pull.updated'
-  | 'github.account.updated';
+  | 'github.account.updated'
+  | 'chat.messages.updated';
 
-/** One event for one person, with its number in that person's sequence. */
+/** One event for one person, with its number in that person's sequence; null when it has none (`tell`). */
 export interface MeEvent {
-  id: number;
+  id: number | null;
   type: MeEventType;
   data: Record<string, unknown>;
 }
@@ -31,7 +33,11 @@ export type MeEventListener = (event: MeEvent) => void;
 
 interface Published {
   type: MeEventType;
-  to: Array<{ userId: string; id: number; data: Record<string, unknown> }>;
+  /** Numbered: each person's own number and data (`publish`). */
+  to?: Array<{ userId: string; id: number; data: Record<string, unknown> }>;
+  /** Without numbers: the same for everyone here (`tell`). An API that doesn't know it reads `to` alone. */
+  people?: string[];
+  data?: Record<string, unknown>;
 }
 
 /**
@@ -107,21 +113,41 @@ export class MeEventsHub implements OnApplicationBootstrap, BeforeApplicationShu
     }
   }
 
-  private dispatch(message: string): void {
-    let published: Published;
+  /**
+   * Tells people's open streams something they read again anyway when a stream comes back: without
+   * a number, so it never makes a reconnect look behind, which costs a Mac a rebuild of its files.
+   * Never throws.
+   */
+  async tell(type: MeEventType, people: readonly string[], data: Record<string, unknown>): Promise<void> {
+    if (!people.length) return;
     try {
-      published = JSON.parse(message) as Published;
+      const message: Published = { type, people: [...people], data };
+      await this.redis.client.publish(ME_EVENTS_CHANNEL, JSON.stringify(message));
+    } catch (error) {
+      this.logger.warn(`Could not publish ${type} events: ${String(error)}`);
+    }
+  }
+
+  private dispatch(message: string): void {
+    let published: Published | null;
+    try {
+      published = JSON.parse(message) as Published | null;
     } catch {
       return;
     }
-    if (!Array.isArray(published?.to)) return;
-    for (const { userId, id, data } of published.to) {
-      for (const listener of this.listeners.get(String(userId).toLowerCase()) ?? []) {
-        try {
-          listener({ id, type: published.type, data });
-        } catch (error) {
-          this.logger.warn(`A listener for people's events failed: ${String(error)}`);
-        }
+    if (!published) return;
+    const { type, to, people, data = {} } = published;
+    if (Array.isArray(to)) for (const one of to) this.hand(one.userId, { id: one.id, type, data: one.data });
+    else if (Array.isArray(people)) for (const userId of people) this.hand(userId, { id: null, type, data });
+  }
+
+  /** One event, to the streams a person has open on this instance. */
+  private hand(userId: string, event: MeEvent): void {
+    for (const listener of this.listeners.get(String(userId).toLowerCase()) ?? []) {
+      try {
+        listener(event);
+      } catch (error) {
+        this.logger.warn(`A listener for people's events failed: ${String(error)}`);
       }
     }
   }

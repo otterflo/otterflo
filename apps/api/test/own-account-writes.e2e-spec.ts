@@ -211,6 +211,37 @@ describe('writes where others read, after a run used its person’s own account 
     await emit(runId, 'run.finished', { status: 'finished', summary: 'Done.', usage: { inputTokens: 0, outputTokens: 0, costCents: 0 }, changedFiles: [] });
   });
 
+  // contracts/routines.md, "A routine's own rules".
+  it('says on one card what a routine would get more of, and that the run read his own Notion', async () => {
+    const routine = (
+      await sam.agent
+        .post(`/v1/workspaces/${ws}/routines`)
+        .send({ name: 'Trial digest', folder: { teamId: sales.id }, instruction: 'Sum up the trials.', limits: { maxRunsPerDay: 3 }, triggers: [{ kind: 'schedule', cron: '0 9 * * 1' }] })
+        .expect(201)
+    ).body as Json;
+    const { runId, client } = await taskRun(sam, 'Tune the digest');
+    await readsOwnNotion(client);
+    const held = tool(client, 'update_routine', { id: routine.id, maxRunsPerDay: 10, instruction: 'Sum up what the notes say of each trial.' });
+    const card = await pendingCard(runId);
+    expect(card).toMatchObject({
+      title: 'Raise the limits of “Trial digest”',
+      details:
+        "Otterflo wants to raise its runs a day from 3 to 10. It also changes its instructions. This run read Sam Taylor's own Notion (sam@acme.example). " +
+        'Changing a routine would act on it later, where others read what it does.',
+    });
+    await sam.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
+    expect((await held).result.isError, (await held).result.content[0]?.text).toBeFalsy();
+    expect((await sam.agent.get(`/v1/routines/${routine.id}`).expect(200)).body).toMatchObject({ limits: { maxRunsPerDay: 10 }, instruction: 'Sum up what the notes say of each trial.' });
+    // Turning it on again carries no words of his notes: its card says what it asks alone.
+    await alex.agent.post(`/v1/routines/${routine.id}/pause`).expect(200);
+    const resumes = tool(client, 'update_routine', { id: routine.id, state: 'active' });
+    const second = await pendingCard(runId);
+    expect(second.details).toBe('Otterflo wants to resume it. Alex Morgan paused it.');
+    await sam.agent.post(`/v1/approvals/${second.id}`).send({ decision: 'deny' }).expect(200);
+    expect((await resumes).result.isError).toBe(true);
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'Done.', usage: { inputTokens: 0, outputTokens: 0, costCents: 0 }, changedFiles: [] });
+  });
+
   it("keeps a sandbox's save-back from writing the team's folder until Sam allows it", async () => {
     const { runId, client } = await taskRun(sam, 'Draft the notes in the sandbox');
     const first = (await (await internal(runId, '/storage-token')).json()) as Json;
@@ -235,6 +266,25 @@ describe('writes where others read, after a run used its person’s own account 
     expect(after.sharedWrites).toBeUndefined();
     expect(claimsOf(after.token).roots[sales.rootId]).toContain('write');
     expect((await t.db.query(`SELECT 1 FROM tool_rules WHERE tool = 'save_shared'`)).rowCount).toBe(0);
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'Done.', usage: { inputTokens: 0, outputTokens: 0, costCents: 0 }, changedFiles: [] });
+  });
+
+  // contracts/design.md, "Agents: the design tools".
+  it('asks Sam once before such a run deletes a whole artboard in Sales, with the words of a delete: it shows no one his Notion', async () => {
+    const { runId, client } = await taskRun(sam, 'Tidy the deck');
+    const deck = (await tool(client, 'design_create', { path: '/Sales/Decks/Renewals', template: 'social-posts' })).body!;
+    const story = (deck.artboards as Json[]).find((artboard) => artboard.name === 'Story')!.id as string;
+    await readsOwnNotion(client);
+    const held = tool(client, 'design_delete_nodes', { path: '/Sales/Decks/Renewals', artboard: story, oids: [story] });
+    const card = await pendingCard(runId);
+    expect(card).toMatchObject({
+      tool: 'design_delete_nodes',
+      title: 'Delete the artboard “Story” from “Renewals”',
+      details: 'Otterflo wants to delete the whole artboard “Story”, with everything on it, from the design “Renewals” in /Sales/Decks.',
+    });
+    await sam.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
+    expect((await held).body).toEqual({ deleted: [story], missing: [] });
+    expect(await cardsOf(runId)).toEqual([{ tool: 'design_delete_nodes', status: 'allowed' }]);
     await emit(runId, 'run.finished', { status: 'finished', summary: 'Done.', usage: { inputTokens: 0, outputTokens: 0, costCents: 0 }, changedFiles: [] });
   });
 

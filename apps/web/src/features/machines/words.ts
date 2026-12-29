@@ -19,22 +19,23 @@ export function dayText(iso: string, now: Date = new Date(), timeZone?: string):
   return at.toLocaleDateString("en-US", { month: "long", day: "numeric", ...(sameYear ? {} : { year: "numeric" }), timeZone });
 }
 
-export type StateTone = "ok" | "wait" | "off";
+/** `wait`: it waits for the person to sign in. `busy`: it is on its way by itself. */
+export type StateTone = "ok" | "busy" | "wait" | "off";
 
-/** The state beside the name: what it is doing now, and its dot's color. */
+/** The state beside the name: what it is doing now, and what kind of news that is. */
 export function stateWord(machine: Pick<Machine, "state" | "signIn" | "off">): { text: string; tone: StateTone } {
   if (machine.off) return { text: "Off", tone: "off" };
   switch (machine.state) {
     case "creating":
-      return { text: "Setting up", tone: "wait" };
+      return { text: "Setting up", tone: "busy" };
     case "resuming":
-      return { text: "Waking up", tone: "wait" };
+      return { text: "Waking up", tone: "busy" };
     case "paused":
       return { text: "Paused", tone: machine.signIn === "signed_in" ? "ok" : "wait" };
     case "gone":
       return { text: "Gone", tone: "off" };
     default:
-      return machine.signIn === "signing_in" ? { text: "Signing in", tone: "wait" } : machine.signIn === "signed_in" ? { text: "Ready", tone: "ok" } : { text: "Not signed in", tone: "wait" };
+      return machine.signIn === "signing_in" ? { text: "Signing in", tone: "busy" } : machine.signIn === "signed_in" ? { text: "Ready", tone: "ok" } : { text: "Not signed in", tone: "wait" };
   }
 }
 

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { DatabaseAddIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { useRowFacts } from "@/features/search/use-row-facts";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { matchText, rankByMatch, type CommandEntry, type CommandSource } from "@/shell/commands";
 import { at } from "@/lib/links";
@@ -18,6 +19,7 @@ export const sourceCommands: CommandSource = {
   useGroups(query) {
     const { workspace } = useActiveWorkspace();
     const navigate = useNavigate();
+    const facts = useRowFacts();
     const sources = useQuery({ ...sourcesQuery(workspace.id), enabled: query.trim().length > 0 });
     const trimmed = query.trim();
     if (!trimmed) return [];
@@ -27,7 +29,7 @@ export const sourceCommands: CommandSource = {
       label: item.name,
       highlight: match.ranges,
       icon: <DatabaseTile size={16} />,
-      meta: item.folder.name,
+      place: facts.folder(item.folder.rootId) ?? { name: item.folder.name },
       run: () => void navigate({ ...at.database(item), search: {} }),
     }));
 

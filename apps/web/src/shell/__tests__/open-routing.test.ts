@@ -35,9 +35,8 @@ async function routerAt(url: string) {
   const root = createRootRoute();
   const workspace = createRoute({ getParentRoute: () => root, path: "/w/$workspace" });
   const shell = createRoute({ getParentRoute: () => workspace, id: "shell" });
-  const routes = activityRoutes(activities, { shell, page: workspace });
   const router = createRouter({
-    routeTree: root.addChildren([workspace.addChildren([shell.addChildren(routes.shell), ...routes.page])]),
+    routeTree: root.addChildren([workspace.addChildren([shell.addChildren(activityRoutes(activities, shell))])]),
     history: createMemoryHistory({ initialEntries: [url] }),
   });
   await router.load();

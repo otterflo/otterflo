@@ -1,19 +1,20 @@
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { isUuid } from '../../common/lib/ids.js';
 import type { PolicyTool } from '../../plugin-policy/lib/policy.js';
-import { type PolicyKeySource, PluginPolicyService, type PolicyRequest, type PolicySourceApp } from '../../plugin-policy/services/plugin-policy.service.js';
-import { abilityOf, abilityTakes } from '../lib/abilities.js';
+import { type PolicyKeySource, PluginPolicyService, type PolicyRequest, type PolicySourceApp, type PolicyToolsChange } from '../../plugin-policy/services/plugin-policy.service.js';
+import { abilityOf, abilityTakes, type AccountRules } from '../lib/abilities.js';
 import type { ConnectApi } from '../lib/connect-client.js';
 import { MAIL_APIS } from '../lib/mail/mail-client.js';
+import { accountRuleChanges, recordRuleChanges } from '../lib/rule-log.js';
 import { ConnectService } from './connect.service.js';
 import { providerName } from './plugin-accounts.service.js';
 import { isOpenRequest, PluginRequestsService } from './plugin-requests.service.js';
 
 /** A tool as the policy names it, with the rules its ability takes. */
-const policyToolOf = (api: Pick<ConnectApi, 'api' | 'title' | 'ability' | 'writes'>): PolicyTool => ({ api: api.api, title: api.title, takes: abilityTakes(abilityOf(api)) });
+const policyToolOf = (api: Pick<ConnectApi, 'api' | 'title' | 'ability' | 'writes'>): PolicyTool => ({ api: api.api, title: api.title, takes: abilityTakes(abilityOf(api)), ability: abilityOf(api) });
 
 /**
  * The catalog's providers as policy keys (contracts/plugins.md, "Workspace policy"): their accounts,
@@ -91,5 +92,21 @@ export class CatalogPolicySource implements PolicyKeySource, OnModuleInit {
     if (!isUuid(requestId)) return null;
     const found = (await this.requestsService.visible(actor, workspaceId, { manager: true })).find((request) => request.id === requestId);
     return found ? found.provider : null;
+  }
+
+  /**
+   * What an app's new locks and floors changed for each of its accounts ("What changed"), each held
+   * so a save of its own rules at the same moment comes before it or after it. Which rule a tool has
+   * is its ability's to say: without the app's tools, only the policy itself knows.
+   */
+  async toolsChanged(manager: EntityManager, { workspaceId, key, before, after, tools, userId }: PolicyToolsChange): Promise<void> {
+    const known = (tools ?? []).flatMap(({ api, title, ability }) => (ability ? [{ api, title, ability }] : []));
+    if (!known.length) return;
+    const accounts: Array<AccountRules & { id: string }> = await manager.query(
+      `SELECT "id", "rules", "api_rules" FROM "plugin_accounts" WHERE "workspace_id" = $1 AND "provider" = $2 ORDER BY "id" FOR SHARE`,
+      [workspaceId, key],
+    );
+    const lines = accounts.flatMap((account) => accountRuleChanges(key, { ...account, policy: before }, { ...account, policy: after }, known).map((change) => ({ ...change, accountId: account.id })));
+    await recordRuleChanges(manager, workspaceId, lines, { userId, policy: true });
   }
 }

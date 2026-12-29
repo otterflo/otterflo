@@ -1,7 +1,7 @@
 /*
  * Fix with agent (contracts/agent-runs.md, "Fix with agent"): what the button shows. Wherever a
- * file reads as broken, one button asks the built-in agent to repair it; the result waits for Keep
- * or Rewind like any agent edit. Plain TypeScript, so the states can be tested on their own.
+ * file reads as broken, one button asks the built-in agent to repair it; what it did is a change like
+ * any other, in the file's History. Plain TypeScript, so the states can be tested on their own.
  */
 import { isApiError } from "@/lib/http/errors";
 import type { ToolRules } from "@/features/settings/api";
@@ -15,7 +15,7 @@ export const NO_SENTENCE = "Otterflo couldn't fix it.";
 /**
  * - `idle`: the button.
  * - `fixing`: "Otterflo is fixing it…" with a spinner, while the run starts and goes.
- * - `fixed`: the run changed the file; its agent edit shows for Keep or Rewind, so the button goes.
+ * - `fixed`: the run changed the file; a bar stands beside what changed, so the button goes.
  * - `unfixed`: the run ended without a change; its sentence shows where the button was.
  */
 export type FixState =

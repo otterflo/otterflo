@@ -1,24 +1,51 @@
 /*
- * The Guide's memory rows as plain functions (contracts/memory.md, "UI contract"): which forgotten
- * memories belong to a part, a suggestion's words, short times, and the Inbox's rows. Kept apart
- * from the components so the rules are tested without a browser.
+ * The Guide's memory rows as plain functions (contracts/memory.md, "UI contract"): whom a fact is from
+ * and when, which forgotten memories belong to a part, a suggestion's words, and the Inbox's rows. Kept
+ * apart from the components so the rules are tested without a browser.
  */
-import type { ForgottenMemory, MemoryPart, MemoryScope, MemorySuggestion } from "./types";
-import { placeLabel, sourceChip } from "./model";
+import { BUILT_IN_AGENT_ID } from "@/lib/agents";
+import { at } from "@/lib/links";
+import { firstName } from "@/lib/storage/authors";
+import type { InboxCrumb, InboxLine } from "@/features/inbox/rows";
+import type { ForgottenMemory, Memory, MemoryPart, MemoryScope, MemorySuggestion } from "./types";
+import { placeLabel, shortDate, sourceChip } from "./model";
 
-/** "now", "4m ago", "2h ago", "3d ago", "Nov 3": a row's right edge. */
-export function agoShort(iso: string | null | undefined, now: Date = new Date()): string {
-  if (!iso) return "";
-  const ms = now.getTime() - Date.parse(iso);
-  if (!Number.isFinite(ms)) return "";
-  const minutes = Math.floor(ms / 60_000);
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const DAY = 24 * 60 * 60_000;
+
+const whenOf = ({ savedAt, since }: Pick<Memory, "savedAt" | "since">) => Date.parse(savedAt ?? since) || 0;
+
+/** The day a fact is from: when Otterflo saved it, else what its line in the file says. */
+export function factDay({ savedAt, since }: Pick<Memory, "savedAt" | "since">): string {
+  if (!savedAt) return since;
+  const at = new Date(savedAt);
+  const two = (part: number) => String(part).padStart(2, "0");
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+}
+
+/** A file's facts, the newest first. A new one goes to the end of the file, so of one day the later line is the newer. */
+export function newestFirst(facts: readonly Memory[]): Memory[] {
+  return [...facts].reverse().sort((a, b) => whenOf(b) - whenOf(a));
+}
+
+/** An agent saved it in the last 7 days, so taking it away is an Undo. */
+export function isFresh({ addedBy, savedAt }: Pick<Memory, "addedBy" | "savedAt">, now: Date): boolean {
+  return Boolean(addedBy?.agent && savedAt) && now.getTime() - Date.parse(savedAt!) < 7 * DAY;
+}
+
+/** Whom a fact is from, for its row: the first name of who confirmed it, else of who wrote it or whom an agent saved it for. */
+export function whoSaid({ confirmedBy, addedBy }: Pick<Memory, "confirmedBy" | "addedBy">): string {
+  return firstName((confirmedBy[0] ?? addedBy)?.name ?? "");
+}
+
+/** The story behind it, in a tooltip: who saved it, for whom, when, and who said yes. */
+export function sourceStory(memory: Pick<Memory, "addedBy" | "savedAt" | "since" | "source"> & Partial<Pick<Memory, "hidden" | "confirmedBy">>): string {
+  if (memory.hidden) return "Only you can see where this came from.";
+  const by = memory.addedBy;
+  const when = memory.savedAt ? new Date(memory.savedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : shortDate(memory.since);
+  const saved = !by ? `In the file since ${when}.` : by.agent ? `${by.agent.name} saved it for ${by.name} on ${when}.` : `${by.name} added it on ${when}.`;
+  const [first, ...others] = memory.confirmedBy ?? [];
+  if (!first || (by && !by.agent && by.userId === first.userId)) return saved;
+  return `${saved} Confirmed by ${first.name}${others.length > 0 ? ` and ${others.length} more` : ""}.`;
 }
 
 type Where = { scope: MemoryScope; team: { id: string } | null; project: { id: string } | null };
@@ -85,6 +112,22 @@ export interface MemoryInboxRow {
 export function memoryInboxRows(items: readonly MemorySuggestion[] | undefined): MemoryInboxRow[] {
   return pendingSuggestions(items).map((item) => ({ key: `memory:${item.id}`, at: item.createdAt, item }));
 }
+
+/** A suggestion as a line in the Inbox's side panel: where it would go, who suggests it, and the words. */
+export function memoryLine({ item }: MemoryInboxRow): InboxLine {
+  const { person, agent } = item.asker;
+  const byPerson = item.from === "person" || item.from === "share";
+  return {
+    face: byPerson ? { person } : { agent: { id: agent?.id ?? BUILT_IN_AGENT_ID } },
+    title: inboxChip(item),
+    from: byPerson ? person.name : (agent?.name ?? "Otterflo"),
+    note: item.text,
+    teamId: item.team?.id ?? null,
+  };
+}
+
+/** "Guide › Marketing". */
+export const memoryCrumbs = ({ item }: MemoryInboxRow): InboxCrumb[] => [{ label: "Guide", icon: "memory", leads: { target: at.guide() } }, { label: suggestionPlace(item) }];
 
 /** How many current facts a Guide part holds, its projects' included. */
 export function currentCount(own: Pick<MemoryPart, "facts"> | null, projects: readonly Pick<MemoryPart, "facts">[]): number {

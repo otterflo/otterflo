@@ -1,14 +1,14 @@
 import type { ReactNode } from "react";
-import { taskStatusLabels, type TaskStatus } from "@otterflo/ui/lib/tasks";
 import type { CommandEntry, PaletteFilters } from "@/shell/commands";
 import { isSearchable, isSearchKind, type SearchKind, type SearchResult } from "./api";
 import { readsLikeQuestion } from "./question";
-import { changedLabel, folderLabel, highlight, KIND_LABELS } from "./search-state";
+import { highlight, KIND_LABELS, resultTitle } from "./search-state";
 
 /*
- * Search in the ⌘K palette without React (./palette.tsx draws it): what a result's row says, when
+ * Search in the ⌘K palette without React (./palette.tsx draws it): which row a result is, when
  * the Ask row shows, what the filter chips allow, when the preview shows and when a query is kept
- * as a recent search. Plain functions, so the tests need no DOM.
+ * as a recent search. What a row says at its right is in ./row-facts.ts. Plain functions, so the
+ * tests need no DOM.
  */
 
 /** The window is this wide or wider: the palette has room for a preview beside its rows. */
@@ -39,27 +39,25 @@ export function titleRanges(title: string, words: readonly string[]): Array<[num
 }
 
 /**
- * The gray words at a result row's right: a file's folders, a task's ID and status, when a chat
- * last changed.
+ * Whether a result found for what was typed a moment ago can still be meant by what is typed now: one of
+ * the words begins one of its own. The others go at once, before the new ones come, so ↵ never opens
+ * something that has nothing to do with the words in the field.
  */
-export function resultMeta(result: SearchResult, now: Date = new Date()): string {
-  if (result.kind === "file") return folderLabel(result.path);
-  if (result.kind === "task") {
-    const status = result.status && result.status in taskStatusLabels ? taskStatusLabels[result.status as TaskStatus] : null;
-    return [result.taskId, status].filter(Boolean).join(" · ") || folderLabel(result.path);
-  }
-  return changedLabel(result.updatedAt, now);
+export function stillFits(result: Pick<SearchResult, "kind" | "title" | "path" | "taskId" | "snippet">, words: readonly string[]): boolean {
+  const text = [resultTitle(result), result.title, result.path, result.taskId, ...result.snippet.map((part) => part.text)].filter(Boolean).join(" ");
+  return highlight(text, words).some((part) => part.hit);
 }
 
 /**
- * The Ask row at the top ("Ask: …", ⇧↵): while the query can be searched and the answer showing,
- * if any, is for another one. It takes ↵ (the first highlight) only when the query reads like a
- * question; otherwise ↵ still opens the first result, and ↑ or ⇧↵ reaches the row.
+ * The Ask row at the top ("Ask Otterflo about export", ⇧↵): while the query can be searched and the
+ * answer showing, if any, is for another one. It takes ↵ (the first highlight) only when the query
+ * reads like a question; otherwise ↵ still opens the first result, and ↑ or ⇧↵ reaches the row.
  */
 export function askRow(query: string, answeredQuery: string | null): { label: string; question: string; passive: boolean } | null {
   const question = query.trim();
   if (!isSearchable(question) || question === answeredQuery) return null;
-  return { label: `Ask: ${question}`, question, passive: !readsLikeQuestion(question) };
+  const asks = readsLikeQuestion(question);
+  return { label: `${asks ? "Ask Otterflo:" : "Ask Otterflo about"} ${question}`, question, passive: !asks };
 }
 
 /** The Ask row as the palette lists it: ⇧↵ from anywhere in the palette, and it runs in place. */
@@ -69,9 +67,12 @@ export function askEntry(query: string, answeredQuery: string | null, ask: (ques
   return {
     id: "search:ask",
     label: row.label,
+    highlight: [[row.label.length - row.question.length, row.label.length]],
     icon,
     meta: "Answer with sources",
     shortcut: "shift+enter",
+    tall: true,
+    offer: true,
     keepOpen: true,
     passive: row.passive,
     run: () => ask(row.question),
@@ -107,7 +108,9 @@ export function emptyLine(query: string, kind: SearchKind | null, teamName: stri
   const q = query.trim();
   if (!q) return `Type to search ${what}${where}`;
   if (!isSearchable(q)) return "Type a word or a number: punctuation on its own finds nothing.";
-  return `No ${kind ? what : "files, tasks or chats"}${where} match “${q}”`;
+  const nothing = `No ${kind ? what : "files, tasks or chats"}${where} match “${q}”`;
+  // Their own words may stand in one of them (contracts/search.md: what is Private isn't read for search).
+  return teamName || (kind && kind !== "file") ? nothing : `${nothing}. Private files are found by their name only.`;
 }
 
 /**

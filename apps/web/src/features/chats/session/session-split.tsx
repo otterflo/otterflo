@@ -1,32 +1,16 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useRegisterLayout } from "@/shell/layout-store";
 import { SplitView } from "@/shell/split-view";
+import { SessionContext, type SessionControls } from "./session-context";
 import { SessionPanel } from "./session-panel";
 
 /*
- * Where a run's session opens (W47, as the founder decided): in a panel at the right of the chat,
- * so a long session never pushes the conversation down. A chat too narrow for both (beside the
- * files) has the session over it, and a narrow screen has it full screen. ⌘⇧S opens and closes
- * the newest run's session.
+ * Where every step of a run opens: in a panel at the right of the chat, so a long list never pushes
+ * the conversation down. A chat too narrow for both (beside a page) has it over the messages, and a
+ * narrow screen has it full screen. ⌘⇧S opens and closes the newest run's.
  */
-
-export interface SessionControls {
-  /** The run whose session is open, or null. */
-  runId: string | null;
-  open(runId: string): void;
-  /** Opens the run's session, or closes it when it is the one open. */
-  toggle(runId: string): void;
-  close(): void;
-}
-
-const SessionContext = createContext<SessionControls | null>(null);
-
-/** The session panel's controls, inside a chat; null outside one. */
-export function useSessionPanel(): SessionControls | null {
-  return useContext(SessionContext);
-}
 
 /** Below this width the chat and the session don't fit side by side. */
 export const SIDE_BY_SIDE_MIN_WIDTH = 760;
@@ -45,18 +29,13 @@ export function SessionSplit({
   latestRunId,
   workspaceId,
   viewerId,
-  openPath,
-  layoutButton = false,
   children,
 }: {
-  /** On the Chats page: the session's button in the chat header (W78c). Not beside the files. */
-  layoutButton?: boolean;
   chatId: string | null;
   /** The chat's newest run, which ⌘⇧S opens. */
   latestRunId: string | null;
   workspaceId: string;
   viewerId: string;
-  openPath: (path: string) => void;
   children: ReactNode;
 }) {
   // The open session belongs to its chat: another chat starts with none.
@@ -85,14 +64,14 @@ export function SessionSplit({
     [runId, chatId],
   );
 
-  // The chat header's session button opens the newest run's session, as ⌘⇧S does.
+  // The menu of the chat's title opens and closes the newest run's too (../title-menu.tsx).
   useRegisterLayout(
     latestRunId || runId
       ? [
           {
-            // The newest run is in the id, so a new run re-registers the button with it.
+            // The newest run is in the id, so a new one takes its place.
             id: `session:${latestRunId ?? runId}`,
-            label: "Session",
+            label: "Every step",
             place: "right",
             open: runId !== null,
             shortcut: "mod+shift+s",
@@ -103,8 +82,6 @@ export function SessionSplit({
           },
         ]
       : [],
-    [],
-    layoutButton,
   );
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -127,7 +104,6 @@ export function SessionSplit({
       runId={runId}
       workspaceId={workspaceId}
       viewerId={viewerId}
-      openPath={openPath}
       onClose={controls.close}
       covering={!sideBySide}
     />

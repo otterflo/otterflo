@@ -6,8 +6,8 @@ import type { RunState, StepView } from "./run-state";
  * What a run used, for the sources chip under its answer (First Light, "Conversation": "2
  * sources ›" with small logos): the plugins it called, the data sources it queried, the web pages
  * it read and its web searches, and the workspace files it read. Only steps that worked and that
- * the reader sees count; the files it changed are not sources (they wait in the review card or
- * show as chips). Plain data from the run's state, so it is tested without a browser.
+ * the reader sees count; the files it changed have cards of their own.
+ * Plain data from the run's state, so it is tested without a browser.
  */
 
 export type AnswerSourceKind = "plugin" | "database" | "web" | "search" | "file";

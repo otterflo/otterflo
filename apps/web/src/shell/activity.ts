@@ -1,31 +1,24 @@
 import type { AnyRoute } from "@tanstack/react-router";
 import type { ComponentType } from "react";
-import type { IconSvgElement } from "@otterflo/ui/lib/icons";
+import type { AnyIconValue } from "@/features/icons/any-icon";
 
 /**
- * An activity: one item in the activity bar, the side panel next to it, and the main views it
- * routes to. Screens add themselves to the app by adding one activity to `shell/registry.ts`.
- * docs/specs/web-shell.md explains how.
+ * An activity: a section of the app, with the side panel beside the left menu and the main views it
+ * routes to. Screens add themselves to the app by adding one activity to `shell/registry.ts`, which
+ * also has the left menu's order. docs/specs/web-shell.md explains how.
  */
 export interface ActivityDefinition {
   /** Stable id, such as `chats`. Also the id of the activity's layout route. */
   id: string;
-  /** Sentence case. The activity bar tooltip and the command palette use it. */
+  /** Sentence case, under the icon in the left menu and in the command palette. */
   label: string;
-  /** The left-bar icon: one of our own (`@otterflo/ui/lib/activity-icons`), in Hugeicons' shape, so the palette can draw it too. */
-  icon: IconSvgElement;
-  /** Where the activity bar item goes, such as `/chats`. */
+  /** The left menu's icon (`menuIcon`, features/icons/drawings.ts), which the palette draws too. Settings isn't in the menu, and has a thin one. */
+  icon: AnyIconValue;
+  /** Where its item in the left menu goes, such as `/chats`. */
   path: string;
-  /** `top` (default) or `bottom`. Settings is the only bottom item. */
-  position?: "top" | "bottom";
-  /**
-   * `shell` (default): the main view sits between the activity bar, the side panel and the
-   * status bar. `page`: the main view fills the window, as Settings does.
-   */
-  placement?: "shell" | "page";
-  /** A count on the activity bar item, such as the Inbox's pending approvals. */
+  /** A count on its item in the left menu, such as the Inbox's pending approvals. The menu calls it once. */
   useBadge?: () => number | null | undefined;
-  /** The side panel (280 wide by default), shown while one of the activity's routes is open. */
+  /** The side panel (270 wide to start with), shown while one of the activity's routes is open. */
   sidePanel?: ComponentType;
   /**
    * The main views. `parent` is the activity's own pathless layout route; give each route
@@ -49,17 +42,6 @@ declare module "@tanstack/react-router" {
     /** The activity a route belongs to (shell/activity.ts). Set by the shell, not by screens. */
     activity?: string;
   }
-}
-
-/** Activities in activity bar order: top items, then bottom items, each in registry order. */
-export function activityBarOrder<T extends Pick<ActivityDefinition, "position">>(activities: readonly T[]): {
-  top: T[];
-  bottom: T[];
-} {
-  return {
-    top: activities.filter((activity) => (activity.position ?? "top") === "top"),
-    bottom: activities.filter((activity) => activity.position === "bottom"),
-  };
 }
 
 /** The activity whose route is open, from the matched routes' static data (deepest wins). */

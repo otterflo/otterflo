@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { emptyTree, loadTree, type TreeNode } from "@/lib/tree/tree-state";
-import { homeSuggestions, teamSuggestions } from "@/features/home/suggestions";
+import type { FilesEntry } from "@/features/changes/change-entries";
+import { teamSuggestions } from "@/features/home/suggestions";
 import { kindLabel } from "@/features/home/words";
 import type { HomeChange, HomeSuggestion } from "../api";
-import { askDocuments, homeCards, homeRows } from "../group";
+import { changedRows, rowWords } from "../changed";
+import { askDocuments, homeCards } from "../group";
 
 /*
- * Home names a skill, a project and a memory file for what they are (the founder saw "Pick up
- * where I left off in SKILL", 2026-12-08): a skill's files are the skill, by its title, in Jump
- * back in, Since you were here and the ask box's suggestions; a project.md is its project; a memory
- * file is never suggested, and its changes read "Fernway memory".
+ * Home names a skill, a project and a memory file for what they are, never "SKILL": a skill's files
+ * are the skill, by its title, in Jump back in, in what changed and in a team folder's suggestions;
+ * a project.md is its project; a memory file is never suggested, and its changes read "Fernway memory".
  */
 
 const ALEX = { userId: "u-alex", name: "Alex Morgan" };
@@ -45,6 +46,7 @@ const tree = loadTree(emptyTree, {
 
 const PATHS: Record<string, string> = {
   "n-memory": "/Fernway/MEMORY.md",
+  "s-launch": "/Fernway/Skills/Launch email",
   "n-skill": "/Fernway/Skills/Launch email/SKILL.md",
   "n-template": "/Fernway/Skills/Launch email/template.md",
   "n-project": "/Fernway/Projects/Spring launch/project.md",
@@ -77,7 +79,7 @@ function change(nodeId: string, hour: number, patch: Partial<HomeChange> = {}): 
     nodeId,
     rootId: "r-fern",
     fromRootId: null,
-    parentId: null,
+    parentId: tree.nodes.get(nodeId)!.parentId,
     kind: "update",
     nodeKind: "file",
     name: nameOf(nodeId),
@@ -93,7 +95,7 @@ function change(nodeId: string, hour: number, patch: Partial<HomeChange> = {}): 
 
 describe("Jump back in", () => {
   it("shows a skill as the skill, by its title, previewing its SKILL.md; never a memory file", () => {
-    const cards = homeCards(suggestions, tree, { me: ALEX.userId, minimum: 0 });
+    const cards = homeCards(suggestions, tree, ALEX.userId);
     expect(cards.map((card) => [card.file.nodeId, card.file.kind, card.file.title])).toEqual([
       ["s-launch", "skill", "Launch email"],
       ["n-project", "file", "Spring launch"],
@@ -106,13 +108,12 @@ describe("Jump back in", () => {
   });
 });
 
-describe("the ask box's suggestions", () => {
+describe("a team folder's suggestions", () => {
   it("pick up a skill by its title, never SKILL, and never what Otterflo remembers", () => {
     const documents = askDocuments(suggestions, tree);
     expect(documents.map((each) => each.title)).toEqual(["Launch email", "Spring launch", "Launch plan"]);
     const team = { teamId: "t-fern", name: "Fernway", rootId: "r-fern" };
     expect(teamSuggestions(team, { comments: [], documents, projects: [] }).map((each) => each.text)).toContain("Pick up where I left off in Launch email");
-    expect(homeSuggestions({ teams: [], comments: [], documents, projects: [] }).map((each) => each.text)).toContain("Pick up where I left off in Launch email");
   });
 
   it("name them from their paths before the tree loads", () => {
@@ -120,30 +121,30 @@ describe("the ask box's suggestions", () => {
   });
 });
 
-describe("Since you were here", () => {
+describe("What changed", () => {
+  const rowsOf = (changes: HomeChange[], state = tree) => changedRows({ since: null, changes, runs: [], comments: [], repoChanges: [] }, state, ALEX.userId) as FilesEntry[];
+  const titleOf = (row: FilesEntry) => rowWords(row).title;
+
   it("counts a skill's files as the skill, by its title", () => {
-    const rows = homeRows({ changes: [change("n-template", 10), change("n-skill", 9)], runs: [], comments: [] }, tree);
-    expect(rows.map((row) => [row.verb, row.files.map((each) => [each.nodeId, each.title])])).toEqual([["edited", [["s-launch", "Launch email"]]]]);
+    expect(rowsOf([change("n-template", 10), change("n-skill", 9)]).map((row) => [titleOf(row), row.happened, row.things.map((each) => each.nodeId)])).toEqual([["Launch email", "changed", ["s-launch"]]]);
   });
 
   it("calls a memory file its place's memory, and a project.md its project", () => {
-    const rows = homeRows(
-      {
-        changes: [
-          change("n-memory", 11, { by: { ...ALEX, agent: OTTERFLO, runId: "run-1", device: null } }),
-          change("n-project", 10),
-        ],
-        runs: [],
-        comments: [],
-      },
-      tree,
-    );
-    expect(rows.map((row) => row.files.map((each) => [each.kind, each.title]))).toEqual([[["memory", "Fernway memory"]], [["file", "Spring launch"]]]);
+    const rows = rowsOf([change("n-memory", 11, { by: { ...ALEX, agent: OTTERFLO, runId: "run-1", device: null } }), change("n-project", 10)]);
+    expect(rows.map((row) => [titleOf(row), row.things[0]!.kind])).toEqual([
+      ["Fernway memory", "memory"],
+      ["Spring launch", "file"],
+    ]);
   });
 
   it("names a deleted SKILL.md for its skill", () => {
+    const gone = loadTree(tree, { full: false, cursor: "2", removed: ["n-skill"], nodes: [] });
+    expect(rowsOf([change("n-skill", 10, { kind: "delete" })], gone).map((row) => [titleOf(row), row.happened])).toEqual([["Launch email", "deleted"]]);
+  });
+
+  it("names a skill that was deleted as a whole for its folder", () => {
     const gone = loadTree(tree, { full: false, cursor: "2", removed: ["n-skill", "n-template", "s-launch"], nodes: [] });
-    const rows = homeRows({ changes: [change("n-skill", 10, { kind: "delete" })], runs: [], comments: [] }, gone);
-    expect(rows.map((row) => [row.verb, row.files.map((each) => each.title)])).toEqual([["deleted", ["Launch email"]]]);
+    const folder = change("s-launch", 11, { kind: "delete", nodeKind: "folder", version: null, mediaType: null });
+    expect(rowsOf([folder, change("n-skill", 10)], gone).map((row) => [titleOf(row), row.happened])).toEqual([["Launch email", "deleted"]]);
   });
 });

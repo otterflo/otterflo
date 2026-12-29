@@ -58,13 +58,13 @@ export class ProjectsService {
     const scope = await this.access.scope(actor, workspaceId);
     const team = teamId ? await this.access.team(scope, teamId) : null;
     const rows = await this.index.listProjects(workspaceId, scope.rootIds, team?.rootId);
-    const refs = await this.access.refs(rows.map((row) => row.lead));
+    const refs = await this.access.refs(workspaceId, rows.map((row) => row.lead));
     return rows.map((row) => toProjectDto(row, refs));
   }
 
   async get(actor: Actor, projectId: string): Promise<ProjectDto> {
     const { row } = await this.find(actor, projectId);
-    return toProjectDto(row, await this.access.refs([row.lead]));
+    return toProjectDto(row, await this.access.refs(row.workspace_id, [row.lead]));
   }
 
   /**

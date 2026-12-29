@@ -5,6 +5,7 @@ import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { AppError, conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
+import { aboutMount, type StoredAbout } from '../../chats/lib/message-about.js';
 import { Run } from '../../runs/entities/run.entity.js';
 import { RunContextParts } from '../../runs/services/run-context-parts.js';
 import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
@@ -27,6 +28,7 @@ import { type RepoSkip, repoSkipNotice, repoSkipNote } from '../lib/repo-skips.j
 import { pushScopeRefusal, repoWritePaths } from '../lib/helper-repos.js';
 import type { MountEntry } from '../lib/mount-entries.js';
 import { providerProblem } from '../lib/provider-errors.js';
+import { pickedMounts, type RepoPick } from '../lib/repo-picks.js';
 import { GithubBranchesService } from './github-branches.service.js';
 import { GithubInstallationsService, linkOf } from './github-installations.service.js';
 import { GithubWatchService } from './github-watch.service.js';
@@ -34,6 +36,8 @@ import { PullOpenerService } from './pull-opener.service.js';
 import { RepoMirrorClient } from './repo-mirror.client.js';
 import { RepoMountsService } from './repo-mounts.service.js';
 import { gitProxyUrl } from '../lib/git-proxy-url.js';
+import { partsOf } from '../../pull-requests/lib/pull-parts.js';
+import { pullSignals } from '../../pull-requests/lib/pull-signals.js';
 
 /** The repos a run gets, and, for a chat, those it can read but didn't get. */
 interface RunMounts {
@@ -295,10 +299,10 @@ export class GithubRunsService implements OnModuleInit {
   }
 
   /**
-   * A chat run's mounts in the order it gets them (contracts/github.md, "Chats"): those its
-   * instruction names (the person asked for them), then those the chat has a branch in already
-   * (it worked in them), then those in the chat's folder (a routine's team folder), then the rest,
-   * each by path.
+   * A chat run's mounts in the order it gets them (contracts/github.md, "Chats"): those the person
+   * picked for the message, then those its instruction names (the person asked for them), then those
+   * the chat has a branch in already (it worked in them), then those in the chat's folder (a
+   * routine's team folder), then the rest, each by path.
    */
   private async chatOrder(run: Run, mounts: MountEntry[]): Promise<MountEntry[]> {
     const branched: Array<{ mount_id: string }> = await this.dataSource.query(`SELECT "mount_id" FROM "github_task_branches" WHERE "chat_id" = $1`, [run.chatId]);
@@ -306,9 +310,24 @@ export class GithubRunsService implements OnModuleInit {
     const routineTeam: Array<{ team_id: string }> = run.routineId ? await this.dataSource.query(`SELECT "team_id" FROM "routines" WHERE "id" = $1`, [run.routineId]) : [];
     const team = routineTeam[0]?.team_id ?? null;
     const asked = run.instruction.toLowerCase();
+    const picked = pickedMounts(mounts, await this.picksOf(run));
     const rank = (mount: MountEntry) =>
-      asked.includes(mount.path.toLowerCase()) || asked.includes(mount.repo.toLowerCase()) ? 0 : has.has(mount.id) ? 1 : mount.teamId === team ? 2 : 3;
+      picked.has(mount.id) ? 0 : asked.includes(mount.path.toLowerCase()) || asked.includes(mount.repo.toLowerCase()) ? 1 : has.has(mount.id) ? 2 : mount.teamId === team ? 3 : 4;
     return [...mounts].sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path));
+  }
+
+  /**
+   * What the messages that started a chat's run point at. Settled when it starts: its checkouts are
+   * made then, so a message sent to it while it works picks nothing. A run a move carried on has the
+   * first run's message; the rest of what that one started with is found by it.
+   */
+  private async picksOf(run: Run): Promise<RepoPick[]> {
+    const rows: Array<{ attachments: Array<{ nodeId: string }> | null; about: StoredAbout | null }> = await this.dataSource.query(
+      `SELECT "attachments", "about" FROM "chat_messages"
+       WHERE "id" = $1 OR "started_run_id" = $2 OR "started_run_id" = (SELECT "started_run_id" FROM "chat_messages" WHERE "id" = $1)`,
+      [run.messageId, run.id],
+    );
+    return rows.map((row) => ({ nodeIds: (row.attachments ?? []).map((attachment) => attachment.nodeId), mountId: aboutMount(row.about) }));
   }
 
   /** Whether a remote run went to its person's own Mac. */
@@ -501,9 +520,13 @@ export class GithubRunsService implements OnModuleInit {
     return this.taskTitle(run.workspaceId, run.taskId!);
   }
 
-  /** For the commit the runner makes of uncommitted work at the end: `<TASK-ID> <task title>`, or the chat's title. */
+  /**
+   * For the commit the runner makes of uncommitted work at the end: `<TASK-ID> <task title>`. A
+   * chat's title is its own people's, and whoever reads the repo isn't, so its commits go by the id
+   * its branch has.
+   */
   private commitMessage(run: Run, title: string): string {
-    if (run.kind === 'chat') return title || `Otterflo chat ${run.chatId!.slice(0, CHAT_ID_CHARS)}`;
+    if (run.kind === 'chat') return `Otterflo chat ${run.chatId!.slice(0, CHAT_ID_CHARS)}`;
     return `${run.taskId} ${title}`.trim();
   }
 
@@ -639,6 +662,8 @@ export class GithubRunsService implements OnModuleInit {
     if (push.after !== row.pushedSha) await this.watch.progress(row.id);
     // Other runners' mirrors fetch the push at their next read.
     await this.mirror.stale(run.workspaceId, repo);
+    // Whether its pull request merges isn't known from here on: GitHub's webhook comes a moment later, or not at all.
+    if (row.prNumber !== null && row.prState === 'open') await pullSignals.raise({ workspaceId: run.workspaceId, mountId: row.mountId, repo, number: row.prNumber, parts: partsOf('push', null) });
     await this.conversationBranches.updated(row);
     const pushed = { ...row, pushedSha: push.after, headSha: push.after };
     for (const listener of this.pushListeners) {

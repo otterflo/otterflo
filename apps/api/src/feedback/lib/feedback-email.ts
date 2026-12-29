@@ -1,5 +1,6 @@
 // The email a person's feedback becomes, for the deployment's inbox (contracts/product-api.md, "Feedback (hosted)").
 // Framework-free.
+import { emailHtml, escapeHtml, nameLine } from '../../mail/lib/email-html.js';
 import type { MailAttachment } from '../../mail/services/mail.service.js';
 import { type FeedbackKind, type ScreenshotType, screenshotFileName } from './feedback-input.js';
 
@@ -25,18 +26,13 @@ export interface FeedbackEmail {
 
 const KIND_LABEL: Record<FeedbackKind, string> = { feedback: 'Feedback', bug: 'Bug report', support: 'Support request', app_request: 'App request' };
 
-const escapeHtml = (value: string) =>
-  value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-
-/** One line, for a header: names can't break the subject. */
-const oneLine = (value: string) => value.replace(/[\r\n\t]+/g, ' ').trim();
-
-export function feedbackEmail(input: FeedbackEmailInput): FeedbackEmail {
-  const who = oneLine(input.person.name) || input.person.email;
-  const subject = `${KIND_LABEL[input.kind]} from ${who}${input.workspace ? ` (${oneLine(input.workspace.name)})` : ''}`;
+/** `webUrl`: the web app's address, which has the logo's picture. */
+export function feedbackEmail(input: FeedbackEmailInput, webUrl?: string): FeedbackEmail {
+  const who = nameLine(input.person.name) || input.person.email;
+  const subject = `${KIND_LABEL[input.kind]} from ${who}${input.workspace ? ` (${nameLine(input.workspace.name)})` : ''}`;
   const facts: Array<[string, string]> = [
     ['From', `${who} <${input.person.email}>`],
-    ['Workspace', input.workspace ? `${oneLine(input.workspace.name)} (${input.workspace.slug}, ${input.workspace.id})` : 'None'],
+    ['Workspace', input.workspace ? `${nameLine(input.workspace.name)} (${input.workspace.slug}, ${input.workspace.id})` : 'None'],
     ['Page', input.page ?? 'Unknown'],
     ['App version', input.appVersion ?? 'Unknown'],
     ['Sent', input.createdAt.toISOString()],
@@ -51,19 +47,17 @@ export function feedbackEmail(input: FeedbackEmailInput): FeedbackEmail {
     '',
     `Reply to this email to answer ${who}.`,
   ].join('\n');
-  const html = [
-    '<div style="font-family: Inter, system-ui, sans-serif; font-size: 15px; line-height: 1.5; color: #1d1d1f">',
+  const html = emailHtml(webUrl, [
     `<p style="white-space: pre-wrap">${escapeHtml(input.message)}</p>`,
     '<table style="font-size: 13px; color: #3a3a3c; border-collapse: collapse">',
-    ...facts.map(([label, value]) => `<tr><td style="padding: 2px 12px 2px 0; color: #6e6e73">${escapeHtml(label)}</td><td>${escapeHtml(value)}</td></tr>`),
+    ...facts.map(([label, value]) => `<tr><td style="padding: 2px 12px 2px 0; white-space: nowrap; color: #6e6e73">${escapeHtml(label)}</td><td>${escapeHtml(value)}</td></tr>`),
     '</table>',
     ...(input.consoleNote
       ? ['<p style="color: #6e6e73; margin-bottom: 4px">Console note</p>', `<pre style="font-size: 12px; white-space: pre-wrap; background: #f5f5f7; padding: 8px">${escapeHtml(input.consoleNote)}</pre>`]
       : []),
     ...(input.screenshot ? [`<p style="color: #6e6e73">Screenshot attached (${screenshotFileName(input.screenshot.type)}).</p>`] : []),
     `<p style="color: #6e6e73">Reply to this email to answer ${escapeHtml(who)}.</p>`,
-    '</div>',
-  ].join('\n');
+  ]);
   const attachments: MailAttachment[] = input.screenshot
     ? [{ filename: screenshotFileName(input.screenshot.type), content: input.screenshot.bytes, contentType: input.screenshot.type }]
     : [];

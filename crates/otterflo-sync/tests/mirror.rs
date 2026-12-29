@@ -211,6 +211,78 @@ async fn mirrors_a_workspace_both_ways() {
 }
 
 #[tokio::test]
+async fn a_folder_brought_back_is_on_every_computer_again() {
+    let account = account_or_skip!("mirror-brought-back");
+    let storage = account.storage().await;
+    let dir = temp_dir("mirror-brought-back");
+    let (root_a, root_b, root_c) = (dir.join("a"), dir.join("b"), dir.join("c"));
+    let a = mirror(&account, &root_a, "Device A");
+    let b = mirror(&account, &root_b, "Device B");
+
+    let id = |node: &serde_json::Value| node["id"].as_str().unwrap().to_string();
+    let launch = id(&storage.create_folder(&account.marketing, "Launch").await);
+    let assets = id(&storage.create_folder(&launch, "Assets").await);
+    let video = random_bytes(11, 3 * 1024 * 1024 + 7);
+    storage.upload(&assets, "video.bin", &video).await;
+    let plan = id(&storage.upload(&launch, "plan.md", b"First").await);
+    assert_eq!(storage.save(&plan, 1, b"Second").await, 200);
+    let old = id(&storage.upload(&launch, "old.md", b"Old").await);
+    pass(&a).await;
+    pass(&b).await;
+
+    // B is off from here. A file goes, then the folder it was in, and A drops both.
+    storage.delete(&old).await;
+    pass(&a).await;
+    storage.delete(&launch).await;
+    pass(&a).await;
+    assert!(!root_a.join("Marketing/Launch").exists());
+
+    // Someone takes the name before the folder comes back.
+    let second = id(&storage.create_folder(&account.marketing, "Launch").await);
+    storage.upload(&second, "new.md", b"New").await;
+    assert_eq!(storage.undelete(&launch).await["name"], "Launch 2");
+
+    // A saw it go, and downloads it again.
+    let mut down = pass(&a).await.downloaded;
+    down.sort();
+    assert_eq!(
+        down,
+        [
+            "/Marketing/Launch 2/Assets/video.bin",
+            "/Marketing/Launch 2/plan.md",
+            "/Marketing/Launch/new.md"
+        ]
+    );
+    // B never heard of any of it: what it has only takes the new name, with what was written in
+    // it while B was off.
+    put(&root_b, "Marketing/Launch/plan.md", b"Written on the train");
+    let caught_up = pass(&b).await;
+    assert_eq!(caught_up.downloaded, ["/Marketing/Launch/new.md"]);
+    assert_eq!(caught_up.uploaded, ["/Marketing/Launch 2/plan.md"]);
+    assert!(
+        caught_up.conflicts.is_empty() && caught_up.deleted_remote.is_empty(),
+        "{caught_up:?}"
+    );
+    assert_eq!(storage.versions(&plan).await.len(), 3);
+    // C starts with nothing.
+    let c = mirror(&account, &root_c, "Device C");
+    pass(&c).await;
+    pass(&a).await;
+
+    for (root, mirror) in [(&root_a, &a), (&root_b, &b), (&root_c, &c)] {
+        let has = |path: &str| read(root, &format!("Marketing/{path}"));
+        assert_eq!(has("Launch 2/plan.md").unwrap(), b"Written on the train");
+        assert_eq!(has("Launch 2/Assets/video.bin").unwrap(), video);
+        assert_eq!(has("Launch/new.md").unwrap(), b"New");
+        // What was deleted before the folder stays deleted, and nothing is there twice.
+        for path in ["Launch 2/old.md", "Launch 2/new.md", "Launch/plan.md"] {
+            assert!(has(path).is_none(), "{path} in {}", root.display());
+        }
+        assert!(pass(mirror).await.is_quiet());
+    }
+}
+
+#[tokio::test]
 async fn the_mirror_survives_a_restart() {
     let account = account_or_skip!("mirror-restart");
     let storage = account.storage().await;

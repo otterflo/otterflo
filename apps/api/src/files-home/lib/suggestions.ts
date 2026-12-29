@@ -2,6 +2,7 @@
 // each with its reason. Files an agent changed for them that wait for their Keep come first; then
 // the rest, newest first: someone commented, someone shared it with them, or they edited it.
 // Framework-free.
+import { BUILT_IN_AGENT_ID } from '@otterflo/agent-registry';
 import { type ChangeEvent, isHiddenPath } from './changes.js';
 
 export const SUGGESTION_REASONS = ['agent_changed', 'commented', 'shared', 'edited'] as const;
@@ -58,9 +59,12 @@ export function newestOfFiles(visible: readonly ChangeEvent[]): Map<string, Chan
   return newest;
 }
 
+/** Setup put it there: Otterflo's agent writes in a run of its own everywhere else. Nobody has touched such a file yet. */
+const isSetup = ({ by }: ChangeEvent) => by.agent?.id === BUILT_IN_AGENT_ID && by.runId === null;
+
 /** The files whose newest change an agent made for the reader: `agent_changed` if they haven't reviewed that version. */
 export function agentChangedFor(newest: ReadonlyMap<string, ChangeEvent>, userId: string): ChangeEvent[] {
-  return [...newest.values()].filter((event) => event.by.agent && event.by.userId === userId && EDITS.has(event.kind) && event.version !== null);
+  return [...newest.values()].filter((event) => event.by.agent && !isSetup(event) && event.by.userId === userId && EDITS.has(event.kind) && event.version !== null);
 }
 
 /**

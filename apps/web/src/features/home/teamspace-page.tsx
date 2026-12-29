@@ -1,256 +1,192 @@
-import { cn } from "@otterflo/ui/lib/utils";
 import { useQuery } from "@tanstack/react-query";
-import { useRouterState, useSearch } from "@tanstack/react-router";
-import { useEffect, useMemo } from "react";
-import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount } from "@otterflo/ui/components/avatar";
+import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import { useMemo, type ReactNode } from "react";
+import { HeaderTime } from "@otterflo/ui/components/page-header";
+import { PageBody } from "@otterflo/ui/components/page-body";
+import { PageTitle } from "@otterflo/ui/components/page-title";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { membersQuery, teamsQuery } from "@/lib/api/queries";
-import type { Member, Team } from "@/lib/api/types";
-import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
-import { useTreeState } from "@/lib/storage/workspace-storage";
-import { useOpenItem } from "@/shell/use-open-item";
-import { childrenOf } from "@/lib/tree/tree-state";
-import { useFileActions } from "@/features/files/use-file-actions";
-import { filesHomeQuery } from "@/features/files/home/api";
-import { askDocuments } from "@/features/files/home/group";
-import { teamPluginsQuery } from "@/features/plugins/api";
-import { canUseLine } from "@/features/plugins/teamspace";
-import { TeamspacePlugins } from "@/features/plugins/teamspace-plugins";
-import { projectsQuery } from "@/features/tasks/queries";
-import { ProjectIcon } from "@/features/tasks/work-icons";
-import { tasksUi } from "@/features/tasks/tasks-ui";
-import { ItemIcon, PAGE_HEADER_GROUP, TeamIconPicker } from "@/features/icons";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { useChatBeside } from "@/features/chats/beside/use-chat-beside";
+import { useNow } from "@/features/chats/use-now";
+import { MissingPage } from "@/features/empty/missing-page";
+import { missingName } from "@/features/empty/missing-name";
+import { FileTop, type Places } from "@/features/files/editor/file-bar";
 import { TeamFolderSquare } from "@/features/files/file-icon";
-import { Button } from "@otterflo/ui/components/button";
-import { Placeholder } from "@/routes/placeholder";
-import type { AskSearch } from "./ask";
-import { AskHero, HERO_HEIGHT } from "./hero";
-import { teamSuggestions } from "./suggestions";
-import { progressLine, progressShare, teamProjects, type TeamProject } from "./teamspaces";
-import { itemTitle } from "./words";
+import { chatsAtWork } from "@/features/files/home/at-work";
+import { changedRows, type ChatsAtWork } from "@/features/files/home/changed";
+import { ChangedSection } from "@/features/files/home/changed-section";
+import type { PreviewSource } from "@/features/files/home/home-previews";
+import { homeQuery, useHomeUpdates, type HomeWithRepos } from "@/features/files/home/home-query";
+import { placesOf } from "@/features/files/home/place";
+import { useHomeLinks } from "@/features/files/home/use-home-links";
+import { teamspaceTabId } from "@/features/files/page-tabs";
+import { useTeamsByRoot } from "@/features/files/use-teams";
+import { TeamIconPicker } from "@/features/icons";
+import { teamPluginsQuery } from "@/features/plugins/api";
+import { TeamspacePlugins } from "@/features/plugins/teamspace-plugins";
+import { runningQuery } from "@/features/runs/api";
+import { useOwnTeams } from "@/features/side-panel/team-filter";
+import { projectsQuery } from "@/features/tasks/queries";
+import { membersQuery } from "@/lib/api/queries";
+import type { Team } from "@/lib/api/types";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
+import { authorInWords } from "@/lib/storage/authors";
+import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
+import { atTime, pageTime } from "@/lib/time";
+import { TeamApps } from "./team-apps";
+import { TeamAsk } from "./team-ask";
+import { TeamMenu } from "./team-menu";
+import { TeamPeople } from "./team-people";
+import { TeamProjects } from "./team-projects";
+import { newestIn, rowsOfTeam } from "./team-rows";
+import { teamProjects } from "./teamspaces";
 
 /*
- * A teamspace's page (Paper "Teamspace plugins · Sales", 3SGX-0), `/w/{ws}/teamspaces/{name}-{id}`:
- * the team's mark, name and counts with its people; the ask box centered, asking in the
- * teamspace (its folder attached; the chip says what its agents can use), with suggestions from the
- * team's work and the ways to start something in its folder; the nudge to connect your own account
- * of a plugin the team uses each person's own of; its plugins (`#plugins`); and its projects, the
- * folders in its Projects folder, with their progress.
+ * A team folder's page, `/w/{ws}/teamspaces/{name}-{id}`, open in Files so the chat stays beside it: its
+ * name and people, a row for each app that has something of it, its projects, and what changed in it since
+ * the person was here last. `#plugins` is the part with its plugins, which the tree's Plugins row opens too.
  */
 
-/** The team's people: everyone for General, else those whose teams include it. */
-export function teamMembers(team: Pick<Team, "id" | "isGeneral">, members: ReadonlyArray<Member & { teamIds?: string[] }>): Member[] {
-  return team.isGeneral ? [...members] : members.filter((member) => member.teamIds?.includes(team.id));
-}
+const NO_CHATS: ChatsAtWork = {};
+const nothing = () => {};
 
-/** "5 members · 2 projects · 3 plugins". */
-export function teamCountsLine(counts: { members: number | null; projects: number; plugins: number | null }): string {
-  const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
-  return [counts.members !== null ? plural(counts.members, "member") : null, plural(counts.projects, "project"), counts.plugins !== null ? plural(counts.plugins, "plugin") : null]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-/**
- * A teamspace's page, as a tab in Home's workbench beside the chat (features/files/page-tabs.ts):
- * the tab bar above it is the window's top, so it has no drag row of its own.
- */
 export function TeamspacePage({ teamId }: { teamId: string }) {
-  const { workspace, me } = useActiveWorkspace();
-  const search = useSearch({ strict: false }) as AskSearch;
-  const teams = useQuery(teamsQuery(workspace.id));
-  const team = teams.data?.find((each) => each.id === teamId) ?? null;
-  if (teams.isPending) return <TeamspaceSkeleton />;
-  if (!team) return <Placeholder title="This team folder isn't here, or you can't open it" />;
+  const teams = useOwnTeams();
+  const { teamspace } = useParams({ strict: false }) as { teamspace?: string };
+  const hash = useRouterState({ select: (router) => router.location.hash });
+  const team = teams.data?.find(({ id }) => id === teamId);
+  if (team) return hash === "plugins" ? <PluginsPart team={team} /> : <TeamView key={team.id} team={team} />;
   return (
-    <TeamspaceView
-      key={team.id}
-      team={team}
-      workspaceId={workspace.id}
-      workspaceName={workspace.name}
-      me={me.user.id}
-      ask={Boolean(search.ask)}
-    />
+    <>
+      <FileTop id={teamspaceTabId(teamId)} places={[]} />
+      {teams.isPending ? <PageSkeleton /> : <MissingPage name={missingName(teamspace ?? "")} />}
+    </>
   );
 }
 
-function TeamspaceView({
-  team,
-  workspaceId,
-  workspaceName,
-  me,
-  ask,
-}: {
-  team: Team;
-  workspaceId: string;
-  workspaceName: string;
-  me: string;
-  ask: boolean;
-}) {
-  const state = useTreeState();
-  const opener = useOpenItem();
-  const actions = useFileActions();
-  const hash = useRouterState({ select: (router) => router.location.hash });
-  const members = useQuery(membersQuery(workspaceId));
-  const projects = useQuery({ ...projectsQuery(workspaceId), retry: false, staleTime: 60_000 });
-  const home = useQuery({ ...filesHomeQuery(workspaceId), refetchInterval: false });
-  // The same read as the Plugins section below (features/plugins/teamspace-plugins), for the counts and "Can use".
-  const plugins = useQuery(teamPluginsQuery(workspaceId, team.id)).data ?? null;
-
-  const people = useMemo(() => teamMembers(team, (members.data ?? []) as Array<Member & { teamIds?: string[] }>), [team, members.data]);
-  const folders = useMemo(() => teamProjects(state, team, projects.data ?? []), [state, team, projects.data]);
-  const suggestions = useMemo(
-    () =>
-      teamSuggestions(
-        { teamId: team.id, name: team.name, rootId: team.rootId },
-        {
-          comments: (home.data?.comments ?? []).filter((comment) => comment.author.userId !== me).map((comment) => ({ author: comment.author.name, title: itemTitle(comment), rootId: comment.rootId })),
-          // Items by their titles ("Launch email", never "SKILL"), never a memory file (features/files/home/group.ts).
-          documents: askDocuments(home.data?.suggestions ?? [], state),
-          projects: folders.map((folder) => ({ name: folder.name, rootId: folder.rootId })),
-        },
-      ),
-    [team, home.data, folders, me],
-  );
-
-  // `#plugins` (the tree's Plugins row) scrolls to the plugins once they are drawn.
-  useEffect(() => {
-    if (hash !== "plugins" || !plugins) return;
-    document.getElementById("plugins")?.scrollIntoView({ block: "start" });
-  }, [hash, Boolean(plugins)]);
-
-  const memberCount = plugins?.memberCount ?? (members.data ? people.length : null);
-  const canUse = canUseLine(plugins?.plugins ?? []);
-
+function TeamFrame({ team, places, actions, children }: { team: Team; places: Places; actions?: ReactNode; children: ReactNode }) {
   return (
     <section aria-label={team.name} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {/* The header, then the ask box in three quarters of the pane's height (as on Home), then the sections, in a 1120 column. */}
-        <div className="mx-auto flex w-full max-w-[1120px] shrink-0 flex-col px-5 @xl:px-10 pt-12">
-          <header className={`${PAGE_HEADER_GROUP} relative flex items-center gap-4`}>
-            {/* The team's mark, its own icon when set (features/icons). Clicking it, or "Change icon"
-                above it on hover, opens the picker; the title keeps its place. */}
-            <TeamIconPicker
-              team={team}
-              trigger={
-                <button type="button" aria-label="Change icon" className="shrink-0 rounded-[10px] outline-none hover:opacity-90">
-                  <TeamFolderSquare team={team} size={48} />
-                </button>
-              }
-            />
-            <TeamIconPicker
-              team={team}
-              trigger={
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="absolute -top-8 left-0 text-muted-foreground opacity-0 transition-opacity group-hover/page-header:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100"
-                >
-                  Change icon
-                </Button>
-              }
-            />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <h1 className="truncate text-[26px] leading-8 font-semibold tracking-[-0.035em] @xl:text-[32px] @xl:leading-[38px] text-foreground">{team.name}</h1>
-              <p className="truncate text-sm text-muted-foreground">
-                {teamCountsLine({ members: memberCount, projects: folders.length, plugins: plugins ? plugins.plugins.length : null })}
-              </p>
-            </div>
-            {people.length ? (
-              <AvatarGroup aria-label={`${team.name}'s people`}>
-                {people.slice(0, 5).map((person) => (
-                  <Avatar key={person.userId} size="sm" aria-label={person.name}>
-                    <AvatarFallback>{initials(person.name)}</AvatarFallback>
-                  </Avatar>
-                ))}
-                {people.length > 5 ? <AvatarGroupCount>+{people.length - 5}</AvatarGroupCount> : null}
-              </AvatarGroup>
-            ) : null}
-          </header>
-        </div>
-
-        <div className={cn("mx-auto flex w-full max-w-[1120px] flex-col px-5 @xl:px-10", HERO_HEIGHT)}>
-          <AskHero
-            placeholder={`What should ${team.name} get done?`}
-            workspaceName={workspaceName}
-            fixedTeam={team}
-            suggestions={suggestions}
-            canUse={() => canUse}
-            start={{ lead: `Or start in ${team.name}`, folderId: team.rootId, teamId: team.id }}
-            uploadFolderId={team.rootId}
-            focusKey={ask ? "ask" : null}
-          />
-        </div>
-
-        <div className="mx-auto flex w-full max-w-[1120px] shrink-0 flex-col gap-11 px-5 @xl:px-10 pb-16">
-          {/* The nudges to connect your own, then the plugins (`#plugins`). */}
-          <TeamspacePlugins teamId={team.id} teamName={team.name} />
-
-          <section aria-labelledby="teamspace-projects" className="flex flex-col gap-3.5">
-            <div className="flex h-6 items-center justify-between">
-              <h2 id="teamspace-projects" className="text-md font-semibold tracking-[-0.015em] text-foreground">
-                Projects
-              </h2>
-              <button type="button" onClick={() => tasksUi.openCreateProject({ teamId: team.id })} className="text-[13px] font-medium text-primary outline-none hover:underline focus-visible:underline">
-                New project
-              </button>
-            </div>
-            {folders.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-border px-4 py-5 text-[13px] text-muted-foreground">No projects in {team.name} yet. A project is a folder in its Projects folder.</p>
-            ) : (
-              <ul className="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
-                {folders.map((folder) => (
-                  <ProjectCard
-                    key={folder.nodeId}
-                    folder={folder}
-                    onOpen={() => {
-                      // The project's page (its project.md) in a tab here, shown in the tree too;
-                      // a folder without one shows in the tree.
-                      const page = childrenOf(state, folder.nodeId).find((child) => child.kind === "file" && child.name.toLowerCase() === "project.md");
-                      if (page) actions.open(page.id);
-                      else if (folder.project) opener.open({ kind: "project", project: { id: folder.project.id, name: folder.project.name }, folder: { id: folder.nodeId, name: folder.name } });
-                      else opener.open({ kind: "node", node: { id: folder.nodeId, name: folder.name, kind: "folder" } });
-                    }}
-                  />
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
-      </div>
+      <FileTop id={teamspaceTabId(team.id)} places={places} actions={actions} />
+      <PageBody>{children}</PageBody>
     </section>
   );
 }
 
-function ProjectCard({ folder, onOpen }: { folder: TeamProject; onOpen: () => void }) {
-  const share = progressShare(folder.progress);
+function TeamView({ team }: { team: Team }) {
+  const { workspace } = useActiveWorkspace();
+  const tree = useTreeState();
+  const { chat } = useChatBeside();
+  const projects = useQuery({ ...projectsQuery(workspace.id), retry: false, staleTime: 60_000 });
+  const home = useQuery(homeQuery(workspace.id));
+  useHomeUpdates(workspace.id);
+  const plugins = useQuery(teamPluginsQuery(workspace.id, team.id));
+  const own = useMemo(() => teamProjects(tree, team, projects.data ?? []), [tree, team, projects.data]);
   return (
-    <li className="min-w-0">
-      <button type="button" onClick={onOpen} className="flex w-full min-w-0 flex-col gap-2.5 rounded-xl bg-sidebar p-4 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
-        <span className="flex min-w-0 items-center gap-2">
-          <ItemIcon nodeId={folder.nodeId} icon={folder.project?.icon} fallback={<ProjectIcon />} />
-          <span className="truncate text-[15px] leading-5 font-semibold text-foreground">{folder.name}</span>
-        </span>
-        <span className="text-[13px] leading-[19px] text-muted-foreground">{progressLine(folder.progress)}</span>
-        <span aria-hidden className="h-1 overflow-hidden rounded-full bg-border">
-          <span className="block h-full rounded-full bg-primary" style={{ width: `${Math.round(share * 100)}%` }} />
-        </span>
-      </button>
-    </li>
+    <TeamFrame
+      team={team}
+      places={[{ icon: <TeamFolderSquare team={team} />, label: team.name }]}
+      actions={
+        <>
+          <LastChange team={team} />
+          <TeamMenu team={team} canAddPlugins={plugins.data?.canManage ?? false} />
+        </>
+      }
+    >
+      <header className="flex min-w-0 items-center gap-3.5">
+        <Tooltip>
+          <TeamIconPicker
+            team={team}
+            trigger={
+              <TooltipTrigger
+                render={
+                  <button type="button" aria-label="Change icon" className="-m-1 shrink-0 self-start rounded-[10px] p-1 outline-none hover:bg-accent focus-visible:bg-accent data-popup-open:bg-accent">
+                    <TeamFolderSquare team={team} size={40} />
+                  </button>
+                }
+              />
+            }
+          />
+          <TooltipContent side="bottom">Change icon</TooltipContent>
+        </Tooltip>
+        <PageTitle className="flex-1 justify-between" actions={<TeamPeople team={team} />}>
+          {team.name}
+        </PageTitle>
+      </header>
+      {chat === null ? <TeamAsk team={team} home={home.data} projects={own} /> : null}
+      <div className="pt-[18px]">
+        <TeamApps team={team} plugins={plugins.isPending ? undefined : (plugins.data ?? null)} />
+      </div>
+      <div className="-mx-1 flex flex-col">
+        <TeamProjects team={team} projects={own} />
+        <Changed team={team} home={home.data} failed={home.isError && !home.data} onRetry={() => void home.refetch()} />
+      </div>
+    </TeamFrame>
   );
 }
 
-function TeamspaceSkeleton() {
+/** When something in the folder changed last. It opens History with this folder's changes. */
+function LastChange({ team }: { team: Team }) {
+  const { me } = useActiveWorkspace();
+  const tree = useTreeState();
+  const navigate = useNavigate();
+  const now = new Date(useNow(60_000));
+  const newest = useMemo(() => newestIn(tree.nodes.values(), team.rootId), [tree, team.rootId]);
+  if (!newest) return null;
+  const label = `Changed by ${authorInWords(newest.updatedBy, me.user.id)} ${atTime(newest.updatedAt, now)}`;
+  return <HeaderTime time={pageTime(newest.updatedAt, now)} label={label} aria-label={`History. ${label}`} onClick={() => void navigate({ ...at.history(), search: { team: team.id } as never })} />;
+}
+
+function Changed({ team, home, failed, onRetry }: { team: Team; home: HomeWithRepos | undefined; failed: boolean; onRetry: () => void }) {
+  const { workspace, me } = useActiveWorkspace();
+  const tree = useTreeState();
+  const session = useWorkspaceStorage();
+  const { byRoot } = useTeamsByRoot();
+  const members = useQuery(membersQuery(workspace.id)).data;
+  const chats = useQuery({ ...runningQuery(workspace.id), select: chatsAtWork }).data ?? NO_CHATS;
+  // Only Home says that the person saw what changed.
+  const link = useHomeLinks(nothing);
+  const now = useNow(60_000);
+  const places = useMemo(() => placesOf(tree, byRoot), [tree, byRoot]);
+  const pictures = useMemo(() => new Map((members ?? []).flatMap(({ userId, image }) => (image ? [[userId, image] as const] : []))), [members]);
+  const source: PreviewSource = useMemo(() => ({ storage: session?.storage ?? null, workspaceId: workspace.id, state: tree }), [session, workspace.id, tree]);
+  const rows = useMemo(() => (home && tree.loaded ? rowsOfTeam(changedRows(home, tree, me.user.id), places, team.id) : null), [home, tree, me.user.id, places, team.id]);
   return (
-    <div aria-busy="true" aria-label="Loading the team folder" className="mx-auto flex w-full max-w-[1120px] flex-col gap-10 px-5 pt-12 @xl:px-10">
-      <div className="flex items-center gap-4">
-        <Skeleton className="size-13 rounded-xl" />
-        <div className="flex flex-col gap-2">
-          <Skeleton className="h-6 w-40" />
-          <Skeleton className="h-3 w-56" />
-        </div>
+    <ChangedSection
+      rows={rows}
+      since={home?.since ?? null}
+      older={home?.more ?? false}
+      failed={failed}
+      onRetry={onRetry}
+      me={me.user.id}
+      now={new Date(now)}
+      source={source}
+      places={places}
+      pictures={pictures}
+      chats={chats}
+      link={link}
+      teamId={team.id}
+    />
+  );
+}
+
+function PluginsPart({ team }: { team: Team }) {
+  const navigate = useNavigate();
+  return (
+    <TeamFrame team={team} places={[{ icon: <TeamFolderSquare team={team} />, label: team.name, onClick: () => void navigate(at.teamspace(team)) }, { label: "Plugins" }]}>
+      <div className="flex flex-col gap-7">
+        <TeamspacePlugins teamId={team.id} teamName={team.name} />
       </div>
-      <Skeleton className="mx-auto mt-12 h-[150px] w-full max-w-[840px] rounded-2xl" />
+    </TeamFrame>
+  );
+}
+
+function PageSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading the team folder" className="mx-auto flex w-full max-w-[856px] items-center gap-3.5 px-12 pt-5">
+      <Skeleton className="size-10 rounded-xl" />
+      <Skeleton className="h-6 w-48" />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 /*
- * Starter routines from a plugin's triggers (W142b's "Start a routine"; contracts/plugins.md, "A
- * plugin's page"). Use saves one paused in the team folder picked, to review and start (Q4).
+ * Starter routines from a plugin's triggers (contracts/plugins.md, "A
+ * plugin's page"). Use saves one paused in the team folder picked, to review and start.
  * Plain functions, tested on their own.
  */
 import type { CreateRoutineInput } from "@/features/routines/types";
@@ -11,7 +11,7 @@ export type StarterIcon = "mail" | "reply" | "comment" | "check";
 export interface Starter {
   id: string;
   name: string;
-  /** The trigger, in W152's words: "An email arrives". */
+  /** The trigger, as a trigger says it: "An email arrives". */
   when: string;
   icon: StarterIcon;
   /** What the agent leaves: "A draft", "Pushed fix". */

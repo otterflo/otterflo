@@ -52,12 +52,12 @@ describe("the use_secret card", () => {
     const html = card(useSecret());
     expect(html).toContain("Use STRIPE_SECRET_KEY in this chat?");
     const answers = buttonTexts(html).filter((text) => /^(Deny|Always allow|Allow once)/.test(text));
-    expect(answers).toEqual(["Deny", "Allow once"]);
+    expect(answers).toEqual(["Allow once", "Deny"]);
   });
 
   it("keeps Always allow on other cards", () => {
     const html = card(useSecret({ tool: "shell", title: "Run a command", input: { command: "npm test" } }));
-    expect(buttonTexts(html).filter((text) => /^(Deny|Always allow|Allow once)/.test(text))).toEqual(["Deny", "Always allow", "Allow once"]);
+    expect(buttonTexts(html).filter((text) => /^(Deny|Always allow|Allow once)/.test(text))).toEqual(["Allow once", "Always allow", "Deny"]);
   });
 
   it("shows the secret's name and where it is set, never a value", () => {
@@ -66,9 +66,18 @@ describe("the use_secret card", () => {
     expect(approvalQuestion("Use STRIPE_SECRET_KEY in this chat?")).toBe("Use STRIPE_SECRET_KEY in this chat?");
   });
 
-  it("is the only kind of card that asks every time", () => {
+  it("asks every time, as the other cards do whose yes stands for this once", () => {
     expect(offersAlwaysAllow({ tool: "use_secret" })).toBe(false);
     expect(offersAlwaysAllow({ tool: "otterflo:use_secret" })).toBe(false);
+    // A routine that would get more, and a whole artboard to delete: the API takes a yes to them as this once.
+    expect(offersAlwaysAllow({ tool: "update_routine", routine: { id: "r1", raises: ["plan"] } })).toBe(false);
+    expect(offersAlwaysAllow({ tool: "update_routine", routine: null })).toBe(true);
+    expect(offersAlwaysAllow({ tool: "design_delete_nodes", input: { oids: ["a1b2c3", "d4e5f6g7"] } })).toBe(false);
+    // The runner asks about every push that rewrites the branch.
+    expect(offersAlwaysAllow({ tool: "git_push", input: { forced: true } })).toBe(false);
+    expect(offersAlwaysAllow({ tool: "git_push", input: { forced: false } })).toBe(true);
+    expect(offersAlwaysAllow({ tool: "design_delete_nodes", input: { oids: ["a1b2c3"] } })).toBe(true);
+    expect(offersAlwaysAllow({ tool: "change_plugin_rules" })).toBe(false);
     // A save-back after the run read its person's own account: that run's changes only.
     expect(offersAlwaysAllow({ tool: "save_shared" })).toBe(false);
     expect(offersAlwaysAllow({ tool: "git_push" })).toBe(true);

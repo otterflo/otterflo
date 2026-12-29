@@ -268,13 +268,13 @@ mod tests {
     /// others may read, or as one that doesn't. A new one fails this until it is placed.
     #[test]
     fn knows_every_otterflo_tool_that_changes_something() {
-        const SHOWS_NOBODY: [&str; 12] = [
+        const SHOWS_NOBODY: [&str; 13] = [
             // Questions to the person, and their own memories.
             "ask_person", "close_card", "remember",
             // They carry no words of the run's.
             "delete_skill", "merge_pull_request", "resolve_comment", "stop_helper", "watch_pull_request", "delete_chat", "use_secret",
             // Its own rules, and cards, are the account's.
-            "run_plugin_api", "ask_to_merge",
+            "run_plugin_api", "change_plugin_rules", "ask_to_merge",
         ];
         let file: Value = serde_json::from_str(include_str!("../../../../../packages/agent-registry/tools.json")).unwrap();
         for (name, tool) in file["tools"].as_object().unwrap() {

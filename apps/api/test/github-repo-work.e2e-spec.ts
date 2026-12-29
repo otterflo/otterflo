@@ -134,6 +134,51 @@ describe('GitHub: repo work in every conversation (e2e)', () => {
     expect((await alex.agent.get(`/v1/workspaces/${ws}/tool-rules`).expect(200)).body.tools.find((tool: Json) => tool.tool === 'git_push').default).toBe('allowed');
   });
 
+  it("gives a chat run the repo whose folder is attached to the message, however many there are", async () => {
+    const nodes = new Map((await t.db.query(`SELECT id, node_id FROM repo_mounts WHERE workspace_id = $1`, [ws])).rows.map((row: Json) => [row.id, row.node_id]));
+    const folder = (name: string) => ({ nodeId: nodes.get(mounts.get(name)!.id) as string });
+    const chat = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'A new change' }).expect(201)).body.id as string;
+    const paths = async (runId: string) => ((await contextOf(runId)).repos as Json[]).map((repo) => repo.path);
+    // Named in the words, one of them would take the ninth's place: what was picked goes first.
+    const words = 'Make /Engineering/app, /Engineering/lib, /Engineering/r1, /Engineering/r2, /Engineering/r3, /Engineering/r4, /Engineering/r5 and /Engineering/r6 alike';
+    const sent = (await alex.agent.post(`/v1/chats/${chat}/messages`).send({ content: words, attachments: [folder('r7')], agent: { id: 'opencode' } }).expect(201)).body;
+    const first = await paths(sent.runId);
+    expect(first).toEqual(['/Engineering/r7', '/Engineering/app', '/Engineering/lib', '/Engineering/r1', '/Engineering/r2', '/Engineering/r3', '/Engineering/r4', '/Engineering/r5']);
+    expect((await contextOf(sent.runId)).instruction).toContain('- /Engineering/r6 (acme/r6): "Ask for /Engineering/r6 to work in it."');
+    // Git reaches it, and the run keeps its repos when a message sent to it picks another one.
+    expect((await internal(`/${sent.runId}/github/upstream`, { mountId: mounts.get('r7')!.id })).status).toBe(200);
+    const messageId = (await alex.agent.post(`/v1/runs/${sent.runId}/messages`).send({ content: 'One more', delivery: 'steer' }).expect(201)).body.id as string;
+    await alex.agent.post(`/v1/runs/${sent.runId}/messages`).send({ content: 'This one', attachments: [folder('r6')], delivery: 'steer' }).expect(201);
+    expect(await paths(sent.runId)).toEqual(first);
+    expect((await internal(`/${sent.runId}/github/upstream`, { mountId: mounts.get('r6')!.id })).status).toBe(404);
+
+    // The messages waited for the run to end, and start the next one with what they picked.
+    await finish(sent.runId);
+    const next = await eventually(async () => (await chatRuns(chat)).find((one) => one.id !== sent.runId));
+    expect((await paths(next.id))[0]).toBe('/Engineering/r6');
+    await finish(next.id);
+
+    // Moved to another place, it goes on as a new run on the first of them, with what both picked.
+    const { RunsService } = await import('../src/runs/services/runs.service.js');
+    const person = { userId: alex.userId, name: 'Alex Morgan', email: alex.email, image: null, apiKey: null, activeWorkspaceId: ws };
+    const moved = await t.app.get(RunsService).create({ workspaceId: ws, kind: 'chat', startedBy: person, instruction: 'One more', agent: 'opencode', chatId: chat, messageId });
+    expect((await paths(moved.id))[0]).toBe('/Engineering/r6');
+    await finish(moved.id);
+  });
+
+  it('gives a chat run the repo its message is about, by the repo itself or a pull request of it', async () => {
+    const r7 = mounts.get('r7')!.id as string;
+    fake.pushBranch('acme/r7', 'fix/footer');
+    const pull = fake.addPull('acme/r7', { title: 'Fix the footer', head: 'fix/footer' });
+    const words = 'Make /Engineering/app, /Engineering/lib, /Engineering/r1, /Engineering/r2, /Engineering/r3, /Engineering/r4, /Engineering/r5 and /Engineering/r6 alike';
+    for (const about of [{ kind: 'repo', id: r7 }, { kind: 'pull', id: `${r7}/${pull.number}` }]) {
+      const chat = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id as string;
+      const sent = (await alex.agent.post(`/v1/chats/${chat}/messages`).send({ content: words, about, agent: { id: 'opencode' } }).expect(201)).body;
+      expect(((await contextOf(sent.runId)).repos as Json[])[0].path).toBe('/Engineering/r7');
+      await finish(sent.runId);
+    }
+  });
+
   it("gives a chat run its repos: eight at most, on their base branch until the run changes them, and lists the others", async () => {
     chatId = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Tidy the styles' }).expect(201)).body.id;
     const sent = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Tidy the CSS in the app', agent: { id: 'opencode' } }).expect(201)).body;
@@ -152,7 +197,8 @@ describe('GitHub: repo work in every conversation (e2e)', () => {
       gitProxyUrl: 'http://models.otterflo.internal:4311/acme/app.git',
       gitToken: expect.stringMatching(/^ofg_/),
       author: { name: 'OpenCode for Alex Morgan', email: 'agents@otterflo.invalid' },
-      commitMessage: 'Tidy the styles',
+      // Commits are the repo's to read, the chat's title isn't.
+      commitMessage: `Otterflo chat ${chatId.slice(0, 8)}`,
       // The runner sends each turn's changes (contracts/git-changes.md, "Capturing a turn's changes").
       changes: true,
     });
@@ -290,8 +336,10 @@ describe('GitHub: repo work in every conversation (e2e)', () => {
     expect(opened).toEqual({ number: expect.any(Number), url: expect.stringContaining('/acme/app/pull/') });
     chatPull = opened.number;
     const pull = fake.pulls.find((one) => one.number === chatPull)!;
-    expect(pull).toMatchObject({ title: 'Tidy the styles', headRef: chatBranch, baseRef: 'main', draft: false, actingFor: alex.userId });
+    // Not by what the chat is called, which is Alex's: no commit here says what was done either.
+    expect(pull).toMatchObject({ title: 'Changes in app', headRef: chatBranch, baseRef: 'main', draft: false, actingFor: alex.userId });
     expect(pull.body).toContain('Tidied the styles.');
+    expect(pull.body).toContain('[From a chat in Otterflo](');
     expect(pull.body).toContain('/chats/');
     expect(pull.body).toContain('Opened by Otterflo for Alex Morgan.');
     expect((await alex.agent.post(`/v1/chats/${chatId}/pull-requests`).send({ mountId: mounts.get('app')!.id }).expect(200)).body).toEqual({
@@ -303,7 +351,7 @@ describe('GitHub: repo work in every conversation (e2e)', () => {
     // The strip shows it, watched, with its checks in one word: those on its branch's head.
     fake.setChecks('acme/app', chatBranch, [{ name: 'tests', status: 'in_progress', conclusion: null, url: null }]);
     const after = (await branches(chatId)).find((branch) => branch.repo === 'acme/app')!;
-    expect(after.pullRequest).toEqual({ number: chatPull, url: opened.url, title: 'Tidy the styles', state: 'open', draft: false, checks: 'pending' });
+    expect(after.pullRequest).toEqual({ number: chatPull, url: opened.url, title: 'Changes in app', state: 'open', draft: false, checks: 'pending' });
     expect(after.watch).toEqual({ on: true, stoppedReason: null, wakes: 0, note: null });
   });
 

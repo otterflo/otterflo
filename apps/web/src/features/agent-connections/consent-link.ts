@@ -37,7 +37,7 @@ export function oauthNext(answer: unknown, webOrigin: string): OAuthNext | null 
     return null;
   }
   if (url.origin === new URL(webOrigin).origin && url.pathname === "/authorize") return { kind: "consent" };
-  if (["javascript:", "data:", "blob:", "file:"].includes(url.protocol)) return null;
+  if (["javascript:", "vbscript:", "data:", "blob:", "file:"].includes(url.protocol)) return null;
   return { kind: "leave", url: url.toString() };
 }
 
@@ -49,8 +49,8 @@ export function consentFailure(error: unknown): ConsentFailure {
   if (isApiError(error)) {
     const body = (error.body ?? {}) as { error?: unknown; error_description?: unknown; message?: unknown };
     if (body.error === "invalid_signature") return { kind: "expired" };
-    const text = [body.error_description, body.message, error.message].find(
-      (value): value is string => typeof value === "string" && value.length > 0 && !/^\d{3}\b/.test(value),
+    const text = [body.error_description, body.message, error.spoken && error.message].find(
+      (value): value is string => typeof value === "string" && value.length > 0,
     );
     if (text && /expired/i.test(text)) return { kind: "expired" };
     if (text) return { kind: "message", message: text };

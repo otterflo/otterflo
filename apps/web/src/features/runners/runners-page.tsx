@@ -1,55 +1,35 @@
 import { Link, useNavigate } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { Button, buttonVariants } from "@otterflo/ui/components/button";
-import { OtterMark } from "@otterflo/ui/components/otter-mark";
-import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
-import {
-  Add01Icon,
-  ArrowRight01Icon,
-  ArrowUpRight01Icon,
-  Clock01Icon,
-  ComputerTerminal01Icon,
-  CubeIcon,
-  DatabaseIcon,
-  HugeiconsIcon,
-  Key01Icon,
-  Shield01Icon,
-  type IconSvgElement,
-} from "@otterflo/ui/lib/icons";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
+import { ListRow } from "@otterflo/ui/components/list-row";
+import { OtterLogo } from "@otterflo/ui/components/otter-face";
+import { PageTitle } from "@otterflo/ui/components/page-title";
+import { Tag } from "@otterflo/ui/components/tag";
+import { Add01Icon, ArrowUpRight01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { useNow } from "@/features/chats/use-now";
+import { healthLine } from "@/features/run-locations/words";
+import { canManageWorkspace } from "@/features/settings/permissions";
+import { LoadError } from "@/features/settings/settings-page";
+import { LoadingRows } from "@/features/tools/loading-rows";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { guideUrl } from "@/lib/guide";
-import { useRunnersAt } from "./routes";
-import { useNow } from "@/features/chats/use-now";
-import { canManageWorkspace } from "@/features/settings/permissions";
-import { LoadError, SettingsPage, SkeletonRows } from "@/features/settings/settings-page";
+import { usePageKey } from "@/lib/page-keys";
 import { useRunners } from "./api";
-import { ServesSummary } from "./runner-bits";
+import { servesWords, useServedAgents } from "./runner-bits";
 import { RunnerMark } from "./runner-mark";
-import { activeRunsText, countText, presenceOf, statusLine, tokenPreview, versionText } from "./status";
+import { ManagersOnly, RunnerScreen } from "./runner-screen";
+import { useRunnersAt } from "./routes";
+import { activeRunsText, countText, presenceOf, statusLine } from "./status";
 import { MAX_RUNNERS, type Runner } from "./types";
-import { UpdateBadge } from "@/features/run-locations/run-order-page";
-import { healthLine } from "@/features/run-locations/words";
 
-/** A server's health from its last heartbeat (contracts/run-locations.md, "Health"), or how to update it. */
-function RunnerHealthText({ runner }: { runner: Runner }) {
-  const health = healthLine(runner.health);
-  if (runner.needsUpdate) return <span className="truncate text-xs text-warning">Needs an update: run sudo otterflo-runner update there</span>;
-  return health ? <span className={cn("truncate text-xs", health.ok ? "text-muted-foreground" : "text-warning")}>{health.text}</span> : null;
-}
-
-/** How runners work, for the empty state's second button: the user guide's page (docs/guide/runner.md). */
+/** How runners work: the user guide's page (docs/guide/runner.md). */
 export const RUNNERS_DOCS_URL = guideUrl("runner");
 
-const FACTS: ReadonlyArray<{ icon: IconSvgElement; text: string }> = [
-  { icon: ArrowUpRight01Icon, text: "Connects out, nothing comes in" },
-  { icon: CubeIcon, text: "Runs in sandboxes on that machine" },
-  { icon: Key01Icon, text: "Uses its own model keys" },
-  { icon: DatabaseIcon, text: "Database passwords stay there" },
-];
-
 /**
- * Settings › Runners (W99): the workspace's own Macs and servers, what each serves and its runs
- * now. Owners and admins only, as the API is; members don't see runners at all.
+ * Runners: the workspace's own computers and servers, what each serves and what runs on it now. For owners
+ * and admins only, as the API has it.
  */
 export function RunnersPage() {
   const { workspace } = useActiveWorkspace();
@@ -59,160 +39,113 @@ export function RunnersPage() {
   const { runners, query } = useRunners(workspace.id, workspace.role, { poll: 10_000 });
   const now = new Date(useNow(15_000));
   const full = runners.length >= MAX_RUNNERS;
-  const runnersAt = useRunnersAt();
-  const add = () => void navigate(runnersAt.add());
-
-  const action =
-    allowed && runners.length > 0 ? (
-      <Button shortcut="mod+enter" disabled={full} title={full ? `A workspace has at most ${MAX_RUNNERS} runners.` : undefined} onClick={add}>
-        <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
-        Add runner
-      </Button>
-    ) : undefined;
+  const at = useRunnersAt();
+  const add = () => void navigate(at.add());
+  const addKey = usePageKey("mod+enter");
 
   return (
-    <SettingsPage
-      title="Runners"
-      description={`Your own computers and servers that run ${workspace.name}’s agents and serve its databases.`}
-      action={action}
-    >
-      {!allowed ? (
-        <p className="flex items-center gap-2 rounded-xl border border-border px-4 py-3 text-sm text-muted-foreground">
-          <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0" />
-          Only owners and admins see runners.
-        </p>
-      ) : query.isPending ? (
-        <SkeletonRows rows={3} height="h-[84px]" />
-      ) : query.isError ? (
-        <LoadError error={query.error} onRetry={() => void query.refetch()} />
-      ) : runners.length === 0 ? (
-        <EmptyRunners onAdd={add} />
-      ) : (
-        <div className="-mt-3 flex flex-col gap-5">
-          <Facts />
-          <RunnersTable runners={runners} workspaceId={workspace.id} now={now} />
-          <div className="flex items-center justify-between px-0.5 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1.5">
-              <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-              Only owners and admins see this page
-            </span>
-            <span className="tabular-nums">{countText(runners.length, MAX_RUNNERS)}</span>
+    <RunnerScreen width="list">
+      <PageTitle
+        count={runners.length > 0 ? countText(runners.length, MAX_RUNNERS) : null}
+        actions={
+          runners.length > 0 ? (
+            <Button size="page" shortcut={addKey} disabled={full} title={full ? `A workspace has at most ${MAX_RUNNERS} runners.` : undefined} onClick={add}>
+              Add a runner
+            </Button>
+          ) : null
+        }
+      >
+        Runners
+      </PageTitle>
+      <p className="pt-1 text-sm text-muted-foreground">
+        Your own computers and servers that run {workspace.name}’s agents and reach its databases. They connect out to Otterflo, and their model keys and database passwords stay on them.{" "}
+        {runners.length > 0 ? <HowTheyWork className="text-link">How runners work</HowTheyWork> : null}
+      </p>
+      <div className="flex min-w-0 flex-col pt-6">
+        {!allowed ? (
+          <ManagersOnly>Only owners and admins see runners.</ManagersOnly>
+        ) : query.isPending ? (
+          <LoadingRows label="Loading the runners" />
+        ) : query.isError ? (
+          <LoadError error={query.error} onRetry={() => void query.refetch()} />
+        ) : runners.length === 0 ? (
+          <EmptyRunners addKey={addKey} onAdd={add} />
+        ) : (
+          <div role="list" aria-label="Runners" className="flex flex-col">
+            {runners.map((runner) => (
+              <RunnerRow key={runner.id} runner={runner} workspaceId={workspace.id} now={now} />
+            ))}
           </div>
-        </div>
-      )}
-    </SettingsPage>
-  );
-}
-
-function Facts() {
-  return (
-    <ul className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg border border-border bg-muted/50 px-3.5 py-2 text-xs text-muted-foreground">
-      {FACTS.map((fact) => (
-        <li key={fact.text} className="flex items-center gap-1.5">
-          <HugeiconsIcon icon={fact.icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-          {fact.text}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function RunnersTable({ runners, workspaceId, now }: { runners: readonly Runner[]; workspaceId: string; now: Date }) {
-  return (
-    <div role="table" aria-label="Runners" className="flex flex-col rounded-xl border border-border">
-      <div role="row" className="grid h-8 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_128px_20px] items-center gap-4 border-b border-border px-4 text-xs text-muted-foreground">
-        <span role="columnheader">Runner</span>
-        <span role="columnheader">Serves</span>
-        <span role="columnheader">Active runs</span>
-        <span role="columnheader" className="sr-only">
-          Open
-        </span>
+        )}
       </div>
-      {runners.map((runner) => (
-        <RunnerRow key={runner.id} runner={runner} workspaceId={workspaceId} now={now} />
-      ))}
+    </RunnerScreen>
+  );
+}
+
+function HowTheyWork({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <a href={RUNNERS_DOCS_URL} target="_blank" rel="noreferrer" className={cn("rounded-sm outline-none hover:underline focus-visible:underline", className)}>
+      {children}
+    </a>
+  );
+}
+
+/** What is wrong with it, or null. */
+function trouble(runner: Runner): string | null {
+  if (runner.needsUpdate) return "Needs an update";
+  const health = healthLine(runner.health);
+  return health && !health.ok ? health.text : null;
+}
+
+export function RunnerRow({ runner, workspaceId, now }: { runner: Runner; workspaceId: string; now: Date }) {
+  const presence = presenceOf(runner);
+  const active = activeRunsText(runner);
+  const at = useRunnersAt();
+  const online = presence === "online";
+  const wrong = trouble(runner);
+  const agents = useServedAgents(workspaceId, runner.serves.agents);
+  return (
+    <div role="listitem">
+      <ListRow
+        picture={<RunnerMark presence={presence} size="md" />}
+        title={runner.name}
+        // One fact, so that a narrow page cuts its end and not the first words.
+        note={(presence === "never" ? ["Never connected", "Set it up"] : [online ? "" : statusLine(runner, now), ...servesWords(runner.serves, agents)]).filter(Boolean).join(" · ")}
+        tags={
+          <>
+            {wrong ? <Tag tone="red">{wrong}</Tag> : null}
+            {active ? <Tag tone="gray">{active}</Tag> : null}
+            {runner.members ? (
+              <span className="contents @max-[560px]/page:hidden">
+                <Tag tone="gray">Open to members</Tag>
+              </span>
+            ) : null}
+            {online ? <Tag tone="green">Online</Tag> : presence === "offline" ? <Tag tone="gray">Offline</Tag> : null}
+          </>
+        }
+        render={<Link {...at.runner(runner)} />}
+      />
     </div>
   );
 }
 
-function RunnerRow({ runner, workspaceId, now }: { runner: Runner; workspaceId: string; now: Date }) {
-  const presence = presenceOf(runner);
-  const active = activeRunsText(runner);
-  const runnersAt = useRunnersAt();
+/** No runner yet: a picture of what one does. The machine connects out to Otterflo, and nothing comes in. */
+function EmptyRunners({ addKey, onAdd }: { addKey: string | undefined; onAdd: () => void }) {
   return (
-    <Link
-      {...runnersAt.runner(runner)}
-      role="row"
-      className="grid min-h-[84px] grid-cols-[minmax(0,1fr)_minmax(0,1fr)_128px_20px] items-center gap-4 border-b border-border px-4 py-3 outline-none transition-colors last:rounded-b-xl last:border-b-0 hover:bg-accent/50 focus-visible:bg-accent"
-    >
-      <span role="cell" className="flex min-w-0 items-center gap-3">
-        <RunnerMark name={runner.name} presence={presence} size="lg" />
-        <span className="flex min-w-0 flex-col gap-px">
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-medium text-foreground">{runner.name}</span>
-            {runner.members ? <span className="flex h-[18px] shrink-0 items-center rounded-sm bg-muted px-1.5 text-2xs font-medium text-muted-foreground">Open to members</span> : null}
-            {runner.needsUpdate ? <UpdateBadge /> : null}
-          </span>
-          <span className={cn("truncate text-xs", presence === "online" ? "text-success" : "text-muted-foreground")}>{statusLine(runner, now)}</span>
-          <RunnerHealthText runner={runner} />
-          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-            <span className="truncate">{tokenPreview(runner.tokenStart)}</span>
-            <span aria-hidden>·</span>
-            <span className="shrink-0">{versionText(runner.version)}</span>
-          </span>
-        </span>
-      </span>
-      <span role="cell" className="min-w-0">
-        {presence === "never" ? (
-          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span aria-hidden className="size-3 shrink-0 rounded-full border border-dashed border-border-focus" />
-            Shows what it can run once it connects
-          </span>
-        ) : (
-          <ServesSummary workspaceId={workspaceId} serves={runner.serves} />
-        )}
-      </span>
-      <span role="cell" className="text-sm">
-        {presence === "never" ? (
-          <span className="font-medium text-link">Set it up</span>
-        ) : active && presence === "online" ? (
-          <span className="flex items-center gap-1.5 text-tint-foreground">
-            <HalftoneSea state="working" size="row" />
-            {active}
-          </span>
-        ) : active ? (
-          <span className="flex items-center gap-1.5 text-foreground">
-            <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
-            {active}
-          </span>
-        ) : (
-          <span className="text-muted-foreground">None</span>
-        )}
-      </span>
-      <span role="cell" className="flex justify-end">
-        <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-4 text-muted-foreground" />
-      </span>
-    </Link>
-  );
-}
-
-/** W99's empty state: the machine dials out to Otterflo, and nothing comes in. */
-function EmptyRunners({ onAdd }: { onAdd: () => void }) {
-  return (
-    <div className="-mt-3 flex flex-col items-center gap-5 rounded-xl border border-dashed border-border-focus/60 px-6 pt-12 pb-10 text-center">
+    <div className="flex flex-col items-center gap-6 rounded-xl border border-line-raised bg-card px-5 pt-12 pb-10 text-center">
       <DialOutDiagram />
       <div className="flex max-w-md flex-col gap-1.5">
-        <h2 className="text-base font-semibold">No runners yet</h2>
+        <h2 className="text-[15px] leading-[22px] font-semibold">No runners yet</h2>
         <p className="text-sm text-muted-foreground">
           Run agents on your own computer or server, with its own model keys, and keep database passwords on that machine.
         </p>
       </div>
-      <div className="flex items-center gap-2">
-        <Button shortcut="mod+enter" onClick={onAdd}>
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <Button size="page" shortcut={addKey} onClick={onAdd}>
           <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
-          Add runner
+          Add a runner
         </Button>
-        <a href={RUNNERS_DOCS_URL} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "outline" })}>
+        <a href={RUNNERS_DOCS_URL} target="_blank" rel="noreferrer" className={cn(buttonVariants({ variant: "outline", size: "page" }))}>
           How runners work
           <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={1.75} data-icon="inline-end" className="size-3" />
         </a>
@@ -223,10 +156,10 @@ function EmptyRunners({ onAdd }: { onAdd: () => void }) {
 
 function DialOutDiagram() {
   return (
-    <div aria-hidden className="flex items-start gap-4">
+    <div aria-hidden className="flex items-start gap-4 @max-[560px]/page:hidden">
       <div className="flex w-32 flex-col items-center gap-2">
-        <span className="flex size-16 items-center justify-center rounded-2xl border border-border bg-muted">
-          <HugeiconsIcon icon={ComputerTerminal01Icon} strokeWidth={1.5} className="size-7 text-foreground" />
+        <span className="flex size-16 items-center justify-center rounded-2xl bg-muted">
+          <ColorIcon name="computer" size={28} />
         </span>
         <span className="text-sm font-medium">Your machine</span>
         <span className="text-2xs leading-[14px] text-muted-foreground">agents · model keys · databases</span>
@@ -245,7 +178,7 @@ function DialOutDiagram() {
         </text>
       </svg>
       <div className="flex w-32 flex-col items-center gap-2">
-        <OtterMark variant="tile" size={64} className="rounded-2xl" />
+        <OtterLogo size={64} />
         <span className="text-sm font-medium">Otterflo</span>
         <span className="text-2xs leading-[14px] text-muted-foreground">sends runs · gets results</span>
       </div>

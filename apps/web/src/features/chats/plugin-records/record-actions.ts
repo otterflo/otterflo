@@ -11,8 +11,9 @@ import { nodeDelta } from "@/features/files/tree-ops";
 import { useCanWrite } from "@/features/files/use-teams";
 import { errorMessage } from "@/features/tasks/api";
 import { useCreateTask } from "@/features/tasks/queries";
-import { useTaskTeams } from "@/features/tasks/task-bits";
+import { useTaskTeams } from "@/lib/api/use-teams";
 import { lastTeamKey, tasksUi } from "@/features/tasks/tasks-ui";
+import type { OpenItem } from "@/shell/open-item";
 import { useOpenItem } from "@/shell/use-open-item";
 import { useChatItems } from "../item-cards/item-context";
 import type { RecordSavedFile } from "./record-state";
@@ -48,6 +49,8 @@ export interface RecordActions {
   makeTask: ((draft: TaskDraft) => void) | null;
   /** Makes one task per draft; the keys of those made. `team` names where, for the button's confirm. */
   makeTasks: { team: string; run: (drafts: readonly TaskDraft[]) => Promise<string[]> } | null;
+  /** Where a task made from a record opens from here. */
+  taskLink?: (key: string) => { href: string; onOpen: () => void };
 }
 
 /** Actions a gallery or a test gives instead of the live ones. */
@@ -130,6 +133,10 @@ export function useLiveRecordActions(): RecordActions {
             },
           }
         : null,
+      taskLink: (key) => {
+        const item: OpenItem = { kind: "task", id: key, title: null };
+        return { href: opener.href(item, { chat: chatId }), onOpen: () => opener.open(item, { chat: chatId }) };
+      },
     };
   }, [workspace.id, session, canWrite, opener, chatId, teams, createTask]);
 }

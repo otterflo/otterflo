@@ -22,8 +22,9 @@ import { GithubInstallationsService } from './github-installations.service.js';
 import { RepoMirrorClient } from './repo-mirror.client.js';
 import { RepoMountsService } from './repo-mounts.service.js';
 import { RepoInfoService } from './repo-info.service.js';
-import { partsOf } from '../../pull-requests/lib/pull-parts.js';
-import { pullSignals } from '../../pull-requests/lib/pull-signals.js';
+import { mergeParts, partsOf } from '../../pull-requests/lib/pull-parts.js';
+import { type PullSignal, pullSignals } from '../../pull-requests/lib/pull-signals.js';
+import { MERGE_READS_PER_PUSH, mergeShaOf } from './merge-states.service.js';
 
 type Json = Record<string, any>;
 
@@ -159,27 +160,33 @@ export class GithubWebhooksService {
     const action = String(payload.action ?? '');
     const pull = payload.pull_request as Json | undefined;
     if (!pull || !['opened', 'reopened', 'edited', 'ready_for_review', 'converted_to_draft', 'synchronize', 'closed'].includes(action)) return false;
-    const branch = typeof pull.head?.ref === 'string' ? (pull.head.ref as string) : null;
+    const branch = ownBranch(mount, pull);
     if (!branch) return false;
     let row = await this.branches.findOneBy({ mountId: mount.id, branch });
     if (!row) row = await this.linkByBranch(mount, branch, pull);
     if (!row) return false;
-    const merged = action === 'closed' && (pull.merged === true || !!pull.merged_at);
+    const number = Number(pull.number);
+    const merged = pull.merged === true || !!pull.merged_at;
+    // Merged is for good: this was sent before, and comes late.
+    if (row.prNumber === number && row.prState === 'merged' && !merged) return false;
+    // An earlier one of the branch, edited later or heard of late: the row keeps the one it has.
+    if (row.prNumber !== null && row.prNumber !== number && pull.state === 'closed' && (action !== 'closed' || (number < row.prNumber && row.prState !== 'closed'))) return false;
     const closed = merged || pull.state === 'closed' || action === 'closed';
     const headSha = typeof pull.head?.sha === 'string' ? (pull.head.sha as string) : row.headSha;
     await this.branches.update(
       { id: row.id },
       {
-        prNumber: Number(pull.number),
+        prNumber: number,
         prUrl: typeof pull.html_url === 'string' ? pull.html_url : row.prUrl,
         prTitle: typeof pull.title === 'string' ? pull.title : row.prTitle,
         prState: merged ? 'merged' : closed ? 'closed' : 'open',
         prDraft: pull.draft === true,
         headSha,
-        mergedAt: merged ? new Date(pull.merged_at ?? Date.now()) : null,
+        mergedAt: merged ? new Date(pull.merged_at ?? row.mergedAt ?? Date.now()) : null,
+        mergeStateSha: mergeShaOf(number),
       },
     );
-    if (merged && row.taskId) await this.moveToDone(mount, row);
+    if (merged && action === 'closed' && row.taskId) await this.moveToDone(mount, row);
     // Watching stops when the pull request is merged or closed (contracts/github.md, "Watching a pull request").
     if (closed) await this.watch.stop(row.id, merged ? 'merged' : 'closed');
     // A conflict with the base branch wakes it, once per head and base commit (GitHub rarely says so here: GithubConflictsService reads it after a push to the base).
@@ -368,13 +375,15 @@ export class GithubWebhooksService {
   private async signalPulls(mount: MountEntry, event: string, payload: Json): Promise<void> {
     const base = { workspaceId: mount.workspaceId, mountId: mount.id, repo: mount.repo };
     const action = typeof payload.action === 'string' ? payload.action : null;
-    const raise = (number: unknown, parts = partsOf(event, action), extra: { body?: { text: string; editor: string | null } } = {}) =>
+    const raise = (number: unknown, parts = partsOf(event, action), extra: Pick<PullSignal, 'body' | 'ask'> = {}) =>
       Number.isInteger(Number(number)) && Number(number) > 0 ? pullSignals.raise({ ...base, number: Number(number), parts, ...extra }) : Promise.resolve();
     switch (event) {
       case 'pull_request': {
         const pull = payload.pull_request as Json | undefined;
         const edited = action === 'edited' && payload.changes?.body && typeof pull?.body === 'string';
-        await raise(pull?.number, partsOf(event, action), edited ? { body: { text: pull!.body as string, editor: typeof payload.sender?.login === 'string' ? payload.sender.login : null } } : {});
+        // Into another base now: whether it merges there is another question.
+        const parts = action === 'edited' && payload.changes?.base ? mergeParts(partsOf(event, action), ['merge']) : partsOf(event, action);
+        await raise(pull?.number, parts, edited ? { body: { text: pull!.body as string, editor: typeof payload.sender?.login === 'string' ? payload.sender.login : null } } : {});
         return;
       }
       case 'pull_request_review':
@@ -388,25 +397,25 @@ export class GithubWebhooksService {
       case 'check_run':
       case 'check_suite': {
         const check = (payload.check_run ?? payload.check_suite) as Json | undefined;
-        for (const ref of Array.isArray(check?.pull_requests) ? (check!.pull_requests as Json[]) : []) await raise(ref.number);
+        const named: unknown[] = Array.isArray(check?.pull_requests) ? (check!.pull_requests as Json[]).map((ref) => ref.number) : [];
+        const ask = check?.status === 'completed' || action === 'completed' ? 'soon' : 'later';
+        // GitHub can leave out which pull requests its commit is of.
+        for (const number of named.length ? named : await this.pullsAt(mount, check?.head_sha)) await raise(number, undefined, { ask });
         return;
       }
       case 'status': {
-        const rows: Array<{ pr_number: number }> = await this.dataSource.query(
-          `SELECT "pr_number" FROM "github_task_branches" WHERE "mount_id" = $1 AND "pr_number" IS NOT NULL AND ("head_sha" = $2 OR "pushed_sha" = $2)`,
-          [mount.id, String(payload.sha ?? '')],
-        );
-        for (const row of rows) await raise(row.pr_number);
+        for (const number of await this.pullsAt(mount, payload.sha)) await raise(number, undefined, { ask: payload.state === 'pending' ? 'later' : 'soon' });
         return;
       }
       case 'push': {
         const branch = typeof payload.ref === 'string' && payload.ref.startsWith('refs/heads/') ? payload.ref.slice('refs/heads/'.length) : null;
         if (!branch) return;
         const rows: Array<{ pr_number: number; head: boolean }> = await this.dataSource.query(
-          `SELECT "pr_number", "branch" = $2 AS "head" FROM "github_task_branches" WHERE "mount_id" = $1 AND "pr_number" IS NOT NULL AND "pr_state" = 'open' AND ("branch" = $2 OR "base_branch" = $2)`,
+          `SELECT "pr_number", "branch" = $2 AS "head" FROM "github_task_branches" WHERE "mount_id" = $1 AND "pr_number" IS NOT NULL AND "pr_state" = 'open' AND ("branch" = $2 OR "base_branch" = $2)
+           ORDER BY "head" DESC, "updated_at" DESC`,
           [mount.id, branch],
         );
-        for (const row of rows) await raise(row.pr_number, partsOf('push', null, { base: !row.head }));
+        for (const [index, row] of rows.entries()) await raise(row.pr_number, partsOf('push', null, { base: !row.head }), index < MERGE_READS_PER_PUSH ? {} : { ask: 'never' });
         return;
       }
       default:
@@ -414,9 +423,18 @@ export class GithubWebhooksService {
     }
   }
 
+  /** The conversations' pull requests a commit is the newest of. */
+  private async pullsAt(mount: MountEntry, sha: unknown): Promise<number[]> {
+    const rows: Array<{ pr_number: number }> = await this.dataSource.query(
+      `SELECT "pr_number" FROM "github_task_branches" WHERE "mount_id" = $1 AND "pr_number" IS NOT NULL AND ("head_sha" = $2 OR "pushed_sha" = $2)`,
+      [mount.id, String(sha ?? '')],
+    );
+    return rows.map((row) => row.pr_number);
+  }
+
   /** The branch row a pull request in a payload is linked to: by its head branch, else its number. */
   private async linkedRow(mount: MountEntry, pull: Json): Promise<GithubTaskBranch | null> {
-    const branch = typeof pull.head?.ref === 'string' ? (pull.head.ref as string) : null;
+    const branch = ownBranch(mount, pull);
     return (
       (branch ? await this.branches.findOneBy({ mountId: mount.id, branch }) : null) ??
       (Number.isInteger(Number(pull.number)) ? await this.branches.findOneBy({ mountId: mount.id, prNumber: Number(pull.number) }) : null)
@@ -428,7 +446,7 @@ export class GithubWebhooksService {
     const pulls = Array.isArray(check.pull_requests) ? (check.pull_requests as Json[]) : [];
     let touched = false;
     for (const ref of pulls) {
-      const branch = typeof ref.head?.ref === 'string' ? (ref.head.ref as string) : null;
+      const branch = ownBranch(mount, ref);
       const row =
         (branch ? await this.branches.findOneBy({ mountId: mount.id, branch }) : null) ??
         (await this.branches.findOneBy({ mountId: mount.id, prNumber: Number(ref.number) }));
@@ -506,12 +524,24 @@ export class GithubWebhooksService {
     const based = /^0+$/.test(payload.after) ? 0 : await this.conflicts.baseMoved(mount, pushed, payload.after);
     const row = await this.branches.findOneBy({ mountId: mount.id, branch: pushed });
     if (!row) return based > 0;
-    await this.branches.update({ id: row.id }, { headSha: payload.after });
+    // Deleted, as after a merge: its last commit is still the one its pull request ended with.
+    if (!/^0+$/.test(payload.after)) await this.branches.update({ id: row.id }, { headSha: payload.after });
     // New commits on a watched branch, whoever pushed them, count as progress.
     if (payload.after !== row.headSha && payload.after !== row.pushedSha && !/^0+$/.test(payload.after)) await this.watch.progress(row.id);
     await this.conversationBranches.updatedById(row.id);
     return true;
   }
+}
+
+/**
+ * The mount's own branch that a pull request in a payload is from. Null for a fork's: anyone can
+ * give a branch there a conversation's name. GitHub names no repo for a fork that is gone, and a
+ * check's pull requests come without its full name.
+ */
+function ownBranch(mount: MountEntry, pull: Json): string | null {
+  const repo = pull.head?.repo as Json | null | undefined;
+  if (repo === null || (typeof repo?.full_name === 'string' && repo.full_name.toLowerCase() !== mount.repo.toLowerCase())) return null;
+  return typeof pull.head?.ref === 'string' ? (pull.head.ref as string) : null;
 }
 
 /** A sender GitHub marks as a bot: Otterflo's own App included (the loop guard). */

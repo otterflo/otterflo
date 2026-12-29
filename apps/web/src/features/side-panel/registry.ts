@@ -24,19 +24,23 @@ export interface SectionMenuItem {
 
 export interface SidePanelSection {
   id: SectionId;
-  /** The section's name, small and gray: "Favorites", "Teamspaces", "Private". */
+  /** The section's name, small and quiet: "Favorites", "Team Folders", "Private". */
   label: string;
-  /** Drawn after the name: Private's lock. */
+  /** Another name while it is open or while it is folded: Chats' recent ones say their first day. A hook. */
+  useLabel?: (collapsed: boolean) => string;
+  /** A small mark after the name, where the name alone doesn't say it. */
   labelIcon?: ReactNode;
   /** The rows. */
   Body: ComponentType;
   /** Whether it shows at all (Favorites only when something is starred). A hook; shown when left out. */
   useVisible?: () => boolean;
+  /** At the end of the name's line, always there: a quiet link such as See all, or a `RowButton`. A hook. */
+  useAction?: () => ReactNode;
   /** The newest thing inside, in milliseconds, for the new dot while it is collapsed. A hook. */
   useLatest?: () => number | null;
   /** Its own new item, as + on the header and last in its ··· menu ("New teamspace", "New chat"). A hook. */
   useNewItem?: () => SectionMenuItem | null;
-  /** More items for the section's ··· menu, after its own (Chats: Open Chats page). A hook. */
+  /** More items for the section's ··· menu, after its own (Team Folders: New team folder). A hook. */
   useMenuItems?: () => readonly SectionMenuItem[];
   /**
    * Icon buttons on the header, before its new item, also listed in its ··· menu (Team Folders:

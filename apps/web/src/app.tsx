@@ -4,7 +4,9 @@ import { ThemeProvider } from "next-themes";
 import { Toaster } from "@otterflo/ui/components/sonner";
 import { TooltipProvider } from "@otterflo/ui/components/tooltip";
 import { errorTracking, routeFactsOf } from "@/features/error-tracking/start";
+import { useContrastMode } from "@/lib/theme/contrast-mode";
 import { createQueryClient } from "@/lib/query-client";
+import { BrowserBar } from "@/lib/theme/browser-bar";
 import { createAppRouter } from "./router";
 
 const queryClient = createQueryClient();
@@ -13,6 +15,7 @@ const router = createAppRouter(queryClient);
 errorTracking.setRoute(() => routeFactsOf(router.state.matches));
 
 export function App() {
+  const contrastMode = useContrastMode();
   return (
     // Light, dark or system (the default), stored per device; dark mode sets `.dark` on <html>.
     // next-themes' inline anti-flash script only runs in server-rendered HTML; in this
@@ -21,9 +24,11 @@ export function App() {
       attribute="class"
       defaultTheme="system"
       enableSystem
+      forcedTheme={contrastMode}
       disableTransitionOnChange
       scriptProps={{ type: "application/json" }}
     >
+      <BrowserBar />
       <QueryClientProvider client={queryClient}>
         <TooltipProvider delay={400}>
           <RouterProvider router={router} />

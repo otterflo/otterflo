@@ -118,10 +118,12 @@ export class DesignChangesConsumer implements OnApplicationBootstrap, BeforeAppl
       // Entries trimmed from the stream come back from XAUTOCLAIM without fields.
       const event = Array.isArray(entry?.[1]) ? parseChangeEntry(entry[1]) : null;
       if (!event || typeof event.path !== 'string' || (event.nodeKind !== 'file' && event.nodeKind !== 'folder')) continue;
+      const userId = (event.by as { userId?: unknown } | undefined)?.userId;
+      if (typeof userId !== 'string' || !isUuid(userId)) continue;
+      if (event.kind === 'restore' && event.nodeKind === 'folder' && isUuid(event.nodeId)) void this.index.cameBack(event.workspaceId, event.nodeId, userId);
       const design = designPathOfChange({ path: event.path, nodeKind: event.nodeKind, kind: String(event.kind ?? '') });
       if (!design || this.index.isOwn({ nodeId: event.nodeId, version: event.version, kind: event.kind, name: event.name })) continue;
-      const userId = (event.by as { userId?: unknown } | undefined)?.userId;
-      if (typeof userId === 'string' && isUuid(userId)) this.index.schedule(event.workspaceId, design, userId);
+      this.index.schedule(event.workspaceId, design, userId);
     }
     await this.redis!.xack(CHANGES_STREAM, DESIGNS_GROUP, ...entries.map(([id]) => id));
     return entries.length;

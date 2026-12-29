@@ -2,6 +2,7 @@ import { apiKeyClient } from "@better-auth/api-key/client";
 import { emailOTPClient, organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import { env } from "@/env";
+import { networkError } from "@/lib/http/errors";
 
 /**
  * Better Auth client: email and password, email codes (onboarding's sign-up, contracts/onboarding.md),
@@ -10,7 +11,20 @@ import { env } from "@/env";
  */
 export const authClient = createAuthClient({
   baseURL: `${env.apiUrl}/api/auth`,
-  fetchOptions: { credentials: "include" },
+  fetchOptions: {
+    credentials: "include",
+    // The page's `fetch` at the moment of the call, not the one there was when this file loaded: the
+    // Otterflo app puts one in place later that signs API calls with its account's token
+    // (features/desktop/auth-fetch.ts). With the older one, every call here went out signed out.
+    customFetchImpl: async (input, init) => {
+      try {
+        return await fetch(input, init);
+      } catch (cause) {
+        // Without a connection each browser has words of its own ("Failed to fetch", "Load failed").
+        throw init?.signal?.aborted ? cause : networkError("api", cause);
+      }
+    },
+  },
   plugins: [organizationClient(), apiKeyClient(), emailOTPClient()],
 });
 

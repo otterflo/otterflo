@@ -14,6 +14,8 @@ const BY_EXTENSION: Record<string, string> = {
   cjs: "text/javascript",
   jsx: "text/javascript",
   ts: "text/typescript",
+  mts: "text/typescript",
+  cts: "text/typescript",
   tsx: "text/typescript",
   json: "application/json",
   xml: "application/xml",
@@ -72,11 +74,12 @@ const TEXT_APPLICATION_TYPES = new Set([
 /** How a file can be shown: edited as text, viewed as an image or PDF, or downloaded. */
 export type PreviewKind = "text" | "image" | "pdf" | "other";
 
+/** TypeScript's endings are a video's too, and browsers and systems name that type. In a workspace they are code. */
+const isCodeTakenForVideo = (name: string, type: string): boolean => type.startsWith("video/") && mediaTypeFromName(name) === "text/typescript";
+
 export function previewKind(name: string, mediaType?: string | null): PreviewKind {
-  const type = (mediaType && mediaType !== OCTET_STREAM ? mediaType : mediaTypeFromName(name))
-    .split(";")[0]!
-    .trim()
-    .toLowerCase();
+  const given = (mediaType && mediaType !== OCTET_STREAM ? mediaType : mediaTypeFromName(name)).split(";")[0]!.trim().toLowerCase();
+  const type = isCodeTakenForVideo(name, given) ? mediaTypeFromName(name) : given;
   if (type === "application/pdf") return "pdf";
   if (type.startsWith("image/")) return "image";
   if (type.startsWith("text/") || TEXT_APPLICATION_TYPES.has(type) || type.endsWith("+json")) return "text";

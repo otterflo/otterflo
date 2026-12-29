@@ -19,7 +19,7 @@ export interface GithubInstallation {
 /** `GET /v1/workspaces/:id/plugins/github`. */
 export interface GithubStatus {
   configured: boolean;
-  /** `cloud`: Otterflo’s GitHub App through Otterflo Cloud (W134; contracts/cloud-services.md, "GitHub"). */
+  /** `cloud`: Otterflo’s GitHub App through Otterflo Cloud (contracts/cloud-services.md, "GitHub"). */
   provider: "direct" | "fake" | "cloud" | "primaryapi";
   actsAs: "app" | "person";
   installation: GithubInstallation | null;
@@ -51,6 +51,10 @@ export interface RepoMount {
   name: string;
   /** `acme/web`. */
   repo: string;
+  /** What it is, in a sentence or two: somebody's own words, or Otterflo's from its files. */
+  summary?: string | null;
+  /** What GitHub says it is. */
+  description?: string | null;
   defaultBranch?: string;
   installationId?: string;
   private?: boolean;
@@ -144,7 +148,7 @@ export interface ChatBranch {
   watch: Watch;
   /**
    * Checks on the pushed head before there is a pull request (contracts/git-changes.md, "Web
-   * surfaces", G1's strip); null without any. Servers before it leave it out.
+   * surfaces"); null without any. Servers before it leave it out.
    */
   headChecks?: "passing" | "failing" | "pending" | null;
   /** A push card waits for the person's OK. Servers before it leave it out. */

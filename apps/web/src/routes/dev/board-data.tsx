@@ -1,4 +1,4 @@
-import { AgentTile, AgentTileBadge } from "@otterflo/ui/components/agent-tile";
+import { AgentAvatar } from "@otterflo/ui/components/agent-avatar";
 import { Avatar, AvatarBadge, AvatarFallback, AvatarGroup, AvatarGroupCount } from "@otterflo/ui/components/avatar";
 import { Badge } from "@otterflo/ui/components/badge";
 import { Button } from "@otterflo/ui/components/button";
@@ -53,15 +53,12 @@ function Avatars() {
           </Avatar>
         </div>
       </Specimen>
-      <Specimen label="Online · agent">
+      <Specimen label="Online">
         <div className="flex items-center gap-4">
           <Avatar>
             <AvatarFallback>ST</AvatarFallback>
             <AvatarBadge />
           </Avatar>
-          <AgentTile size="lg">
-            <AgentTileBadge />
-          </AgentTile>
         </div>
       </Specimen>
       <Specimen label="Presence stack">
@@ -87,7 +84,7 @@ function Avatars() {
                 <AvatarFallback>S</AvatarFallback>
               </Avatar>
             </AvatarGroup>
-            <AgentTile />
+            <AgentAvatar agent={{ id: "otterflo" }} size={24} />
             <span className="text-sm text-muted-foreground">2 people · 1 agent</span>
           </div>
         </div>
@@ -100,7 +97,7 @@ function UsageBar({ name, value }: { name: string; value: number }) {
   return (
     <div className="flex items-center gap-3">
       <span className="w-28 shrink-0 text-sm">{name}</span>
-      <div className="h-1.5 flex-1 rounded-[3px] bg-border">
+      <div className="h-1.5 flex-1 rounded-[3px] bg-meter-track">
         <div className="h-1.5 rounded-[3px] bg-primary" style={{ width: `${value}%` }} />
       </div>
       <span className="w-8 shrink-0 text-right text-sm text-muted-foreground tabular-nums">{value}%</span>
@@ -269,14 +266,14 @@ export function DataBoard() {
       </Group>
       <Group
         title="Avatars and presence"
-        note="People use circles. Agents use rounded squares."
+        note="People are circles with their initials. Agents have a picture of their own."
       >
         <Avatars />
       </Group>
-      <Group title="Cards" note="Radius 12, a 10% ink line, no shadow. Prefer plain surfaces; use a card only to group a thing you act on.">
+      <Group title="Cards" note="Radius 12, an edge a step stronger than a hairline, no shadow. Prefer plain surfaces; use a card only to group a thing you act on.">
         <Cards />
       </Group>
-      <Group title="Table" note="36 rows, 32 header, hairlines between. Hover fills, selection tints blue. Numbers right-aligned.">
+      <Group title="Table" note="36 rows, 32 header, hairlines between. Hover fills, a selected row is gray. Numbers right-aligned.">
         <AccountsTable />
       </Group>
       <Group title="Empty state and skeleton" note="Empty: a dashed box, one line, one button. Loading: skeletons in the shape of what's coming.">

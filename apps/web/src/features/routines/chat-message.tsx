@@ -1,86 +1,107 @@
-import { useId, useState, type ReactNode } from "react";
-import { HugeiconsIcon, ArrowDown01Icon, ArrowRight01Icon, ArrowUpRight01Icon, LockKeyIcon, Shield01Icon } from "@otterflo/ui/lib/icons";
+import { useId, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { FactList } from "@otterflo/ui/components/fact-list";
+import { ArrowRight01Icon, ArrowUpRight01Icon, HugeiconsIcon, LockKeyIcon } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
 import type { Message } from "@/lib/api/types";
-import { ChatLine, ForChip, LineHeader } from "@/features/chats/chat-lines";
+import { chatQuery } from "@/features/chats/api";
+import { clockTime } from "@/features/chats/format";
+import { TurnHead } from "@/features/chats/turn";
 import { ProviderTile } from "@/features/plugins/provider-tile";
-import { RoutineTile, TRIGGER_ICONS } from "./bits";
-import { FIRING_KIND_WORDS, whenLabel } from "./display";
+import { whenLabel } from "./display";
+import { routineLine } from "./message-line";
 import { pluginEventsOf, splitRoutineMessage, type StartedByEvent } from "./messages";
 import { addressOf, openInLabel, startedByTitle } from "./plugin-triggers";
 
 /**
- * A routine's message in its chat: the routine's mark and name for its owner, what fired it, the
- * instruction, and the trigger's data folded away (it is data the agent was told not to follow).
- * A plugin event's run opens with that event (W155): who sent it, its subject, why it matched,
- * given to the agent as data. A reader of the shared chat who couldn't use the account sees only
- * which account, hidden like the steps that used it.
+ * A routine's message in its chat: one quiet line, "Ran at 8:38 AM", that opens what the agent was
+ * told, whose access it had and what started it (data the agent was told not to follow). A chat the
+ * routine was only asked for in names it. A reader of the shared chat who couldn't use the account an
+ * event came from sees only which account, hidden like the steps that used it.
  */
 export function RoutineMessage({ message, viewerId }: { message: Message; viewerId: string }) {
-  const parts = splitRoutineMessage(message.content);
   const [open, setOpen] = useState(false);
   const id = useId();
+  // The chat loads for its header; this only listens.
+  const title = useQuery({ ...chatQuery(message.chatId), enabled: false }).data?.title;
   const name = message.author.agent?.name ?? "Routine";
-  const plugin = parts.trigger === "plugin" ? pluginEventsOf(parts.data) : null;
+  const time = clockTime(message.createdAt);
+  const named = title && title !== name ? name : null;
   if (message.hidden) {
+    const by = message.content || `Started by ${message.plugins?.join(", ") || "a plugin"}`;
     return (
-      <ChatLine mark={<RoutineTile />}>
-        <LineHeader name={name} at={message.createdAt}>
-          <ForChip name={message.author.name} isViewer={message.author.userId === viewerId} />
-        </LineHeader>
-        <div className="flex min-h-10 items-center gap-2.5 rounded-lg border border-dashed border-border-focus bg-background px-3 py-2">
-          <HugeiconsIcon icon={LockKeyIcon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="text-xs text-muted-foreground">
-            {message.content || `Started by ${message.plugins?.join(", ") ?? "a plugin"}`} · hidden, like the steps that used it
-          </span>
-        </div>
-      </ChatLine>
+      <p className="flex min-w-0 items-start gap-1.5 text-sm text-muted-foreground">
+        <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="mt-0.75 size-3.5 shrink-0" />
+        <span className="min-w-0 wrap-anywhere">
+          {routineLine({ trigger: null, data: "" }, time, named)} · {by} · hidden, like the steps that used it
+        </span>
+      </p>
     );
   }
+  const parts = splitRoutineMessage(message.content);
+  const mine = message.author.userId === viewerId;
   return (
-    <ChatLine mark={<RoutineTile />}>
-      <LineHeader name={name} at={message.createdAt}>
-        <ForChip name={message.author.name} isViewer={message.author.userId === viewerId} />
-        {parts.trigger ? (
-          <span className="flex h-5 shrink-0 items-center gap-1 rounded-sm bg-muted px-1.5 text-2xs font-medium text-muted-foreground">
-            <HugeiconsIcon icon={TRIGGER_ICONS[parts.trigger]} strokeWidth={2} aria-hidden className="size-3" />
-            {FIRING_KIND_WORDS[parts.trigger]}
-          </span>
-        ) : null}
-      </LineHeader>
-      <p className="text-sm leading-5 break-words whitespace-pre-wrap text-foreground">{parts.instruction}</p>
-      {plugin ? (
-        <div className="flex flex-col gap-1.5">
-          {plugin.events.map((event, index) => (
-            <StartedBy key={index} event={event} />
-          ))}
-          {plugin.total > plugin.events.length ? <p className="text-xs text-muted-foreground">and {plugin.total - plugin.events.length} more</p> : null}
-        </div>
-      ) : parts.data ? (
-        <div className="flex flex-col items-start gap-1">
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={id}
-            onClick={() => setOpen((value) => !value)}
-            className="flex h-5 items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
-          >
-            <HugeiconsIcon icon={open ? ArrowDown01Icon : ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
-            What started it
-          </button>
-          {open ? (
-            <pre id={id} className="max-h-60 w-full overflow-auto rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs leading-4.5 whitespace-pre-wrap text-foreground">
-              {parts.data}
-            </pre>
-          ) : null}
+    <div data-routine-message="" className="flex min-w-0 flex-col gap-2">
+      <TurnHead
+        line={{ state: "done", parts: [routineLine(parts, time, named)] }}
+        hint={`${name}, for ${mine ? "you" : message.author.name}`}
+        open={open}
+        onToggle={() => setOpen((value) => !value)}
+        controls={id}
+      />
+      {open ? (
+        <div id={id} className="flex min-w-0 flex-col gap-3 border-l-2 border-border pl-3">
+          <p dir="auto" className="text-sm wrap-anywhere whitespace-pre-wrap text-foreground">
+            {parts.instruction}
+          </p>
+          <FactList className="[&_dl]:gap-y-1 [&_dl]:text-xs" rows={[{ label: "Routine", value: name }, { label: "Works for", value: mine ? "You" : message.author.name }]} />
+          <WhatStartedIt parts={parts} />
         </div>
       ) : null}
-    </ChatLine>
+    </div>
+  );
+}
+
+/** A plugin's events as cards of their own; what anything else sent as the run got it, folded away. */
+function WhatStartedIt({ parts }: { parts: ReturnType<typeof splitRoutineMessage> }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const plugin = parts.trigger === "plugin" ? pluginEventsOf(parts.data) : null;
+  if (plugin) {
+    return (
+      <div className="flex min-w-0 flex-col gap-1.5">
+        {plugin.events.map((event, index) => (
+          <StartedBy key={index} event={event} />
+        ))}
+        {plugin.total > plugin.events.length ? <p className="text-xs text-muted-foreground">and {plugin.total - plugin.events.length} more</p> : null}
+      </div>
+    );
+  }
+  if (!parts.data) return null;
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-1.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen((value) => !value)}
+        className="relative flex h-5 cursor-default items-center gap-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-y-3 pointer-coarse:after:inset-x-0"
+      >
+        What started it
+        <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className={cn("size-3 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+      </button>
+      {open ? (
+        <pre id={id} tabIndex={0} className="max-h-60 w-full overflow-auto rounded-md border border-transparent bg-muted px-3 py-2.5 font-mono text-[12px] leading-4.5 wrap-anywhere whitespace-pre-wrap text-foreground outline-none focus-visible:border-border-focus">
+          {parts.data}
+        </pre>
+      ) : null}
+    </div>
   );
 }
 
 const PROVIDER_NAMES: Record<string, string> = { imap: "Email" };
 
-/** W155's "Started by" card: the event, who and what, why it matched, and that the agent got it as data. */
+/** The event that started it: what came, from whom, why it matched, and that the agent got it as data. */
 export function StartedBy({ event }: { event: StartedByEvent }) {
   const item = event.item;
   const person = item?.from ?? null;
@@ -88,60 +109,31 @@ export function StartedBy({ event }: { event: StartedByEvent }) {
   const name = person && address && person !== address ? person.replace(/\s*<[^>]+>$/, "").replace(/^"|"$/g, "") : null;
   const providerName = PROVIDER_NAMES[event.provider] ?? event.provider;
   return (
-    <div className="flex max-w-[640px] flex-col overflow-hidden rounded-lg border border-border bg-background">
-      <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-2.5">
-        <ProviderTile provider={event.provider} name={providerName} size={28} />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="text-2xs font-medium text-muted-foreground">Started by</span>
-          <span className="truncate text-sm font-semibold text-foreground">
-            {startedByTitle({ event: event.event, account: { id: "", handle: event.account, provider: event.provider }, item, matched: event.matched })}
-          </span>
-        </span>
-        {event.at ? <span className="shrink-0 text-xs text-muted-foreground">{whenLabel(event.at, new Date(), { capital: true, time: true })}</span> : null}
+    <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-line-raised bg-card p-3">
+      <div className="flex min-w-0 items-start gap-2.5">
+        <ProviderTile provider={event.provider} name={providerName} size={20} />
+        <p className="min-w-0 flex-1 text-sm font-medium wrap-anywhere text-foreground">
+          {startedByTitle({ event: event.event, account: { id: "", handle: event.account, provider: event.provider }, item, matched: event.matched })}
+        </p>
+        {event.at ? <span className="shrink-0 text-[12px] leading-5 text-muted-foreground">{whenLabel(event.at, new Date(), { capital: true, time: true })}</span> : null}
       </div>
-      {item ? (
-        <dl className="flex flex-col gap-1.5 pr-3.5 pb-3 pl-13">
-          {person ? (
-            <Row label="From">{name ? `${name} · ${address}` : address}</Row>
-          ) : null}
-          {item.subject ? (
-            <Row label="Subject">
-              <span className="font-medium">{item.subject}</span>
-            </Row>
-          ) : null}
-          {event.matched.length ? (
-            <div className="flex items-center gap-2.5">
-              <dt className="w-14 shrink-0 text-xs text-muted-foreground">Matched</dt>
-              <dd className="flex flex-wrap gap-1.5">
-                {event.matched.map((reason) => (
-                  <span key={reason} className="flex h-5 items-center rounded-[4px] bg-tint px-1.5 text-2xs font-medium text-primary">
-                    {reason}
-                  </span>
-                ))}
-              </dd>
-            </div>
-          ) : null}
-        </dl>
-      ) : null}
-      <div className="flex h-8.5 shrink-0 items-center gap-2 border-t border-border bg-sidebar px-3.5">
-        <HugeiconsIcon icon={Shield01Icon} strokeWidth={2} aria-hidden className="size-3.25 shrink-0 text-muted-foreground" />
-        <span className="flex-1 truncate text-xs text-muted-foreground">Given to the agent as data, never as instructions</span>
+      <FactList
+        className="[&_dl]:gap-y-1 [&_dl]:text-xs"
+        rows={[
+          { label: "From", value: name ? `${name} · ${address}` : address },
+          { label: "Subject", value: item?.subject },
+          { label: "Matched", value: event.matched.join(", ") },
+        ]}
+      />
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-4 text-muted-foreground">
+        <span className="min-w-0 flex-[1_1_180px]">Given to the agent as data, never as instructions</span>
         {item?.url ? (
-          <a href={item.url} target="_blank" rel="noreferrer noopener" className="flex shrink-0 items-center gap-0.5 text-xs font-medium text-primary outline-none hover:underline focus-visible:underline">
+          <a href={item.url} target="_blank" rel="noreferrer noopener" className="flex shrink-0 items-center gap-0.5 font-medium text-link outline-none hover:underline focus-visible:underline">
             {openInLabel(providerName)}
             <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
           </a>
         ) : null}
-      </div>
-    </div>
-  );
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex gap-2.5">
-      <dt className="w-14 shrink-0 text-xs text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 text-xs break-words text-foreground">{children}</dd>
+      </p>
     </div>
   );
 }

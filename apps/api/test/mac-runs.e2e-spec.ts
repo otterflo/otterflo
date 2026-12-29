@@ -489,7 +489,7 @@ describe("a person's Mac (e2e)", () => {
   it('finishes a waiting run in Otterflo cloud, for its person only, and only when the cloud can run Claude Code', async () => {
     const mac = await newMac(casey, "Casey's Studio");
     const task = await newTask(casey, 'Finish me');
-    const waiting = (await startOnMac(casey, task, mac.id).expect(201)).body as Json;
+    const waiting = (await startOnMac(casey, task, mac.id, { note: 'Keep the old headline.' }).expect(201)).body as Json;
     const finish = (person: Person, runId: string) => person.agent.post(`/v1/runs/${runId}/finish-in-cloud`);
 
     // Others: 403 for someone who can see it, and for an API key.
@@ -517,7 +517,10 @@ describe("a person's Mac (e2e)", () => {
     expect(moved.model.provider).toBe('anthropic');
     expect(await ended(waiting.id)).toMatchObject({ status: 'stopped' });
     const instruction = (await t.db.query(`SELECT instruction FROM runs WHERE id = $1`, [moved.id])).rows[0].instruction as string;
-    expect(instruction).toContain("Claude Code started this on Casey's Studio, which went to sleep before it finished.");
+    // What Casey asked for goes with it, and stands on the task once (contracts/tasks-api.md, "Words for the agent").
+    expect(instruction).toMatch(/Casey Carter asks for this now\. [^\n]+:\n\nKeep the old headline\.\n\nClaude Code started this on Casey's Studio, which went to sleep before it finished\./);
+    const said = ((await casey.agent.get(`/v1/tasks/${task}/activity?workspaceId=${ws}`).expect(200)).body as Json[]).filter((item) => item.type === 'comment');
+    expect(said.map((item) => item.comment.content)).toEqual(['Keep the old headline.']);
     // Once moved, it isn't waiting for a Mac any more.
     expect((await finish(casey, waiting.id).expect(409)).body.error.message).toBe("This run isn't waiting for a Mac.");
     expect((await finish(casey, moved.id).expect(409)).body.error.message).toBe("This run isn't waiting for a Mac.");

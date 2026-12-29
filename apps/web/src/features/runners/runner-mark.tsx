@@ -1,19 +1,15 @@
-import { CloudIcon, ComputerIcon, HugeiconsIcon, LaptopIcon, ServerStack01Icon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { CloudIcon, ComputerIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { AnyIcon } from "@/features/icons/any-icon";
 import type { RunnerPresence } from "./types";
 
 /*
- * A runner's mark (W99, W102): a machine in a gray tile, with a dot for its state, green online
- * and gray offline. One that never connected is a dashed outline with no dot. The API doesn't
- * say what kind of machine it is, so a name that says Mac or laptop gets the laptop.
+ * A runner's mark: a computer in a gray tile, with a dot for its state, green online
+ * and gray offline. One that never connected is a thin computer in a dashed outline, with no dot.
  */
 
-const LAPTOP_NAME = /\b(mac|macbook|imac|laptop|notebook)\b|'s mac\b|’s mac\b/i;
-
-export function runnerIcon(name: string, presence: RunnerPresence | null): IconSvgElement {
-  if (presence === "never") return ComputerIcon;
-  return LAPTOP_NAME.test(name) ? LaptopIcon : ServerStack01Icon;
-}
+const TILE = { sm: "size-[18px] rounded-[5px]", md: "size-7 rounded-md", lg: "size-14 rounded-xl" } as const;
+const DRAWING = { sm: "size-4", md: "size-4", lg: "size-7" } as const;
 
 /** The status dot alone: green online, gray offline. */
 export function PresenceDot({ presence, className }: { presence: RunnerPresence; className?: string }) {
@@ -21,41 +17,38 @@ export function PresenceDot({ presence, className }: { presence: RunnerPresence;
   return (
     <span
       aria-hidden
-      className={cn("size-1.5 shrink-0 rounded-full", presence === "online" ? "bg-success" : "bg-muted-foreground/60", className)}
+      className={cn("size-1.5 shrink-0 rounded-full", presence === "online" ? "bg-success" : "bg-line-number", className)}
     />
   );
 }
 
-/** A 36 tile on the list (W99), 18 in pickers (W102), with the state's dot on its corner. */
+/** 56 on its own page, 28 on the list, 18 in pickers, with the state's dot on its corner. */
 export function RunnerMark({
-  name,
   presence,
   size = "sm",
   className,
 }: {
-  name: string;
   presence: RunnerPresence;
-  size?: "sm" | "lg";
+  size?: "sm" | "md" | "lg";
   className?: string;
 }) {
-  const large = size === "lg";
   return (
     <span
       aria-hidden
       className={cn(
         "relative flex shrink-0 items-center justify-center text-foreground",
-        large ? "size-9 rounded-lg" : "size-[18px] rounded-[5px]",
-        presence === "never" ? "border border-dashed border-border-focus/70 text-muted-foreground" : large ? "bg-muted" : "",
+        TILE[size],
+        presence === "never" ? "border border-dashed border-border-focus text-muted-foreground" : size === "sm" ? "" : "bg-muted",
         className,
       )}
     >
-      <HugeiconsIcon icon={runnerIcon(name, presence)} strokeWidth={1.5} className={large ? "size-[18px]" : "size-4"} />
+      <AnyIcon icon={presence === "never" ? ComputerIcon : "computer"} className={DRAWING[size]} />
       {presence !== "never" ? (
         <span
           className={cn(
             "absolute rounded-full ring-2 ring-background",
-            large ? "-right-0.5 -bottom-0.5 size-2" : "-right-0.5 -bottom-0.5 size-[7px]",
-            presence === "online" ? "bg-success" : "bg-muted-foreground/60",
+            size === "lg" ? "right-0 bottom-0 size-3" : "-right-0.5 -bottom-0.5 size-[7px]",
+            presence === "online" ? "bg-success" : "bg-line-number",
           )}
         />
       ) : null}

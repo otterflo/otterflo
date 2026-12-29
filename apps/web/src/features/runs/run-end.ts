@@ -1,11 +1,12 @@
 import type { RunState } from "@/features/chats/run-state";
 import type { ActiveRunKind } from "./api";
-import { fileTitle, outcomeOf, type RunOutcome } from "./running";
+import { displayNameOfPath } from "@/features/files/display-name";
+import { fileTitle, openOf, outcomeOf, type RunningOpen, type RunOutcome } from "./running";
 
 /*
  * When a run the person started ends, wherever they are (the end-of-run notices): a toast with
- * Open and, when it changed files, Keep all and Rewind all; a system notification when the page
- * is in the background and the browser already allows them. A run is told once, and only one this
+ * "See it", which leads to its chat, its task or the file it fixed; a system notification when the
+ * page is in the background and the browser already allows them. A run is told once, and only one this
  * tab saw at work: opening an old chat replays its events, and that is no news. A run that ended
  * on its own page (its chat or task open) already shows how it ended there, so it gets no toast.
  * Plain TypeScript: the watcher and the words are tested without a browser.
@@ -17,6 +18,7 @@ export interface WatchedRun {
   kind: ActiveRunKind;
   /** The Running list's title: the chat's, the task's, "Fixing …", the routine's name. */
   title: string;
+  agentId?: string;
   agentName: string;
   startedBy: string;
   chatId?: string | null;
@@ -29,10 +31,13 @@ export interface RunEndNotice {
   runId: string;
   kind: ActiveRunKind;
   outcome: Exclude<RunOutcome, "working">;
-  /** "Otterflo fixed Instagram feed ad 4:5", "Claude Code finished Draft launch emails". */
+  /** "Otterflo fixed Instagram feed ad 4:5", "Otterflo changed 3 files", "Claude Code finished Draft launch emails". */
   title: string;
+  /** The chat's or the task's name, when the title says only what changed. */
+  where: string | null;
   /** The run's own words when it couldn't do it. */
   reason: string | null;
+  agentId?: string;
   agentName: string;
   changedFiles: string[];
   chatId: string | null;
@@ -51,9 +56,10 @@ function objectOf(run: Pick<WatchedRun, "kind" | "title" | "path" | "taskId">): 
   return run.title || "the chat";
 }
 
-/** The toast's line: what happened, in the agent's name. */
-export function endTitle(run: Pick<WatchedRun, "kind" | "title" | "path" | "taskId" | "agentName">, outcome: Exclude<RunOutcome, "working">): string {
+/** The toast's line: what happened, in the agent's name. `changed`: the files it changed. */
+export function endTitle(run: Pick<WatchedRun, "kind" | "title" | "path" | "taskId" | "agentName">, outcome: Exclude<RunOutcome, "working">, changed: readonly string[] = []): string {
   const agent = run.agentName || "The agent";
+  if (outcome === "finished" && changed.length > 0) return `${agent} changed ${changed.length === 1 ? displayNameOfPath(changed[0]!) : `${changed.length.toLocaleString("en-US")} files`}`;
   const what = objectOf(run);
   switch (outcome) {
     case "fixed":
@@ -67,6 +73,12 @@ export function endTitle(run: Pick<WatchedRun, "kind" | "title" | "path" | "task
     case "stopped":
       return `${agent} stopped: ${what}`;
   }
+}
+
+/** Where "See it" leads: the run's own chat or task, else the file it fixed, else the run by itself. */
+export function seeItAt(notice: RunEndNotice): RunningOpen | { to: "file"; path: string } {
+  const target = openOf({ id: notice.runId, kind: notice.kind, title: notice.runTitle, target: { chatId: notice.chatId ?? undefined, taskId: notice.taskId ?? undefined, path: notice.path ?? undefined } });
+  return target.to === "sheet" && notice.outcome === "fixed" && notice.path ? { to: "file", path: notice.path } : target;
 }
 
 export class RunEndWatcher {
@@ -107,8 +119,10 @@ export class RunEndWatcher {
       runId,
       kind: run.kind,
       outcome,
-      title: endTitle(run, outcome),
+      title: endTitle(run, outcome, state.changedFiles),
+      where: outcome === "finished" && state.changedFiles.length > 0 ? objectOf(run) : null,
       reason: outcome === "unfixed" || outcome === "failed" ? words || null : null,
+      agentId: run.agentId,
       agentName: run.agentName,
       changedFiles: [...state.changedFiles],
       chatId: run.chatId ?? state.run?.chatId ?? null,

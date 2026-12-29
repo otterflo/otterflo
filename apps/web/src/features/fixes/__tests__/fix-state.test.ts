@@ -33,7 +33,7 @@ describe("Fix with agent: how the run ended", () => {
     expect(outcomeOf("run-1", view)).toEqual({ phase: "fixing", runId: "run-1" });
   });
 
-  it("is fixed once the run changed the file, so its agent edit shows for Keep or Rewind", () => {
+  it("is fixed once the run changed the file", () => {
     expect(outcomeOf("run-1", { ...view, ended: true, changedFiles: ["/Marketing/tasks/MKT-1.md"], summary: "Set the status back to In progress." })).toEqual({
       phase: "fixed",
       runId: "run-1",

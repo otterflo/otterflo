@@ -33,6 +33,7 @@ export function initials(name: string): string {
     .split(/[\s._-]+/)
     .filter(Boolean);
   if (words.length === 0) return "?";
-  if (words.length === 1) return words[0]!.charAt(0).toUpperCase();
-  return (words[0]!.charAt(0) + words[words.length - 1]!.charAt(0)).toUpperCase();
+  // By whole characters: an emoji is two of a string's units, and half of one draws as a box.
+  const first = (word: string) => Array.from(word)[0]!;
+  return (words.length === 1 ? first(words[0]!) : first(words[0]!) + first(words.at(-1)!)).toUpperCase();
 }

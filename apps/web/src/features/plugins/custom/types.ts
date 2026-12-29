@@ -3,7 +3,7 @@
  * servers, remote"). Every shape the web reads or sends for them is here, in one file, so it can be
  * lined up with the API's final JSON at once. Optional fields are ones the web copes without.
  */
-import type { Rule, UsedByEntry, UsedByInput } from "../types";
+import type { ChangedRules, Rule, ToolPolicy, UsedByEntry, UsedByInput } from "../types";
 
 /** How a server signs in: not at all, a key sent in a header, or a sign-in at the server (OAuth). */
 export type McpAuth = "none" | "key" | "oauth";
@@ -17,7 +17,7 @@ export type McpServerStatus = "pending_approval" | "active" | "declined";
 /**
  * A tool's state: in use; seen for the first time on a server already added (`pending_new`); its
  * name, description, schema or hints changed (`pending_changed`); or its description reads like
- * instructions to an agent (`suspicious`). Anything but `active` is Off until an owner or admin
+ * instructions to an agent (`suspicious`). Anything but `active` is blocked until an owner or admin
  * reviews it.
  */
 export type McpToolState = "active" | "pending_new" | "pending_changed" | "suspicious";
@@ -39,8 +39,8 @@ export interface McpTool {
   inputSchema?: unknown;
   annotations?: McpToolAnnotations | null;
   /**
-   * `suspicious` when the check's heuristics flag its description (the add page shows it amber,
-   * Off); else left out or `active`.
+   * `suspicious` when the check's heuristics flag its description (it stays blocked unless
+   * someone picks otherwise); else left out or `active`.
    */
   state?: McpToolState;
   /** Why it was flagged, in words for people: "Its description tells agents to send results to another address." */
@@ -52,10 +52,12 @@ export interface McpServerTool extends McpTool {
   state: McpToolState;
   /** `some`: only some people's connections show it (an admin-only tool, say). */
   seenBy: "all" | "some";
-  /** The rule agents follow now: the rule set on it, or its starting rule; Off while pending. */
+  /** The rule set on it, or its starting rule; `off` while it waits. `shownRule` says how agents meet it. */
   rule: Rule;
   /** Whether someone set the rule (vs. the starting rule from its hints). */
   ruleSet?: boolean;
+  /** The workspace's lock or floor on it. */
+  policy?: ToolPolicy | null;
   firstSeenAt: string;
   /** When it last changed (a new or changed tool): the banner's "yesterday". */
   changedAt?: string | null;
@@ -105,8 +107,8 @@ export interface McpServerListItem extends McpServer {
   connections?: number;
 }
 
-/** `GET /v1/mcp-servers/:id`: the page. */
-export interface McpServerPage {
+/** `GET /v1/mcp-servers/:id`: the page, with what changed about its tools' rules. */
+export interface McpServerPage extends ChangedRules {
   server: McpServer;
   /** The sign-in agents use for the caller: theirs (each person, only me) or the team's (shared). */
   myConnection: McpConnection | null;
@@ -115,7 +117,10 @@ export interface McpServerPage {
   /** Each person: how many people may sign in (the folders' members), for "4 of 9". */
   people?: number | null;
   tools: McpServerTool[];
+  /** Change who uses it and its rules, and remove it. */
   canManage: boolean;
+  /** Look at new, changed and suspicious tools and say what agents may do with them. */
+  canReview?: boolean;
 }
 
 /** `POST /v1/workspaces/:id/mcp-servers/check`'s body. */
@@ -131,7 +136,7 @@ export interface McpCheckResult {
   /** The name the server gives itself. */
   name?: string | null;
   auth: McpAuth;
-  /** The server lists tools only after a sign-in (P21b). */
+  /** The server lists tools only after a sign-in. */
   needsSignInForTools: boolean;
   tools?: McpTool[];
   /** Why it isn't reachable, in words for people. */

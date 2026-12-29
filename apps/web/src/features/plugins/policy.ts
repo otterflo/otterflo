@@ -1,31 +1,5 @@
-/*
- * Workspace plugin policy in words and choices (P18, P19; contracts/plugins.md, "Workspace
- * policy"): which rules a lock or a floor leaves an account, the lines rows show, and what the
- * panel's menus send. Plain functions, tested on their own.
- */
-import { ruleLabel } from "./format";
+/* The workspace's policy for plugins in words and choices: the lines its rows show, and what its menus send. */
 import type { PolicyApp, PolicyMode, PolicyTools, Rule, ToolPolicy } from "./types";
-
-const STRICT: Record<Rule, number> = { allowed: 0, needs_approval: 1, ask: 2, off: 3 };
-
-/** A rule as a call gets it: a lock's, else the stricter of the account's and a floor's. */
-export function effectiveRule(rule: Rule, policy: ToolPolicy | null | undefined): Rule {
-  if (!policy) return rule;
-  if (policy.kind === "lock") return policy.rule;
-  return STRICT[rule] >= STRICT[policy.rule] ? rule : policy.rule;
-}
-
-/** Whether an account can pick a rule under a policy: nothing on a lock, nothing looser than a floor. */
-export function canPick(rule: Rule, policy: ToolPolicy | null | undefined): boolean {
-  if (!policy) return true;
-  if (policy.kind === "lock") return false;
-  return STRICT[rule] >= STRICT[policy.rule];
-}
-
-/** The line beside a held tool in an account's rules: "Locked · your workspace", "At least Asks first · your workspace". */
-export function policyNote(policy: ToolPolicy): string {
-  return policy.kind === "lock" ? "Locked · your workspace" : `At least ${ruleLabel(policy.rule)} · your workspace`;
-}
 
 /** The one policy every tool of a group shares; null when they differ or one has none. */
 export function sharedPolicy(policies: ReadonlyArray<ToolPolicy | null | undefined>): ToolPolicy | null {
@@ -39,10 +13,10 @@ export type ToolChoice = "teams" | "floor" | "lock";
 /** A group's choice: one for every tool of it, or "Per tool" when they differ. */
 export type GroupChoice = ToolChoice | "per_tool";
 
-export const TOOL_CHOICES: ReadonlyArray<{ value: ToolChoice; label: string }> = [
-  { value: "teams", label: "Teams decide" },
-  { value: "floor", label: "At least" },
-  { value: "lock", label: "Locked" },
+export const TOOL_CHOICES: ReadonlyArray<{ value: ToolChoice; label: string; hint: string }> = [
+  { value: "teams", label: "Teams decide", hint: "Each account has its own rule" },
+  { value: "floor", label: "At least", hint: "Accounts can be stricter, not looser" },
+  { value: "lock", label: "Locked", hint: "The same for every account" },
 ];
 
 export const choiceOf = (policy: ToolPolicy | null | undefined): ToolChoice => policy?.kind ?? "teams";
@@ -55,9 +29,15 @@ export function groupChoice(apis: readonly string[], tools: PolicyTools): { choi
   return shared ? { choice: shared.kind, rule: shared.rule } : { choice: "per_tool", rule: null };
 }
 
-/** The rule a new lock or floor starts at: Asks first, or what the tool takes nearest to it. */
+/** The rule a new lock or floor starts at: Ask first, or what the tool takes nearest to it. */
 export function startRule(takes: readonly Rule[]): Rule {
   return takes.includes("ask") ? "ask" : (takes[takes.length - 1] ?? "off");
+}
+
+/** A saved policy as it counts: a tool that spends money never runs without asking, whatever was locked for it. */
+export function countingPolicy(policy: ToolPolicy | null | undefined, takes: readonly Rule[]): ToolPolicy | null {
+  if (!policy) return null;
+  return takes.includes(policy.rule) ? policy : { ...policy, rule: startRule(takes) };
 }
 
 /**
@@ -85,20 +65,15 @@ export function groupLine(total: number, set: number): string {
   return `${tools} · ${set} set by the workspace`;
 }
 
-/** A tool row's hint: what its choice means. */
-export const CHOICE_HINT: Record<ToolChoice, string> = {
-  teams: "each account’s own rule",
-  floor: "looser rules can’t be picked",
-  lock: "the same for every account",
-};
-
-/** P19's tool rules column: "1 locked · 1 at least", or "Teams decide". */
-export function rulesSummary(app: Pick<PolicyApp, "locked" | "floors">): string {
-  const parts = [app.locked ? `${app.locked} locked` : null, app.floors ? `${app.floors} at least` : null].filter(Boolean);
-  return parts.length ? parts.join(" · ") : "Teams decide";
+/** How many of an app's tools the workspace decides: "2 rules set", with More detail "1 locked, 1 at least". Nothing when none. */
+export function rulesSummary(app: Pick<PolicyApp, "locked" | "floors">, detailed = false): string | null {
+  const total = app.locked + app.floors;
+  if (!total) return null;
+  if (!detailed) return `${total} ${total === 1 ? "rule" : "rules"} set`;
+  return [app.locked ? `${app.locked} locked` : null, app.floors ? `${app.floors} at least` : null].filter(Boolean).join(", ");
 }
 
-/** P19's second line of an app: its accounts and teams, or that they're paused. */
+/** An app's second line: its accounts and teams, or that they're paused. */
 export function appLine(app: Pick<PolicyApp, "accounts" | "teams" | "allowed" | "kind">): string {
   const noun = app.kind === "custom" ? "connection" : "account";
   if (!app.accounts) return `No ${noun}s yet`;
@@ -107,7 +82,7 @@ export function appLine(app: Pick<PolicyApp, "accounts" | "teams" | "allowed" | 
   return app.teams.length ? `${count} · ${app.teams.join(", ")}` : count;
 }
 
-/** P18's "Teams can use …" line. */
+/** The line under "Teams can use HubSpot". */
 export function allowedLine(input: { mode: PolicyMode; allowed: boolean; accounts: number; app: string; workspace: string }): string {
   const lead = input.mode === "approved" ? `${input.workspace} allows only approved plugins.` : `${input.workspace} allows any plugin unless it’s turned off here.`;
   const n = input.accounts;

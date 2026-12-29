@@ -60,6 +60,7 @@ export function teamspaceNodes<T extends TeamLike, P, I>(
       label: team.name,
       icon: <TeamFolderSquare team={team} size={16} />,
       strong: true,
+      team,
       muted: !any,
       selected: render.teamSelected?.(team),
       meta: render.teamMeta ? render.teamMeta(group) : <MetaCount value={group.count} />,

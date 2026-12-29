@@ -1,9 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import type { Actor } from '../../auth/lib/actor.js';
 import { invalid, storageUnavailable } from '../../common/lib/errors.js';
+import { OTTERFLO_AGENT } from '../../memory/services/memory-storage.service.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import { StoragePublicClient, type StorageSession } from '../../storage/services/storage-public.client.js';
+import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
 
 /** Folders and files onboarding writes, as one person, in one workspace. */
@@ -54,8 +56,33 @@ export class PersonFiles {
     return existing ?? this.write(path, content, mediaType);
   }
 
-  read(nodeId: string, maxBytes: number) {
-    return this.storage.readContent(nodeId, undefined, { maxBytes });
+  /** Makes a new file. StorageError 409 when its name is taken. */
+  async add(path: string, content: Buffer, mediaType: string): Promise<StorageNode> {
+    const at = path.lastIndexOf('/');
+    const parent = await this.folder(path.slice(0, at));
+    return (await this.storage.createFile(parent.id, path.slice(at + 1), content, mediaType)).node;
+  }
+
+  /** Saves over the version read. StorageError 409 when someone has saved since. */
+  async save(nodeId: string, version: number, content: Buffer, mediaType: string): Promise<StorageNode> {
+    return (await this.storage.saveContent(nodeId, version, content, mediaType)).node;
+  }
+
+  /** Deletes a file softly, unless it is gone already. */
+  async remove(nodeId: string): Promise<void> {
+    await this.storage.remove(nodeId).catch((error: unknown) => {
+      if (!(error instanceof StorageError && error.status === 404)) throw error;
+    });
+  }
+
+  /** The names in a folder that contain `match`; none when there is no such folder. */
+  async names(path: string, match: string): Promise<string[]> {
+    const folder = await this.storage.resolve(path);
+    return folder ? (await this.storage.list({ under: folder.id, depth: 1, match })).nodes.map((node) => node.name) : [];
+  }
+
+  read(nodeId: string, maxBytes: number, version?: number) {
+    return this.storage.readContent(nodeId, version, { maxBytes });
   }
 
   node(nodeId: string) {
@@ -67,7 +94,7 @@ export class PersonFiles {
   }
 }
 
-/** Opens a person's files in a workspace with their own storage token: everything is written as them. */
+/** Opens a person's files in a workspace with their own storage token: written as them, or by Otterflo for them. */
 @Injectable()
 export class OnboardingFilesService {
   constructor(
@@ -75,9 +102,14 @@ export class OnboardingFilesService {
     private readonly storage: StoragePublicClient,
   ) {}
 
-  async as(actor: Actor, workspaceId: string): Promise<PersonFiles> {
-    const { token } = await this.storageAccess.issue(actor, workspaceId);
+  async as(actor: Actor, workspaceId: string, agent?: ActingAgent): Promise<PersonFiles> {
+    const { token } = await this.storageAccess.issue(actor, workspaceId, agent);
     return new PersonFiles(this.storage.withToken(token));
+  }
+
+  /** What setup puts in place: History and Home say Otterflo made it, not the person. */
+  asOtterflo(actor: Actor, workspaceId: string): Promise<PersonFiles> {
+    return this.as(actor, workspaceId, OTTERFLO_AGENT);
   }
 
   /** Runs storage work, answering 503 while the storage service is down. */

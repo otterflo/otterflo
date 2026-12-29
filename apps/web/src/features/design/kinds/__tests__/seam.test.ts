@@ -14,7 +14,7 @@ const fake = (label: string): DesignKind => ({
   sourceFiles: ["model.js", "params.json"],
   starter: (name) => ({ "model.js": `// ${name}\n` }),
   View: () => null,
-  exportLabel: "Export",
+  exportFormats: [],
 });
 
 describe("the kinds registry", () => {

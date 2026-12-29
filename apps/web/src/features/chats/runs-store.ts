@@ -1,10 +1,10 @@
-import { applyRunEvent, emptyRunState, isRunActive, withApprovalAnswer, withRun, type RunState } from "./run-state";
+import { applyRunEvent, emptyRunState, isRunActive, isTerminalStatus, withApprovalAnswer, withRun, type RunState } from "./run-state";
 import { RunStreamClient, type RunStreamOptions, type RunStreamStatus } from "./run-stream";
 import { isActiveRunStatus, type Approval, type ApprovalDecision, type PersonRef, type Run, type RunAgent, type RunEvent, type RunKind, type RunStatus } from "./run-types";
 
 /*
  * The runs this tab follows in one workspace: each run's state, built from its event stream,
- * and the runs at work right now, for the status bar and the files' "agent at work" marks.
+ * and the runs at work right now, for the left menu and the files' "agent at work" marks.
  * Plain TypeScript with injected API and streams, so tests drive it without React or a server.
  */
 
@@ -28,7 +28,7 @@ export interface RunStreamLike {
   readonly running: boolean;
 }
 
-/** A run at work, as the status bar and the files' marks need it. */
+/** A run at work, as the left menu and the files' marks need it. */
 export interface ActiveRun {
   runId: string;
   agent: RunAgent;
@@ -52,6 +52,14 @@ export interface RunsStoreOptions {
   onChange?: (change: RunsStoreChange) => void;
 }
 
+/**
+ * What a run changed is counted a moment after it ended, and no event says when. So a run that
+ * just ended is read again after 2, 6 and 15 seconds, until its answer has it.
+ */
+const COUNTED_AFTER_MS = [2_000, 6_000, 15_000] as const;
+/** A run that ended longer ago isn't being counted any more. */
+const JUST_ENDED_MS = 60_000;
+
 interface Entry {
   state: RunState;
   stream: RunStreamLike | null;
@@ -62,6 +70,8 @@ interface Entry {
   /** `GET /v1/runs/:runId`: 0 not yet, 1 in flight, 2 done. */
   fetch: 0 | 1 | 2;
   listeners: Set<() => void>;
+  /** The reads for what it changed: how many were made, the next one, and whether an answer had it at work (this tab's clock may be wrong). */
+  counting: { reads: number; next: ReturnType<typeof setTimeout> | null; sawItWork: boolean };
 }
 
 const EMPTY_ACTIVE: readonly ActiveRun[] = Object.freeze([]);
@@ -108,7 +118,7 @@ export class RunsStore {
 
   /**
    * Shows a run: loads it, and reads its events while anyone watches. `follow` keeps reading
-   * until the run ends, for runs started here, so the status bar sees them through.
+   * until the run ends, for runs started here, so the left menu sees them through.
    */
   watch(runId: string, options: { follow?: boolean } = {}): () => void {
     const entry = this.#entry(runId);
@@ -135,7 +145,7 @@ export class RunsStore {
 
   /**
    * A run this tab just started, before its first event: who it is for and which agent, so the
-   * chat and the status bar show it right away.
+   * chat and the left menu show it right away.
    */
   seed(runId: string, seed: Pick<Run, "agent" | "startedBy" | "kind" | "chatId" | "taskId" | "workspaceId">): void {
     const entry = this.#entry(runId);
@@ -203,6 +213,12 @@ export class RunsStore {
     }
   }
 
+  /** An answer given on another page (the Inbox, the card's own page): its card settles in the chat too, also when its run is over and takes no events. */
+  answered(answer: Approval, by: PersonRef | null): void {
+    const entry = answer.runId ? this.#entries.get(answer.runId) : undefined;
+    if (entry?.state.approvals[answer.id]) this.#set(entry, withApprovalAnswer(entry.state, answer, by));
+  }
+
   /** Reconnects every stream that is waiting to, for example when the browser comes back online. */
   reconnectAll(): void {
     for (const entry of this.#entries.values()) entry.stream?.reconnectNow();
@@ -247,6 +263,8 @@ export class RunsStore {
       entry.stream?.stop();
       entry.stream = null;
       entry.listeners.clear();
+      if (entry.counting.next) clearTimeout(entry.counting.next);
+      entry.counting.next = null;
     }
     this.#activeListeners.clear();
     this.#changeListeners.clear();
@@ -262,7 +280,7 @@ export class RunsStore {
   #entry(runId: string): Entry {
     let entry = this.#entries.get(runId);
     if (!entry) {
-      entry = { state: emptyRunState(runId), stream: null, watchers: 0, follow: false, fetch: 0, listeners: new Set() };
+      entry = { state: emptyRunState(runId), stream: null, watchers: 0, follow: false, fetch: 0, listeners: new Set(), counting: { reads: 0, next: null, sawItWork: false } };
       this.#entries.set(runId, entry);
     }
     return entry;
@@ -300,13 +318,35 @@ export class RunsStore {
     try {
       const run = await this.#options.api.getRun(runId);
       entry.fetch = 2;
+      if (isActiveRunStatus(run.status)) entry.counting.sawItWork = true;
       this.#set(entry, withRun(entry.state, run));
+      this.#readCounted(runId, entry);
     } catch (error) {
       entry.fetch = 2;
       const status = (error as { status?: unknown } | null)?.status;
       if (status === 404) this.#set(entry, { ...entry.state, stream: "not_found" });
-      else entry.fetch = 0;
+      else {
+        entry.fetch = 0;
+        this.#readCounted(runId, entry);
+      }
     }
+  }
+
+  /** Reads a run that just ended again, while what it changed isn't counted. */
+  #readCounted(runId: string, entry: Entry): void {
+    const { counting } = entry;
+    const { run } = entry.state;
+    if (this.#disposed || counting.next || counting.reads >= COUNTED_AFTER_MS.length) return;
+    // An older server has no such field.
+    if (!run || run.fileChanges !== null || !run.changedFiles.length || run.contentHidden) return;
+    const endedAt = run.finishedAt ? Date.parse(run.finishedAt) : Number.NaN;
+    if (!isTerminalStatus(run.status) || !(counting.sawItWork || Date.now() - endedAt < JUST_ENDED_MS)) return;
+    const after = COUNTED_AFTER_MS[counting.reads]! - (COUNTED_AFTER_MS[counting.reads - 1] ?? 0);
+    counting.next = setTimeout(() => {
+      counting.next = null;
+      counting.reads++;
+      if (!this.#disposed && entry.fetch !== 1) void this.#refetch(runId, entry);
+    }, after);
   }
 
   #ensureStream(runId: string, entry: Entry): void {
@@ -337,6 +377,7 @@ export class RunsStore {
       next = { ...next, stopping: false };
     }
     this.#set(entry, next);
+    if (event.type === "approval.requested" && event.approval.plugin?.replaces) this.#replaced(event.approval.plugin.replaces, event.approval.id);
     if (event.type === "approval.requested" || event.type === "approval.resolved") {
       this.#emit({ type: "approvals", runId });
     }
@@ -347,6 +388,16 @@ export class RunsStore {
       this.#emit({ type: "ended", runId, chatId: next.run?.chatId ?? null });
       // A fix run's too: its sheet says how long it ran (contracts/agent-runs.md, "Fix with agent").
       if (next.run?.chatId || next.run?.taskId || next.run?.kind === "fix") void this.#refetch(runId, entry);
+    }
+  }
+
+  /** A newer card took an older one's place. An older run that is over takes no events, so the newer card says it for both. */
+  #replaced(olderId: string, newerId: string): void {
+    for (const entry of this.#entries.values()) {
+      const older = entry.state.approvals[olderId];
+      if (older?.status !== "pending") continue;
+      const closed: Approval = { ...older, status: "canceled", ...(older.plugin ? { plugin: { ...older.plugin, replacedBy: newerId } } : {}) };
+      this.#set(entry, { ...entry.state, approvals: { ...entry.state.approvals, [olderId]: closed } });
     }
   }
 

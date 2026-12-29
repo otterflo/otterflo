@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ToolRuleValue } from '../../../tool-rules/entities/tool-rule.entity.js';
-import { type CallRules, composeCallRules, offUnder, planLockedResult, ruleOfCall, RunToolGate, stricterRule } from '../tool-gate.js';
+import { type CallRules, composeCallRules, offResult, offUnder, planLockedResult, ruleOfCall, RunToolGate, stricterRule } from '../tool-gate.js';
 
 const WAITING = { content: [{ type: 'text' as const, text: 'waiting' }] };
 
@@ -133,6 +133,22 @@ describe("a run's gate: calls whose rule isn't their tool's plain rule (contract
     expect(await gate.check('start_helpers', false, args)).toBeNull();
     expect(heard).toEqual([['start_helpers', args, { by: 'u-1', approvalId: 'a-1' }]]);
     expect(heard[0]![1]).toBe(args);
+  });
+
+  it('refuses a call whose tool was turned off while its card waited, whatever the answer', async () => {
+    const asked = (now: Record<string, ToolRuleValue>, answer: typeof WAITING | null = null) =>
+      new RunToolGate({
+        run: { id: 'r-1', workspaceId: 'w-1', startedBy: 'u-1', agentName: 'Claude Code', harness: 'claude-code' },
+        rules: { write_file: 'ask' },
+        rulesNow: async () => now,
+        approvals: { hold: async () => answer } as never,
+        signal: new AbortController().signal,
+      }).check('write_file', false, { path: '/General/a.md' });
+    expect(await asked({ write_file: 'off' })).toEqual(offResult('write_file'));
+    expect(await asked({ '*': 'off' })).toEqual(offResult('write_file'));
+    for (const rule of ['ask', 'allowed'] as const) expect(await asked({ write_file: rule })).toBeNull();
+    // A no stays what the person said.
+    expect(await asked({ write_file: 'off' }, WAITING)).toEqual(WAITING);
   });
 });
 

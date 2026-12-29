@@ -58,7 +58,7 @@ export function DesignProblemsBar({ api }: { api: DesignApi }) {
   };
 
   return (
-    <div role="alert" className="flex min-h-8 max-w-[640px] items-center gap-1.5 rounded-lg bg-background py-0.5 pr-1 pl-2 text-xs shadow-floating ring-1 ring-foreground/8">
+    <div role="alert" className="flex min-h-8 max-w-[640px] items-center gap-1.5 rounded-lg bg-popover py-0.5 pr-1 pl-2 text-xs text-popover-foreground shadow-floating">
       <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-warning" />
       <span className="min-w-0 flex-1 text-foreground">{shown.problem}</span>
       <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-border" />

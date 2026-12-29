@@ -30,9 +30,9 @@ export function ProjectProblemBanner({
   const canWrite = useCanWrite();
   if (!project.error) return null;
   return (
-    <div role="alert" className={cn("flex w-full max-w-[600px] flex-col gap-2.5 rounded-lg border border-warning/30 bg-warning/8 px-3.5 py-3", className)}>
+    <div role="alert" className={cn("flex w-full max-w-[600px] flex-col gap-2.5 rounded-lg border border-destructive/25 bg-destructive/6 px-3.5 py-3", className)}>
       <div className="flex items-start gap-2.5">
-        <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="mt-px size-4 shrink-0 text-warning" />
+        <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="mt-px size-4 shrink-0 text-destructive" />
         <p className="min-w-0 flex-1 text-sm leading-5 font-semibold text-foreground">{project.error}</p>
       </div>
       <div className="flex flex-wrap items-center gap-1.5 pl-6.5">

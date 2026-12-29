@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEntry } from "@/lib/agents";
 import {
+  boxModelName,
   contextLabel,
   dollars,
   favoriteRows,
@@ -201,6 +202,17 @@ describe("the trigger", () => {
     // On the person's own plan, the model is the CLI's.
     expect(triggerLabel({ agent: claudeCode, model: claude.model, effort: null, ownPlan: true }).aria).toBe("Agent: Claude Code");
     expect(triggerLabel({ agent: null, model: null, effort: null, ownPlan: false }).text).toBe("Pick an agent");
+  });
+});
+
+describe("the model's name in the message box", () => {
+  it("is the model's alone, and says of what it is Auto", () => {
+    expect(boxModelName({ name: "Claude Sonnet 5.6" })).toBe("Sonnet 5.6");
+    expect(boxModelName({ name: "GPT-6.2 Sol" })).toBe("GPT-6.2 Sol");
+    expect(boxModelName({ name: "Auto" })).toBe("Auto model");
+    // An agent keeps its name.
+    expect(boxModelName({ name: "Claude Code" })).toBe("Claude Code");
+    expect(boxModelName({ name: "Pick an agent" })).toBe("Pick an agent");
   });
 });
 

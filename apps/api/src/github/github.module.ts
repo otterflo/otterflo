@@ -39,8 +39,10 @@ import { RepoMapHooksService } from './services/repo-map-hooks.service.js';
 import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
 import { Chat } from '../chats/entities/chat.entity.js';
 import { ChatMessage } from '../chats/entities/chat-message.entity.js';
+import { AboutKindsModule } from '../chats/about-kinds.module.js';
 import { ChatsModule } from '../chats/chats.module.js';
 import { RunnersModule } from '../runners/runners.module.js';
+import { SharingModule } from '../sharing/sharing.module.js';
 import { SwarmsModule } from '../swarms/swarms.module.js';
 import { ChatBranchesController } from './controllers/chat-branches.controller.js';
 import { GithubRemoteController } from './controllers/github-remote.controller.js';
@@ -48,9 +50,11 @@ import { GithubBranchesService } from './services/github-branches.service.js';
 import { GithubWatchService } from './services/github-watch.service.js';
 import { GithubCheckLogsService } from './services/github-check-logs.service.js';
 import { GithubConflictsService } from './services/github-conflicts.service.js';
+import { MergeStatesService } from './services/merge-states.service.js';
 import { GithubWatchSweepService } from './services/github-watch-sweep.service.js';
 import { ConversationAskService } from './services/conversation-ask.service.js';
 import { PullOpenerService } from './services/pull-opener.service.js';
+import { RepoAboutsService } from './services/repo-abouts.service.js';
 
 /**
  * GitHub (contracts/github.md): a workspace's link to GitHub, repos mounted at paths in team
@@ -76,6 +80,9 @@ import { PullOpenerService } from './services/pull-opener.service.js';
     RunnersModule,
     // The agents a run starts: their branches, pull requests and results (contracts/github.md, "Agents a run starts").
     SwarmsModule,
+    // What a message is about, and which folders its reader opens (contracts/product-api.md, "What a message is about").
+    AboutKindsModule,
+    SharingModule,
     forwardRef(() => McpModule),
   ],
   controllers: [
@@ -132,12 +139,16 @@ import { PullOpenerService } from './services/pull-opener.service.js';
     GithubCheckLogsService,
     // Conflicts with a watched pull request's base, read after a push to the base (contracts/github.md, "Watching a pull request").
     GithubConflictsService,
+    // Whether each conversation's pull request merges, kept (contracts/github.md, "Ready to merge").
+    MergeStatesService,
     // The pull requests Otterflo opens for a conversation: at a task run's end, and a chat's Open pull request
     // (contracts/pull-request-review.md, "The title and description at open").
     PullOpenerService,
     // Asking Otterflo in a pull request's conversation: fix conflicts, a failed check, or an undo's conflict
     // (contracts/pull-request-review.md, "Asking Otterflo").
     ConversationAskService,
+    // Messages about a repo or a branch; PullRequestsModule's pull requests keep its rule for a repo's folder.
+    RepoAboutsService,
   ],
   // For the MCP server's tools, and what git parity's GitChangesModule, GithubAccountsModule and PullRequestsModule build on.
   exports: [
@@ -150,11 +161,13 @@ import { PullOpenerService } from './services/pull-opener.service.js';
     GithubWatchService,
     GithubCheckLogsService,
     GithubCheckFixesService,
+    MergeStatesService,
     RepoMirrorClient,
     GithubToolsService,
     RepoFileToolsService,
     PullOpenerService,
     ConversationAskService,
+    RepoAboutsService,
   ],
 })
 export class GithubModule {}

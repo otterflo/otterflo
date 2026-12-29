@@ -3,7 +3,8 @@
  * server hands each person present in the workspace an index from 0 to 7, so every client shows
  * the same color for them on every file; this is the palette the index picks from, in order. All
  * pass 4.5:1 with white text, and none is orange, red, green, amber, indigo or a team color.
- * Agents are always the agent orange, never one of these.
+ * Agents always take the main color, never one of these. Drawn on the app's own surfaces, a
+ * person's color goes through `pageInk` (lib/page-ink.ts), so it reads in dark too.
  */
 
 export const PERSON_COLORS = [
@@ -17,10 +18,8 @@ export const PERSON_COLORS = [
   { name: "Cyan", hex: "#0E7490" },
 ] as const;
 
-/** An agent's face, cursor and gutter bar: the primary blue (docs/design.md, "Agents"). */
-export const AGENT_COLOR = "#1559E8";
-/** An agent's name flag: white text on it passes 4.5:1 (5.8:1). */
-export const AGENT_FLAG_COLOR = "#1559E8";
+/** The ring round an agent's face and the frame while you follow one: the main color (docs/design.md, "Agents"). */
+export const AGENT_COLOR = "var(--agent)";
 
 /** The hex for a server color index. Past 8 people present, indexes repeat. */
 export function personColor(index: number | null | undefined): string {
@@ -29,12 +28,9 @@ export function personColor(index: number | null | undefined): string {
   return PERSON_COLORS[safe]!.hex;
 }
 
-/** A hex color with an alpha, such as a selection at 20% of the person's color. */
-export function withAlpha(hex: string, alpha: number): string {
-  const byte = Math.round(Math.min(1, Math.max(0, alpha)) * 255)
-    .toString(16)
-    .padStart(2, "0");
-  return `${hex}${byte}`;
+/** A color with an alpha, such as a selection at 20% of the person's color. */
+export function withAlpha(color: string, alpha: number): string {
+  return `color-mix(in srgb, ${color} ${Math.round(Math.min(1, Math.max(0, alpha)) * 100)}%, transparent)`;
 }
 
 /** One or two letters for a face: "Sam Taylor" → "S". */

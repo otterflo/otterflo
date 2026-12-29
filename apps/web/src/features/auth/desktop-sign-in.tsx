@@ -2,13 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { FieldError } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
-import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { toast } from "@otterflo/ui/components/sonner";
-import { HugeiconsIcon, LaptopCheckIcon, LaptopIcon, Shield01Icon, StopWatchIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, LaptopCheckIcon, Shield01Icon, StopWatchIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { AnyIcon, type AnyIconValue } from "@/features/icons/any-icon";
 import { capabilitiesQuery, sendCode, signInWithCode } from "@/features/onboarding/api";
 import { addressKind } from "@/features/onboarding/email";
 import { CodeField } from "@/features/onboarding/sign-up-page";
@@ -17,6 +18,7 @@ import { meQuery, queryKeys, useSignOut } from "@/lib/api/queries";
 import type { User } from "@/lib/api/types";
 import { initials } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
+import { failureText } from "@/lib/http/failure-text";
 import {
   canceledLink,
   codeLifetimeMs,
@@ -27,11 +29,12 @@ import {
   signedInLink,
   type DesktopSignInRequest,
 } from "./desktop-link";
+import { GuestFrame, SHEET, SHEET_BUTTON, SHEET_FIELD, SHEET_PADDING } from "./guest-frame";
 import { FormAlert, PasswordSignInForm, returnedSignInError, SocialButtons } from "./sign-in";
 import { useTurnstile } from "./turnstile";
 
 /*
- * D10c, "Sign in on this Mac?" in the browser (contracts/desktop.md, "Signing in"). The desktop
+ * "Sign in on this Mac?" in the browser (contracts/desktop.md, "Signing in"). The desktop
  * app opens `/desktop/sign-in?challenge=&state=&device=`; the person signs in here as usual if they
  * aren't, then Continue makes a single-use code and sends the browser to `otterflo://signed-in`.
  * Nothing happens until they press Continue, and the browser never goes anywhere else.
@@ -95,10 +98,10 @@ function DesktopSignIn({ request }: { request: DesktopSignInRequest }) {
     return (
       <DesktopFrame>
         <StatusCard
-          icon={<IconTile icon={LaptopIcon} className="bg-muted text-foreground" />}
+          icon={<IconTile icon="computer" className="bg-muted" />}
           title="Sign-in canceled."
           subtitle="You can close this tab."
-          footnote={<FootnoteWithIcon icon={LaptopIcon} text="In the Otterflo app, choose Sign in again." />}
+          footnote={<FootnoteWithIcon icon="computer" text="In the Otterflo app, choose Sign in again." />}
         />
       </DesktopFrame>
     );
@@ -116,9 +119,9 @@ function DesktopSignIn({ request }: { request: DesktopSignInRequest }) {
     if (!isApiError(me.error, "unauthorized")) {
       return (
         <DesktopFrame>
-          <div className={cn(CARD, "gap-4 p-6")}>
-            <FormAlert message={me.error instanceof Error ? me.error.message : "Something went wrong. Try again."} />
-            <Button variant="outline" size="lg" className="w-full" onClick={() => void me.refetch()}>
+          <div className={cn(SHEET, SHEET_PADDING, "gap-4")}>
+            <FormAlert message={failureText(me.error, "Something went wrong. Try again.")} />
+            <Button variant="outline" size="page" className={SHEET_BUTTON} onClick={() => void me.refetch()}>
               Try again
             </Button>
           </div>
@@ -142,10 +145,10 @@ function DesktopSignIn({ request }: { request: DesktopSignInRequest }) {
         </div>
       }
     >
-      <section aria-labelledby="desktop-sign-in-title" className={cn(CARD, "gap-5 px-7 pt-7 pb-6")}>
+      <section aria-labelledby="desktop-sign-in-title" className={cn(SHEET, SHEET_PADDING, "gap-5")}>
         <div aria-hidden className="flex items-center justify-center gap-3.5">
           <PersonAvatar user={user} className="size-11" textClassName="text-md" />
-          <svg width="64" height="12" viewBox="0 0 64 12" className="shrink-0 text-border-focus">
+          <svg width="64" height="12" viewBox="0 0 64 12" className="shrink-0 text-line-number">
             <path
               d="M2 6H58M53 1.5L58 6L53 10.5"
               fill="none"
@@ -156,7 +159,7 @@ function DesktopSignIn({ request }: { request: DesktopSignInRequest }) {
               strokeDasharray="3 3"
             />
           </svg>
-          <IconTile icon={LaptopIcon} className="bg-muted text-foreground" />
+          <IconTile icon="computer" className="bg-muted" />
         </div>
 
         <div className="flex flex-col items-center gap-1.5 text-center">
@@ -171,7 +174,7 @@ function DesktopSignIn({ request }: { request: DesktopSignInRequest }) {
             <PersonAvatar user={user} className="size-7.5" textClassName="text-2xs" />
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-sm font-semibold">{user.name || user.email}</span>
-              <span className="truncate text-xs text-muted-foreground">{user.email}</span>
+              <span className="truncate text-xs text-muted-foreground" title={user.email}>{user.email}</span>
             </div>
             <button
               type="button"
@@ -182,12 +185,12 @@ function DesktopSignIn({ request }: { request: DesktopSignInRequest }) {
               }}
               className="shrink-0 text-xs font-medium text-link outline-none hover:underline focus-visible:underline disabled:opacity-50"
             >
-              Not you? Use another account
+              Not you?<span className="max-sm:sr-only"> Use another account</span>
             </button>
           </div>
           <div className="flex h-14 shrink-0 items-center gap-3 px-3.5">
             <span aria-hidden className="flex size-7.5 shrink-0 items-center justify-center rounded-md bg-muted">
-              <HugeiconsIcon icon={LaptopIcon} strokeWidth={1.75} className="size-4.25" />
+              <ColorIcon name="computer" />
             </span>
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-sm font-semibold">{request.device}</span>
@@ -201,9 +204,9 @@ function DesktopSignIn({ request }: { request: DesktopSignInRequest }) {
         <div className="flex gap-2">
           <Button
             variant="outline"
-            size="lg"
+            size="page"
             shortcut="escape"
-            className="h-9 flex-1 rounded-md"
+            className={cn(SHEET_BUTTON, "flex-1")}
             disabled={grant.isPending}
             onClick={() => {
               setStep({ kind: "canceled" });
@@ -213,9 +216,9 @@ function DesktopSignIn({ request }: { request: DesktopSignInRequest }) {
             Cancel
           </Button>
           <Button
-            size="lg"
+            size="page"
             shortcut="mod+enter"
-            className="h-9 flex-1 rounded-md"
+            className={cn(SHEET_BUTTON, "flex-1")}
             loading={grant.isPending}
             onClick={() => {
               setError(null);
@@ -230,18 +233,13 @@ function DesktopSignIn({ request }: { request: DesktopSignInRequest }) {
   );
 }
 
-/** The sign-in card's surface: 12px radius, a 1px line, the card fill. */
-const CARD = "flex w-full flex-col rounded-xl border border-border bg-card text-card-foreground";
-
-/** The page: the app icon above the card, centered, with an optional note below it. */
+/** The page: one sheet in the middle, with an optional note under it. */
 function DesktopFrame({ children, note, busy = false }: { children?: ReactNode; note?: ReactNode; busy?: boolean }) {
   return (
     <ShortcutScope page>
-      <main aria-busy={busy || undefined} className="flex min-h-svh flex-col items-center justify-center gap-6 bg-background px-4 pt-10 pb-[60px]">
-        <OtterMark variant="tile" size={40} title="Otterflo" />
-        {busy ? null : <div className="flex w-full max-w-110 flex-col items-center">{children}</div>}
-        {busy ? null : note}
-      </main>
+      <GuestFrame width={480} busy={busy} footer={busy ? null : note}>
+        {busy ? null : children}
+      </GuestFrame>
     </ShortcutScope>
   );
 }
@@ -250,15 +248,15 @@ function DesktopFrame({ children, note, busy = false }: { children?: ReactNode; 
 function DeviceChip({ device }: { device: string }) {
   return (
     <span className="flex h-6.5 max-w-full shrink-0 items-center gap-1.5 rounded-full bg-muted pr-2.5 pl-2 text-xs font-medium">
-      <HugeiconsIcon icon={LaptopIcon} strokeWidth={2} aria-hidden className="size-3.25 shrink-0" />
+      <ColorIcon name="computer" size={14} />
       <span className="truncate">For {device}</span>
     </span>
   );
 }
 
 /**
- * Signed out first (D10c, state 1): the usual sign-in, for this device. With email codes on (the
- * board), a code to the inbox; otherwise W01's email and password. Either comes back here.
+ * Signed out first: the usual sign-in, for this device. With email codes on, a code to the inbox;
+ * otherwise email and password. Either comes back here.
  */
 function SignedOutCard({ request, onSignedIn }: { request: DesktopSignInRequest; onSignedIn: () => void }) {
   const capabilities = useQuery(capabilitiesQuery());
@@ -269,7 +267,7 @@ function SignedOutCard({ request, onSignedIn }: { request: DesktopSignInRequest;
       <h1 className="text-lg font-semibold">Sign in to Otterflo</h1>
     </div>
   );
-  if (capabilities.isPending) return <div aria-busy="true" className={cn(CARD, "h-75")} />;
+  if (capabilities.isPending) return <div aria-busy="true" className={cn(SHEET, "h-75")} />;
   if (capabilities.data?.emailCodes) return <CodeSignInCard header={header} redirect={back} onSignedIn={onSignedIn} />;
   return (
     <ShortcutScope className="w-full">
@@ -278,7 +276,7 @@ function SignedOutCard({ request, onSignedIn }: { request: DesktopSignInRequest;
   );
 }
 
-/** Google or Microsoft, or a work email and the code sent to it (W54's way of signing in). */
+/** Google or Microsoft, or a work email and the code sent to it. */
 function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; redirect: string; onSignedIn: () => void }) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -303,7 +301,7 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
         setSentTo(address);
         setCode("");
       } catch (error) {
-        setErrors({ form: error instanceof Error ? error.message : "Couldn't send the code. Try again." });
+        setErrors({ form: failureText(error, "Couldn't send the code. Try again.") });
       } finally {
         setBusy(false);
       }
@@ -316,7 +314,7 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
       await signInWithCode(address, code);
       onSignedIn();
     } catch (error) {
-      setErrors({ code: error instanceof Error ? error.message : "That code didn't work." });
+      setErrors({ code: failureText(error, "That code didn't work.") });
     } finally {
       setBusy(false);
     }
@@ -324,7 +322,7 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
 
   return (
     <ShortcutScope className="w-full">
-      <form noValidate onSubmit={(event) => void submit(event)} className={cn(CARD, "gap-4 p-6")}>
+      <form noValidate onSubmit={(event) => void submit(event)} className={cn(SHEET, SHEET_PADDING, "gap-4")}>
         {header}
         <SocialButtons redirect={redirect} />
         <FormAlert message={errors.form} />
@@ -341,7 +339,7 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
               setEmail(event.target.value);
               if (errors.email) setErrors((previous) => ({ ...previous, email: undefined }));
             }}
-            className="h-8.5"
+            className={SHEET_FIELD}
           />
           <FieldError>{errors.email}</FieldError>
         </div>
@@ -356,12 +354,12 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
             onResend={() =>
               void sendCode(address, turnstile.take())
                 .then(() => toast.success(`Sent a new code to ${address}`))
-                .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Couldn't send a new code."))
+                .catch((error: unknown) => toast.error(failureText(error, "Couldn't send a new code.")))
             }
           />
         ) : null}
         {turnstile.widget}
-        <Button type="submit" size="lg" shortcut="enter" className="h-8.5 w-full rounded-md" loading={busy}>
+        <Button type="submit" size="page" shortcut="enter" className={SHEET_BUTTON} loading={busy}>
           {sent ? "Verify and continue" : "Email me a code"}
         </Button>
       </form>
@@ -369,7 +367,7 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
   );
 }
 
-/** Done (D10c, state 2): the browser handed the code to the app, which is opening. */
+/** Done: the browser handed the code to the app, which is opening. */
 function DoneCard({ user, device, link }: { user: User | null; device: string; link: string }) {
   return (
     <StatusCard
@@ -381,7 +379,7 @@ function DoneCard({ user, device, link }: { user: User | null; device: string; l
               <path d="M2 6H40" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             </svg>
           ) : null}
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-[11px] bg-success/10 text-success">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-[11px] bg-tag-green text-success">
             <HugeiconsIcon icon={LaptopCheckIcon} strokeWidth={1.6} className="size-5.5" />
           </span>
         </div>
@@ -410,14 +408,14 @@ function DoneCard({ user, device, link }: { user: User | null; device: string; l
   );
 }
 
-/** Expired (D10c, state 3): an old or used link, or one that isn't a sign-in link at all. */
+/** Expired: an old or used link, or one that isn't a sign-in link at all. */
 function ExpiredCard() {
   return (
     <StatusCard
-      icon={<IconTile icon={StopWatchIcon} className="bg-warning/10 text-warning" size="sm" />}
+      icon={<IconTile icon={StopWatchIcon} className="bg-muted text-foreground" size="sm" />}
       title="This sign-in link expired."
       subtitle="Start again from the app."
-      footnote={<FootnoteWithIcon icon={LaptopIcon} text="In the Otterflo app, choose Sign in again." />}
+      footnote={<FootnoteWithIcon icon="computer" text="In the Otterflo app, choose Sign in again." />}
     />
   );
 }
@@ -425,7 +423,7 @@ function ExpiredCard() {
 /** The done and expired cards: a picture, a title and a line, then a small note. */
 function StatusCard({ icon, title, subtitle, footnote }: { icon: ReactNode; title: ReactNode; subtitle: string; footnote: ReactNode }) {
   return (
-    <section className={cn(CARD, "items-center gap-3.5 px-6 py-8 text-center")}>
+    <section className={cn(SHEET, "items-center gap-3.5 px-6 py-8 text-center")}>
       {icon}
       <div className="flex flex-col items-center gap-1">
         <h1 className="text-lg font-semibold [overflow-wrap:anywhere]">{title}</h1>
@@ -436,30 +434,30 @@ function StatusCard({ icon, title, subtitle, footnote }: { icon: ReactNode; titl
   );
 }
 
-function FootnoteWithIcon({ icon, text }: { icon: IconSvgElement; text: string }) {
+function FootnoteWithIcon({ icon, text }: { icon: AnyIconValue; text: string }) {
   return (
     <p className="flex items-center gap-2 text-xs text-muted-foreground">
-      <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+      <AnyIcon icon={icon} strokeWidth={1.75} className="size-3.5" />
       {text}
     </p>
   );
 }
 
-/** A 44px square tile with a line icon: the Mac (24px icon), or the expired timer (22px). */
-function IconTile({ icon, className, size = "md" }: { icon: IconSvgElement; className?: string; size?: "md" | "sm" }) {
+/** A 44px square tile with an icon: the computer (24px), or the expired timer (22px). */
+function IconTile({ icon, className, size = "md" }: { icon: AnyIconValue; className?: string; size?: "md" | "sm" }) {
   return (
     <span aria-hidden className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl", className)}>
-      <HugeiconsIcon icon={icon} strokeWidth={size === "md" ? 1.6 : 1.75} className={size === "md" ? "size-6" : "size-5.5"} />
+      <AnyIcon icon={icon} strokeWidth={size === "md" ? 1.6 : 1.75} className={size === "md" ? "size-6" : "size-5.5"} />
     </span>
   );
 }
 
-/** The person: their picture, or their initials on the tint. */
+/** The person: their picture, or their initials. */
 function PersonAvatar({ user, className, textClassName }: { user: User; className?: string; textClassName?: string }) {
   return (
     <Avatar className={cn("after:hidden", className)}>
       {user.image ? <AvatarImage src={user.image} alt="" /> : null}
-      <AvatarFallback className={cn("bg-tint font-semibold text-tint-foreground", textClassName)}>{initials(user.name || user.email)}</AvatarFallback>
+      <AvatarFallback className={cn("font-semibold", textClassName)}>{initials(user.name || user.email)}</AvatarFallback>
     </Avatar>
   );
 }

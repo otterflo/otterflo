@@ -89,7 +89,10 @@ export class AccountsController {
   ) {}
 
   @Get()
-  @ApiOperation({ summary: 'An account, whole (W122)' })
+  @ApiOperation({
+    summary: 'An account, whole (W122)',
+    description: 'For who may use or manage it. `ruleChanges` are the newest 20 changes of what agents may do with it, each with who made it and when; `changedAt` is when that last changed.',
+  })
   @ApiOkResponse({ schema: { type: 'object' } })
   get(@CurrentActor() actor: Actor, @Param('accountId') accountId: string) {
     return this.accounts.get(actor, accountId);

@@ -78,6 +78,14 @@ export function displayName(actor: Pick<Actor, 'name' | 'email'>): string {
 }
 
 /**
+ * Whether the person is signed in themselves: not one of their API keys, an agent run or a
+ * connected agent. Only then is their own Private open.
+ */
+export function isSignedIn(actor: Pick<Actor, 'apiKey' | 'run' | 'connection'>): boolean {
+  return !actor.apiKey && !actor.run && !actor.connection;
+}
+
+/**
  * Requests made with an API key outside MCP (scripts) are attributed to the key, so the
  * storage service shows "<key name> for <person>".
  */

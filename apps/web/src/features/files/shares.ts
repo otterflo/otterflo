@@ -80,12 +80,49 @@ export function sharedPeopleByNode(items: readonly SharedByMe[] | undefined): Ma
   return new Map((items ?? []).map((item) => [item.nodeId, item.people]));
 }
 
+/** "Sam Taylor", "Sam Taylor and Dana Brooks", "Sam Taylor and 2 others". */
+export function peopleText(people: ReadonlyArray<Pick<SharePerson, "name">>): string {
+  if (people.length <= 2) return people.map((person) => person.name).join(" and ");
+  return `${people[0]!.name} and ${people.length - 1} others`;
+}
+
 /** "Shared with Sam Taylor", "… and Dana Brooks", "… and 2 others": a shared row's hover. */
 export function sharedWithText(people: ReadonlyArray<Pick<SharePerson, "name">>): string {
-  if (!people.length) return "";
-  if (people.length === 1) return `Shared with ${people[0]!.name}`;
-  if (people.length === 2) return `Shared with ${people[0]!.name} and ${people[1]!.name}`;
-  return `Shared with ${people[0]!.name} and ${people.length - 1} others`;
+  return people.length ? `Shared with ${peopleText(people)}` : "";
+}
+
+/** How a person besides the owner can open an item. */
+export interface ItemAccess {
+  person: SharePerson;
+  /** The item itself is shared with them, which can be changed at the item. */
+  own: boolean;
+  /** A folder around it is shared with them too, with what they can do there. */
+  through: { name: string; level: ShareLevel } | null;
+}
+
+/**
+ * Everyone who can open an item besides its owner: those it is shared with, then those who only have
+ * a folder around it. `folders` are the ones around it, the nearest first: of two that a person has,
+ * the one that lets them do more counts.
+ */
+export function accessTo(items: readonly SharedByMe[] | undefined, nodeId: string, folders: ReadonlyArray<{ id: string; name: string }>): ItemAccess[] {
+  const shared = sharedPeopleByNode(items);
+  const through = new Map<string, { person: SharePerson; name: string }>();
+  for (const folder of folders) {
+    for (const person of shared.get(folder.id) ?? []) {
+      const known = through.get(person.userId);
+      if (!known || (known.person.level === "view" && person.level === "edit")) through.set(person.userId, { person, name: folder.name });
+    }
+  }
+  const folderOf = (userId: string) => {
+    const found = through.get(userId);
+    return found ? { name: found.name, level: found.person.level } : null;
+  };
+  const own = shared.get(nodeId) ?? [];
+  return [
+    ...own.map((person) => ({ person, own: true, through: folderOf(person.userId) })),
+    ...[...through.values()].filter(({ person }) => !own.some((one) => one.userId === person.userId)).map(({ person }) => ({ person, own: false, through: folderOf(person.userId) })),
+  ];
 }
 
 /** "Shared by Sam Taylor · can edit". */
@@ -125,17 +162,39 @@ export function useSharedWithMeSync(workspaceId: string) {
   return shared;
 }
 
+/** The lists with somebody's level as it was just chosen, until the server answers. */
+export function withLevel(items: SharedByMe[], { nodeId, userId, level }: { nodeId: string; userId: string; level: ShareLevel }): SharedByMe[] {
+  return items.map((item) =>
+    item.nodeId === nodeId ? { ...item, people: item.people.map((person) => (person.userId === userId ? { ...person, level } : person)) } : item,
+  );
+}
+
 /** Share, change a level, revoke, leave, stop sharing: each reads the lists again. */
 export function useShareChanges(workspaceId: string) {
   const queryClient = useQueryClient();
   const session = useWorkspaceStorage();
+  const mine = shareKeys.mine(workspaceId);
   const settle = () => {
     void queryClient.invalidateQueries({ queryKey: shareKeys.all(workspaceId) });
     // The person's own token changes only when they leave one: ask for a new one now.
     session?.tokens.invalidate();
   };
+  const show = (input: { nodeId: string; userId: string; level: ShareLevel }) =>
+    queryClient.setQueryData<SharedByMe[]>(mine, (items) => items && withLevel(items, input));
   return {
-    put: useMutation({ mutationFn: (input: { nodeId: string; userId: string; level: ShareLevel }) => sharesApi.put(workspaceId, input), onSettled: settle }),
+    put: useMutation({
+      mutationFn: (input: { nodeId: string; userId: string; level: ShareLevel }) => sharesApi.put(workspaceId, input),
+      // A new level shows at once, and goes back when it didn't go through.
+      onMutate: (input) => {
+        const person = sharedPeopleByNode(queryClient.getQueryData<SharedByMe[]>(mine)).get(input.nodeId)?.find((one) => one.userId === input.userId);
+        show(input);
+        return { before: person?.level };
+      },
+      onError: (_error, input, shown) => {
+        if (shown?.before) show({ ...input, level: shown.before });
+      },
+      onSettled: settle,
+    }),
     remove: useMutation({ mutationFn: (shareId: string) => sharesApi.remove(workspaceId, shareId), onSettled: settle }),
     stop: useMutation({ mutationFn: (nodeId: string) => sharesApi.stop(workspaceId, nodeId), onSettled: settle }),
   };

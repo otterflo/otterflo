@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { localTimeZone } from "../cron";
 import {
   describeDraft,
   describeEvent,
@@ -6,12 +7,14 @@ import {
   eventSubject,
   newTrigger,
   toggleEvent,
+  toggleGithub,
   triggerDraft,
   triggerInput,
   triggerProblem,
   triggersProblem,
   withSubject,
   type EventTriggerDraft,
+  type GithubTriggerDraft,
   type ScheduleTriggerDraft,
 } from "../triggers";
 
@@ -65,26 +68,59 @@ describe("trigger drafts", () => {
   });
 });
 
+describe("a GitHub trigger", () => {
+  const saved = { id: "g1", kind: "github" as const, on: ["check.failed" as const] };
+
+  it("goes into the editor and back with its id", () => {
+    const draft = triggerDraft(saved);
+    expect(draft).toMatchObject({ kind: "github", id: "g1", on: ["check.failed"] });
+    expect(triggerInput(draft)).toEqual({ id: "g1", kind: "github", on: ["check.failed"] });
+    expect(triggerInput(newTrigger("github"))).toEqual({ kind: "github", on: ["pull_request.comment", "check.failed"] });
+  });
+
+  it("listens to a comment, a failed check or both, never to nothing", () => {
+    const draft = triggerDraft(saved) as GithubTriggerDraft;
+    const both = toggleGithub(draft, "pull_request.comment");
+    expect(both.on).toEqual(["pull_request.comment", "check.failed"]);
+    expect(toggleGithub(both, "check.failed").on).toEqual(["pull_request.comment"]);
+    expect(toggleGithub(draft, "check.failed")).toBe(draft);
+    expect(triggerProblem(draft)).toBeNull();
+    expect(triggersProblem([newTrigger("github"), newTrigger("github")])).toBe("A routine has one GitHub trigger at most.");
+  });
+
+  it("says itself in words", () => {
+    expect(describeTrigger(saved)).toBe("When a check fails");
+    expect(describeTrigger(saved, { short: true })).toBe("When a check fails");
+    expect(describeTrigger({ ...saved, on: ["pull_request.comment", "check.failed"] })).toBe("When a pull request gets a comment or a check fails");
+    expect(describeDraft(newTrigger("github"), "Development")).toBe("When a pull request gets a comment or a check fails");
+    // An event of a newer server.
+    expect(describeTrigger({ ...saved, on: ["pull_request.closed"] as never })).toBe("When something happens on GitHub");
+  });
+});
+
 describe("triggers in words", () => {
   it("say events", () => {
-    expect(describeEvent({ on: ["file.updated"], path: "releases/*.md" })).toBe("File changed · releases/*.md");
-    expect(describeEvent({ on: ["file.created", "file.updated"], path: null })).toBe("File added or changed");
-    expect(describeEvent({ on: ["task.status_changed"], status: ["done"] })).toBe("Task moved to Done");
-    expect(describeEvent({ on: ["task.status_changed"], status: ["in_review", "done"] })).toBe("Task moved to In review or Done");
-    expect(describeEvent({ on: ["file.deleted", "task.created"] })).toBe("File deleted, task created");
+    expect(describeEvent({ on: ["file.updated"], path: "releases/*.md" })).toBe("When a file changes · releases/*.md");
+    expect(describeEvent({ on: ["file.created", "file.updated"], path: null })).toBe("When a file is added or changed");
+    expect(describeEvent({ on: ["task.status_changed"], status: ["done"] })).toBe("When a task moves to Done");
+    expect(describeEvent({ on: ["task.status_changed"], status: ["in_review", "done"] })).toBe("When a task moves to In review or Done");
+    expect(describeEvent({ on: ["file.deleted", "task.created"] })).toBe("When a file is deleted or a task is created");
   });
 
   it("say saved triggers, short for the list", () => {
     const schedule = { id: "s", kind: "schedule" as const, cron: "0 8 * * 1-5", timeZone: "Europe/London", nextAt: null };
-    expect(describeTrigger(schedule)).toBe("Weekdays at 8:00, London");
-    expect(describeTrigger(schedule, { short: true })).toBe("Weekdays 8:00, London");
-    expect(describeTrigger({ id: "w", kind: "webhook", hookId: "h", url: "u" })).toBe("Webhook");
+    expect(describeTrigger(schedule)).toBe("Every weekday, 8:00 AM London");
+    // In a list, the zone only when it isn't the reader's.
+    expect(describeTrigger({ ...schedule, timeZone: localTimeZone() }, { short: true })).toBe("Every weekday, 8:00 AM");
+    expect(describeTrigger({ id: "w", kind: "webhook", hookId: "h", url: "u" })).toBe("When a webhook calls");
   });
 
   it("head each editor", () => {
     const event = { ...(newTrigger("event") as EventTriggerDraft), on: ["file.created" as const, "file.updated" as const], path: "incidents/" };
-    expect(describeDraft(event, "Development")).toBe("When a file in incidents/ is added or changed");
-    expect(describeDraft({ ...event, path: "" }, "Development")).toBe("When a file in Development is added or changed");
-    expect(describeDraft(newTrigger("webhook"), "Development")).toBe("Its URL and secret appear once you save");
+    expect(describeDraft(event, "Development")).toBe("When a file is added or changed · incidents/");
+    expect(describeDraft({ ...event, path: "" }, "Development")).toBe("When a file is added or changed in Development");
+    // Some of both, as an agent may set it.
+    expect(describeDraft({ ...event, on: ["file.updated", "task.created"], path: "" }, "Development")).toBe("When a file changes or a task is created in Development");
+    expect(describeDraft(newTrigger("webhook"), "Development")).toBe("");
   });
 });

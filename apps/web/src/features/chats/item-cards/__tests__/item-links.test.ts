@@ -48,7 +48,7 @@ describe("which links are the workspace's items", () => {
   });
 
   it("leaves lists, other pages and addresses without an id as links", () => {
-    for (const target of [at.home(), at.tasks(), at.allTasks(), at.allProjects(), at.team({ id: ID, name: "Marketing" }), at.chats(), at.routines(), at.pausedRoutines(), at.newRoutine(), at.plugins(), at.githubPlugin(), at.connectPostgres(), at.inbox(), at.settings("members"), at.map()]) {
+    for (const target of [at.home(), at.tasks(), at.dueTasks(), at.allTasks(), at.allProjects(), at.team({ id: ID, name: "Marketing" }), at.chats(), at.routines(), at.pausedRoutines(), at.newRoutine(), at.plugins(), at.githubPlugin(), at.connectPostgres(), at.inbox(), at.settings("members"), at.map()]) {
       expect(itemFromHref(url(target), place), pathIn("acme", target)).toBeNull();
     }
     expect(itemFromHref(`${ORIGIN}/w/acme/files/launch-plan`, place)).toBeNull();

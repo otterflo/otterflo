@@ -126,7 +126,7 @@ export const HIDDEN: HiddenHelper = { hidden: true, team: "Sales", key: "hidden-
 /** One row in each state, and one hidden from the reader. */
 export const EVERY_STATE: HelperRow[] = [WORKING, NEEDS_YOU, READY, PR_FAILING, PENDING, QUEUED, DONE, FAILED, STOPPED, MERGED, HIDDEN];
 
-/** The W138 picture: three agents, one ready, one needing the person, one working. */
+/** Three agents, one ready, one needing the person, one working. */
 export const THREE: HelperRow[] = [READY, NEEDS_YOU, WORKING];
 
 export const LEAD_HELPERS: LeadHelpers = {
@@ -277,7 +277,7 @@ export const ASK_TO_MERGE = approval({
   id: "ap-merge",
   tool: "ask_to_merge",
   title: "Merge #482",
-  input: { repo: "acme/web", number: 482, headSha: "9f2c1ab", summary: "The annual toggle, with its tests." },
+  input: { repo: "acme/web", mountId: "mount-web", number: 482, headSha: "9f2c1ab", summary: "The annual toggle, with its tests." },
   pullRequest: {
     title: "Annual plan toggle",
     url: "https://github.com/acme/web/pull/482",
@@ -322,7 +322,7 @@ export const IN_FLIGHT = {
     },
   ],
   pullRequests: [
-    { repo: "acme/web", number: 482, title: "Annual plan toggle", url: "https://github.com/acme/web/pull/482", checks: "failing", watch: { on: true }, from: { kind: "task", id: "DEV-16", title: "Annual plan toggle" } },
+    { repo: "acme/web", mountId: "mount-web", number: 482, title: "Annual plan toggle", url: "https://github.com/acme/web/pull/482", checks: "failing", watch: { on: true }, from: { kind: "task", id: "DEV-16", title: "Annual plan toggle" } },
     { repo: "acme/web", number: 480, title: "Pricing page copy", url: null, checks: "passing", watch: false, from: { kind: "chat", id: "chat-3", title: "Spring launch pricing" } },
   ],
   runs: [

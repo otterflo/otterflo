@@ -13,9 +13,8 @@ import { RecordProgress, RecordRow, RecordRowSkeleton } from "../record-row";
 import { joinFacts, type RecordKindProps } from "./common";
 
 /*
- * A project's row (Paper "Chat · Record cards library", 01 and 02): its mark, name and team, its
- * progress bar and done/total. Open: the agent's note, its tasks as one bar split by where they
- * stand, then View tasks (its Tasks tab) and Open project.
+ * A project's row: its mark, name and team, done/total and its progress bar. Open: the agent's note,
+ * its tasks as one bar split by where they stand, then View tasks (its Tasks tab) and Open project.
  */
 
 export function ProjectRecord({ projectId, rowId, note, fallback }: RecordKindProps & { projectId: string }) {

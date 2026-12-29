@@ -4,7 +4,7 @@ The Otterflo app for Mac, Windows and Linux keeps your workspaces on your comput
 
 ## Download
 
-In Otterflo, in a browser: the Help menu (the **?** at the right end of the bottom row, or at the bottom of the bar on the left while the side panel is hidden) › **Get the Mac app**, **Get the Windows app** or **Get the Linux app**, for the computer you are on (**Get the desktop app** on any other). It is also in Settings › Account › Devices, and on Home while a workspace has no files. Every file is also on each release's GitHub page, https://github.com/otterflo/otterflo/releases/latest.
+In Otterflo, in a browser: the Help menu (the **?** at the right end of the bottom row, or above your workspace's square while the side panel is hidden) › **Get the Mac app**, **Get the Windows app** or **Get the Linux app**, for the computer you are on (**Get the desktop app** on any other). It is also in Settings › Account › Devices, and under **Finish setting up** on [a new workspace's Home](getting-started.md#your-first-day). Every file is also on each release's GitHub page, https://github.com/otterflo/otterflo/releases/latest.
 
 | Computer | File | Latest |
 |---|---|---|
@@ -51,7 +51,7 @@ On Linux, Otterflo keeps your sign-in in the desktop's keyring (GNOME Keyring or
 ## Sign in
 
 1. **Set up this computer** starts with **Sign in with your browser**: the browser asks **Sign in to Otterflo on Alex's Mac?** (your computer's name), after you sign in there if you need to. Choose **Continue**. The app never sees your password.
-2. On a Mac, **Choose your drives**: each of your workspaces becomes a drive unless you turn it off. Then **Keep files on this Mac?** **Online-only until opened**, the default, uses almost no space. **Keep on this Mac** downloads everything and works offline. Then choose **Open Finder**.
+2. On a Mac, **Choose your drives**: each of your workspaces becomes a drive unless you turn it off. Then **Keep files on this computer?** **Online-only until opened**, the default, uses almost no space. **Keep on this Mac** downloads everything and works offline. Then choose **Open Finder**.
 3. On Windows and Linux, **Choose your workspaces**, then each one's folder: Otterflo suggests `C:\Users\<you>\Otterflo\<workspace>` on Windows and `~/Otterflo/<workspace>` on Linux. Then choose **Open File Explorer** (or **Open Files**).
 
 ## The drive in Finder (Mac)
@@ -78,7 +78,7 @@ Right-click a file or folder for:
 | **Remove download** | Frees the space. It stays in Otterflo |
 | **Copy Otterflo link** | Copies its link |
 
-Beside your team folders, **Private** holds your own files: only you see it (it was called My files before December 2026). A team's `Tasks` and `Projects` folders, and designs, carry Otterflo's glyph. Those two folders can't be renamed or deleted from Finder, though what's in them can. A file you delete in Finder can be restored from its history in Otterflo. A GitHub repo folder is a clone made by your own git in `~/Otterflo/.repos`, linked at its place in the drive. Until it is there, Settings › This computer › Drives lists it under its drive, with why: cloning, waiting for another repo, git's message when the clone failed, or what's in the way at its path.
+Beside your team folders, **Private** holds your own files: only you see it (it was called My files before December 2026). A team's `Tasks` and `Projects` folders, and designs, carry Otterflo's glyph. Those two folders can't be renamed or deleted from Finder, though what's in them can. A file you delete in Finder can be brought back from [History](history.md) in Otterflo. A GitHub repo folder is a clone made by your own git in `~/Otterflo/.repos`, linked at its place in the drive. Until it is there, Settings › This computer › Drives lists it under its drive, with why: cloning, waiting for another repo, git's message when the clone failed, or what's in the way at its path.
 
 A clone that fails tries again on its own after 1, 5, 15 and 60 minutes, then every hour, and soon after your computer is back online. One blocked by files at its path clones, or appears in the drive, as soon as you move them. **Try again** doesn't wait. This is the same in a workspace folder.
 
@@ -107,7 +107,7 @@ While someone has shared something from their Private with you ([Share a private
 
 A workspace can be a real folder: every file downloaded, documents syncing both ways, and each GitHub repo folder a clone made by your own git. It is the only kind on Windows and Linux, and on a Mac it is for developers.
 
-1. In Settings › This computer, open the workspace's menu and choose **Use a workspace folder…** (on Windows and Linux, **Set up a folder**).
+1. In Settings › This computer › Drives, open the workspace's **···** menu and choose **Use a workspace folder…**. On Windows and Linux, choose **Set up a folder** in Settings › This computer.
 2. Pick **A workspace folder**, then the folder. Otterflo suggests `~/Code/<workspace address>` on a Mac, `C:\Users\<you>\Otterflo\<workspace address>` on Windows and `~/Otterflo/<workspace address>` on Linux. It must be empty, or this workspace's folder from before, and outside iCloud Drive, OneDrive, Dropbox, Google Drive, Box, Nextcloud, other synced folders and git repos: another app syncing it a second time can break git repos.
 3. Choose **Use this folder**. On a Mac with the drive on, the drive turns off first, and its last changes upload.
 

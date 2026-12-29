@@ -114,6 +114,8 @@ export interface Target {
 /** Settings pages (`/w/{ws}/settings/{page}`). */
 export type SettingsPage =
   | "account"
+  // Look: light or dark, and "More detail": features/settings/look-page.tsx.
+  | "look"
   // Connected accounts: the person's own GitHub sign-in (contracts/github-accounts.md, "Web"): features/settings.
   | "connected-accounts"
   | "workspace"
@@ -190,6 +192,8 @@ export const at = {
   tasks: () => page("/tasks"),
   /** Every task across the workspace that the person can see. */
   allTasks: () => page("/tasks/all"),
+  /** What is due by the end of this week, across the workspace. */
+  dueTasks: () => page("/tasks/due"),
   /** Every project across the workspace. */
   allProjects: () => page("/tasks/projects"),
   task: (task: TaskRef) => {
@@ -205,6 +209,17 @@ export const at = {
    */
   search: () => page("/search"),
   inbox: () => page("/inbox"),
+  /** Code: the change they had open last, else the first one there is (features/code/start.ts). */
+  code: () => page("/code"),
+  /** What is open, or was merged, in every repository; `?repo=` (its id) shows one repository's. */
+  changes: (state: "open" | "merged") => page(`/code/${state}`),
+  repositories: () => page("/code/repositories"),
+  /** A mounted repo's own page, in Code: `/repos/acme-api-4f0e…`. In Home it opens at its folder. */
+  repo: (mount: { id: string; repo?: string | null }) => page("/repos/$repo", { repo: slugWithId(mount.repo, mount.id) }),
+  /** Apps: every app in Otterflo, and which of them are in the person's left menu. */
+  apps: () => page("/apps"),
+  /** History: what people and agents changed. */
+  history: () => page("/history"),
   /** Routines (W48): the person's own, across teams. */
   routines: () => page("/routines"),
   /** Every paused routine the person can see. */
@@ -223,14 +238,22 @@ export const at = {
   pluginAccount: (account: { id: string; handle?: string | null }) =>
     page("/plugins/accounts/$account", { account: slugWithId(account.handle, account.id) }),
   /**
-   * A mounted repo's pull request, open in Home (contracts/pull-request-review.md, "Where the page
-   * lives"): `/repos/acme-api-4f0e…/pulls/318`, and `…/files`, `…/checks` or `…/commits` for its
-   * other tabs. The repo's name is only for reading; the mount's id finds it.
+   * A mounted repo's pull request, in Code (contracts/pull-request-review.md, "Where the page
+   * lives"): `/repos/acme-api-4f0e…/pulls/318`, and `…/files`, `…/turns` or `…/commits` to read its
+   * code, `…/checks` for its checks. The repo's name is only for reading; the mount's id finds it.
    */
-  pull: (mount: { id: string; repo?: string | null }, number: number, tab?: "conversation" | "files" | "checks" | "commits") =>
+  pull: (mount: { id: string; repo?: string | null }, number: number, tab?: "conversation" | "files" | "turns" | "checks" | "commits") =>
     tab && tab !== "conversation"
       ? page("/repos/$repo/pulls/$number/$pullTab", { repo: slugWithId(mount.repo, mount.id), number: String(number), pullTab: tab })
       : page("/repos/$repo/pulls/$number", { repo: slugWithId(mount.repo, mount.id), number: String(number) }),
+  /**
+   * The same for work that has no pull request yet: `/repos/acme-api-4f0e…/changes/ENG-12` for a
+   * task's branch, `…/changes/4f0e…` for a chat's. It leads on to the pull request once there is one.
+   */
+  branch: (mount: { id: string; repo?: string | null }, from: { chatId: string } | { taskId: string }, tab?: "conversation" | "files" | "turns" | "checks" | "commits") => {
+    const params = { repo: slugWithId(mount.repo, mount.id), conversation: "taskId" in from ? from.taskId : compactId(from.chatId) };
+    return tab && tab !== "conversation" ? page("/repos/$repo/changes/$conversation/$pullTab", { ...params, pullTab: tab }) : page("/repos/$repo/changes/$conversation", params);
+  },
   /** GitHub's page in the Plugins activity (W113a, W113b, W142b). */
   githubPlugin: () => page("/plugins/github"),
   /** Add a custom plugin (P21): a server on the web by its URL, or one on this computer in the desktop app. */

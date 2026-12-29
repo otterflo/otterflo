@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
@@ -8,6 +9,8 @@ import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.
 import { isUuid } from '../../common/lib/ids.js';
 import { isAtOrInside } from '../../github/lib/mount-paths.js';
 import { eventsFor } from '../../routines/lib/plugin-triggers.js';
+import { lockRoutine } from '../../routines/lib/routine-lock.js';
+import { BY_OTTERFLO, recordVersion } from '../../routines/lib/routine-versions.js';
 import { parseFolderPath, ScopePathError } from '../../secrets/lib/secret-rules.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import {
@@ -18,21 +21,26 @@ import {
   abilityTakes,
   accountApiRule,
   accountRule,
+  type AccountRules,
   defaultAbilityRule,
   groupOf,
+  hasRule,
   isAbility,
   isPluginRule,
   type PluginGroup,
   type PluginRule,
+  RULE_NAMES,
 } from '../lib/abilities.js';
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
 import type { ConnectApi } from '../lib/connect-client.js';
 import { MAIL_APIS, MAIL_INPUT_ROLES } from '../lib/mail/mail-client.js';
 import { baseAccountName, nameKey, parseAccountName, pickAccountName, providerName } from '../lib/account-names.js';
-import { looserAccountRules, type UseEntry, widerUse } from '../lib/rule-changes.js';
+import { type AskedRules, looserAccountRules, type UseEntry, widerUse } from '../lib/rule-changes.js';
+import { accountRuleChanges, loggedTools, recordRuleChanges, type RuleHistory, ruleChangesOf } from '../lib/rule-log.js';
+import { planRules, type RulePlan } from '../lib/rule-plan.js';
 import type { AccountMail, AccountStatus } from '../entities/plugin-account.entity.js';
 import { ConnectService } from './connect.service.js';
-import { type PolicySnapshot, permits, sharedPolicy, type ToolPolicy } from '../../plugin-policy/lib/policy.js';
+import { type PolicySnapshot, type PolicyTools, permits, sharedPolicy, type ToolPolicy } from '../../plugin-policy/lib/policy.js';
 import { PluginPolicyService } from '../../plugin-policy/services/plugin-policy.service.js';
 
 /** An account row as the service reads it. */
@@ -89,6 +97,8 @@ export interface AbilityView {
   effect: 'read' | 'write';
   rule: PluginRule;
   default: PluginRule;
+  /** Someone set the rule. Not for one it only starts with: a draft with none runs in Auto and asks in the modes where changes ask. */
+  own: boolean;
   takes: PluginRule[];
   apis: number;
   /** The workspace's lock or floor when every API of the ability has the same one (contracts/plugins.md, "Workspace policy"). */
@@ -120,7 +130,8 @@ export interface PluginView {
   lastUsedAt: string | null;
 }
 
-export interface AccountView extends PluginView {
+/** `ruleChanges` and `changedAt` ("What changed") are for who sees it whole, on its own page only. */
+export interface AccountView extends PluginView, Partial<RuleHistory> {
   accountKind: string | null;
   abilities: AbilityView[];
   /** What it can do, for who sees it whole (contracts/plugins.md, "Accounts"): its provider's APIs, as a call of each counts. */
@@ -150,13 +161,11 @@ export const isNameClash = (error: unknown): boolean => {
   return code === '23505' && constraint === 'uq_plugin_accounts_name';
 };
 
-const RULE_WORDS: Record<PluginRule, string> = { allowed: 'Runs', needs_approval: 'Needs approval', ask: 'Asks first', off: 'Off' };
-
 /** Why a rule can't be set: the workspace locked the tool, or holds it at least at a rule. */
 export const policyWords = (what: string, policy: ToolPolicy): string =>
   policy.kind === 'lock'
-    ? `Your workspace locked ${what} at ${RULE_WORDS[policy.rule]}: only an owner or admin can change it, in its workspace policy.`
-    : `Your workspace keeps ${what} at ${RULE_WORDS[policy.rule]} or stricter: pick that or a stricter rule.`;
+    ? `Your workspace locked ${what} at ${RULE_NAMES[policy.rule]}: only an owner or admin can change it, in its workspace policy.`
+    : `Your workspace keeps ${what} at ${RULE_NAMES[policy.rule]} or stricter: pick that or a stricter rule.`;
 
 /** Rules with some set and others (null) taken away. */
 const withRules = (rules: Record<string, string> | null, set: Record<string, PluginRule | null>): Record<string, string> =>
@@ -267,6 +276,14 @@ export class PluginAccountsService {
     return { workspaceId, userId, role, teamIds: new Set(rows.map((row) => row.id)), kind: 'chat', folder: null };
   }
 
+  /** The accounts a person sees whole, their log included (`seesWhole`). */
+  async seenBy(workspaceId: string, userId: string, role: Reach['role']): Promise<AccountRow[]> {
+    const rows = await this.rows(workspaceId);
+    if (!rows.length) return [];
+    const [entries, reach] = await Promise.all([this.entries(rows.map((row) => row.id)), this.personReach(workspaceId, userId, role)]);
+    return rows.filter((row) => seesWhole(row, entries.get(row.id) ?? [], reach));
+  }
+
   // --- names ------------------------------------------------------------------------------------
 
   /** The `nameKey`s of a provider's accounts in a workspace, but one. */
@@ -317,7 +334,8 @@ export class PluginAccountsService {
     return { name, taken: (await this.takenNames(this.db.manager, ws, input.provider)).has(nameKey(name)) };
   }
 
-  private manages(account: AccountRow, reach: Reach): boolean {
+  /** Whether someone may change an account: their own, or as an owner or admin the workspace's. */
+  manages(account: Pick<AccountRow, 'owner_kind' | 'owner_user_id'>, reach: Pick<Reach, 'userId' | 'role'>): boolean {
     return account.owner_kind === 'person' ? account.owner_user_id === reach.userId : reach.role !== 'member';
   }
 
@@ -332,6 +350,15 @@ export class PluginAccountsService {
     const entries = (await this.entries([account.id])).get(account.id) ?? [];
     if (!seesWhole(account, entries, reach)) throw notFound('Account not found.');
     return { account, entries, reach };
+  }
+
+  /** Of these accounts, the ones a person may see whole now, by id: `readable`'s rule, in one look for them all. */
+  async seen(workspaceId: string, userId: string, accountIds: readonly string[]): Promise<Map<string, AccountRow>> {
+    const ids = [...new Set(accountIds.filter(isUuid))];
+    const role = ids.length ? await this.access.roleOf(workspaceId, userId) : null;
+    if (!role) return new Map();
+    const [reach, rows, entries] = await Promise.all([this.personReach(workspaceId, userId, role), this.rows(workspaceId, 'a."id" = ANY($2::uuid[])', [ids]), this.entries(ids)]);
+    return new Map(rows.filter((row) => seesWhole(row, entries.get(row.id) ?? [], reach)).map((row) => [row.id, row]));
   }
 
   /** The APIs of an account's provider: Otterflo's own mail client's for a direct mailbox, else the connect service's. */
@@ -382,6 +409,7 @@ export class PluginAccountsService {
       effect: ability.id === 'read' ? 'read' : 'write',
       rule: this.ruleOf(account, ability.id),
       default: defaultAbilityRule(ability.id),
+      own: hasRule(account, ability.id),
       takes: abilityTakes(ability.id),
       apis: counts.get(ability.id) ?? 0,
     }));
@@ -469,6 +497,7 @@ export class PluginAccountsService {
         whole && canManage && account.mail
           ? { ...account.mail, hasPassword: !!account.password_sealed }
           : null,
+      ...(whole ? await ruleChangesOf(this.db, { accountId: account.id }) : {}),
     };
   }
 
@@ -539,12 +568,81 @@ export class PluginAccountsService {
     }
   }
 
+  /** The account, for who may change it (`manages`): 403 for who only uses it. */
+  private async managed(actor: Actor, accountId: string): Promise<AccountRow> {
+    const { account, reach } = await this.readable(actor, accountId);
+    if (this.manages(account, reach)) return account;
+    throw forbidden(account.owner_kind === 'person' ? 'Only its person can change this account.' : 'Only owners and admins can change the workspace’s accounts.');
+  }
+
+  /**
+   * Saves an account's rules, in the transaction that holds it as `now`: what gives agents more takes
+   * a signed-in person, and each rule that changes gets its line ("What changed").
+   */
+  private async saveRules(
+    manager: EntityManager,
+    actor: Actor,
+    now: AccountRow,
+    after: AccountRules,
+    known: { apis: readonly ConnectApi[]; policy: PolicyTools },
+    also: { name?: string | null; runId?: string } = {},
+  ): Promise<void> {
+    if (looserAccountRules({ rules: now.rules, api_rules: now.api_rules }, after, known.apis)) requireSignedIn(actor);
+    await manager.query(`UPDATE "plugin_accounts" SET "name" = COALESCE($4, "name"), "rules" = $2, "api_rules" = $5, "updated_by" = $3, "updated_at" = now() WHERE "id" = $1`, [
+      now.id,
+      JSON.stringify(after.rules),
+      actor.userId,
+      also.name ?? null,
+      JSON.stringify(after.api_rules),
+    ]);
+    const changes = accountRuleChanges(now.provider, { ...now, policy: known.policy }, { ...after, policy: known.policy }, loggedTools(known.apis));
+    await recordRuleChanges(
+      manager,
+      now.workspace_id,
+      changes.map((change) => ({ ...change, accountId: now.id })),
+      { userId: actor.userId, runId: also.runId },
+    );
+  }
+
+  /** An account's rules or name changed: the agents that can use it read it again. */
+  private async tellAgents(account: Pick<AccountRow, 'workspace_id' | 'owner_user_id'>): Promise<void> {
+    await this.agentFiles.touch(account.workspace_id, account.owner_user_id ? [account.owner_user_id] : 'everyone', 'plugin_changed');
+  }
+
+  /**
+   * What a person asked an agent to change in an account's rules (contracts/plugins.md, "Asked for in
+   * a chat"), with the account as `read` had it. With `card` the person said yes to a card made from
+   * that, so it's held to all of it. Null, and nothing is changed: it isn't so any more, or it gives
+   * agents more now and nobody was asked.
+   */
+  async changeRules(
+    actor: Actor,
+    read: { account: AccountRow; apis: readonly ConnectApi[]; policy: PolicyTools },
+    asked: AskedRules,
+    by: { runId: string; card: boolean },
+  ): Promise<RulePlan | null> {
+    const account = await this.managed(actor, read.account.id);
+    const { policy, apis } = read;
+    // Whose it is too: a yes for an account only they use isn't one for the whole team's.
+    const onCard = (row: AccountRow) => [row.name, row.owner_kind, row.owner_user_id, row.rules, row.api_rules];
+    const done = await this.db.transaction(async (manager) => {
+      const now = await this.row(account.id, manager, true);
+      if (now?.owner_kind !== account.owner_kind || now.owner_user_id !== account.owner_user_id) return null;
+      const held = await this.policy.snapshot(account.workspace_id, manager);
+      if (!held.isAllowed(account.provider) || !isDeepStrictEqual(held.tools(account.provider), policy)) return null;
+      if (by.card && !isDeepStrictEqual(onCard(now), onCard(read.account))) return null;
+      const plan = planRules(now.provider, { rules: now.rules, api_rules: now.api_rules, policy }, asked, apis);
+      if (plan.unsaid.length || (plan.looser && !by.card)) return null;
+      if (plan.changes.length) await this.saveRules(manager, actor, now, plan.after, { apis, policy }, { runId: by.runId });
+      return plan;
+    });
+    if (done?.changes.length) await this.tellAgents(account);
+    return done;
+  }
+
   /** Changes its name, rules and who can use it (PATCH; a direct mailbox's password and servers go through ConnectFlowsService.updateMailbox). */
   async update(actor: Actor, accountId: string, input: { name?: unknown; rules?: unknown; apiRules?: unknown; usedBy?: unknown }): Promise<AccountView> {
-    const { account, reach } = await this.readable(actor, accountId);
-    if (!this.manages(account, reach)) {
-      throw forbidden(account.owner_kind === 'person' ? 'Only its person can change this account.' : 'Only owners and admins can change the workspace’s accounts.');
-    }
+    const account = await this.managed(actor, accountId);
     // What the request sets, by ability and by tool; null puts one back to its default.
     const setRules: Record<string, PluginRule | null> = {};
     const setApiRules: Record<string, PluginRule | null> = {};
@@ -599,6 +697,9 @@ export class PluginAccountsService {
         // The account as it is now: what someone else changed since it was read above stays.
         const now = await this.row(account.id, manager, true);
         if (now?.owner_kind !== account.owner_kind || now.owner_user_id !== account.owner_user_id) return false;
+        // The policy these rules were held to is still the workspace's, now that the account is held: one that changes next says so itself.
+        const held = policy?.tools(account.provider) ?? {};
+        if (policy && !isDeepStrictEqual(await this.policy.tools(account.workspace_id, account.provider, manager), held)) return false;
         const rules = withRules(now.rules, setRules);
         const apiRules = withRules(now.api_rules, setApiRules);
         // A tool's rule that is its ability's anyway is dropped, so it follows its ability from now on.
@@ -607,14 +708,7 @@ export class PluginAccountsService {
           const api = catalog.find((candidate) => candidate.api === sku);
           if (api && rule === this.ruleOf({ rules }, abilityOf(api)) && (isSignedIn(actor) || !now.api_rules[sku])) delete apiRules[sku];
         }
-        if (looserAccountRules({ rules: now.rules, api_rules: now.api_rules }, { rules, api_rules: apiRules }, catalog)) requireSignedIn(actor);
-        await manager.query(`UPDATE "plugin_accounts" SET "name" = COALESCE($4, "name"), "rules" = $2, "api_rules" = $5, "updated_by" = $3, "updated_at" = now() WHERE "id" = $1`, [
-          account.id,
-          JSON.stringify(rules),
-          actor.userId,
-          name,
-          JSON.stringify(apiRules),
-        ]);
+        await this.saveRules(manager, actor, now, { rules, api_rules: apiRules }, { apis: catalog, policy: held }, { name });
         if (usedBy) {
           const had = (await this.entries([account.id], manager)).get(account.id) ?? [];
           if (widerUse(had, usedBy)) requireSignedIn(actor);
@@ -627,9 +721,9 @@ export class PluginAccountsService {
         if (name !== null && isNameClash(error)) throw nameTaken(account.provider, name);
         throw error;
       });
-    // Gone, or in other hands since it was read: answered as if it was asked now.
+    // Gone, in other hands, or under another policy since it was read: answered as if it was asked now.
     if (!saved) return this.update(actor, accountId, input);
-    await this.agentFiles.touch(account.workspace_id, account.owner_user_id ? [account.owner_user_id] : 'everyone', 'plugin_changed');
+    await this.tellAgents(account);
     return this.get(actor, account.id);
   }
 
@@ -680,13 +774,16 @@ export class PluginAccountsService {
     const paused: Array<{ id: string; name: string }> = [];
     for (const routine of routines) {
       const done = await this.db.transaction(async (manager) => {
-        const rows: unknown[] = await manager.query(
-          `UPDATE "routines" SET "state" = 'paused', "paused_reason" = $2, "paused_at" = now(), "paused_by" = NULL, "updated_at" = now()
-           WHERE "id" = $1 AND "state" = 'active' RETURNING "id"`,
-          [routine.id, reason],
-        );
-        const changed = Array.isArray(rows[0]) ? (rows[0] as unknown[]).length : rows.length;
-        if (!changed) return false;
+        await lockRoutine(manager, routine.id);
+        const rows: Array<{ team_id: string }> = await manager
+          .query(
+            `UPDATE "routines" SET "state" = 'paused', "paused_reason" = $2, "paused_at" = now(), "paused_by" = NULL, "updated_at" = now()
+             WHERE "id" = $1 AND "state" = 'active' RETURNING "team_id"`,
+            [routine.id, reason],
+          )
+          .then((result: unknown[]) => (Array.isArray(result[0]) ? (result[0] as never) : (result as never)));
+        if (!rows[0]) return false;
+        await recordVersion(manager, { routine: { id: routine.id, workspaceId: account.workspace_id, teamId: rows[0].team_id }, kind: 'paused', reason, by: BY_OTTERFLO });
         await manager.query(
           `INSERT INTO "routine_notices" ("workspace_id", "routine_id", "recipient_id", "reason", "message") VALUES ($1, $2, $3, $4, $5)`,
           [account.workspace_id, routine.id, routine.owner.userId, reason, message],

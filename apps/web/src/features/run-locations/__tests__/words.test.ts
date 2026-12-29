@@ -10,11 +10,13 @@ import {
   keepAwakeNote,
   minutesText,
   normalizeCode,
+  placeLine,
   runPlaceNote,
   stateTone,
   systemLine,
   takesRuns,
   typedCode,
+  waitsForSignIn,
 } from "../words";
 
 const place = (where: string, kind: Place["kind"], name: string, state: Place["state"], billing: Place["billing"] = { model: "plan", compute: "own" }): Place => ({
@@ -37,6 +39,20 @@ describe("a place in words", () => {
     expect(billingHints(cloud("ready", "otterflo"), ws)).toEqual({ model: "Acme's keys", compute: "Otterflo sandbox time" });
     expect(billingHints(place("runner:3", "runner", "Acme build box", "ready", { model: "keys", compute: "own" }), ws)).toEqual({ model: "Acme's keys", compute: "Acme's computer" });
     expect(billingLine(server("ready"), { workspaceName: "Acme", harness: "codex" })).toBe("Your ChatGPT plan · Your computer");
+  });
+
+  it("says in the run order what a place is and who pays, and nothing twice", () => {
+    expect(placeLine(mac("ready"), ws)).toBe("Your computer · Your Claude plan");
+    expect(placeLine(server("ready"), ws)).toBe("Your server · Your Claude plan");
+    expect(placeLine(place("runner:3", "runner", "Acme build box", "ready", { model: "keys", compute: "own" }), ws)).toBe("Team server · Acme's keys");
+    expect(placeLine(cloud("ready", "otterflo"), ws)).toBe("Acme's keys · Otterflo sandbox time");
+    expect(placeLine(cloud("ready"), ws)).toBe("Acme's keys · This server's runners");
+    expect(placeLine(place("machine:4", "machine", "Your cloud machine", "ready", { model: "plan", compute: "otterflo" }), ws)).toBe("Your Claude plan · Otterflo sandbox time");
+  });
+
+  it("asks for a sign-in only where one is missing", () => {
+    expect(waitsForSignIn("signed_out")).toBe(true);
+    expect((["ready", "asleep", "offline", "busy", "off", "unavailable"] as const).filter(waitsForSignIn)).toEqual([]);
   });
 
   it("tells ready from waiting from off, and a busy place still takes runs", () => {

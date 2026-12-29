@@ -18,7 +18,6 @@ function uses(form: SecretForm, error?: string): string {
       form,
       routines: [{ id: "r-nightly", name: "Nightly import" }],
       error,
-      autoFocus: false,
       onChange: () => {},
     }),
   );
@@ -33,7 +32,6 @@ function scope(form: SecretForm): string {
       folders: [{ path: "/Development", teamId: "team-dev" }],
       repos: [{ id: "mount-web", teamId: "team-dev", path: "/Development/web", name: "web", repo: "acme/web" }],
       reposUnavailable: false,
-      autoFocus: false,
       onChange: () => {},
     }),
   );

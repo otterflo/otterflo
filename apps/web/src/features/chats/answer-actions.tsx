@@ -46,13 +46,14 @@ import type { RunState } from "./run-state";
 import { copyChatLink } from "./share-dialog";
 
 /*
- * The row under a finished agent answer (First Light, "Conversation"): Copy, Good answer, Bad
- * answer and ··· at the left, muted 16px icons, and at the right what the run used ("2 sources ›"
- * with up to three small logos), which opens the list. The thumbs are the reader's own and toggle;
- * the chosen one turns blue, never bolder. ··· holds what the app already does: copy as plain
- * text, the chat in Chats, its link, and Report a problem (hosted Otterflo's feedback form, with
- * the answer attached). Not while the run works, and not on answers hidden from the reader or on a
- * run that failed: runAnswer says when there is an answer.
+ * The row under a finished agent answer: Copy, Good answer, Bad answer and ··· at the left, and at
+ * the right what the run used ("2 sources ›" with up to three small logos), which opens the list.
+ * It shows while the pointer or the keyboard is on the turn (always on a touch screen) and keeps
+ * its room, so nothing moves. The thumbs are the reader's own and toggle; the chosen one turns gray,
+ * never bolder. ··· holds what the app already does: copy as plain text, the chat in Chats, its
+ * link, and Report a problem (hosted Otterflo's feedback form, with the answer attached). Not while
+ * the run works, and not on answers hidden from the reader or on a run that failed: runAnswer says
+ * when there is an answer.
  */
 
 /** Saves the reader's rating (null takes it back): the API, unless a gallery gives its own. */
@@ -77,11 +78,16 @@ export function MessageAnswerActions({ message }: { message: Message }) {
   return answer ? <AnswerActions answer={answer} /> : null;
 }
 
+/** In the space between two turns, so an answer and what follows it stay close while the row can't be seen. */
+const ROW_PLACE = "-mx-[5px] -mt-3 -mb-3 in-data-turn-parts:-mt-2 pointer-coarse:-mx-[9px]";
+const ROW_SHOWS =
+  "opacity-0 transition-opacity motion-reduce:transition-none group-hover/turn:opacity-100 has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100";
+
 export function AnswerActions({ answer, sources = [], openPath }: { answer: Answer; sources?: readonly AnswerSource[]; openPath?: (path: string) => void }) {
   return (
     <ChatItemsProvider>
       {/* The buttons' padding sits outside the column, so the icons line up with the answer's text. */}
-      <div role="group" aria-label="Answer actions" className="-mx-1.5 flex h-7 min-w-0 items-center gap-1">
+      <div role="group" aria-label="Answer actions" className={cn("flex min-h-6 min-w-0 items-center gap-0.5 pointer-coarse:gap-1", ROW_PLACE, ROW_SHOWS)}>
         <IconAction label="Copy" icon={Copy01Icon} onClick={() => copyText(answer.text)} />
         {answer.message ? <Thumbs message={answer.message} /> : null}
         <MoreMenu answer={answer} />
@@ -98,6 +104,9 @@ function copyText(text: string) {
   );
 }
 
+/** Room for a finger. */
+const TOUCH = "pointer-coarse:size-8";
+
 function IconAction({ label, icon, onClick, pressed }: { label: string; icon: IconSvgElement; onClick: () => void; pressed?: boolean }) {
   return (
     <Tooltip>
@@ -105,12 +114,12 @@ function IconAction({ label, icon, onClick, pressed }: { label: string; icon: Ic
         render={
           <Button
             variant="ghost"
-            size="icon"
+            size="icon-sm"
             aria-label={label}
             aria-pressed={pressed}
             onClick={onClick}
-            // The chosen thumb is blue, with no fill: color only, as selection is.
-            className="aria-pressed:bg-transparent aria-pressed:text-link hover:aria-pressed:bg-accent"
+            // The chosen thumb is selected like anything else: gray under it, its icon in ink.
+            className={cn(TOUCH, "aria-pressed:bg-selected aria-pressed:text-foreground aria-pressed:hover:bg-selected-hover aria-pressed:focus-visible:bg-selected-hover")}
           />
         }
       >
@@ -158,7 +167,7 @@ function MoreMenu({ answer }: { answer: Answer }) {
     <>
       <DropdownMenu>
         <Tooltip>
-          <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="More" />} />}>
+          <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" className={TOUCH} />} />}>
             <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.6} aria-hidden />
           </TooltipTrigger>
           <TooltipContent>More</TooltipContent>
@@ -211,13 +220,13 @@ function SourcesChip({ sources, openPath }: { sources: readonly AnswerSource[]; 
     <Popover>
       <PopoverTrigger
         aria-label={`${label}: what the agent used`}
-        className="ml-auto flex h-7 min-w-0 shrink-0 items-center gap-[7px] rounded-md px-1.5 text-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+        className="ml-auto flex h-6 min-w-0 cursor-default items-center gap-1.5 rounded-sm px-[5px] text-[12px] leading-4 text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground pointer-coarse:h-8 pointer-coarse:px-[9px]"
       >
         {logoSources(sources).map((source) => (
           <SourceLogo key={source.key} source={source} />
         ))}
         <span className="truncate">{label}</span>
-        <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.6} aria-hidden className="size-[13px] shrink-0" />
+        <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3 shrink-0" />
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80">
         <ul aria-label="Sources" className="flex flex-col">

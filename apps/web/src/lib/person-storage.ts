@@ -46,10 +46,10 @@ function forgetUnkeyed(): void {
   removeKeys(isUnkeyedItemKey);
 }
 
-/** Keys kept for a person with their id inside rather than at the end: the chat tabs' (features/chats/chat-tabs.ts). */
-const keyedInside = (key: string, userId: string) => key.startsWith(`otterflo.chat-tabs.${userId}.`);
+/** Keys kept for a person with their id inside rather than at the end: their unsent messages (features/chats/drafts.ts), and the chat tabs' that version 0.33.0 left (features/chats/recent-chats.ts). */
+const keyedInside = (key: string, userId: string) => key.includes(`@${userId}.`) || key.startsWith(`otterflo.chat-tabs.${userId}.`);
 
-/** Forgets what this device kept for `userId` (on sign-out), and anything kept unkeyed. */
+/** Forgets what this device and this tab kept for `userId` (on sign-out), and anything kept unkeyed. */
 export function forgetPerson(userId: string | null): void {
   removeKeys(
     (key) => key.startsWith("otterflo.") && ((userId !== null && (key.endsWith(`@${userId}`) || keyedInside(key, userId))) || isUnkeyedItemKey(key)),
@@ -58,16 +58,18 @@ export function forgetPerson(userId: string | null): void {
 }
 
 function removeKeys(match: (key: string) => boolean): void {
-  try {
-    const storage = globalThis.localStorage;
-    if (!storage) return;
-    const keys: string[] = [];
-    for (let index = 0; index < storage.length; index++) {
-      const key = storage.key(index);
-      if (key !== null && match(key)) keys.push(key);
+  for (const where of ["localStorage", "sessionStorage"] as const) {
+    try {
+      const storage = globalThis[where];
+      if (!storage) continue;
+      const keys: string[] = [];
+      for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index);
+        if (key !== null && match(key)) keys.push(key);
+      }
+      for (const key of keys) storage.removeItem(key);
+    } catch {
+      // Storage off: nothing was kept.
     }
-    for (const key of keys) storage.removeItem(key);
-  } catch {
-    // Storage off: nothing was kept.
   }
 }

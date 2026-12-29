@@ -169,6 +169,51 @@ describe('a chat run’s events as a reader sees them', () => {
     expect(forOwner.view(after).data).toEqual({ messageId: 'm2', text: 'Finance closes on the 3rd.' });
   });
 
+  it("hides what follows the words of a chat the reader can't read, until it is known that they can", () => {
+    // contracts/memory.md, "Hidden parts"; contracts/agent-runs.md, "What a message is about".
+    const told = event('recall.used', { roots: [], chats: ['c1'] });
+    const after = event('message.completed', { messageId: 'm2', text: 'It says to ship on Friday.' });
+    const post = event('post.created', { messageId: 'm3', source: 'post', text: 'Ship on Friday.', attachments: [], roots: [] });
+    const view = new RunEventsView(member, []);
+    expect(view.view(event('message.completed', { messageId: 'm1', text: 'Reading.' })).data).toEqual({ messageId: 'm1', text: 'Reading.' });
+    expect(view.view(told).data).toEqual({});
+    expect(view.chatsUsed()).toEqual(['c1']);
+    // Nobody said which chats they can read: hidden.
+    expect(view.view(after).data).toEqual({ messageId: 'm2', hidden: true, sources: [ANOTHER_CHAT], dataSources: [] });
+    expect(view.view(post).data).toEqual({ messageId: 'm3', source: 'post', hidden: true, sources: [ANOTHER_CHAT], dataSources: [] });
+    expect(view.contentHidden()).toBe(true);
+    view.setReadableChats(new Set(['c2']));
+    expect(view.view(after).data).toMatchObject({ hidden: true, sources: [ANOTHER_CHAT] });
+    view.setReadableChats(new Set(['c1']));
+    expect(view.view(after).data).toEqual({ messageId: 'm2', text: 'It says to ship on Friday.' });
+    expect(view.contentHidden()).toBe(false);
+    // A task run's readers: none of its parts are hidden for a chat it was given words of.
+    view.setReadableChats('all');
+    view.view(event('recall.used', { roots: [], chats: ['c9'] }));
+    expect(view.view(after).data).toEqual({ messageId: 'm2', text: 'It says to ship on Friday.' });
+    // With a folder too, both, in the order they were used; a chat is no folder of the run's.
+    view.setReadableChats(new Set());
+    view.view(event('recall.used', { roots: [FINANCE], chats: [] }));
+    expect(view.view(after).data).toMatchObject({ hidden: true, sources: [ANOTHER_CHAT, 'Finance'] });
+    expect(view.usedRoots()).toEqual([FINANCE]);
+  });
+
+  it('hides the cards that come after the words of such a chat too, and all that a run says that was given them at its start', () => {
+    const card = (id: string) => event('approval.requested', { roots: [], approval: { id, tool: 'write_file', title: 'Save Friday.md', details: 'It says to ship on Friday.', input: { path: '/General/Friday.md' }, status: 'pending', requestedFor: 'u1' } });
+    const title = (view: RunEventsView, id: string) => (view.view(card(id)).data.approval as { title?: string; hidden?: boolean }).title ?? 'hidden';
+    const view = new RunEventsView(member, []);
+    expect(title(view, 'a1')).toBe('Save Friday.md');
+    view.view(event('recall.used', { roots: [], chats: ['c1'] }));
+    expect(title(view, 'a2')).toBe('hidden');
+    view.setReadableChats(new Set(['c1']));
+    expect(title(view, 'a3')).toBe('Save Friday.md');
+    // Told from its start, as a run that carries on one that was: everything it says and asks for.
+    const moved = new RunEventsView(member, []);
+    moved.useChats(['c1']);
+    expect(title(moved, 'a4')).toBe('hidden');
+    expect(moved.view(event('message.completed', { messageId: 'm1', text: 'On Friday.' })).data).toEqual({ messageId: 'm1', hidden: true, sources: [ANOTHER_CHAT], dataSources: [] });
+  });
+
   it('counts the folders its workspace map showed as used from its start, and never sends them on', () => {
     // contracts/chat-sharing.md, "The workspace map": `run.started` carries the map's roots.
     const run = { id: 'r1', summary: null, error: null, changedFiles: [], conflicts: [] } as unknown as RunDto;
@@ -259,6 +304,13 @@ describe('a chat run’s events as a reader sees them', () => {
       shown(event('run.finished', { status: 'finished', summary: 'Revenue was up 12%.', usage: { inputTokens: 1, outputTokens: 1, costCents: 0 }, changedFiles: ['/General/summary.md', '/Finance/q4.md'], conflicts: [] })),
     ).toEqual({ status: 'finished', summary: null, usage: { inputTokens: 1, outputTokens: 1, costCents: 0 }, changedFiles: ['/General/summary.md'], conflicts: [], hidden: true, sources: ['Finance'], dataSources: [] });
     expect(view.usedRoots()).toEqual([GENERAL, FINANCE, DESIGN]);
+  });
+
+  it("says nothing of what a hidden card would give a routine (contracts/routines.md, \"A routine's own rules\")", () => {
+    const approval = { id: 'a1', tool: 'update_routine', title: 'Raise the limits of “Payroll check”', input: { id: 'r1' }, status: 'pending', routine: { id: 'r1', raises: ['mode'] } };
+    const card = event('approval.requested', { approval, roots: [FINANCE] });
+    expect(new RunEventsView(member, []).view(card).data).toEqual({ approval: { id: 'a1', status: 'pending', hidden: true, sources: ['Finance'], dataSources: [] } });
+    expect(new RunEventsView(owner, []).view(card).data).toEqual({ approval });
   });
 
   it("hides the agent's thinking and plan where its words would be, and a shown step's paths the reader can't open", () => {
@@ -1060,5 +1112,19 @@ describe('"Done · Undo" lines in a shared chat (contracts/chat-sharing.md, "Hid
     expect(new RunEventsView(member, []).view(general).data).toEqual(general.data);
     const guide = event('action.done', { tool: 'update_instructions', text: "Changed the workspace's Guide", path: null, undo: null });
     expect(new RunEventsView(member, []).view(guide).data).toEqual(guide.data);
+  });
+
+  it('names a routine a line is about for whoever may open it, and hides the line from everyone else', () => {
+    const item = { kind: 'routine', id: '5f0c2a7e-1b3d-4c5e-8f9a-0b1c2d3e4f5a', change: 'changed' };
+    const changed = event('action.done', { tool: 'update_routine', text: 'Changed a routine', path: null, undo: null, item });
+    expect(new RunEventsView(member, []).view(changed, 'Weekly bug digest').data).toEqual({ ...changed.data, item: { ...item, name: 'Weekly bug digest' } });
+    // No name: they can't open it, it is gone, or nobody could tell. The three read the same, an owner's too.
+    for (const reader of [member, owner]) {
+      expect(new RunEventsView(reader, []).view(changed).data).toEqual({ tool: 'update_routine', hidden: true });
+      expect(new RunEventsView(reader, []).view(changed, '').data).toEqual({ tool: 'update_routine', hidden: true });
+    }
+    // Stored by a version that knows more kinds: hidden, never sent as it is.
+    const later = event('action.done', { tool: 'update_agent', text: 'Changed an agent', path: null, undo: null, item: { kind: 'agent', id: 'a-1', change: 'changed' } });
+    expect(new RunEventsView(owner, []).view(later).data).toEqual({ tool: 'update_agent', hidden: true });
   });
 });

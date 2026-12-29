@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Input } from "@otterflo/ui/components/input";
-import { Spinner } from "@otterflo/ui/components/spinner";
-import { Alert02Icon, ArrowUpRight01Icon, Download04Icon, GoogleIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { Alert02Icon, Download04Icon, GoogleIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { OutLink } from "@/features/cloud/cloud-bits";
+import { SettingsRow } from "@/features/settings/settings-page";
 import { AgentLogo } from "@/lib/agents";
 import { ANTIGRAVITY_ID, ANTIGRAVITY_NOTICE, type AntigravityRow } from "./mac-runs";
 
@@ -23,20 +24,6 @@ export interface AntigravityActions {
 }
 
 type Pending = "turnOn" | "install" | "signIn" | "code" | "cancel";
-
-function Words({ title, mark, children }: { title: string; mark: boolean; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-      <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-        {mark ? <AgentLogo agent={{ id: ANTIGRAVITY_ID, logo: ANTIGRAVITY_ID }} size={14} /> : null}
-        {title}
-      </span>
-      {children}
-    </div>
-  );
-}
-
-const ROW = "flex items-center gap-3 border-t border-border py-3 pr-4 pl-[58px]";
 
 export function AntigravitySetupRow({
   row,
@@ -61,85 +48,71 @@ export function AntigravitySetupRow({
     void action().finally(() => setPending(null));
   };
   const off = busy || pending !== null;
+  const step = (description: ReactNode, control: ReactNode) => (
+    <SettingsRow
+      icon={mark ? <AgentLogo agent={{ id: ANTIGRAVITY_ID, logo: ANTIGRAVITY_ID }} size={20} /> : undefined}
+      label={row.title}
+      description={description}
+      height={52}
+      controlWidth="auto"
+      textWidth={280}
+    >
+      {control}
+    </SettingsRow>
+  );
 
   if (row.step === "off") {
-    return (
-      <div className={ROW}>
-        <Words title={row.title} mark={mark}>
-          {notice ? (
-            <span role="note" className="flex items-start gap-1.5 text-xs text-muted-foreground">
-              <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="mt-px size-3.5 shrink-0 text-warning" />
-              <span>{ANTIGRAVITY_NOTICE}</span>
-            </span>
-          ) : (
-            <span className="text-xs text-muted-foreground">{row.detail}</span>
-          )}
-        </Words>
-        {notice ? (
-          <span className="flex shrink-0 items-center gap-1.5">
-            <Button size="sm" variant="ghost" onClick={() => setNotice(false)}>
+    return notice
+      ? step(
+          <span role="note" className="flex items-start gap-1.5 pt-0.5 text-foreground">
+            <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+            <span>{ANTIGRAVITY_NOTICE}</span>
+          </span>,
+          <span className="flex items-center gap-2">
+            <Button variant="ghost" onClick={() => setNotice(false)}>
               Cancel
             </Button>
-            <Button size="sm" loading={pending === "turnOn"} disabled={off || !actions.turnOn} onClick={() => call("turnOn", actions.turnOn)}>
+            <Button variant="outline" loading={pending === "turnOn"} disabled={off || !actions.turnOn} onClick={() => call("turnOn", actions.turnOn)}>
               Turn on
             </Button>
-          </span>
-        ) : (
-          <Button size="sm" variant="outline" disabled={off || !actions.turnOn} onClick={() => setNotice(true)}>
+          </span>,
+        )
+      : step(
+          row.detail,
+          <Button variant="outline" disabled={off || !actions.turnOn} onClick={() => setNotice(true)}>
             Turn on…
-          </Button>
-        )}
-      </div>
-    );
+          </Button>,
+        );
   }
 
   if (row.step === "install") {
     const installing = row.installing || pending === "install";
-    return (
-      <div className={ROW}>
-        <Words title={row.title} mark={mark}>
-          <span className="text-xs text-muted-foreground">{row.detail}</span>
-        </Words>
-        <Button size="sm" variant={row.problem ? "outline" : "default"} disabled={off || installing || !actions.install} onClick={() => call("install", actions.install)}>
-          {installing ? (
-            <Spinner variant="current" data-icon="inline-start" className="size-3.5" />
-          ) : (
-            <HugeiconsIcon icon={Download04Icon} strokeWidth={1.75} data-icon="inline-start" />
-          )}
-          {installing ? "Installing…" : row.action}
-        </Button>
-      </div>
+    return step(
+      row.detail,
+      <Button variant="outline" loading={installing} disabled={off || !actions.install} onClick={() => call("install", actions.install)}>
+        <HugeiconsIcon icon={Download04Icon} strokeWidth={1.75} data-icon="inline-start" />
+        {installing ? "Installing…" : row.action}
+      </Button>,
     );
   }
 
   if (!row.code) {
-    const starting = row.busy || pending === "signIn";
-    return (
-      <div className={ROW}>
-        <Words title={row.title} mark={mark}>
-          <span className="text-xs text-muted-foreground">{row.detail}</span>
-        </Words>
-        <Button size="sm" variant={row.problem ? "outline" : "default"} disabled={off || starting || !actions.signIn} onClick={() => call("signIn", actions.signIn)}>
-          {starting ? (
-            <Spinner variant="current" data-icon="inline-start" className="size-3.5" />
-          ) : (
-            <HugeiconsIcon icon={GoogleIcon} strokeWidth={1.75} data-icon="inline-start" />
-          )}
-          {row.action}
-        </Button>
-      </div>
+    return step(
+      row.detail,
+      <Button variant="outline" loading={row.busy || pending === "signIn"} disabled={off || !actions.signIn} onClick={() => call("signIn", actions.signIn)}>
+        <HugeiconsIcon icon={GoogleIcon} strokeWidth={1.75} data-icon="inline-start" />
+        {row.action}
+      </Button>,
     );
   }
 
   const verifying = row.state === "verifying" || pending === "code";
   const typed = code.trim();
-  return (
-    <div className="flex flex-col gap-2.5 border-t border-border py-3 pr-4 pl-[58px]">
-      <Words title={row.title} mark={mark}>
-        <span className="text-xs text-muted-foreground">{row.detail}</span>
-      </Words>
+  return step(
+    <>
+      {row.detail}
       <form
-        className="flex flex-wrap items-center gap-1.5"
+        className="mt-2 mb-1 flex flex-wrap items-center gap-2"
         onSubmit={(event) => {
           event.preventDefault();
           const send = actions.sendCode;
@@ -150,27 +123,21 @@ export function AntigravitySetupRow({
           autoFocus
           value={code}
           onChange={(event) => setCode(event.target.value)}
-          disabled={verifying}
+          readOnly={verifying}
           placeholder="Paste the code"
           aria-label="The code Google shows"
           autoComplete="off"
           spellCheck={false}
-          className="h-6 w-[260px] rounded-sm px-2 text-xs"
+          className="w-[260px] max-w-full"
         />
-        <Button type="submit" size="sm" disabled={!typed || verifying || off || !actions.sendCode}>
-          {verifying ? <Spinner variant="current" data-icon="inline-start" className="size-3.5" /> : null}
+        <Button type="submit" variant="outline" loading={verifying} disabled={!typed || off || !actions.sendCode}>
           Finish sign-in
         </Button>
-        <Button type="button" size="sm" variant="ghost" disabled={pending !== null || !actions.cancelSignIn} onClick={() => call("cancel", actions.cancelSignIn)}>
+        <Button type="button" variant="ghost" disabled={pending !== null || !actions.cancelSignIn} onClick={() => call("cancel", actions.cancelSignIn)}>
           Cancel
         </Button>
-        {row.url ? (
-          <a href={row.url} target="_blank" rel="noreferrer" className="ml-auto flex shrink-0 items-center gap-1 text-xs font-medium text-link hover:underline">
-            Open the page again
-            <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
-          </a>
-        ) : null}
       </form>
-    </div>
+    </>,
+    row.url ? <OutLink href={row.url}>Open the page again</OutLink> : null,
   );
 }

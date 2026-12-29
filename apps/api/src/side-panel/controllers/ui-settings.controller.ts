@@ -27,7 +27,8 @@ export class UiSettingsController {
   @Get()
   @ApiOperation({
     summary: 'Your UI settings in a workspace',
-    description: 'The side panel’s section order and collapsed sections, and the file + chat layout, defaults filled in. Signed-in people only.',
+    description:
+      'The side panel’s section order and collapsed sections, the file + chat layout, and the sections taken out of the menu, defaults filled in. Signed-in people only.',
   })
   @ApiOkResponse({ type: UiSettingsDto })
   @ApiForbiddenResponse({ type: ErrorResponse, description: 'Called with an API key or a run token.' })

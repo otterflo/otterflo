@@ -107,12 +107,12 @@ export const runsApi = {
 };
 
 export const runKeys = {
-  /** Apart from the status bar's lists (`chatKeys.activeRuns`), which owners and admins read for everyone. */
+  /** Apart from the lists (`chatKeys.activeRuns`), which owners and admins read for everyone. */
   running: (workspaceId: string) => ["workspaces", workspaceId, "runs", "running"] as const,
 };
 
 /**
- * The Running list. Read every 15 seconds, as the status bar's runs are; between reads each run's
+ * The Running list. Read every 15 seconds; between reads each run's
  * own events keep its row live, and a run that starts or ends here reads the list again at once.
  */
 export const runningQuery = (workspaceId: string) =>

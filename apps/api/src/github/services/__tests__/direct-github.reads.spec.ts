@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Env } from '../../../config/lib/env.js';
 import { ProviderError } from '../../lib/github-provider.js';
+import { fromFork } from '../../lib/merge-cards.js';
 import { DirectGithubProvider } from '../direct-github.provider.js';
 
 const SHA = 'c'.repeat(40);
@@ -34,10 +35,25 @@ describe("the direct provider's reads: REST, kept with ETags, within GitHub's ra
         if (req.headers['if-none-match'] === '"b1"') return send(304, undefined, { etag: '"b1"' });
         return send(200, [{ name: 'main', commit: { sha: SHA } }, { name: 'otterflo/DEV-1-x', commit: { sha: 'd'.repeat(40) } }], { etag: '"b1"' });
       }
+      if (path.startsWith('/repos/acme/orders/pulls?state=open')) {
+        // Of the repo itself, of a fork, and of a fork that is gone.
+        const repos = [{ full_name: 'acme/orders' }, { full_name: 'drew-ellis/orders' }, null];
+        return send(200, repos.map((repo, index) => ({
+          ...{ number: 9 - index, html_url: `https://github.example/acme/orders/pull/${9 - index}`, title: 'Fix', state: 'open', draft: false, merged_at: null },
+          ...{ head: { ref: 'main', sha: 'e'.repeat(40), repo }, base: { ref: 'main', repo: { full_name: 'acme/orders' } }, user: { login: 'drew-ellis' } },
+        })));
+      }
       if (path.startsWith('/repos/acme/app/pulls?state=open')) {
         return send(200, [
           { number: 7, html_url: 'https://github.example/acme/app/pull/7', title: 'Fix', state: 'open', draft: false, merged_at: null, head: { ref: 'sam/fix', sha: 'e'.repeat(40) }, base: { ref: 'main' }, user: { login: 'sam-taylor' }, created_at: '2026-11-27T10:00:00Z', updated_at: '2026-11-27T11:00:00Z' },
         ]);
+      }
+      if (path === '/repos/acme/app/pulls/7') {
+        return send(200, {
+          ...{ number: 7, html_url: 'https://github.example/acme/app/pull/7', title: 'Fix', state: 'open', draft: false, merged_at: null, user: { login: 'sam-taylor' } },
+          ...{ head: { ref: 'sam/fix', sha: 'e'.repeat(40), repo: { full_name: 'acme/app' } }, base: { ref: 'main', repo: { full_name: 'acme/app' } } },
+          ...{ mergeable_state: 'clean', additions: 40, deletions: 8, changed_files: 2, updated_at: '2026-11-27T11:00:00Z' },
+        });
       }
       if (path === `/repos/acme/app/contents/src?ref=${SHA}`) {
         return send(200, [
@@ -107,6 +123,15 @@ describe("the direct provider's reads: REST, kept with ETags, within GitHub's ra
     expect(calls('/app/installations/77/access_tokens')).toHaveLength(1);
   });
 
+  it("tells a fork's pull requests in a list from the repo's own", async () => {
+    const pulls = await provider.listPulls(link, 'acme/orders', 'open', 50);
+    expect(pulls.map((pull) => [pull.number, pull.headRepo, fromFork(pull)])).toEqual([
+      [9, 'acme/orders', false],
+      [8, 'drew-ellis/orders', true],
+      [7, null, true],
+    ]);
+  });
+
   it('reads pull requests, a folder, a file, a commit and a compare', async () => {
     const [pull] = await provider.listPulls(link, 'acme/app', 'open', 50);
     expect(pull).toMatchObject({ number: 7, author: 'sam-taylor', headRef: 'sam/fix', createdAt: '2026-11-27T10:00:00Z' });
@@ -134,6 +159,21 @@ describe("the direct provider's reads: REST, kept with ETags, within GitHub's ra
     expect(await provider.repositories(link, 10)).toEqual([
       { id: '9', repo: 'acme/app', private: true, defaultBranch: 'main', description: 'The store', language: 'TypeScript', pushedAt: '2026-11-27T08:00:00Z' },
     ]);
+  });
+
+  it('reads one pull request with whether it merges and its size, for nobody in particular only while there are calls to spare', async () => {
+    const read = { number: 7, state: 'open', headSha: 'e'.repeat(40), baseRef: 'main', mergeableState: 'clean', additions: 40, deletions: 8, changedFiles: 2, updatedAt: '2026-11-27T11:00:00Z' };
+    expect(await provider.pull(link, 'acme/app', 7, { spare: true })).toMatchObject(read);
+    // This answer says so: many calls are used up, though not all.
+    remaining = 900;
+    expect(await provider.pull(link, 'acme/app', 7, { spare: true })).toMatchObject(read);
+    await expect(provider.pull(link, 'acme/app', 7, { spare: true })).rejects.toMatchObject({ status: 429, transient: true });
+    expect(calls('/repos/acme/app/pulls/7')).toHaveLength(2);
+    // Someone waits for this one.
+    expect(await provider.pull(link, 'acme/app', 7)).toMatchObject(read);
+    remaining = 4000;
+    await provider.pull(link, 'acme/app', 7);
+    expect(await provider.pull(link, 'acme/app', 7, { spare: true })).toMatchObject(read);
   });
 
   it("uses what it kept while the rate limit is used up, and says when it resets otherwise", async () => {

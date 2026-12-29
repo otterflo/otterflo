@@ -4,7 +4,7 @@ import type { TrailEntry } from "@/lib/navigation-trail";
 import { emptyTree, loadTree } from "@/lib/tree/tree-state";
 import { fullTree, node } from "@/test/fixtures";
 import { designOf } from "@/features/files/open-node";
-import { designOrigin, designRedirect, placeOf } from "../routing";
+import { artboardIn, designOrigin, designRedirect, placeOf, validateDesignSearch } from "../routing";
 
 /*
  * A design's address in Design (contracts/web-addresses.md, "Redirects"; contracts/design.md,
@@ -19,6 +19,9 @@ const BRIEF = "1a2b3c4d-1111-4222-8333-444455556666";
 const BRIEF_HEX = "1a2b3c4d111142228333444455556666";
 const OTHER_DESIGN = "9d8c7b6a-2222-4333-8444-555566667777";
 const OTHER_HEX = "9d8c7b6a222243338444555566667777";
+const KIT = "7c6b5a49-3333-4444-8555-666677778888";
+const KIT_HEX = "7c6b5a49333344448555666677778888";
+const TOKENS_HEX = "8d7c6b5a333344448555666677778888";
 const CHAT_HEX = "5e6f7a8b333344448555666677778888";
 
 const tree = loadTree(
@@ -31,6 +34,8 @@ const tree = loadTree(
     node({ id: ARTBOARD, name: "instagram-post.html", parentId: "boards", rootId: "m" }),
     node({ id: OTHER_DESIGN, name: "Launch ads.design", kind: "folder", parentId: "m", rootId: "m" }),
     node({ id: BRIEF, name: "Brief.md", parentId: "m", rootId: "m" }),
+    node({ id: KIT, name: "Tide brand", kind: "folder", parentId: "m", rootId: "m" }),
+    node({ id: "8d7c6b5a-3333-4444-8555-666677778888", name: "tokens.json", parentId: KIT, rootId: "m" }),
   ]),
 );
 
@@ -54,10 +59,32 @@ describe("where a Design address belongs", () => {
     expect(pathIn("acme", designRedirect(tree, `brief-${BRIEF_HEX}`)!)).toBe(`/w/acme/files/brief-${BRIEF_HEX}`);
   });
 
+  it("shows a brand kit at its own address, and a file in it as the file it is", () => {
+    expect(designRedirect(tree, `tide-brand-${KIT_HEX}`)).toBeNull();
+    expect(pathIn("acme", designRedirect(tree, KIT)!)).toBe(`/w/acme/design/tide-brand-${KIT_HEX}`);
+    expect(pathIn("acme", designRedirect(tree, `tokens-${TOKENS_HEX}`)!)).toBe(`/w/acme/files/tokens-json-${TOKENS_HEX}`);
+  });
+
   it("leaves an address the tree has nothing for to say so, never a 404", () => {
     expect(designRedirect(tree, `gone-${CHAT_HEX}`)).toBeNull();
     expect(designRedirect(tree, "social-posts")).toBeNull();
     expect(designRedirect(tree, undefined)).toBeNull();
+  });
+});
+
+describe("the artboard an address asks for", () => {
+  it("is the one whose file it named, before it became the design's", () => {
+    expect(artboardIn(tree, `instagram-post-${ARTBOARD_HEX}`)).toBe(ARTBOARD);
+    expect(artboardIn(tree, `social-posts-${DESIGN_HEX}`)).toBeNull();
+    expect(artboardIn(tree, `brief-${BRIEF_HEX}`)).toBeNull();
+    expect(artboardIn(tree, undefined)).toBeNull();
+  });
+
+  it("is an artboard's id, or its file's, and nothing else", () => {
+    expect(validateDesignSearch({ artboard: "k3f9x2ab" })).toEqual({ artboard: "k3f9x2ab" });
+    expect(validateDesignSearch({ artboard: ARTBOARD })).toEqual({ artboard: ARTBOARD });
+    expect(validateDesignSearch({ artboard: "<b>", chat: "new" })).toEqual({ artboard: undefined });
+    expect(validateDesignSearch({ artboard: 4 })).toEqual({ artboard: undefined });
   });
 });
 
@@ -78,7 +105,7 @@ describe("the way back", () => {
     expect(designOrigin(trail, here)).toEqual({ href: "/w/acme", kind: "files", label: "Home" });
   });
 
-  it("goes back to the design in Files, where Open in Design was pressed", () => {
+  it("goes back to the design in Files, where Open in Designs was pressed", () => {
     const inFiles = `/w/acme/files/social-posts-${DESIGN_HEX}?chat=${CHAT_HEX}`;
     expect(designOrigin([entry("/w/acme"), entry(inFiles), entry(designPage)], here)).toEqual({ href: inFiles, kind: "files", label: "Home" });
     // A file inside it, opened as itself in Files (the problem bar's link), is a page of Files too.

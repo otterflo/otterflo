@@ -49,7 +49,7 @@ The script's last line says to add model keys to `/etc/otterflo-runner/env`. Tho
 1. In Otterflo, open Plugins and choose **Connect** on Postgres. Under **Connect from**, pick **From your network**, which comes first on app.otterflo.com. **From the internet** is for a database with a public address: a private one typed there, or refused when checked, leads back here.
 2. **Runner:** pick the runner. While the workspace has none, the page shows the install command from above and waits; once the runner connects, it is picked for you. **Install the runner on another machine** shows the command again, for a database the first runner can't reach.
 3. **Database:** the address as the runner reaches it, without a password, such as `postgresql://otterflo_reader@db.internal:5432/prod?sslmode=require`.
-4. **Mount it in a team folder:** the team folder, and the name in the tree. Whoever can read the folder can query the database.
+4. **Put it in a team folder:** the team folder, and the database's **Name**. Whoever can open the folder can use the database.
 5. **Put this on db-box:** choose **Save it to get its id**, then **Copy**. Put the entry in the runner's sources file, `/var/lib/otterflo-runner/sources.json` for a runner the script installed. The `otterflo-runner` user must be able to read it. One file holds every database the runner serves, each under its id, and edits apply at once.
 
    ```json
@@ -79,13 +79,14 @@ Use a login that can only read. **Setup script**, beside the entry, copies SQL t
 - **Masking per audience.** Each person, and each agent working for them, sees only the columns their audience may. The runner refuses hidden columns and masks masked ones before anything leaves it.
 - **Checked releases.** The script and `otterflo-runner update` install a release only after its SHA-256 and its signature from Otterflo's release key check out.
 - **Its own system user.** The service runs as `otterflo-runner`, with systemd's protections. That user is in the `docker` group, which is root on that machine.
-- **Removing it stops it.** Settings › Runners (or **Runners** in the Plugins side panel) › the runner › **Remove…**: its token stops working at once, its runs end, and its databases are unreachable until you give them another runner.
+- **Removing it stops it.** Settings › Runners (or **Runners** in the Plugins side panel) › the runner › **···** › **Remove**: its token stops working at once, its runs end, and its databases are unreachable until you give them another runner.
 
 ## Other ways to run it
 
-Without systemd, or in a container: Settings › Runners › **Add runner** shows a token once and the commands to start the runner with it, `docker run … otterflo-runner remote` among them. `sudo otterflo-runner login --token-file <file>` signs an installed runner in with such a token instead of a code.
+Without systemd, or in a container: Settings › Runners › **Add a runner** shows a token once and the commands to start the runner with it, `docker run … otterflo-runner remote` among them. `sudo otterflo-runner login --token-file <file>` signs an installed runner in with such a token instead of a code.
 
 ## Updates and checks
 
-- The daily check updates the runner once no run is going. `sudo otterflo-runner update` updates it now, and `--check` only says whether there is a newer release. Settings › Runners says when a runner needs an update.
+- The daily check updates the runner once no run is going. `sudo otterflo-runner update` updates it now, and `--check` only says whether there is a newer release. The list in Settings › Runners says when a runner needs an update, and which are online.
+- A runner's own page says what it serves (agents, model keys, databases, whether Docker answers) and shows its newest runs. **Rename** and **Remove** are in its **···** menu.
 - `sudo otterflo-runner doctor` checks Docker, the network to Otterflo, disk space, the images, the token and the service, and prints a fix for each problem it finds. It changes nothing.

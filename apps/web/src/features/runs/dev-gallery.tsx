@@ -1,30 +1,26 @@
 import { useState, type ReactNode } from "react";
+import { Button } from "@otterflo/ui/components/button";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
-import { KeepBar } from "@otterflo/ui/components/keep-bar";
 import { SEA_SIZES, type SeaSize } from "@otterflo/ui/lib/halftone-sea";
 import { Sheet, SheetContent } from "@otterflo/ui/components/sheet";
 import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
-import type { TreeNode } from "@/lib/tree/tree-state";
 import { applyRunEvents, emptyRunState, withRun, type RunState } from "@/features/chats/run-state";
 import { parseRunEvent, type Run, type RunEvent } from "@/features/chats/run-types";
 import { RunView } from "@/features/chats/run-view";
 import { FixWithAgentView } from "@/features/fixes/fix-with-agent";
 import { BoardPair, Specimen, Stage } from "@/routes/dev/gallery-kit";
 import type { ActiveRunEntry } from "./api";
-import { KeepAllFiles } from "./keep-all-files";
 import { WaitingLine } from "./run-bits";
 import { endTitle, type RunEndNotice } from "./run-end";
 import { RunEndToastView } from "./run-end-toast";
-import { rememberRunName } from "./run-names";
-import { RunSheetPanel, RunSheetReviewFooter, runSheetModel, StopRunButton } from "./run-sheet";
+import { RunSheetPanel, runSheetModel, StopRunButton } from "./run-sheet";
 import { runningRow, runningSummary, type RunningRow } from "./running";
-import { RunningItemView, RunningPopoverView } from "./running-popover";
-import { groupReviewFiles, type ReviewFile } from "./to-review";
+import { AgentsAtWorkView, RunningPopoverView } from "./running-popover";
 
 /*
- * Development only (`/dev/running`, registered only in dev builds): the activity bar's Running
- * item, its popover (empty, working, waiting, many, with To review), the run sheet (working,
- * ended fixed, ended unfixed), the end-of-run toast, a file's Keep bar with Keep all, and the
+ * Development only (`/dev/running`, registered only in dev builds): the button for agents at work,
+ * its list (empty, working, waiting, many), the run sheet (working,
+ * ended fixed, ended unfixed), the end-of-run toast, a file's fix button, and the
  * halftone sea at every size (working, done, with progress), with
  * made-up runs, light and dark, for review and screenshots. The screens read the API.
  */
@@ -97,39 +93,6 @@ const QUEUED = entry({ id: "run-queued", kind: "task", title: "Clean up the part
 const rowsOf = (entries: ActiveRunEntry[]): RunningRow[] =>
   entries.map((each) => runningRow(each, null, ALEX.userId)).filter((row): row is RunningRow => row !== null);
 
-const node = (id: string, path: string, runId: string | null, agent = OTTERFLO, version = 4): TreeNode => ({
-  id,
-  parentId: "folder",
-  rootId: "root",
-  kind: "file",
-  name: path.split("/").at(-1)!,
-  path,
-  version,
-  mediaType: path.endsWith(".md") ? "text/markdown" : path.endsWith(".html") ? "text/html" : "application/json",
-  updatedAt: ago(30),
-  updatedBy: { userId: ALEX.userId, name: ALEX.name, agent, runId },
-});
-const reviewFile = (tree: TreeNode): ReviewFile => ({
-  nodeId: tree.id,
-  node: tree,
-  name: tree.name,
-  path: tree.path,
-  version: tree.version ?? 1,
-  agent: tree.updatedBy.agent!,
-  runId: tree.updatedBy.runId ?? null,
-  device: null,
-  updatedAt: tree.updatedAt,
-});
-const FIX_FILES = [reviewFile(node("n-ad", AD_PATH, "run-fixed"))];
-const TASK_FILES = [
-  reviewFile(node("n-emails", "/Marketing/Spring launch/emails.md", "run-done", CLAUDE)),
-  reviewFile(node("n-subjects", "/Marketing/Spring launch/subject lines.md", "run-done", CLAUDE)),
-  reviewFile(node("n-plan", "/Marketing/Spring launch/project.md", "run-done", CLAUDE)),
-];
-rememberRunName("run-fixed", { title: "Fixing Instagram feed ad 4:5", kind: "fix" });
-rememberRunName("run-done", { title: "MKT-12 Draft launch emails", kind: "task" });
-const GROUPS = groupReviewFiles([...FIX_FILES, ...TASK_FILES]);
-
 // A fix run, from made-up events -------------------------------------------------------------------
 
 const fixRun = (status: Run["status"], extra: Partial<Run> = {}): Run => ({
@@ -193,13 +156,13 @@ const UNFIXED = stateOf(fixRun("finished", { finishedAt: ago(5) }), [
 ]);
 
 function Popover({ children }: { children: ReactNode }) {
-  return <div className="w-[400px] rounded-xl border border-foreground/10 bg-popover text-sm text-popover-foreground shadow-popover">{children}</div>;
+  return <div className="w-[400px] rounded-xl border border-line-raised bg-popover text-sm text-popover-foreground shadow-popover">{children}</div>;
 }
 
-function PopoverState({ rows, groups }: { rows: RunningRow[]; groups: typeof GROUPS }) {
+function PopoverState({ rows }: { rows: RunningRow[] }) {
   return (
     <Popover>
-      <RunningPopoverView rows={rows} groups={groups} now={NOW} onOpen={() => {}} onStop={() => {}} onKeepAll={() => {}} onRewindAll={() => {}} onOpenFile={() => {}} />
+      <RunningPopoverView rows={rows} now={NOW} onOpen={() => {}} onStop={() => {}} />
     </Popover>
   );
 }
@@ -210,17 +173,15 @@ function ItemBoard() {
   return (
     <div className="flex items-end gap-6">
       {[
-        { label: "Nothing (hidden)", summary: runningSummary([], 0) },
-        { label: "Review only", summary: runningSummary([], 4) },
-        { label: "Working", summary: runningSummary(working, 0) },
-        { label: "Waiting", summary: runningSummary(waiting, 0) },
-        { label: "+4 to review", summary: runningSummary(working, 4) },
-        { label: "Many", summary: { running: 128, waiting: 0, toReview: 0 } },
-        { label: "Open", summary: runningSummary(waiting, 4), open: true },
+        { label: "None (no button)", summary: runningSummary([]) },
+        { label: "Working", summary: runningSummary(working) },
+        { label: "One waits for you", summary: runningSummary(waiting) },
+        { label: "Many", summary: { running: 128, waiting: 0 } },
+        { label: "A lead, waiting for its subagents", summary: { running: 0, waiting: 0, leads: 1 } },
       ].map((one) => (
         <Specimen key={one.label} label={one.label}>
-          <div className="flex w-[60px] justify-center rounded-lg bg-sidebar py-2">
-            <RunningItemView summary={one.summary} open={one.open} />
+          <div className="flex h-10 w-[70px] items-center justify-center rounded-lg bg-sidebar">
+            <AgentsAtWorkView summary={one.summary} />
           </div>
         </Specimen>
       ))}
@@ -232,22 +193,22 @@ function PopoverBoard() {
   return (
     <div className="flex flex-col gap-6">
       <Specimen label="Empty">
-        <PopoverState rows={[]} groups={[]} />
+        <PopoverState rows={[]} />
       </Specimen>
       <Specimen label="Working">
-        <PopoverState rows={rowsOf([FIX, TASK])} groups={[]} />
+        <PopoverState rows={rowsOf([FIX, TASK])} />
       </Specimen>
       <Specimen label="Waiting for you">
-        <PopoverState rows={rowsOf([WAITING, FIX])} groups={GROUPS.slice(0, 1)} />
+        <PopoverState rows={rowsOf([WAITING, FIX])} />
       </Specimen>
-      <Specimen label="Many, with changes to review">
-        <PopoverState rows={rowsOf([WAITING, FIX, TASK, ROUTINE, QUEUED])} groups={GROUPS} />
+      <Specimen label="Many">
+        <PopoverState rows={rowsOf([WAITING, FIX, TASK, ROUTINE, QUEUED])} />
       </Specimen>
     </div>
   );
 }
 
-function SheetState({ state, files = [] }: { state: RunState; files?: ReviewFile[] }) {
+function SheetState({ state }: { state: RunState }) {
   const model = runSheetModel({ target: { runId: state.runId, path: AD_PATH }, state, entry: null, viewerId: ALEX.userId, now: NOW });
   return (
     <Stage height={620}>
@@ -276,7 +237,7 @@ function SheetState({ state, files = [] }: { state: RunState; files?: ReviewFile
                   <StopButton />
                 </>
               ) : (
-                <RunSheetReviewFooter files={files} onKeepAll={() => {}} onRewindAll={() => {}} links={<span className="text-xs text-muted-foreground">Nothing changed</span>} />
+                <Button variant="outline">Open Instagram feed ad 4:5</Button>
               )
             }
           />
@@ -297,8 +258,8 @@ function SheetBoard() {
       <Specimen label="Working">
         <SheetState state={WORKING} />
       </Specimen>
-      <Specimen label="Ended, fixed: its change waits for Keep">
-        <SheetState state={FIXED} files={FIX_FILES} />
+      <Specimen label="Ended, fixed">
+        <SheetState state={FIXED} />
       </Specimen>
       <Specimen label="Ended, couldn't fix it">
         <SheetState state={UNFIXED} />
@@ -309,7 +270,7 @@ function SheetBoard() {
 
 const notice = (outcome: RunEndNotice["outcome"], reason: string | null = null): RunEndNotice => {
   const run = { kind: "fix" as const, title: "Fixing Instagram feed ad 4:5", path: AD_PATH, taskId: null, agentName: "Otterflo" };
-  return { runId: "run-fixed", kind: "fix", outcome, title: endTitle(run, outcome), reason, agentName: "Otterflo", changedFiles: outcome === "fixed" ? [AD_PATH] : [], chatId: null, taskId: null, path: AD_PATH, runTitle: run.title };
+  return { runId: "run-fixed", kind: "fix", outcome, title: endTitle(run, outcome), reason, agentId: "otterflo", agentName: "Otterflo", changedFiles: outcome === "fixed" ? [AD_PATH] : [], chatId: null, taskId: null, path: AD_PATH, where: null, runTitle: run.title };
 };
 
 function Toast({ children }: { children: ReactNode }) {
@@ -321,30 +282,32 @@ function EndBoard() {
     ...notice("finished"),
     runId: "run-done",
     kind: "task",
-    title: endTitle({ kind: "task", title: "Draft launch emails", taskId: "MKT-12", agentName: "Claude Code" }, "finished"),
+    title: endTitle({ kind: "task", title: "Draft launch emails", taskId: "MKT-12", agentName: "Claude Code" }, "finished", ["emails.md", "subject lines.md", "project.md"]),
+    where: "MKT-12 Draft launch emails",
+    agentId: "claude-code",
     path: null,
     taskId: "MKT-12",
   };
   return (
     <div className="flex flex-col gap-6">
-      <Specimen label="Fixed, its change waits">
+      <Specimen label="Fixed">
         <Toast>
-          <RunEndToastView notice={notice("fixed")} waiting={FIX_FILES} onOpen={() => {}} onKeepAll={() => {}} onRewindAll={() => {}} />
+          <RunEndToastView notice={notice("fixed")} onOpen={() => {}} />
         </Toast>
       </Specimen>
       <Specimen label="Couldn't fix it">
         <Toast>
-          <RunEndToastView notice={notice("unfixed", UNFIXED_SENTENCE)} waiting={[]} onOpen={() => {}} onKeepAll={() => {}} onRewindAll={() => {}} />
+          <RunEndToastView notice={notice("unfixed", UNFIXED_SENTENCE)} onOpen={() => {}} />
         </Toast>
       </Specimen>
       <Specimen label="Its words link a file and a page: links, not markup">
         <Toast>
-          <RunEndToastView notice={notice("unfixed", LINKED_SENTENCE)} waiting={[]} onOpen={() => {}} onKeepAll={() => {}} onRewindAll={() => {}} onGo={() => {}} />
+          <RunEndToastView notice={notice("unfixed", LINKED_SENTENCE)} onOpen={() => {}} onGo={() => {}} />
         </Toast>
       </Specimen>
       <Specimen label="A task run that changed three files">
         <Toast>
-          <RunEndToastView notice={taskNotice} waiting={TASK_FILES} onOpen={() => {}} onKeepAll={() => {}} onRewindAll={() => {}} />
+          <RunEndToastView notice={taskNotice} onOpen={() => {}} />
         </Toast>
       </Specimen>
     </div>
@@ -352,36 +315,23 @@ function EndBoard() {
 }
 
 function FileBoard() {
-  const group = GROUPS.find((each) => each.runId === "run-done")!;
   return (
-    <div className="flex flex-col gap-6">
-      <Specimen label="The fix bar while the run goes: it opens the run">
-        <div className="flex items-center gap-2">
-          <FixWithAgentView state={{ phase: "idle" }} onFix={() => {}} variant="ghost" size="sm" />
-          <FixWithAgentView state={{ phase: "fixing", runId: "run-fixed" }} onFix={() => {}} onOpenRun={() => {}} variant="ghost" size="sm" />
-        </div>
-      </Specimen>
-      <Specimen label="A file's Keep bar, when the same run changed other files">
-        <KeepBar
-          count={3}
-          onPrevious={() => {}}
-          onNext={() => {}}
-          onRewind={() => {}}
-          onKeep={() => {}}
-          extra={<KeepAllFiles group={group} currentId="n-emails" onKeepAll={() => {}} onOpenFile={() => {}} />}
-        />
-      </Specimen>
-    </div>
+    <Specimen label="The fix bar while the run goes: it opens the run">
+      <div className="flex items-center gap-2">
+        <FixWithAgentView state={{ phase: "idle" }} onFix={() => {}} variant="ghost" size="sm" />
+        <FixWithAgentView state={{ phase: "fixing", runId: "run-fixed" }} onFix={() => {}} onOpenRun={() => {}} variant="ghost" size="sm" />
+      </div>
+    </Specimen>
   );
 }
 
 /** The halftone sea at every size, working and done, and with the tide at its steps. */
 function SeaBoard() {
-  const sizes: SeaSize[] = ["glyph", "icon", "row", "header", "frame"];
+  const sizes: SeaSize[] = ["glyph", "row", "header", "frame"];
   return (
     <div className="flex flex-col gap-6">
       {(["working", "done"] as const).map((state) => (
-        <Specimen key={state} label={state === "working" ? "Working: blue, moving" : "Done: flat, still, gray"}>
+        <Specimen key={state} label={state === "working" ? "Working: the main color, moving" : "Done: flat, still, gray"}>
           <div className="flex items-end gap-6">
             {sizes.map((size) => (
               <div key={size} className="flex flex-col items-start gap-1.5 text-xs text-muted-foreground">
@@ -414,17 +364,17 @@ export function RunningGallery() {
     <ActiveWorkspaceContext value={ACTIVE}>
       <div className="min-h-svh bg-muted/40 px-8 py-8">
         <div className="mx-auto flex max-w-[1080px] flex-col gap-10">
-          <h1 className="text-lg font-semibold">Running, the run sheet and Keep all: every state</h1>
+          <h1 className="text-lg font-semibold">Agents at work and the run sheet: every state</h1>
           <div data-shot="item">
             <BoardPair
               id="item"
               number="01"
-              title="The Running item: one badge, the runs at work, amber when one waits for you (to review shows in the popover only)"
+              title="Agents at work: the button in the workspace row, its number amber when one waits for you"
               board={ItemBoard}
             />
           </div>
           <div data-shot="popover">
-            <BoardPair id="popover" number="02" title="The Running popover" board={PopoverBoard} />
+            <BoardPair id="popover" number="02" title="Its list" board={PopoverBoard} />
           </div>
           <div data-shot="sheet">
             <BoardPair id="sheet" number="03" title="The run sheet" board={SheetBoard} />
@@ -433,7 +383,7 @@ export function RunningGallery() {
             <BoardPair id="toast" number="04" title="When a run ends" board={EndBoard} />
           </div>
           <div data-shot="file">
-            <BoardPair id="file" number="05" title="In the file: the fix bar and Keep all" board={FileBoard} />
+            <BoardPair id="file" number="05" title="In the file: the fix button" board={FileBoard} />
           </div>
           <div data-shot="sea">
             <BoardPair id="sea" number="06" title="The halftone sea: an agent is working" board={SeaBoard} />

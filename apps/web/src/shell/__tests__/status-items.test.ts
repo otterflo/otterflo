@@ -2,12 +2,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { syncLabel, syncState, SyncStatusView } from "../status-items";
-import { workspaceMenuPosition } from "../workspace-menu-trigger";
 
 const quiet = { failed: [], running: 0 };
 const ready = { status: "ready", feed: "live" };
 
-describe("the sync status in the footer row", () => {
+describe("the sync status in the workspace row", () => {
   it("says nothing while every file is synced", () => {
     expect(syncState(ready, quiet)).toBeNull();
     expect(renderToStaticMarkup(createElement(SyncStatusView, { state: null }))).toBe("");
@@ -29,12 +28,5 @@ describe("the sync status in the footer row", () => {
     const markup = renderToStaticMarkup(createElement(SyncStatusView, { state: { kind: "offline" } }));
     expect(markup).toContain('aria-label="Offline, reconnecting"');
     expect(markup).not.toContain("All files synced");
-  });
-});
-
-describe("the workspace menu", () => {
-  it("opens upward from the footer row, and to the right of the activity bar's square", () => {
-    expect(workspaceMenuPosition("footer")).toMatchObject({ side: "top", align: "start" });
-    expect(workspaceMenuPosition("bar")).toMatchObject({ side: "right", align: "end" });
   });
 });

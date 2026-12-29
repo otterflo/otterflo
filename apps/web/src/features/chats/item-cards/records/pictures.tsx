@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import type { StorageClient } from "@/lib/storage/client";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import type { TreeNode, TreeState } from "@/lib/tree/tree-state";
+import { DesignCover } from "@/features/design/preview/design-cover";
 import { fileBlobQuery, useObjectUrl } from "@/features/files/content";
-import { DesignCover } from "@/features/files/home/home-previews";
 import { blobPreview } from "@/features/files/preview";
 
 /*
@@ -33,9 +33,9 @@ function StoredImage({ storage, node, workspaceId, fallback }: { storage: Storag
   return url ? <img src={url} alt="" draggable={false} className="size-full object-cover" /> : <>{fallback}</>;
 }
 
-/** A design's cover, as Home's cards draw it. */
-export function DesignImage({ designId, workspaceId, tree, fallback = null }: { designId: string; workspaceId: string; tree: TreeState; fallback?: ReactNode }) {
+/** A design's cover, as Home's cards draw it. `fills`: its top takes the whole frame, whatever its shape. */
+export function DesignImage({ designId, workspaceId, tree, fallback = null, fills = false }: { designId: string; workspaceId: string; tree: TreeState; fallback?: ReactNode; fills?: boolean }) {
   const storage = useRecordStorage();
   if (!storage) return <>{fallback}</>;
-  return <DesignCover storage={storage} workspaceId={workspaceId} state={tree} folderId={designId} fallback={fallback} />;
+  return <DesignCover storage={storage} workspaceId={workspaceId} state={tree} folderId={designId} fallback={fallback} fit={fills ? "fill" : "contain"} />;
 }

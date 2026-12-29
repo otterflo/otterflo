@@ -1,8 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import { buttonVariants } from "@otterflo/ui/components/button";
-import { CloudIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
+import { Button, buttonVariants } from "@otterflo/ui/components/button";
+import { EmptyState } from "@otterflo/ui/components/empty-state";
+import { CloudIcon } from "@otterflo/ui/lib/icons";
 import { at } from "@/lib/links";
+import { Strip } from "@/features/tools/strip";
 import type { LookupBackend } from "./types";
 
 /** What the page says when this server has no lookup service it can use now, or null when it has one. */
@@ -26,37 +27,46 @@ export function backendWords(backend: LookupBackend): { title: string; line: str
   }
 }
 
-/** Above the grid while the server has no lookup service it can use (the grid stays, to browse). */
-export function BackendNotice({ backend }: { backend: LookupBackend }) {
+/** While the server has no lookup service it can use. What there would be still shows under it, to look through. */
+export function BackendNotice({ backend, className }: { backend: LookupBackend; className?: string }) {
   const words = backendWords(backend);
   if (!words) return null;
   return (
-    <div role="status" className="flex items-center gap-3 rounded-[10px] border border-border bg-card px-3.5 py-3">
-      <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-muted text-muted-foreground">
-        <HugeiconsIcon icon={CloudIcon} strokeWidth={1.8} className="size-4" />
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="text-sm font-medium text-foreground">{words.title}</span>
-        <span className="text-xs text-muted-foreground">
-          {words.line}
-          {words.link === "ask" ? " A server admin can link this server to Otterflo Cloud." : null}
-        </span>
-      </div>
-      {words.link === "link" ? (
-        <Link {...at.settings("otterflo-cloud")} className={cn(buttonVariants({ variant: "default" }), "shrink-0")}>
-          Link this server
-        </Link>
-      ) : null}
-    </div>
+    <Strip
+      role="status"
+      icon={CloudIcon}
+      className={className}
+      action={
+        words.link === "link" ? (
+          <Link {...at.settings("otterflo-cloud")} className={buttonVariants()}>
+            Link this server
+          </Link>
+        ) : null
+      }
+    >
+      <p className="font-medium text-foreground">{words.title}</p>
+      <p className="text-xs text-muted-foreground">
+        {words.line}
+        {words.link === "ask" ? " A server admin can link this server to Otterflo Cloud." : null}
+      </p>
+    </Strip>
   );
 }
 
-/** The Off tab with nothing off. */
 export function NothingOff() {
-  return <p className="rounded-[10px] border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">Every lookup is on.</p>;
+  return <EmptyState title="Every lookup is on" className="flex-none pt-24" />;
 }
 
-/** A search with no match. */
-export function NoMatch({ query }: { query: string }) {
-  return <p className="rounded-[10px] border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">No lookup matches “{query.trim()}”.</p>;
+export function NoMatch({ query, onClear }: { query: string; onClear: () => void }) {
+  return (
+    <EmptyState
+      title={`No lookup matches “${query.trim()}”`}
+      action={
+        <Button variant="outline" size="page" onClick={onClear}>
+          Clear search
+        </Button>
+      }
+      className="flex-none pt-24"
+    />
+  );
 }

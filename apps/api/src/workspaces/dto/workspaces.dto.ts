@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, Length, Matches } from 'class-validator';
+import { IsOptional, IsString, Length, Matches, ValidateIf } from 'class-validator';
 import { Trim } from '../../common/dto/common.dto.js';
 import { SLUG_PATTERN, SLUG_REGEX, SLUG_RULES_MESSAGE } from '../lib/slug.js';
 
@@ -31,7 +31,7 @@ export class CreateWorkspaceDto {
 
 export class UpdateWorkspaceDto {
   @ApiPropertyOptional({ example: 'Acme Studio', minLength: 1, maxLength: 64 })
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Trim()
   @IsString()
   @Length(1, 64)
@@ -43,7 +43,7 @@ export class UpdateWorkspaceDto {
     description:
       'The new address. The old one keeps opening the workspace, and no other workspace can take it; the workspace can take an old slug of its own back. Reserved slugs answer 400; one another workspace has or had answers 409.',
   })
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Trim()
   @IsString()
   @Matches(SLUG_REGEX, { message: SLUG_RULES_MESSAGE })

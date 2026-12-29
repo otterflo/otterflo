@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DesktopDrive, DriveSyncStatus } from "../bridge";
-import { changesLabel, claudeCommand, drivesByAccount, formatBytes, openApps, serverName, spaceShares, syncLine } from "../format";
+import { changesLabel, claudeCommand, drivesByAccount, formatBytes, keptAfter, openApps, serverName, spaceShares, syncLine, syncTag } from "../format";
 import { staleKeys } from "../queries";
 
 const drive = (id: string, userId: string, on: boolean, onThisMac: number | null, total: number | null = onThisMac): DesktopDrive => ({
@@ -72,6 +72,16 @@ describe("desktop formatting", () => {
     expect(changesLabel(1, true)).toBe("new file");
   });
 
+  it("says the same as a tag: a conflict waits for the person, and only what went wrong is red", () => {
+    const conflicts = [{ path: "/a.md", copy: "/a (Mac).md", at: null }];
+    expect(syncTag(status())).toEqual({ text: "All files synced", tone: "green" });
+    expect(syncTag(status({ state: "syncing", pending: 3 }))).toEqual({ text: "Syncing 3 files", tone: "blue" });
+    expect(syncTag(status({ state: "paused" }))).toEqual({ text: "Paused", tone: "gray" });
+    expect(syncTag(status({ state: "error" }))).toEqual({ text: "Can't sync", tone: "red" });
+    expect(syncTag(status({ state: "error", conflicts }))).toEqual({ text: "1 conflict", tone: "amber" });
+    expect(syncTag(undefined)).toEqual({ text: "Not synced yet", tone: "gray" });
+  });
+
   it("groups drives by account and adds up what is on this Mac", () => {
     const drives = [drive("a", "u1", true, 1_000), drive("b", "u1", false, null), drive("c", "u2", true, 500, 2_000)];
     expect(drivesByAccount(drives).map((group) => [group.userId, group.drives.length])).toEqual([
@@ -82,6 +92,16 @@ describe("desktop formatting", () => {
     expect(shares.onThisMac).toBe(1_500);
     expect(shares.total).toBe(3_000);
     expect(shares.parts.map((part) => part.drive.id)).toEqual(["u1.a", "u2.c"]);
+  });
+
+  it("knows what is kept once a drive or one of its folders is, and once it no longer is", () => {
+    const one = { ...drive("Acme", "u1", true, 1_000), kept: ["/Users/alex/Otterflo/Acme/Sales"] };
+    expect(keptAfter(one, one.path!, true)).toMatchObject({ keepOnThisMac: true, kept: one.kept });
+    expect(keptAfter({ ...one, keepOnThisMac: true }, one.path!, false).keepOnThisMac).toBe(false);
+    const marketing = "/Users/alex/Otterflo/Acme/Marketing";
+    expect(keptAfter(one, marketing, true).kept).toEqual([...one.kept, marketing]);
+    expect(keptAfter(one, one.kept[0]!, true).kept).toEqual(one.kept);
+    expect(keptAfter(one, one.kept[0]!, false)).toMatchObject({ keepOnThisMac: false, kept: [] });
   });
 
   it("reads the right queries again for each change", () => {

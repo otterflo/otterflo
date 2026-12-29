@@ -1,10 +1,11 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, type EntityManager, IsNull, type Repository } from 'typeorm';
-import type { Actor } from '../../auth/lib/actor.js';
+import { type Actor, actorAgent } from '../../auth/lib/actor.js';
 import { AppError } from '../../common/lib/errors.js';
 import { Chat } from '../../chats/entities/chat.entity.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
+import { ChatEventsService } from '../../chats/services/chat-events.service.js';
 import { Run } from '../../runs/entities/run.entity.js';
 import type { CheckLog, RunFixesCheck } from '../../runs/lib/check-fix.js';
 import { type RunWhere, whereOf } from '../../runs/lib/run-types.js';
@@ -50,6 +51,7 @@ export class GithubWatchService implements OnModuleInit {
     private readonly conversationBranches: GithubBranchesService,
     private readonly installations: GithubInstallationsService,
     private readonly checkLogs: GithubCheckLogsService,
+    private readonly chatEvents: ChatEventsService,
   ) {}
 
   onModuleInit(): void {
@@ -284,7 +286,7 @@ export class GithubWatchService implements OnModuleInit {
           attachments: [],
           authorUserId: person.userId,
           authorName: person.name || person.email,
-          authorAgent: input.fromGithub ? { ...GITHUB_AGENT } : null,
+          authorAgent: input.fromGithub ? { ...GITHUB_AGENT } : actorAgent(person),
           sourceRoots: tellsOfRoots,
         }),
       );
@@ -309,6 +311,8 @@ export class GithubWatchService implements OnModuleInit {
       await tx.update(Chat, { id: chatId }, { updatedAt: () => 'now()' });
       return run;
     });
+    // A person asked: the others in the chat hear it, as of any message of theirs.
+    if (!input.fromGithub) this.chatEvents.messagesChanged(chat);
     await this.runsService.enqueue(created);
     return created.id;
   }

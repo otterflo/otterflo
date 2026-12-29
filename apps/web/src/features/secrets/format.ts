@@ -4,6 +4,7 @@
  * secret works, which runs use it, and when it was saved and last used.
  */
 import { isApiError } from "@/lib/http/errors";
+import { clockTime } from "@/lib/time";
 import { SECRET_USES, type CreateSecretInput, type ScopeInput, type ScopeKind, type Secret, type SecretScope, type SecretUse, type UpdateSecretInput } from "./types";
 
 // Names and values --------------------------------------------------------------------------
@@ -77,11 +78,9 @@ function daysBefore(date: Date, now: Date): number {
   return Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000);
 }
 
-/** "2:00", "14:30": the 24-hour clock, as W117a writes it. */
-const clock = (date: Date) => `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
 const monthDay = (date: Date, now: Date) => (date.getFullYear() === now.getFullYear() ? MONTH_DAY : MONTH_DAY_YEAR).format(date);
 
-/** W117a's Last used: "Not yet", "Just now", "12 min ago", "Today, 2:00", "Yesterday", "Nov 3". */
+/** W117a's Last used: "Not yet", "Just now", "12 min ago", "Today, 2:00 PM", "Yesterday", "Nov 3". */
 export function lastUsedLabel(iso: string | null | undefined, now: Date = new Date()): string {
   if (!iso) return "Not yet";
   const date = new Date(iso);
@@ -90,14 +89,14 @@ export function lastUsedLabel(iso: string | null | undefined, now: Date = new Da
   if (elapsed < MINUTE) return "Just now";
   if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)} min ago`;
   const days = daysBefore(date, now);
-  if (days <= 0) return `Today, ${clock(date)}`;
+  if (days <= 0) return `Today, ${clockTime(iso)}`;
   if (days === 1) return "Yesterday";
   return monthDay(date, now);
 }
 
 /** Who saved the value, and when: "Alex Morgan · Nov 26", "Alex Morgan · just now". */
 export function savedLine(secret: Pick<Secret, "updatedBy" | "createdBy" | "updatedAt">, now: Date = new Date()): string {
-  const who = secret.updatedBy?.name ?? secret.createdBy?.name ?? "A former member";
+  const who = secret.updatedBy?.name ?? secret.createdBy?.name ?? "Former member";
   const date = new Date(secret.updatedAt);
   const when = Number.isNaN(date.getTime()) ? "" : now.getTime() - date.getTime() < MINUTE ? "just now" : monthDay(date, now);
   return when ? `${who} · ${when}` : who;

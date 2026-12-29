@@ -182,6 +182,9 @@ pub async fn subtrees(
 
 /// The item's node and everything in it (live only, or with `since` changed after it, deleted
 /// ones included), with the paths the token sees them at.
+///
+/// A move inside one root changes only the row of what moved. A folder that changed after
+/// `since` may have moved into the item, so what is in it is listed with it.
 async fn item_subtree(
     conn: &mut PgConnection,
     workspace_id: Uuid,
@@ -200,16 +203,17 @@ async fn item_subtree(
         "AND deleted_at IS NULL"
     };
     let sql = format!(
-        "WITH RECURSIVE sub (id, depth, path) AS ( \
-             SELECT id, 0, $2::text FROM storage.nodes \
+        "WITH RECURSIVE sub (id, depth, path, moved) AS ( \
+             SELECT id, 0, $2::text, change_seq > $6::bigint FROM storage.nodes \
              WHERE id = $1 AND workspace_id = $3 AND root_id = $4 {live_top} \
              UNION ALL \
-             SELECT n.id, sub.depth + 1, sub.path || '/' || n.name \
+             SELECT n.id, sub.depth + 1, sub.path || '/' || n.name, sub.moved OR n.change_seq > $6 \
              FROM storage.nodes n JOIN sub ON n.parent_id = sub.id \
              WHERE n.root_id = $4 AND sub.depth < $5 {live} \
          ) CYCLE id SET looped USING trail \
          SELECT {columns}, sub.path FROM sub JOIN storage.nodes n ON n.id = sub.id \
-         WHERE NOT sub.looped AND ($6::bigint IS NULL OR n.change_seq > $6) \
+         WHERE NOT sub.looped AND ($6 IS NULL OR n.change_seq > $6 \
+             OR (sub.moved AND n.deleted_at IS NULL)) \
          ORDER BY sub.depth, n.name_key, n.id"
     );
     sqlx::query_as(AssertSqlSafe(sql))

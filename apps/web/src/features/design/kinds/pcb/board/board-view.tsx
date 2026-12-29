@@ -10,6 +10,7 @@ import { createCursor } from "../model/cursor";
 import { addTrack, flip, movePart, readLayout, rotate, setBoardSetup, setPlacement } from "../model/edits";
 import type { PcbSelection, PcbTool } from "../model/selection";
 import type { KindRunner } from "../../registry";
+import { useFold } from "../../use-fold";
 import type { PcbSession } from "../use-pcb";
 import type { LayerVisibility } from "./board-art";
 import { BoardCanvas } from "./board-canvas";
@@ -21,7 +22,7 @@ import { ComponentsSection, LayersSection } from "./side-panel";
 /*
  * The Board view (Paper "PCB · Board"): Layers and Components on the left, the board in the
  * middle with its tools, Design checks and the status bar under it, the inspector on the right.
- * Beside a chat (`narrow`) both panels fold behind buttons on the canvas.
+ * Beside a chat, and anywhere under 860px, both panels fold behind buttons on the canvas.
  */
 
 /** What the router answers (@otterflo/pcb's runtime `route`). */
@@ -49,7 +50,8 @@ export interface BoardViewProps {
   onSelect(selection: PcbSelection): void;
 }
 
-export function BoardView({ board, netlist, checks, stats, session, runner, canEdit, narrow, selection, onSelect }: BoardViewProps) {
+export function BoardView({ board, netlist, checks, stats, session, runner, canEdit, narrow: says, selection, onSelect }: BoardViewProps) {
+  const [root, narrow] = useFold(says);
   const [layers, setLayers] = useState<LayerVisibility>({ top: true, bottom: true, silk: true, outline: true, ratsnest: true });
   const [tool, setTool] = useState<PcbTool>("select");
   const [activeLayer, setActiveLayer] = useState<CopperLayer>("top");
@@ -171,7 +173,7 @@ export function BoardView({ board, netlist, checks, stats, session, runner, canE
   };
 
   return (
-    <div className="flex h-full min-h-0 w-full min-w-0" onKeyDown={onKeyDown}>
+    <div ref={root} className="flex h-full min-h-0 w-full min-w-0" onKeyDown={onKeyDown}>
       {!narrow ? <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-sidebar">{left}</aside> : null}
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="relative min-h-0 flex-1">
@@ -205,7 +207,7 @@ export function BoardView({ board, netlist, checks, stats, session, runner, canE
             <div
               data-pcb-overlay
               className={cn(
-                "absolute top-14 flex max-h-[calc(100%-68px)] w-64 max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-floating",
+                "absolute top-14 flex max-h-[calc(100%-68px)] w-64 max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-xl bg-popover text-popover-foreground shadow-floating",
                 panel === "left" ? "left-3" : "right-3",
               )}
             >
@@ -234,7 +236,7 @@ function PanelToggle({ label, icon, open, onClick }: { label: string; icon: Icon
 
 function Pill({ children, tone = "default" }: { children: ReactNode; tone?: "default" | "error" }) {
   return (
-    <div role="status" className={cn("flex h-9 max-w-full items-center gap-2 rounded-lg border border-border bg-popover pr-1 pl-3 text-sm text-popover-foreground shadow-floating", tone === "error" && "text-destructive")}>
+    <div role="status" className={cn("flex h-9 max-w-full items-center gap-2 rounded-lg bg-popover pr-1 pl-3 text-sm text-popover-foreground shadow-floating", tone === "error" && "text-destructive")}>
       {children}
     </div>
   );

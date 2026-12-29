@@ -62,7 +62,7 @@ export function useLinkFlow(): { start: () => void; dialog: ReactNode } {
   const dialog = (
     <Dialog open={phase.step !== "idle"} onOpenChange={(open) => !open && phase.step !== "waiting" && close()}>
       {phase.step === "starting" ? (
-        <DialogContent className="gap-0 p-0 sm:max-w-[300px]" showCloseButton={false}>
+        <DialogContent className="sm:max-w-[300px]" showCloseButton={false}>
           <DialogTitle className="sr-only">Opening app.otterflo.com</DialogTitle>
           <RingCard title="Opening app.otterflo.com" line="One moment" spinning />
         </DialogContent>
@@ -78,14 +78,12 @@ export function useLinkFlow(): { start: () => void; dialog: ReactNode } {
           onWrongPerson={() => setPhase({ step: "ended", ending: linkEnding({ status: "pending", reason: "wrong_person" }, me.user.name) })}
         />
       ) : phase.step === "ended" ? (
-        <DialogContent className="gap-0 p-0 sm:max-w-[300px]" showCloseButton={false}>
+        <DialogContent className="sm:max-w-[300px]" showCloseButton={false}>
           <DialogTitle className="sr-only">{phase.ending.title}</DialogTitle>
           <RingCard title={phase.ending.title} line={phase.ending.line} spinning={false}>
             {phase.ending.action ? (
               <Button
                 variant="outline"
-                size="sm"
-                className="h-7.5 px-2.5"
                 onClick={() => {
                   close();
                   start();
@@ -94,7 +92,7 @@ export function useLinkFlow(): { start: () => void; dialog: ReactNode } {
                 {phase.ending.action}
               </Button>
             ) : null}
-            <Button variant="ghost" size="sm" className="h-7.5 px-2.5 text-muted-foreground" onClick={close}>
+            <Button variant="ghost" className="text-muted-foreground" onClick={close}>
               Close
             </Button>
           </RingCard>
@@ -109,14 +107,14 @@ export function useLinkFlow(): { start: () => void; dialog: ReactNode } {
 /** The 300 card: the cloud in a ring (turning while it waits), a title and a line, then its buttons. */
 function RingCard({ title, line, spinning, children }: { title: string; line: string; spinning: boolean; children?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center gap-3.5 px-5 pt-6 pb-5">
+    <div className="flex flex-col items-center gap-3.5 pt-1.5">
       <span className="relative flex size-14 items-center justify-center">
         <span aria-hidden className="flex size-9 items-center justify-center rounded-[9px] bg-primary text-primary-foreground">
           <HugeiconsIcon icon={CloudIcon} strokeWidth={1.7} className="size-5" />
         </span>
         <svg aria-hidden width="56" height="56" viewBox="0 0 56 56" className="absolute inset-0" fill="none" strokeWidth="2.5">
-          <circle cx="28" cy="28" r="26" stroke="var(--color-border)" />
-          {spinning ? <path d="M28 2A26 26 0 0 1 54 28" stroke="var(--color-primary)" strokeLinecap="round" className="origin-center animate-spin [animation-duration:1.4s]" /> : null}
+          <circle cx="28" cy="28" r="26" stroke="var(--border)" />
+          {spinning ? <path d="M28 2A26 26 0 0 1 54 28" stroke="var(--primary)" strokeLinecap="round" className="origin-center animate-spin [animation-duration:1.4s]" /> : null}
         </svg>
       </span>
       <span className="flex flex-col items-center gap-1 text-center">
@@ -169,14 +167,14 @@ function Waiting({
     handlers.current.onFinished(current);
   }, [polled.data]);
   return (
-    <DialogContent className="gap-0 p-0 sm:max-w-[300px]" showCloseButton={false}>
+    <DialogContent className="sm:max-w-[300px]" showCloseButton={false}>
       <DialogTitle className="sr-only">Waiting for app.otterflo.com</DialogTitle>
       <RingCard title="Waiting for app.otterflo.com" line="Finish in the new tab" spinning>
-        <Button variant="outline" size="sm" className="h-7.5 px-2.5" onClick={onOpenAgain}>
+        <Button variant="outline" onClick={onOpenAgain}>
           Open again
           <OutMark className="text-muted-foreground" />
         </Button>
-        <Button variant="ghost" size="sm" className="h-7.5 px-2.5 text-muted-foreground" onClick={onCancel}>
+        <Button variant="ghost" className="text-muted-foreground" onClick={onCancel}>
           Cancel
         </Button>
       </RingCard>

@@ -3,13 +3,17 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import type { DataSource, Repository } from 'typeorm';
 import type { DiffAnchor } from '@otterflo/diff';
+import { readBranchWork } from '../../chats/lib/branch-work.js';
+import { readableChats } from '../../chats/lib/readable-chats.js';
+import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import { GithubPostedComment, type PostedKind } from '../entities/github-posted-comment.entity.js';
 import { GithubPullBody, type BodySource } from '../entities/github-pull-body.entity.js';
 import { GithubReviewDraft } from '../entities/github-review-draft.entity.js';
+import type { FileWords } from '../lib/file-words.js';
 import type { PostedBy } from '../lib/pull-people.js';
 import type { BodyBy, PullConversation, ReviewDraft } from '../lib/pull-types.js';
 
-/** The conversation Otterflo links to a pull request: its branch row, and who it is for. */
+/** The conversation Otterflo links to a pull request, for one reader: its branch row, and who it is for. */
 export interface LinkedConversation {
   branchId: string;
   workspaceId: string;
@@ -17,7 +21,13 @@ export interface LinkedConversation {
   watch: boolean;
   watchStoppedReason: string | null;
   lastRunId: string | null;
-  view: PullConversation;
+  /**
+   * The reader can open the chat or the task. When not, nothing that was said there goes into what
+   * they get: not its id, not its title, not its runs' words.
+   */
+  readable: boolean;
+  /** What the page shows of it. A chat the reader can't open is there without its id and title, a task isn't there. */
+  view: PullConversation | null;
   /** The branch's person: who started it, or the chat's. */
   personId: string | null;
   personName: string | null;
@@ -39,12 +49,13 @@ export class PullRecordsService {
     @InjectRepository(GithubPostedComment) private readonly posted: Repository<GithubPostedComment>,
     @InjectRepository(GithubReviewDraft) private readonly drafts: Repository<GithubReviewDraft>,
     @InjectRepository(GithubPullBody) private readonly bodies: Repository<GithubPullBody>,
+    private readonly shareRoots: ShareRootsService,
   ) {}
 
   // --- the conversation ----------------------------------------------------------------------------
 
-  /** The branch row linked to this pull request (`github_task_branches.pr_number`), or null. */
-  async conversation(mountId: string, number: number): Promise<LinkedConversation | null> {
+  /** The branch row linked to this pull request (`github_task_branches.pr_number`) as `userId` may see it, or null. */
+  async conversation(mountId: string, number: number, userId: string): Promise<LinkedConversation | null> {
     const rows: Array<{
       id: string;
       workspace_id: string;
@@ -78,6 +89,8 @@ export class PullRecordsService {
     // A deleted chat's branch links nothing any more.
     if (row.chat_id && !row.chat_owner) return null;
     const personId = row.started_by ?? row.chat_owner;
+    const readable = await this.readable(row, userId);
+    const unnamed: PullConversation = { taskId: null, taskTitle: null, taskStatus: null, chatId: null, chatTitle: null, personId };
     return {
       branchId: row.id,
       workspaceId: row.workspace_id,
@@ -88,15 +101,22 @@ export class PullRecordsService {
       personId,
       personName: row.person_name,
       agent: row.agent?.id && row.agent.name ? { id: row.agent.id, name: row.agent.name } : null,
-      view: {
-        taskId: row.task_id,
-        taskTitle: row.task_id ? row.task_title : null,
-        taskStatus: row.task_id ? row.task_status : null,
-        chatId: row.chat_id,
-        chatTitle: row.chat_id ? (row.chat_title ?? 'New chat') : null,
-        personId,
-      },
+      readable,
+      view: row.chat_id
+        ? { ...unnamed, ...(readable ? { chatId: row.chat_id, chatTitle: row.chat_title ?? 'New chat' } : {}) }
+        : readable
+          ? { ...unnamed, taskId: row.task_id, taskTitle: row.task_title, taskStatus: row.task_status }
+          : null,
     };
+  }
+
+  /** Whether the reader can open the chat or the task a branch is for, as every list of branches has it (chats/lib/branch-work.ts). */
+  private async readable(branch: { id: string; workspace_id: string; chat_id: string | null }, userId: string): Promise<boolean> {
+    const query = (sql: string, params: unknown[]) => this.dataSource.query(sql, params);
+    if (branch.chat_id) return (await readableChats(query, branch.workspace_id, userId, [branch.chat_id])).has(branch.chat_id);
+    const rootIds = await this.shareRoots.rootsOf(branch.workspace_id, userId);
+    const [work] = await readBranchWork(query, { workspaceId: branch.workspace_id, rootIds, readableChatIds: [], of: { branchIds: [branch.id] } });
+    return work?.readable ?? false;
   }
 
   /** The summaries of the conversation's newest runs on its branch, newest first. */
@@ -240,11 +260,27 @@ export class PullRecordsService {
     return this.bodies.findOneBy({ mountId, prNumber: number });
   }
 
-  async setBodyBy(input: { mountId: string; number: number; source: BodySource; userId: string | null; runId: string | null; body: string | null }): Promise<void> {
+  /** With what was written of each file; without any, what was written before stays, as each is only about the file as it was then. */
+  async setBodyBy(input: { mountId: string; number: number; source: BodySource; userId: string | null; runId: string | null; body: string | null; files?: FileWords[] }): Promise<void> {
     await this.bodies.upsert(
-      { mountId: input.mountId, prNumber: input.number, source: input.source, byUserId: input.userId, runId: input.runId, bodySha256: input.body === null ? null : sha256(input.body), at: new Date() },
+      {
+        mountId: input.mountId,
+        prNumber: input.number,
+        source: input.source,
+        byUserId: input.userId,
+        runId: input.runId,
+        bodySha256: input.body === null ? null : sha256(input.body),
+        at: new Date(),
+        ...(input.files?.length ? { files: input.files } : {}),
+      },
       ['mountId', 'prNumber'],
     );
+  }
+
+  /** What was written of each file, whether or not the file is still that. */
+  async fileWords(mountId: string, number: number): Promise<FileWords[]> {
+    const row = await this.bodies.findOne({ where: { mountId, prNumber: number }, select: { mountId: true, prNumber: true, files: true } });
+    return row?.files ?? [];
   }
 }
 

@@ -96,6 +96,8 @@ export interface PullState extends PullInfo {
   additions: number | null;
   deletions: number | null;
   changedFiles: number | null;
+  /** When it last changed there (ISO 8601): a push to it, a comment, a review. Null when GitHub doesn't say. */
+  updatedAt?: string | null;
 }
 
 /** How a merge went: GitHub refuses one whose head moved past `sha` (409) or that it can't merge now (405). */
@@ -108,7 +110,8 @@ export interface MergeResult {
 
 /** A pull request's merge as the App (contracts/agent-swarms.md, "Asking the person"): optional on a provider. */
 export interface GithubMerges {
-  pull(link: GithubLink, repo: string, number: number): Promise<PullState>;
+  /** With `spare`, for a read nobody waits for: refused (429) once much of the installation's rate limit is used up. */
+  pull(link: GithubLink, repo: string, number: number, options?: { spare?: boolean }): Promise<PullState>;
   merge(link: GithubLink, repo: string, number: number, input: { sha: string; message: string }, actingFor: ActingFor): Promise<MergeResult>;
 }
 
@@ -155,6 +158,9 @@ export interface BranchInfo {
 export interface PullDetails extends PullInfo {
   /** Its author's GitHub login, or null. */
   author: string | null;
+  /** The repos of its head and its base, as GitHub calls them now (`fromFork`); the head's null when a fork is gone. */
+  headRepo?: string | null;
+  baseRepo?: string | null;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -201,7 +207,11 @@ export interface GithubReads {
   /** The commit a branch, tag or sha is at. */
   commitOf(link: GithubLink, repo: string, ref: string): Promise<string>;
   branches(link: GithubLink, repo: string, max: number): Promise<BranchInfo[]>;
-  listPulls(link: GithubLink, repo: string, state: 'open' | 'closed' | 'all', max: number): Promise<PullDetails[]>;
+  /**
+   * With `now`, as GitHub has them now: a kept answer only when GitHub says it still holds (its
+   * ETag), and an error when GitHub can't be asked, where the other reads fall back on what is kept.
+   */
+  listPulls(link: GithubLink, repo: string, state: 'open' | 'closed' | 'all', max: number, options?: { now?: boolean }): Promise<PullDetails[]>;
   /** One folder's entries at a commit. Throws 404 for a path that isn't a folder there. */
   folder(link: GithubLink, repo: string, sha: string, path: string): Promise<FolderEntryInfo[]>;
   /** The newest commit at or before `sha` that changed `path` ("" for any). */
@@ -402,9 +412,22 @@ export function pullFromGithub(pull: {
 
 /** A pull request in GitHub's list of a repo's pull requests. */
 export function pullDetailsFromGithub(
-  pull: Parameters<typeof pullFromGithub>[0] & { user?: { login?: string } | null; created_at?: string | null; updated_at?: string | null },
+  pull: Parameters<typeof pullFromGithub>[0] & {
+    user?: { login?: string } | null;
+    head: { repo?: { full_name?: string } | null };
+    base: { repo?: { full_name?: string } | null };
+    created_at?: string | null;
+    updated_at?: string | null;
+  },
 ): PullDetails {
-  return { ...pullFromGithub(pull), author: pull.user?.login ?? null, createdAt: pull.created_at ?? null, updatedAt: pull.updated_at ?? null };
+  return {
+    ...pullFromGithub(pull),
+    author: pull.user?.login ?? null,
+    headRepo: pull.head.repo?.full_name ?? null,
+    baseRepo: pull.base.repo?.full_name ?? null,
+    createdAt: pull.created_at ?? null,
+    updatedAt: pull.updated_at ?? null,
+  };
 }
 
 /** At most this many characters of a check's output reach Otterflo (contracts/github.md, "Reads"). */

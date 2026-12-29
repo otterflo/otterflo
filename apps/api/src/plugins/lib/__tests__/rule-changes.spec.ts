@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type AbilityId, PLUGIN_RULES, type PluginRule } from '../abilities.js';
-import { looserAccountRules, namesOtherServers, widerUse } from '../rule-changes.js';
+import { type AskedRules, looserAccountRules, looserCalls, namesOtherServers, rulesAsked, widerUse } from '../rule-changes.js';
 
 const APIS = [
   { api: 'app.items', ability: 'read', writes: 'never' as const },
@@ -75,6 +75,77 @@ describe("a change of an account's rules", () => {
   it("counts any change when its provider's tools aren't known, and no change never", () => {
     expect(looser({ rules: { send: 'ask' } }, { rules: { send: 'off' } }, [])).toBe(true);
     expect(looser({ rules: { send: 'ask' }, apis: { 'app.send': 'off' } }, { rules: { send: 'ask' }, apis: { 'app.send': 'off' } }, [])).toBe(false);
+  });
+});
+
+describe('where an account’s new rules give agents more', () => {
+  /** "app.send send: allowed", or "* send: …" for the ability itself; the modes where changes ask apart. */
+  const opened = (before: { rules?: Record<string, string>; apis?: Record<string, string> }, after: { rules?: Record<string, string>; apis?: Record<string, string> }, strict = false) =>
+    looserCalls({ rules: before.rules ?? {}, api_rules: before.apis ?? {} }, { rules: after.rules ?? {}, api_rules: after.apis ?? {} }, APIS)
+      .filter((call) => call.strict === strict)
+      .map((call) => `${call.api ?? '*'} ${call.ability}: ${call.rule}`);
+
+  it('names an ability and the tools that follow it', () => {
+    expect(opened({}, { rules: { send: 'allowed' } })).toEqual(['* send: allowed', 'app.send send: allowed']);
+    expect(opened({}, { rules: { send: 'off' } })).toEqual([]);
+    // Allow in Auto runs in Auto, and asks where changes ask.
+    expect(opened({}, { rules: { send: 'needs_approval' } })).toEqual(['* send: allowed', 'app.send send: allowed']);
+    expect(opened({}, { rules: { send: 'needs_approval' } }, true)).toEqual([]);
+    // A draft runs in Auto already: Always allow opens it where changes ask.
+    expect(opened({}, { rules: { draft: 'allowed' } })).toEqual([]);
+    expect(opened({}, { rules: { draft: 'allowed' } }, true)).toEqual(['* draft: allowed', 'app.draft draft: allowed']);
+  });
+
+  it('names a tool that keeps a rule of its own only when that rule gets looser', () => {
+    expect(opened({ apis: { 'app.send': 'off' } }, { rules: { send: 'allowed' }, apis: { 'app.send': 'off' } })).toEqual(['* send: allowed']);
+    expect(opened({ apis: { 'app.send': 'off' } }, { apis: { 'app.send': 'ask' } })).toEqual(['app.send send: ask']);
+  });
+
+  it('names reading apart, for a tool that only sometimes changes something', () => {
+    expect(opened({ rules: { read: 'off' } }, {})).toEqual(['* read: allowed', 'app.items read: allowed', 'app.request read: allowed']);
+    expect(opened({ rules: { change: 'allowed', read: 'off' } }, { rules: { change: 'allowed', read: 'off' }, apis: { 'app.request': 'ask' } })).toEqual(['app.request read: ask']);
+  });
+});
+
+describe('the rules after what an agent was asked to change', () => {
+  const after = (account: { rules?: Record<string, string>; apis?: Record<string, string> }, asked: { rules?: AskedRules['rules']; apis?: AskedRules['apiRules'] }) => {
+    const { rules, api_rules } = rulesAsked({ rules: account.rules ?? {}, api_rules: account.apis ?? {} }, { rules: asked.rules ?? {}, apiRules: asked.apis ?? {} }, APIS);
+    return { rules, apis: api_rules };
+  };
+
+  it("sets an ability's rule, and not one it has already", () => {
+    expect(after({}, { rules: { send: 'allowed' } })).toEqual({ rules: { send: 'allowed' }, apis: {} });
+    expect(after({ rules: { send: 'off', read: 'ask' } }, { rules: { send: 'ask' } })).toEqual({ rules: { send: 'ask', read: 'ask' }, apis: {} });
+    // As they are with none set: nothing to set.
+    expect(after({}, { rules: { read: 'allowed', send: 'ask', draft: 'needs_approval' } })).toEqual({ rules: {}, apis: {} });
+  });
+
+  it('leaves every tool nobody named its own rule, also when its ability gets the same one', () => {
+    expect(after({ apis: { 'app.send': 'off', 'app.items': 'ask' } }, { rules: { send: 'allowed' } })).toEqual({ rules: { send: 'allowed' }, apis: { 'app.send': 'off', 'app.items': 'ask' } });
+    expect(after({ apis: { 'app.send': 'off' } }, { rules: { send: 'off' } })).toEqual({ rules: { send: 'off' }, apis: { 'app.send': 'off' } });
+  });
+
+  it('gives a tool a rule of its own, unless it follows its ability to the same one', () => {
+    expect(after({}, { apis: { 'app.send': 'off' } })).toEqual({ rules: {}, apis: { 'app.send': 'off' } });
+    expect(after({}, { apis: { 'app.send': 'ask' } })).toEqual({ rules: {}, apis: {} });
+    // Its ability opens in the same call: Ask first has to be its own then.
+    expect(after({}, { rules: { send: 'allowed' }, apis: { 'app.send': 'ask' } })).toEqual({ rules: { send: 'allowed' }, apis: { 'app.send': 'ask' } });
+    expect(after({}, { rules: { send: 'allowed' }, apis: { 'app.send': 'allowed' } })).toEqual({ rules: { send: 'allowed' }, apis: {} });
+  });
+
+  it('keeps a stricter rule asked for on the tool, so its ability opening later leaves it', () => {
+    expect(after({ apis: { 'app.send': 'off' } }, { apis: { 'app.send': 'ask' } })).toEqual({ rules: {}, apis: { 'app.send': 'ask' } });
+    expect(after({ rules: { send: 'allowed' }, apis: { 'app.send': 'allowed' } }, { rules: { send: 'ask' }, apis: { 'app.send': 'ask' } })).toEqual({ rules: { send: 'ask' }, apis: { 'app.send': 'ask' } });
+    // Opened as far as its ability is: it follows again, and what tightens the ability tightens it too.
+    expect(after({ rules: { send: 'allowed' }, apis: { 'app.send': 'off' } }, { apis: { 'app.send': 'allowed' } })).toEqual({ rules: { send: 'allowed' }, apis: {} });
+    // It has the rule already: as it is stored.
+    expect(after({ rules: { send: 'allowed' }, apis: { 'app.send': 'allowed' } }, { apis: { 'app.send': 'allowed' } })).toEqual({ rules: { send: 'allowed' }, apis: { 'app.send': 'allowed' } });
+  });
+
+  it('replaces a stored rule that never held, and touches nothing it was given', () => {
+    const account = { rules: { send: 'ask' }, api_rules: { 'app.budget': 'allowed' } };
+    expect(rulesAsked(account, { rules: { send: 'off' }, apiRules: { 'app.budget': 'off' } }, APIS)).toEqual({ rules: { send: 'off' }, api_rules: { 'app.budget': 'off' } });
+    expect(account).toEqual({ rules: { send: 'ask' }, api_rules: { 'app.budget': 'allowed' } });
   });
 });
 

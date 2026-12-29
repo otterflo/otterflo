@@ -3,14 +3,13 @@ import { childrenOf, type TreeNode } from "@/lib/tree/tree-state";
 import { currentPath, fileRole } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
 import { useItems, useOpening, useTree } from "../../item-resolve";
-import { itemsLabel, parentLabel, pathLabel, shortAgo } from "../record-facts";
+import { itemsLabel, parentLabel, pathLabel, whenLabel } from "../record-facts";
 import { RecordInset, RecordInsetRow, RecordPanel } from "../record-panel";
 import { RecordRow } from "../record-row";
 
 /*
- * A folder's row (Paper "Chat · Record cards library", 01 and 03): its icon, name and where it is,
- * how many things are in it. Open: the agent's note, its first few children from the tree (each a
- * link), Open folder.
+ * A folder's row: its icon, name and where it is, how many things are in it. Open: the agent's note,
+ * its first few children from the tree (each a link), Open folder.
  */
 
 /** How many children the glance shows. */
@@ -46,7 +45,7 @@ export function FolderRecord({ node, rowId, note }: { node: TreeNode; rowId: str
                   key={child.id}
                   mark={<NodeIcon name={child.name} mediaType={child.mediaType} role={fileRole(child, tree)} />}
                   name={child.name}
-                  fact={shortAgo(child.updatedAt, items.now)}
+                  fact={whenLabel(child.updatedAt, items.now)}
                   href={to.href}
                   onOpen={to.onOpen}
                 />

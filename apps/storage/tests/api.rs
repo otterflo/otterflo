@@ -739,6 +739,114 @@ async fn saving_conflicts_versions_and_rewind() {
 }
 
 #[tokio::test]
+async fn a_rewind_with_a_base_version_never_covers_a_newer_save() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let root = app.root("Marketing").await;
+    let made = app.upload(&token, root, "plan.md", None, b"one").await;
+    let node = id(&made["node"]["id"]);
+    let content = format!("/v1/nodes/{node}/content");
+    let save = |base: Value, body: &'static str| {
+        let uri = format!("{content}?baseVersion={base}");
+        let (app, token) = (&app, &token);
+        async move {
+            app.send(Method::PUT, &uri, Some(token), Some("text/markdown"), body)
+                .await
+        }
+    };
+    let rewind = |body: Value| {
+        let uri = format!("/v1/nodes/{node}/restore");
+        let (app, token) = (&app, &token);
+        async move { app.json(Method::POST, &uri, token, body).await }
+    };
+    assert_eq!(save(json!(1), "two").await.status, StatusCode::OK);
+    assert_eq!(save(json!(2), "three").await.status, StatusCode::OK);
+
+    // Nothing came after the version it was read at: the old content is put back.
+    let back = rewind(json!({ "version": 1, "baseVersion": 3 })).await;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.text());
+    assert_eq!(back.json()["version"]["version"], 4);
+    assert_eq!(back.json()["version"]["restoredFrom"], 1);
+    assert_eq!(app.get(&content, &token).await.body, "one");
+
+    // The newest version is another one, older or newer than the base: refused with the very
+    // answer a save on that base gets, and nothing is written.
+    let before = app.journal().await;
+    for base in [1, 3, 5, i32::MAX] {
+        let refused = rewind(json!({ "version": 2, "baseVersion": base })).await;
+        assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text());
+        assert_eq!(refused.error_code(), "conflict");
+        assert_eq!(refused.json()["current"]["version"], 4);
+        assert_eq!(refused.json(), save(json!(base), "mine").await.json());
+    }
+    // It says so before it says that the version asked for isn't there.
+    let both = rewind(json!({ "version": 99, "baseVersion": 1 })).await;
+    assert_eq!(both.error_code(), "conflict", "{}", both.text());
+    let unknown = rewind(json!({ "version": 99, "baseVersion": 4 })).await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+
+    // What no version can be is refused as it is on a save.
+    for base in [0, -1, i32::MIN] {
+        let refused = rewind(json!({ "version": 1, "baseVersion": base })).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+        assert_eq!(refused.json(), save(json!(base), "mine").await.json());
+    }
+    for base in [
+        json!("4"),
+        json!("latest"),
+        json!(4.5),
+        json!(true),
+        json!([4]),
+        json!(2_147_483_648_i64),
+    ] {
+        let refused = rewind(json!({ "version": 1, "baseVersion": base })).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{base}");
+        assert_eq!(refused.error_code(), "invalid", "{base}");
+    }
+    assert_eq!(
+        app.journal().await,
+        before,
+        "a refused rewind writes nothing"
+    );
+    assert_eq!(app.get(&content, &token).await.body, "one");
+
+    // Without a base, or with null for one, nothing is checked, as ever.
+    for body in [
+        json!({ "version": 2 }),
+        json!({ "version": 3, "baseVersion": null }),
+    ] {
+        let back = rewind(body.clone()).await;
+        assert_eq!(back.status, StatusCode::OK, "{body}: {}", back.text());
+    }
+    assert_eq!(app.get(&content, &token).await.body, "three");
+
+    // Rewinds and saves in the same moment, all on one base: one of them goes through.
+    let base = json!({ "version": 1, "baseVersion": 6 });
+    let (a, b, c, d) = tokio::join!(
+        rewind(base.clone()),
+        rewind(base.clone()),
+        save(json!(6), "a save"),
+        rewind(base),
+    );
+    let answers = [a.status, b.status, c.status, d.status];
+    assert_eq!(
+        answers.iter().filter(|s| **s == StatusCode::OK).count(),
+        1,
+        "{answers:?}"
+    );
+    assert_eq!(
+        answers
+            .iter()
+            .filter(|s| **s == StatusCode::CONFLICT)
+            .count(),
+        3,
+        "{answers:?}"
+    );
+    let now = app.get(&content, &token).await;
+    assert_eq!(now.header("x-otterflo-version"), "7");
+}
+
+#[tokio::test]
 async fn rename_move_and_delete() {
     let app = TestApp::new().await;
     let token = app.token();

@@ -1,33 +1,32 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
-import { TREE_ROW_HEIGHT } from "@otterflo/ui/components/tree";
-import { cn } from "@otterflo/ui/lib/utils";
-import { ArrowDown01Icon, ArrowUp01Icon, HugeiconsIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
-import { isNumber, useStoredState } from "@/lib/local-storage";
-import { personKey } from "@/lib/person-storage";
-import { useCallback } from "react";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { useCallback, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
+import { IconSlot } from "@otterflo/ui/components/icon-slot";
+import { RowFrame } from "@otterflo/ui/components/panel-row";
+import { ArrowDown01Icon, ArrowUp01Icon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { chatsListQuery } from "@/features/chats/api";
-import { useChatActions } from "@/features/chats/chat-menu";
+import { showChat } from "@/features/chats/beside/moves";
+import { NEW_CHAT } from "@/features/chats/beside/place";
+import { filesStore } from "@/features/files/files-store";
 import type { Chat } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, pathIn } from "@/lib/links";
-import { filesStore } from "@/features/files/files-store";
-import { useLayoutState } from "@/shell/layout-store";
-import { ChatRow } from "./chat-row";
-import { chatTabsStore } from "@/features/chats/chat-tabs";
-import { usePreviewTabs } from "@/features/files/preview-tabs";
-import { useCurrentActivity } from "@/shell/open-item";
+import { isNumber, useStoredState } from "@/lib/local-storage";
+import { personKey } from "@/lib/person-storage";
+import { ChatRows } from "./chat-rows";
+import { PanelError, PanelLoading } from "./panel-state";
 
 /*
  * The Chats section (contracts/side-panel.md): every pinned chat first, in pin order (as the API
  * lists them), each with a pin before its time, then the latest unpinned ones by recency. "Show
  * more" adds 10 more at a time, inline, until there are none; "Show less" goes back. How many show
- * is kept for the person on this device. All chats opens the Chats page.
- * A chat opens beside what's open, as before; each row keeps the chat's menu (Pin, Archive, Delete).
+ * is kept for the person on this device. See all, beside the section's name, opens the Chats page.
+ * A chat opens beside what's open; each row keeps the chat's menu.
  */
 
 /** How many unpinned chats the section shows before Show more. */
-export const LATEST_CHATS = 5;
+export const LATEST_CHATS = 4;
 /** How many more each Show more adds. */
 export const MORE_CHATS = 10;
 
@@ -46,108 +45,106 @@ export function sectionChats(chats: readonly Chat[], extra = 0): { shown: Chat[]
 export const showMore = (extra: number) => extra + MORE_CHATS;
 export const showLess = () => 0;
 
+/** The Chats section shows once there is a chat, and while nobody knows: a new person starts from the box on the page. */
+export function useChatsVisible(): boolean {
+  const { workspace } = useActiveWorkspace();
+  const chats = useQuery(chatsListQuery(workspace.id));
+  return !chats.data || chats.data.length > 0;
+}
+
+/** "See all", beside the section's name: every chat, on the Chats page. */
+export function SeeAllChats() {
+  return (
+    <Link {...at.chats()} aria-label="See all chats" className="outline-none">
+      See all
+    </Link>
+  );
+}
+
 /** The section's shown-more count, per person and workspace on this device. */
 export function chatsMoreKey(workspaceId: string): string {
   return personKey(`otterflo.side-panel.${workspaceId}.chats-more`);
 }
 
-/**
- * Opens a chat in the chat column (a new one for `undefined`), showing the column if it was hidden.
- * The column is the workbench's, beside the tab in view (a file, the Guide, a teamspace's page);
- * from a page with no workbench, a chat goes to Home's address, where it shows. A new chat with no
- * tab in view would only show Home, so it goes to Home's ask box (`?ask=1`), where a new chat starts.
- */
-export function useOpenChat(): (chatId: string | undefined) => void {
+/** Goes to Home's own page with the cursor in its message box (`?ask=1`), where a new chat starts. */
+export function useAskOnHome(): () => Promise<void> {
   const navigate = useNavigate();
   const { workspace } = useActiveWorkspace();
-  const { panels } = useLayoutState();
-  const onWorkbench = useRouterState({ select: (router) => router.matches.some((match) => match.routeId.endsWith("/workbench")) });
-  const chatPanel = panels.find((panel) => panel.id === "chat");
-  return useCallback(
-    (chatId: string | undefined) => {
-      const fileInView = onWorkbench && filesStore(workspace.id).getSnapshot().tabs.active !== null;
-      if (!chatId && !fileInView) {
-        filesStore(workspace.id).goHome();
-        void navigate({ href: `${pathIn(workspace.slug, at.home())}?ask=1` });
-        return;
-      }
-      if (chatPanel && !chatPanel.open) chatPanel.toggle();
-      if (!onWorkbench) {
-        void navigate({ ...at.home(), search: { chat: chatId } });
-        return;
-      }
-      void navigate({ to: ".", search: (previous: Record<string, unknown>) => ({ ...previous, chat: chatId }) });
-    },
-    [navigate, chatPanel, onWorkbench, workspace.id, workspace.slug],
-  );
+  return useCallback(async () => {
+    await navigate({ href: `${pathIn(workspace.slug, at.home())}?ask=1` });
+    // Not before: with a file still in the address, Home would put its address right and drop the `?ask=1`.
+    // The file goes out of view with it, a tab that has no address of its own only here.
+    filesStore(workspace.id).goHome();
+  }, [navigate, workspace.id, workspace.slug]);
 }
 
-/** Show more or Show less: muted, its chevron in the icon slot, its words where the chats' titles start. */
-export function MoreRow({ label, icon, onClick }: { label: string; icon: IconSvgElement; onClick: () => void }) {
+/** Starts a new chat: beside the page in view (features/chats/beside), or with none on Home's own page. */
+export function useNewChat(): () => void {
+  const { workspace } = useActiveWorkspace();
+  const askOnHome = useAskOnHome();
+  const onWorkbench = useRouterState({ select: (router) => router.matches.some((match) => match.routeId.endsWith("/workbench")) });
+  return useCallback(() => {
+    if (onWorkbench && filesStore(workspace.id).getSnapshot().tabs.active !== null) showChat(NEW_CHAT);
+    else void askOnHome();
+  }, [askOnHome, onWorkbench, workspace.id]);
+}
+
+/** Show more or Show less: quiet, its chevron where a folder's is, its words where the chats' titles start. */
+export function MoreRow({ label, icon, onClick }: { label: string; icon: IconSvgElement; onClick: (event: MouseEvent<HTMLElement>) => void }) {
   return (
     <li>
-      <button
-        type="button"
+      <RowFrame
+        data-slot="more-row"
+        name={label}
+        lead={
+          <span className="absolute inset-y-0 left-[7px] flex items-center">
+            <IconSlot icon={icon} size={14} />
+          </span>
+        }
         onClick={onClick}
-        className={cn(TREE_ROW_HEIGHT, "flex w-full items-center gap-1.5 rounded-sm pl-[26px] text-left text-sm text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent")}
-      >
-        <HugeiconsIcon icon={icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0" />
-        {label}
-      </button>
+        className="rounded-[9px] pl-7 text-muted-foreground"
+      />
     </li>
   );
 }
 
-export function ChatsSectionRows() {
-  const { me, workspace } = useActiveWorkspace();
-  const navigate = useNavigate();
-  const search = useSearch({ strict: false }) as { chat?: string };
-  const openChat = useOpenChat();
-  // ⌘-click or a middle click: a tab beside the others in the chat column, the one in view kept.
-  const openBehind = (chatId: string) => chatTabsStore(me.user.id, workspace.id).open(chatId, { background: true });
-  // A single click opens the chat in the preview tab (italic; the next click replaces it), on Home
-  // where the chat column is; a double click keeps it. Elsewhere it opens as always.
-  const [previewTabs] = usePreviewTabs();
-  const onHome = useCurrentActivity() === "files";
-  const openPreview = (chatId: string) => {
-    if (previewTabs && onHome) chatTabsStore(me.user.id, workspace.id).open(chatId, { preview: true });
-    openChat(chatId);
-  };
-  const keep = (chatId: string) => chatTabsStore(me.user.id, workspace.id).keep(chatId);
-  const chats = useQuery(chatsListQuery(workspace.id));
-  // Deleting the chat open beside the files leaves a new chat there.
-  const actions = useChatActions(workspace.id, {
-    onDeleted: (chatId) =>
-      chatId === search.chat ? navigate({ to: ".", search: (previous: Record<string, unknown>) => ({ ...previous, chat: undefined }) }) : undefined,
-  });
-  const [extra, setExtra] = useStoredState(chatsMoreKey(workspace.id), 0, isNumber);
-  const { shown, more } = sectionChats(chats.data ?? [], extra);
+/**
+ * These two rows move down or go away with what they do, and the focus of who pressed them by key with them.
+ * So it goes to the row that has their place now: counted from the section's start, the first chat that
+ * came, or from its end, Show more where Show less was.
+ */
+function pressMore(event: MouseEvent<HTMLElement>, change: () => void, from: "start" | "end"): void {
+  // A press of a key is a click that counts none.
+  if (event.detail !== 0) return change();
+  const pressed = event.target as Element;
+  const section = pressed.closest("section");
+  const rows = () => [...(section?.querySelectorAll<HTMLElement>("[data-slot=row-control]") ?? [])];
+  const before = rows();
+  const place = before.findIndex((row) => row.contains(pressed)) - (from === "end" ? before.length : 0);
+  flushSync(change);
+  rows().at(place)?.focus();
+}
+
+/** Show more while there are more, Show less once more are shown than at first. */
+export function MoreRows({ more, extra, onExtra }: { more: boolean; extra: number; onExtra: (next: (extra: number) => number) => void }) {
   return (
     <>
-      <ul aria-label="Latest chats" className="flex flex-col px-2">
-        {shown.map((chat) => (
-          <ChatRow
-            key={chat.id}
-            chat={chat}
-            selected={search.chat === chat.id}
-            onOpen={() => openPreview(chat.id)}
-            onOpenBehind={() => openBehind(chat.id)}
-            onKeep={() => keep(chat.id)}
-            onAction={actions.run}
-          />
-        ))}
-        {!chats.isPending && more ? <MoreRow label="Show more" icon={ArrowDown01Icon} onClick={() => setExtra(showMore)} /> : null}
-        {!chats.isPending && extra > 0 ? <MoreRow label="Show less" icon={ArrowUp01Icon} onClick={() => setExtra(showLess)} /> : null}
-        <li>
-          <Link
-            {...at.chats()}
-            className={cn(TREE_ROW_HEIGHT, "flex items-center rounded-sm pl-12 text-sm text-sidebar-foreground outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent")}
-          >
-            All chats
-          </Link>
-        </li>
-      </ul>
-      {actions.dialog}
+      {more ? <MoreRow label="Show more" icon={ArrowDown01Icon} onClick={(event) => pressMore(event, () => onExtra(showMore), "start")} /> : null}
+      {extra > 0 ? <MoreRow label="Show less" icon={ArrowUp01Icon} onClick={(event) => pressMore(event, () => onExtra(showLess), "end")} /> : null}
     </>
+  );
+}
+
+export function ChatsSectionRows() {
+  const { workspace } = useActiveWorkspace();
+  const chats = useQuery(chatsListQuery(workspace.id));
+  const [extra, setExtra] = useStoredState(chatsMoreKey(workspace.id), 0, isNumber);
+  if (chats.isPending) return <PanelLoading rows={LATEST_CHATS} tall />;
+  if (!chats.data) return <PanelError what="your chats" onRetry={() => void chats.refetch()} />;
+  const { shown, more } = sectionChats(chats.data, extra);
+  return (
+    <ChatRows label="Latest chats" chats={shown}>
+      <MoreRows more={more} extra={extra} onExtra={setExtra} />
+    </ChatRows>
   );
 }

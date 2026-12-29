@@ -8,7 +8,7 @@ import { isApiError } from "@/lib/http/errors";
  * teamspace's instructions and memory, or a project's project.md and memory with its
  * teamspace's. `PATCH /v1/chats/:id { focusId }` sets or clears it, a new chat can be made with
  * one, and the chat answers `focus: { kind, id, name, path, teamId } | null`. Every call the
- * composer's Focus chip makes is here (./focus-chip.tsx), and what it lists.
+ * message box's folder chip makes is here (./focus-chip.tsx), and what it lists.
  *
  * Servers from before chat focus leave `focus` out of their chats: the chip hides there, so
  * nothing here is called against them. The picker lists the teamspaces and projects from the lists
@@ -38,9 +38,12 @@ export function chatFocusOf(chat: Pick<ChatWithFocus, "focus"> | null | undefine
   return focus && (focus.kind === "team" || focus.kind === "project") && typeof focus.id === "string" && typeof focus.name === "string" ? focus : null;
 }
 
-/** Whether the server knows chat focus: any chat it sent carries `focus` (null or one). */
-export function knowsChatFocus(chats: ReadonlyArray<Pick<ChatWithFocus, "focus"> | null | undefined> | null | undefined): boolean {
-  return (chats ?? []).some((chat) => chatFocusOf(chat) !== undefined);
+/**
+ * Whether a new chat can be made in a folder. Only a server from before chat focus says otherwise, by
+ * chats that don't carry `focus`; with no chats to go by, it can.
+ */
+export function takesChatFocus(chats: ReadonlyArray<Pick<ChatWithFocus, "focus">> | null | undefined): boolean {
+  return !chats?.length || chats.some((chat) => chatFocusOf(chat) !== undefined);
 }
 
 /** Whether a list failed because the server has no such route. */

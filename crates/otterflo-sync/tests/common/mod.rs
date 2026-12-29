@@ -356,6 +356,20 @@ impl Storage {
         assert_eq!(status, 204, "delete {node}");
     }
 
+    /// Brings back what a delete took; returns its node.
+    pub async fn undelete(&self, node: &str) -> Value {
+        let (status, body) = self
+            .call(
+                reqwest::Method::POST,
+                &format!("/v1/nodes/{node}/undelete"),
+                None,
+            )
+            .await;
+        let text = String::from_utf8_lossy(&body);
+        assert_eq!(status, 201, "undelete {node}: {text}");
+        serde_json::from_slice(&body).unwrap()
+    }
+
     pub async fn create_folder(&self, parent: &str, name: &str) -> Value {
         let (status, body) = self
             .json(

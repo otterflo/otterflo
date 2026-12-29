@@ -1,6 +1,6 @@
 import { createRoute, lazyRouteComponent, Outlet, type AnyRoute } from "@tanstack/react-router";
-import { TasksActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { menuIcon } from "@/features/icons/drawings";
 import { defineActivity } from "@/shell/activity";
 import { useTaskFileUpdates } from "./queries";
 import { TasksSidePanel } from "./side-panel";
@@ -17,14 +17,14 @@ function TasksLayout() {
 }
 
 /**
- * Work (W13–W21; named "Work" since it holds projects too, not only tasks): My tasks at `/tasks`, All tasks at `/tasks/all`, All projects
- * at `/tasks/projects`, each team's board and list, its projects, a project's
- * page (`/projects/…`) and a task's page (`/tasks/MKT-12/…`). Each page loads when it's first opened.
+ * Tasks: My tasks at `/tasks`, Due this week at `/tasks/due`, All tasks at `/tasks/all`, Projects at
+ * `/tasks/projects`, each team's board and list, its projects, a project's page (`/projects/…`) and a
+ * task's page (`/tasks/MKT-12/…`). Each page loads when it's first opened.
  */
 export const tasksActivity = defineActivity({
   id: "tasks",
   label: "Tasks",
-  icon: TasksActivityIcon,
+  icon: menuIcon("tasks"),
   path: "/tasks",
   sidePanel: TasksSidePanel,
   routes: (parent: AnyRoute) => {
@@ -34,7 +34,13 @@ export const tasksActivity = defineActivity({
       path: "/",
       component: lazyRouteComponent(() => import("./my-tasks-page"), "MyTasksPage"),
     });
-    // Across the workspace: every task (board or list) and every project.
+    // Across the workspace: what is due this week, every task (each as a board or a list) and every project.
+    const due = createRoute({
+      getParentRoute: () => tasks,
+      path: "due",
+      validateSearch: validateTeamTasksSearch,
+      component: lazyRouteComponent(() => import("./due-tasks-page"), "DueTasksPage"),
+    });
     const all = createRoute({
       getParentRoute: () => tasks,
       path: "all",
@@ -44,7 +50,7 @@ export const tasksActivity = defineActivity({
     const allProjects = createRoute({
       getParentRoute: () => tasks,
       path: "projects",
-      component: lazyRouteComponent(() => import("./all-projects-page"), "AllProjectsPage"),
+      component: lazyRouteComponent(() => import("./projects-page"), "AllProjectsPage"),
     });
     // Teams and projects by `{name}-{id}`, tasks by readable ID and title (contracts/web-addresses.md).
     const team = createRoute({
@@ -56,7 +62,7 @@ export const tasksActivity = defineActivity({
     const teamProjects = createRoute({
       getParentRoute: () => tasks,
       path: "teams/$team/projects",
-      component: lazyRouteComponent(() => import("./team-projects-page"), "TeamProjectsPage"),
+      component: lazyRouteComponent(() => import("./projects-page"), "TeamProjectsPage"),
     });
     // The title is a child with no view of its own, so putting it right doesn't remount the page.
     const task = createRoute({
@@ -65,7 +71,7 @@ export const tasksActivity = defineActivity({
       component: lazyRouteComponent(() => import("./task-page"), "TaskPage"),
     });
     const titledTask = createRoute({ getParentRoute: () => task, path: "$title" });
-    // A project is `/w/{ws}/projects/{name}-{id}`, still part of Work.
+    // A project is `/w/{ws}/projects/{name}-{id}`, still part of Tasks.
     const projects = createRoute({ getParentRoute: () => parent, path: "/projects", component: TasksLayout });
     const project = createRoute({
       getParentRoute: () => projects,
@@ -73,6 +79,6 @@ export const tasksActivity = defineActivity({
       validateSearch: validateProjectSearch,
       component: lazyRouteComponent(() => import("./project-page"), "ProjectPage"),
     });
-    return [tasks.addChildren([mine, all, allProjects, team, teamProjects, task.addChildren([titledTask])]), projects.addChildren([project])];
+    return [tasks.addChildren([mine, due, all, allProjects, team, teamProjects, task.addChildren([titledTask])]), projects.addChildren([project])];
   },
 });

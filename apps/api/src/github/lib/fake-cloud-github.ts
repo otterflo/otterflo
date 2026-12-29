@@ -615,7 +615,7 @@ export class FakeCloudGithub {
         if ([...query.keys()].length) return this.notAllowlisted();
         const pull = await this.github.pull(link, repo, pullNumber);
         const size = pull.additions !== null && pull.deletions !== null && pull.changedFiles !== null ? { additions: pull.additions, deletions: pull.deletions, changed_files: pull.changedFiles } : {};
-        const json = this.pullJson({ ...pull, createdAt: null, updatedAt: null });
+        const json = this.pullJson({ ...pull, createdAt: null, updatedAt: pull.updatedAt ?? null });
         const repos = { head: { ...(json.head as Json), repo: pull.headRepo ? { full_name: pull.headRepo } : null }, base: { ...(json.base as Json), repo: pull.baseRepo ? { full_name: pull.baseRepo } : null } };
         return github(200, { ...json, ...repos, mergeable_state: pull.mergeableState ?? 'unknown', ...size });
       }
@@ -793,6 +793,8 @@ export class FakeCloudGithub {
     author: string | null;
     createdAt: string | null;
     updatedAt: string | null;
+    headRepo?: string | null;
+    baseRepo?: string | null;
   }): Json {
     return {
       number: pull.number,
@@ -802,8 +804,8 @@ export class FakeCloudGithub {
       draft: pull.draft,
       merged: pull.merged,
       merged_at: pull.mergedAt,
-      head: { ref: pull.headRef, sha: pull.headSha },
-      base: { ref: pull.baseRef },
+      head: { ref: pull.headRef, sha: pull.headSha, ...(pull.headRepo ? { repo: { full_name: pull.headRepo } } : {}) },
+      base: { ref: pull.baseRef, ...(pull.baseRepo ? { repo: { full_name: pull.baseRepo } } : {}) },
       user: pull.author ? { login: pull.author } : null,
       created_at: pull.createdAt,
       updated_at: pull.updatedAt,

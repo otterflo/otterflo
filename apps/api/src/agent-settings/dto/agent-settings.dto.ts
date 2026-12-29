@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AGENT_KINDS, type AgentKind } from '@otterflo/agent-registry';
 import { Type } from 'class-transformer';
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, registerDecorator, type ValidationArguments, ValidateIf, ValidateNested } from 'class-validator';
+import { MESSAGE_FIELDS, type MessageField } from '../../chats/lib/message-fields.js';
 import { MODEL_PROVIDERS } from '../../model-providers/lib/model-catalog.js';
 import { MODEL_ID_PATTERN } from '../../model-providers/dto/model-providers.dto.js';
 import { AUTO_MODEL } from '../../model-providers/lib/routing-catalog.js';
@@ -249,6 +250,16 @@ export class AgentSettingsDto {
       'A client offers Ask only when this lists it. They run on every place a run can go.',
   })
   permissionModes: ServerPermissionMode[];
+
+  @ApiProperty({
+    enum: MESSAGE_FIELDS,
+    isArray: true,
+    example: ['about', 'answer'],
+    description:
+      'What a chat message may say here besides its words, files and agent (contracts/product-api.md, "Chats"): `about`, what it is about, and ' +
+      '`answer`, false for the people in the chat only. A client sends one only when this lists it: an unknown field is refused.',
+  })
+  messageFields: MessageField[];
 
   @ApiProperty({
     type: ModelRefDto,

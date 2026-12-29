@@ -35,6 +35,17 @@ describe("the grouped notification", () => {
     expect(planner.plan([PUSH_14], me(), T0 + 60_000).notices).toEqual([]);
   });
 
+  it("says nothing of a group or a card the Inbox has open", () => {
+    for (const item of ["agents:run-lead", "approval:ap-push-1"]) {
+      const planner = new AgentsNoticePlanner("ws-acme");
+      planner.seed([], ALEX.userId);
+      expect(planner.plan([PUSH_14], me({ chatId: null, taskId: null, item }), T0).notices).toEqual([]);
+    }
+    const planner = new AgentsNoticePlanner("ws-acme");
+    planner.seed([], ALEX.userId);
+    expect(planner.plan([PUSH_14], me({ chatId: null, taskId: null, item: "approval:another" }), T0).notices).toHaveLength(1);
+  });
+
   it("goes out at most once per tree every 30 seconds, then tells of every agent waiting", () => {
     const planner = new AgentsNoticePlanner("ws-acme");
     planner.seed([], ALEX.userId);

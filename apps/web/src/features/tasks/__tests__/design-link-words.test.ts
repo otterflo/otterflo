@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { designChoices, designsNote, isInside, newDesignName, taskChoices } from "../design-link-words";
+import { designChoices, isInside, newDesignName, taskChoices } from "../design-link-words";
 
 describe("isInside", () => {
   it("compares whole names in any case", () => {
@@ -7,14 +7,6 @@ describe("isInside", () => {
     expect(isInside("/Marketing/projects/Spring launch", "/Marketing/projects/Spring launch")).toBe(true);
     expect(isInside("/Marketing/projects/Spring launches/Posts", "/Marketing/projects/Spring launch")).toBe(false);
     expect(isInside("/Sales/tasks/SAL-1 Call.md", "/Marketing")).toBe(false);
-  });
-});
-
-describe("designsNote", () => {
-  it("says how many are linked", () => {
-    expect(designsNote(2)).toBe("2 linked");
-    expect(designsNote(1)).toBe("1 linked");
-    expect(designsNote(0)).toBeNull();
   });
 });
 

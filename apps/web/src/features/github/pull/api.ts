@@ -165,15 +165,6 @@ export const pullTimelineQuery = (pull: PullApi, { workspaceId, mountId, number 
     refetchInterval: PULL_POLL_MS,
   });
 
-export const pullChecksQuery = (pull: PullApi, { workspaceId, mountId, number }: Where) =>
-  queryOptions({
-    queryKey: pullKeys.checks(workspaceId, mountId, number),
-    queryFn: () => pull.checks(mountId, number),
-    retry: noRetryOn4xx,
-    staleTime: 10_000,
-    refetchInterval: PULL_POLL_MS,
-  });
-
 export const pullCheckLogQuery = (pull: PullApi, { workspaceId, mountId, number }: Where, checkId: string) =>
   queryOptions({
     queryKey: pullKeys.checkLog(workspaceId, mountId, number, checkId),

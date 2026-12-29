@@ -81,13 +81,27 @@ export class RunChangesService implements OnModuleInit {
       if (file) files.push(file);
       else missing.push(path);
     }
+    const { cursor } = await session.list({ depth: 1, limit: 1 });
     return {
       files,
       missing,
+      ...(missing.length ? { missingIds: await this.idsAt(run, missing) } : {}),
       added: files.reduce((sum, file) => sum + (file.added ?? 0), 0),
       removed: files.reduce((sum, file) => sum + (file.removed ?? 0), 0),
       countedAt: new Date().toISOString(),
+      cursor: Number(cursor),
     };
+  }
+
+  /** The files the activity log saw at these paths since the run started, by path: one that moved away meanwhile is found by its ID later. */
+  private async idsAt(run: Run, paths: string[]): Promise<Record<string, string>> {
+    const rows = (await this.runs.query(
+      `SELECT DISTINCT ON ("event" ->> 'path') "event" ->> 'path' AS "path", "event" ->> 'nodeId' AS "node_id" FROM "activity"
+       WHERE "workspace_id" = $1 AND "received_at" >= $2 AND "event" ->> 'nodeKind' = 'file' AND "event" ->> 'path' = ANY($3::text[])
+       ORDER BY "event" ->> 'path', "seq" DESC`,
+      [run.workspaceId, new Date((run.startedAt ?? run.createdAt).getTime() - SLACK_MS), paths],
+    )) as Array<{ path: string; node_id: string }>;
+    return Object.fromEntries(rows.map((row) => [row.path, row.node_id]));
   }
 
   /** One changed path: the run's versions of it, and the lines they changed. Null when it can't be found. */

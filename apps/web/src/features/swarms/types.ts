@@ -5,6 +5,8 @@
  * 8601 strings, money whole cents.
  */
 
+import type { MessageAboutRead } from "@/lib/api/types";
+
 /** A helper's state ("The MCP tools", Helper). ./words.ts says each the way screens do. */
 export type HelperState = "pending" | "queued" | "working" | "needs_person" | "finished" | "failed" | "stopped";
 
@@ -251,6 +253,8 @@ export interface AskPerson {
   /** An "Other" field for an answer of the person's own. */
   other: boolean;
   images: Array<{ path: string; alt: string | null }>;
+  /** The place it is about, in the shape of what a message is about: a file, and the words in it. */
+  about: MessageAboutRead | null;
 }
 
 export interface AskToMerge {
@@ -301,6 +305,8 @@ export interface InFlightLead {
 
 export interface InFlightPullRequest {
   repo: string;
+  /** The repo as this person has it in Code. Null when they don't, and from servers that don't say. */
+  mountId: string | null;
   number: number;
   title: string;
   url: string | null;

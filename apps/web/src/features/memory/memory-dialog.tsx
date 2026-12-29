@@ -9,18 +9,20 @@ import { toast } from "@otterflo/ui/components/sonner";
 import { Textarea } from "@otterflo/ui/components/textarea";
 import { Alert02Icon, HugeiconsIcon, LockIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { teamsQuery } from "@/lib/api/queries";
 import type { Team } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { composing } from "@/lib/composing";
 import { isApiError } from "@/lib/http/errors";
 import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useCanWrite } from "@/features/files/use-teams";
-import { guideTeams } from "@/features/guide/model";
 import { canManageWorkspace } from "@/features/settings/permissions";
+import { useOwnTeams } from "@/features/side-panel/team-filter";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
 import { memoryPartsQuery, useMemoryMutation } from "./api";
+import { SourceLink } from "./memory-row";
 import { looksChanged, looksLikeSecret, SECRET_WARNING, type GuidePlace } from "./model";
 import { memoryPlaces, placeKeyOf, type MemoryPlace } from "./places";
+import { sourceStory } from "./rows";
 import type { Memory } from "./types";
 
 /*
@@ -30,8 +32,8 @@ import type { Memory } from "./types";
  * - Remember something: where it goes (preset to the part it was opened from: How we work, a
  *   teamspace or one of its projects, Just for you), the fact in plain words, and who reads it.
  *   A member's How we work is a suggestion the owners and admins answer.
- * - Edit memory: the same fact's words; "It changed" moves the old words to Past, checked when a
- *   date or a number differs.
+ * - Edit memory: the same fact's words, and where they came from; "It changed" moves the old words to
+ *   Past, checked when a date or a number differs.
  *
  * A fact that looks like a password or key is held back with the API's words, before and after
  * saving. ⌘↵ saves, Esc closes.
@@ -53,13 +55,13 @@ export function MemoryDialog({ workspaceId, state, onClose }: { workspaceId: str
 /** The places this person can remember something in, in the Guide's order. */
 export function useMemoryPlaces(workspaceId: string): MemoryPlace[] {
   const { workspace } = useActiveWorkspace();
-  const teams = useQuery(teamsQuery(workspaceId));
+  const teams = useOwnTeams().data;
   const parts = useQuery({ ...memoryPartsQuery(workspaceId), retry: false });
   const canWrite = useCanWrite();
   return memoryPlaces({
     workspaceName: workspace.name,
     canManage: canManageWorkspace(workspace.role),
-    teams: guideTeams(teams.data ?? []),
+    teams: teams ?? [],
     canWrite: (team: Team) => canWrite(team.rootId),
     parts: parts.data?.parts ?? [],
   });
@@ -154,7 +156,7 @@ function MemoryForm({ workspaceId, state, onClose }: { workspaceId: string; stat
               setRefusal(null);
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !composing(event.nativeEvent)) {
                 event.preventDefault();
                 submit();
               }
@@ -175,10 +177,16 @@ function MemoryForm({ workspaceId, state, onClose }: { workspaceId: string; stat
           </FieldDescription>
         </Field>
         {editing ? (
-          <label className="flex cursor-default items-center gap-2 text-sm text-foreground">
-            <Checkbox checked={isChanged} onCheckedChange={(next) => setChanged(next === true)} disabled={text === initial.trim()} />
-            It changed (keep the old one in Past)
-          </label>
+          <>
+            <label className="flex cursor-default items-center gap-2 text-sm text-foreground">
+              <Checkbox checked={isChanged} onCheckedChange={(next) => setChanged(next === true)} disabled={text === initial.trim()} />
+              It changed (keep the old one in Past)
+            </label>
+            <div className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+              {sourceStory(editing)}
+              {editing.source ? <SourceLink memory={editing} /> : null}
+            </div>
+          </>
         ) : null}
         <DialogFooter>
           <DialogClose render={<Button variant="outline" shortcut="escape" />}>Cancel</DialogClose>

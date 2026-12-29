@@ -32,7 +32,7 @@ describe('the decision tools (contracts/agent-swarms.md, "Asking the person: dec
     await client.close();
   });
 
-  it('checks a card before it is made: 1 to 5 answers, one-line titles, a full head SHA', async () => {
+  it('checks a card before it is made: 1 to 5 answers, one-line titles, a place with a path, a full head SHA', async () => {
     calls.length = 0;
     const client = await connected(set);
     const options = (count: number) => Array.from({ length: count }, (_, index) => ({ label: `Answer ${index}` }));
@@ -41,6 +41,10 @@ describe('the decision tools (contracts/agent-swarms.md, "Asking the person: dec
       { id: 'a', title: 'Go?', options: options(6) },
       { id: 'a', title: 'Two\nlines', options: options(2) },
       { id: '', title: 'Go?', options: options(2) },
+      { id: 'a', title: 'Go?', options: options(2), about: {} },
+      { id: 'a', title: 'Go?', options: options(2), about: { path: ' ' } },
+      { id: 'a', title: 'Go?', options: options(2), about: { path: '/General/a.md', quote: '' } },
+      { id: 'a', title: 'Go?', options: options(2), about: { path: '/General/a.md', quote: 'x'.repeat(2_001) } },
     ]) {
       expect((await client.callTool({ name: 'ask_person', arguments: input })).isError, JSON.stringify(input)).toBe(true);
     }

@@ -1,12 +1,12 @@
 import { cloneElement, createElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyTree, loadTree } from "@/lib/tree/tree-state";
 import { fullTree, node } from "@/test/fixtures";
 
 /*
- * The bar above every open file (First Light, "File header (unified)"): the same slots in the same
- * order for every kind, and the same ··· items everywhere.
+ * The row on top of every open file: the same slots in the same order for every kind, and the same
+ * ··· items everywhere.
  */
 
 // A menu's items render in a portal once it opens, which a static render never does: here the
@@ -21,61 +21,114 @@ vi.mock("@otterflo/ui/components/dropdown-menu", () => ({
   DropdownMenuShortcut: ({ children }: { children: ReactNode }) => createElement("kbd", null, children),
 }));
 
-const { FILE_BAR_SLOTS, FileBarControls, SaveStatus } = await import("../file-bar");
+const { FILE_BAR_SLOTS, FileBarControls, FileTime, SaveStatus } = await import("../file-bar");
 const { FileMenuView, fileMenuGroups, moveTargets } = await import("../file-menu");
-const { ViewSwitch, viewSwitchSpec } = await import("../view-switch");
+const { otherViewLabel, viewSwitchSpec } = await import("../view-switch");
+const { ActiveWorkspaceContext } = await import("@/lib/api/use-workspace");
 
 const html = (element: ReactNode) => renderToStaticMarkup(createElement("div", null, element));
 const noop = () => {};
-const handlers = { "change-icon": noop, "copy-link": noop, download: noop, history: noop, rename: noop, move: noop, delete: noop };
+const handlers = { ask: noop, "change-icon": noop, favorite: noop, "copy-link": noop, download: noop, history: noop, rename: noop, move: noop, delete: noop };
 
 /** The ···, read top to bottom: item ids, with "|" for each separator. */
 function menuOrder(markup: string): string[] {
   return [...markup.matchAll(/data-menu-item="([^"]+)"|<hr\/>/g)].map((match) => match[1] ?? "|");
 }
 
-describe("the bar's slots", () => {
-  it("are who's here, Saved, the view switch, the one action, Ask and ···, in that order", () => {
+describe("the right side of the row", () => {
+  it("has who's here, what isn't saved, the view switch, the one action, Ask, the time and ···, in that order", () => {
+    const button = (words: string) => createElement("button", null, words);
     const markup = html(
       createElement(FileBarControls, {
-        // Given in another order: the bar keeps its own.
-        more: createElement("button", null, "More"),
-        ask: createElement("button", null, "Ask about this file"),
-        action: createElement("button", null, "Open in Design"),
-        viewSwitch: createElement(ViewSwitch, { spec: viewSwitchSpec("design"), value: "rich", onChange: noop, bindShortcut: false }),
-        saved: createElement(SaveStatus, { status: "saved" }),
+        // Given in another order: the row keeps its own.
+        more: button("More"),
+        time: button("8:49 AM"),
+        ask: button("Ask about this file"),
+        action: button("Open in Designs"),
+        viewSwitch: button("Design"),
+        saved: createElement(SaveStatus, { status: "unsaved" }),
         presence: createElement("span", null, "ST DB"),
       }),
     );
-    const order = [...markup.matchAll(/data-file-bar-slot="([^"]+)"/g)].map((match) => match[1]);
-    expect(order).toEqual([...FILE_BAR_SLOTS]);
-    expect(FILE_BAR_SLOTS).toEqual(["presence", "saved", "viewSwitch", "action", "ask", "more"]);
+    expect([...markup.matchAll(/data-file-bar-slot="([^"]+)"/g)].map((match) => match[1])).toEqual([...FILE_BAR_SLOTS]);
+    expect(FILE_BAR_SLOTS).toEqual(["presence", "saved", "viewSwitch", "action", "ask", "time", "more"]);
   });
 
-  it("leaves out a slot with nothing in it: a code file in View has no Saved, an image no switch", () => {
-    const markup = html(createElement(FileBarControls, { presence: null, saved: null, viewSwitch: null, ask: createElement("button", null, "Ask"), more: createElement("button", null, "More") }));
-    expect([...markup.matchAll(/data-file-bar-slot="([^"]+)"/g)].map((match) => match[1])).toEqual(["ask", "more"]);
+  it("leaves out a slot with nothing in it", () => {
+    const markup = html(createElement(FileBarControls, { presence: null, saved: null, viewSwitch: null, time: createElement("i"), more: createElement("i") }));
+    expect([...markup.matchAll(/data-file-bar-slot="([^"]+)"/g)].map((match) => match[1])).toEqual(["time", "more"]);
+  });
+});
+
+describe("what isn't saved", () => {
+  it("says nothing of a file that is saved, nor of a save that has just begun", () => {
+    expect(html(createElement(SaveStatus, { status: "saved" }))).toBe("<div></div>");
+    expect(html(createElement(SaveStatus, { status: "saving" }))).toBe("<div></div>");
   });
 
-  it("says Saved with its check, and keeps only the check in a narrow bar (a container query on the bar)", () => {
-    const markup = html(createElement(SaveStatus, { status: "saved" }));
-    expect(markup).toContain('role="status"');
-    expect(markup).toContain("<svg");
-    expect(markup).toMatch(/<span class="@max-\[640px\]:sr-only">Saved<\/span>/);
-    expect(html(createElement(SaveStatus, { status: "unsaved", onRetry: noop }))).toContain("Not saved");
+  it("says that a save failed, with a way to try again where that can help", () => {
+    const failed = html(createElement(SaveStatus, { status: "unsaved", onRetry: noop }));
+    expect(failed).toContain('role="status"');
+    expect(failed).toContain("Not saved");
+    expect(failed).toMatch(/<button[^>]*>Retry<\/button>/);
+    // A conflict waits for an answer of the person's own.
+    expect(html(createElement(SaveStatus, { status: "unsaved" }))).not.toContain("Retry");
+  });
+});
+
+describe("when the file last changed", () => {
+  afterEach(() => void vi.useRealTimers());
+
+  const me = { user: { id: "u-alex", name: "Alex Morgan" } };
+  const draw = (updatedBy: { userId: string; name: string; agent?: { id: string; name: string } | null }, updatedAt: string, open = false) => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 28, 9, 0) });
+    return html(createElement(ActiveWorkspaceContext, { value: { me, workspace: { id: "ws" } } as never }, createElement(FileTime, { node: { updatedAt, updatedBy }, open, onOpen: noop })));
+  };
+  const today = new Date(2026, 11, 28, 8, 49).toISOString();
+
+  it("shows the time, and says who it was and what the button opens", () => {
+    const markup = draw({ userId: "u-alex", name: "Alex Morgan", agent: { id: "otterflo", name: "Otterflo" } }, today);
+    expect(markup).toContain(">8:49 AM</span>");
+    expect(markup).toContain('aria-label="History. Changed by Otterflo at 8:49 AM"');
+  });
+
+  it("calls the person themselves you, and names whose agent it was when it wasn't theirs", () => {
+    expect(draw({ userId: "u-alex", name: "Alex Morgan" }, today)).toContain("Changed by you at 8:49 AM");
+    expect(draw({ userId: "u-riley", name: "Riley Moore", agent: { id: "otterflo", name: "Otterflo" } }, today)).toContain("Changed by Otterflo for Riley at 8:49 AM");
+    expect(draw({ userId: "u-riley", name: "Riley Moore" }, new Date(2026, 11, 27, 16, 40).toISOString())).toContain("Changed by Riley Moore on Sunday at 4:40 PM");
+  });
+
+  it("is pressed while the file's history is open", () => {
+    expect(draw({ userId: "u-alex", name: "Alex Morgan" }, today, true)).toContain('aria-pressed="true"');
+    expect(draw({ userId: "u-alex", name: "Alex Morgan" }, today)).toContain('aria-pressed="false"');
+  });
+});
+
+describe("the view that isn't shown, in the ···", () => {
+  it("is named for the kind of file", () => {
+    const label = (...of: Parameters<typeof viewSwitchSpec>) => [otherViewLabel(viewSwitchSpec(...of), "rich"), otherViewLabel(viewSwitchSpec(...of), "source")];
+    expect(label("page")).toEqual(["Show as Markdown", "Show as a page"]);
+    expect(label("task")).toEqual(["Show as Markdown", "Show as a task"]);
+    expect(label("sheet", "csv")).toEqual(["Show as CSV", "Show as a table"]);
+    expect(label("sheet", "tsv")).toEqual(["Show as TSV", "Show as a table"]);
   });
 });
 
 describe("··· on every file", () => {
-  const all = { write: true, file: true, move: true };
+  const all = { write: true, file: true, move: true, starred: false };
 
-  it("has the same items in the same groups: icon, link, download, history | rename, move | delete", () => {
+  it("has the same items in the same groups: ask | icon, favorite, link, download, history | rename, move | delete", () => {
     const markup = html(createElement(FileMenuView, { groups: fileMenuGroups(all, handlers) }));
-    expect(menuOrder(markup)).toEqual(["change-icon", "copy-link", "download", "history", "|", "rename", "move", "|", "delete"]);
+    expect(menuOrder(markup)).toEqual(["ask", "|", "change-icon", "favorite", "copy-link", "download", "history", "|", "rename", "move", "|", "delete"]);
     const labels = [...markup.matchAll(/role="menuitem"[^>]*>(?:<svg.*?<\/svg>)?([^<]+)/g)].map((match) => match[1]);
-    expect(labels).toEqual(["Change icon", "Copy link", "Download", "Version history", "Rename", "Move to…", "Delete"]);
+    expect(labels).toEqual(["Ask about this file", "Change icon", "Add to Favorites", "Copy link", "Download", "Version history", "Rename", "Move to…", "Delete"]);
     expect(markup).toMatch(/data-variant="destructive" data-menu-item="delete"/);
     expect(markup).toContain('aria-label="More"');
+  });
+
+  it("takes it out of Favorites when it is one, and says nothing of them for what can't be", () => {
+    expect(html(createElement(FileMenuView, { groups: fileMenuGroups({ ...all, starred: true }, handlers) }))).toContain("Remove from Favorites");
+    expect(menuOrder(html(createElement(FileMenuView, { groups: fileMenuGroups({ ...all, starred: null }, handlers) })))).not.toContain("favorite");
   });
 
   it("disables what a person who can only read can't do, and keeps the rest", () => {
@@ -93,13 +146,13 @@ describe("··· on every file", () => {
     ];
     const groups = fileMenuGroups({ ...all, file: false }, handlers);
     const markup = html(createElement(FileMenuView, { groups: [design, ...groups] }));
-    expect(menuOrder(markup)).toEqual(["undo", "redo", "new-artboard", "zoom-fit", "|", "change-icon", "copy-link", "download", "history", "|", "rename", "move", "|", "delete"]);
+    expect(menuOrder(markup)).toEqual(["undo", "redo", "new-artboard", "zoom-fit", "|", "ask", "|", "change-icon", "favorite", "copy-link", "download", "history", "|", "rename", "move", "|", "delete"]);
     const disabled = [...markup.matchAll(/aria-disabled="true"[^>]*data-menu-item="([^"]+)"/g)].map((match) => match[1]);
     expect(disabled).toEqual(["download", "history"]);
   });
 
   it("keeps a project.md where its project is: Move to… is off", () => {
-    const [, middle] = fileMenuGroups({ ...all, move: false }, handlers);
+    const [, , middle] = fileMenuGroups({ ...all, move: false }, handlers);
     expect(middle?.map((entry) => [entry.id, Boolean(entry.disabled)])).toEqual([
       ["rename", false],
       ["move", true],

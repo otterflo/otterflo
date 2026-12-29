@@ -38,7 +38,7 @@ function Slider({
       <SliderPrimitive.Control data-slot="slider-control" className="relative flex h-5 w-full grow items-center">
         <SliderPrimitive.Track
           data-slot="slider-track"
-          className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-muted"
+          className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-meter-track"
         >
           <SliderPrimitive.Indicator data-slot="slider-indicator" className="rounded-full bg-primary" />
           {steps > 0
@@ -57,7 +57,7 @@ function Slider({
           data-slot="slider-thumb"
           getAriaLabel={getAriaLabel}
           getAriaValueText={getAriaValueText}
-          className="block size-4 shrink-0 rounded-full border border-foreground/15 bg-white shadow-[0_1px_2px_#0e0f1233] transition-[box-shadow] outline-none has-focus-visible:ring-3 has-focus-visible:ring-ring/50 data-dragging:ring-3 data-dragging:ring-ring/30 dark:shadow-none"
+          className="block size-4 shrink-0 rounded-full border border-foreground/15 bg-white shadow-segment transition-[box-shadow] outline-none has-focus-visible:ring-3 has-focus-visible:ring-ring/50 data-dragging:ring-3 data-dragging:ring-ring/30"
         />
       </SliderPrimitive.Control>
     </SliderPrimitive.Root>

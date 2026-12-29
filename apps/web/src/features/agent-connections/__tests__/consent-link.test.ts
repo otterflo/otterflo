@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError } from "@/lib/http/errors";
+import { ApiError, errorFromResponse } from "@/lib/http/errors";
 import { consentFailure, oauthNext, readSignedQuery, signedQueryExpired } from "../consent-link";
 
 const WEB = "https://app.acme.example";
@@ -49,6 +49,7 @@ describe("Better Auth's answers", () => {
     expect(oauthNext(undefined, WEB)).toBeNull();
     expect(oauthNext({ redirect: true }, WEB)).toBeNull();
     expect(oauthNext({ url: "javascript:alert(1)" }, WEB)).toBeNull();
+    expect(oauthNext({ url: "vbscript:msgbox(1)" }, WEB)).toBeNull();
     expect(oauthNext({ url: "data:text/html,hi" }, WEB)).toBeNull();
   });
 });
@@ -64,7 +65,7 @@ describe("why Allow didn't go through", () => {
     expect(consentFailure(new ApiError("api", 401, "unauthorized", "Sign in first."))).toEqual({ kind: "signed-out" });
   });
 
-  it("shows Better Auth's and the API's own sentences, never a bare status", () => {
+  it("shows Better Auth's and the API's own sentences, never a bare status", async () => {
     expect(
       consentFailure(
         new ApiError("api", 400, "invalid", "400 Bad Request", {
@@ -77,7 +78,8 @@ describe("why Allow didn't go through", () => {
       kind: "message",
       message: "You're not in this workspace.",
     });
-    expect(consentFailure(new ApiError("api", 500, "server_error", "500 Internal Server Error"))).toEqual({
+    const away = new Response("<html></html>", { status: 502, statusText: "Bad Gateway" });
+    expect(consentFailure(await errorFromResponse("api", away))).toEqual({
       kind: "message",
       message: "Something went wrong. Try again.",
     });

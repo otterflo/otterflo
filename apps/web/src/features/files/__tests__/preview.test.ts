@@ -1,9 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { fileKind } from "../file-kinds";
-import { blobPreview, PDF_MEDIA_TYPE, SVG_MEDIA_TYPE, viewedMediaType } from "../preview";
+import { blobPreview, PDF_MEDIA_TYPE, SVG_MEDIA_TYPE } from "../preview";
 
 const PAGE = '<!doctype html><script>parent.document.title = "pwned"</script>';
 const html = (type = "text/html") => new Blob([PAGE], { type });
+
+describe("fileKind", () => {
+  it("takes TypeScript for code, though its endings are a video's too", () => {
+    for (const name of ["app.ts", "vite.config.mts", "old.cts"]) {
+      for (const mediaType of ["video/mp2t", "video/vnd.dlna.mpeg-tts", "application/octet-stream", null]) expect(fileKind(name, mediaType)).toBe("text");
+    }
+    expect(fileKind("clip.mp4", "video/mp4")).toBe("other");
+  });
+});
 
 describe("blobPreview", () => {
   it("never hands a version stored as text/html on a .pdf file to the PDF frame", () => {
@@ -57,30 +66,5 @@ describe("blobPreview for an SVG", () => {
     expect(blobPreview("mark.svg", { blob, mediaType: SVG_MEDIA_TYPE })).toEqual({ kind: "image", blob });
     const png = new Blob(["png"], { type: "image/png" });
     expect(blobPreview("mark.svg", { blob: png, mediaType: "image/png" })).toEqual({ kind: "image", blob: png });
-  });
-});
-
-describe("viewedMediaType", () => {
-  const versions = [
-    { version: 3, mediaType: PDF_MEDIA_TYPE },
-    { version: 2, mediaType: "text/html" },
-    { version: 1, mediaType: PDF_MEDIA_TYPE },
-  ];
-
-  it("takes a past version's type from its own history entry, not the file's latest", () => {
-    const type = viewedMediaType(PDF_MEDIA_TYPE, 2, versions);
-    expect(type).toBe("text/html");
-    // So the editor shows it as escaped text, never in the PDF frame.
-    expect(fileKind("plan.pdf", type)).toBe("text");
-  });
-
-  it("uses the latest's type when no past version is in view", () => {
-    expect(viewedMediaType(PDF_MEDIA_TYPE, null, undefined)).toBe(PDF_MEDIA_TYPE);
-    expect(viewedMediaType(undefined, null, versions)).toBeNull();
-  });
-
-  it("doesn't guess while the history hasn't loaded", () => {
-    expect(viewedMediaType(PDF_MEDIA_TYPE, 2, undefined)).toBeUndefined();
-    expect(viewedMediaType(PDF_MEDIA_TYPE, 9, versions)).toBeUndefined();
   });
 });

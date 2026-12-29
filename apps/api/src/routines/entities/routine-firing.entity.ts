@@ -29,6 +29,8 @@ const among = (column: string, values: readonly string[]) => `"${column}" IN (${
 @Index(['routineId', 'createdAt'])
 // Firings left starting, for the scheduler's sweep (created by the migration).
 @Index('idx_routine_firings_created_at_starting', { synchronize: false })
+// Starts that wait for their chat, for the scheduler (created by the migration).
+@Index('idx_routine_firings_waiting', { synchronize: false })
 export class RoutineFiring {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -73,6 +75,10 @@ export class RoutineFiring {
   /** How the run ended, set once by the run-ended listener; null while it goes. */
   @Column({ type: 'text', nullable: true })
   runStatus: string | null;
+
+  /** A skipped start that waits for the routine's chat to be free: until when it is tried again (lib/waiting-starts.ts). */
+  @Column({ type: 'timestamptz', nullable: true })
+  retryUntil: Date | null;
 
   @Column({ type: 'text', default: '' })
   summary: string;

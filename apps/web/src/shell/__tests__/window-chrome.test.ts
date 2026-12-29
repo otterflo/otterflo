@@ -1,6 +1,7 @@
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { blankPage } from "@/features/chats/beside/__tests__/blank-page";
 
 let desktop = false;
 vi.mock("@/features/desktop/bridge", async (original) => ({
@@ -41,9 +42,10 @@ describe("the window's chrome", () => {
     expect(chrome.chromeOf(true, "Linux x86_64")).toBe("desktop");
   });
 
-  it("keeps a header beside the activity bar 12 px clear of the traffic lights", () => {
+  it("keeps a header beside the left menu 12 px clear of the traffic lights, which end inside the menu", () => {
     expect(chrome.TRAFFIC_LIGHTS.end).toBe(chrome.TRAFFIC_LIGHTS.left + 3 * 12 + 2 * 8);
-    expect(chrome.ACTIVITY_BAR_WIDTH + chrome.TRAFFIC_LIGHTS_INSET).toBe(chrome.TRAFFIC_LIGHTS.end + 12);
+    expect(chrome.TRAFFIC_LIGHTS.end).toBeLessThan(chrome.LEFT_MENU_WIDTH);
+    expect(chrome.LEFT_MENU_WIDTH + chrome.TRAFFIC_LIGHTS_INSET).toBe(chrome.TRAFFIC_LIGHTS.end + 12);
   });
 
   it.each(["mac", "desktop", "browser"])("limits the %s preview to the shell gallery", (mode) => {
@@ -81,7 +83,7 @@ describe("the window's buttons on Windows and Linux", () => {
     html(
       createElement(
         ShellSlotsContext,
-        { value: { chatPanel: () => null, overlays: [], windowControls: Controls } },
+        { value: { overlays: [], windowControls: Controls } },
         createElement(chrome.PaneEdgesProvider, { ...edges, children: createElement(chrome.WindowControlsSlot) }),
       ),
     );
@@ -105,47 +107,124 @@ describe("the window's buttons on Windows and Linux", () => {
   });
 });
 
+describe("the side panel's button", () => {
+  /** The panel's own header while it is open, else the top row of the page beside the menu; the page has a button of its own. `over`: the panel lies over the page. */
+  const frame = (open: boolean, over = false) => {
+    const control = { id: "side", label: "Side panel", place: "side" as const, open, toggle: () => undefined };
+    return createElement(
+      "div",
+      null,
+      open
+        ? createElement(
+            CommandPaletteContext,
+            { value: { open: () => undefined, close: () => undefined } },
+            createElement(SidePanelControlContext, { value: control }, createElement(SidePanelHeader, null, "Home")),
+          )
+        : null,
+      createElement(
+        SidePanelControlContext,
+        { value: over ? { ...control, open: false, covered: true } : control },
+        createElement(chrome.PaneEdgesProvider, { left: over || !open, right: true, children: createElement(chrome.LeadingPanelToggle) }),
+      ),
+      createElement("button", { "aria-label": "New task" }),
+    );
+  };
+  const focused = () => (document.activeElement as HTMLElement).getAttribute("aria-label");
+
+  it("keeps the keyboard as it goes from the panel to the page's row and back: pressed again, it brings back what it hid", async () => {
+    const page = blankPage();
+    await page.draw(frame(true));
+    page.body.querySelector("button")!.focus();
+    expect(focused()).toBe("Hide side panel");
+    await page.draw(frame(false));
+    expect(focused()).toBe("Show side panel");
+    await page.draw(frame(true));
+    expect(focused()).toBe("Hide side panel");
+    page.leave();
+  });
+
+  it("is one button while the panel lies over the page, with the keyboard on it, and the page's row keeps its place", async () => {
+    const page = blankPage();
+    await page.draw(frame(false));
+    page.body.querySelector("button")!.focus();
+    await page.draw(frame(true, true));
+    expect(focused()).toBe("Hide side panel");
+    expect(page.body.querySelectorAll("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Hide side panel", "Search", "New task"]);
+    expect(page.body.querySelectorAll("span").at(-1)!.getAttribute("class")).toBe("size-7 shrink-0");
+    await page.draw(frame(false));
+    expect(focused()).toBe("Show side panel");
+    page.leave();
+  });
+
+  it("leaves the keyboard where it is when it is somewhere else", async () => {
+    const page = blankPage();
+    await page.draw(frame(true));
+    page.body.querySelectorAll("button").at(-1)!.focus();
+    await page.draw(frame(false));
+    expect(focused()).toBe("New task");
+    page.leave();
+  });
+});
+
 describe("the side panel's header", () => {
   const control = { id: "side", label: "Side panel", place: "side" as const, open: true, toggle: () => undefined, shortcut: "mod+b" };
-  const header = () =>
+  const header = (menu?: ReactNode) =>
     html(
       createElement(
         CommandPaletteContext,
         { value: { open: () => undefined, close: () => undefined } },
-        createElement(SidePanelControlContext, { value: control }, createElement(SidePanelHeader, { children: createElement("span", null, "Home") })),
+        createElement(SidePanelControlContext, { value: control }, createElement(SidePanelHeader, { menu, children: createElement("span", null, "Home") })),
       ),
     );
+
+  it("is as high as the top row of the page beside it, with no line under it", () => {
+    onPlatform("MacIntel");
+    const height = (markup: string) => markup.match(/\bh-(\d+)\b/)?.[1];
+    expect(height(header())).toBe("12");
+    expect(height(html(createElement(chrome.WindowDragRow)))).toBe("12");
+    expect(header()).not.toMatch(/shadow-\[inset|border-b/);
+  });
+
+  it("shows ··· under the pointer and for the keyboard, before search, and only for a panel that has view actions", () => {
+    expect(header()).not.toContain('aria-label="View options"');
+    const markup = header(createElement("i"));
+    const button = markup.match(/<button[^>]*aria-label="View options"[^>]*>/)![0];
+    expect(button).toContain("opacity-0");
+    expect(button).toContain("group-hover/panel-header:opacity-100");
+    expect(button).toContain("group-has-[:focus-visible]/panel-header:opacity-100");
+    expect(button).toContain("aria-expanded:opacity-100");
+    expect(button).not.toContain("tabindex=\"-1\"");
+    expect(markup.indexOf('aria-label="View options"')).toBeLessThan(markup.indexOf('aria-label="Search"'));
+  });
 
   it("has the toggle, the title, then search (⌘K) in a browser too, with no drag region", () => {
     const markup = header();
     expect(markup).toContain("Home");
-    expect(markup).toContain('aria-label="Search"');
+    // Its key in the words screen readers know, not as the chip shows it (⌘K).
+    expect(markup).toMatch(/aria-keyshortcuts="(Meta|Control)\+K"[^>]* aria-label="Search"/);
     expect(markup.indexOf('aria-label="Hide side panel"')).toBeGreaterThan(-1);
     expect(markup.indexOf('aria-label="Hide side panel"')).toBeLessThan(markup.indexOf(">Home<"));
-    expect(markup).toContain("shadow-[inset_0_-1px");
     expect(markup).not.toContain("data-tauri-drag-region");
   });
 
-  it("aligns the desktop toggle before the title above the divider on Windows and Linux", () => {
+  it("aligns the desktop toggle before the title on Windows and Linux", () => {
     for (const platform of ["Win32", "Linux x86_64"]) {
       onPlatform(platform);
       const markup = header();
       expect(markup).toContain('aria-label="Hide side panel"');
       expect(markup.indexOf('aria-label="Hide side panel"')).toBeLessThan(markup.indexOf(">Home<"));
-      expect(markup).toContain("shadow-[inset_0_-1px_0_var(--border)]");
       expect(markup).toContain(`padding-left:${chrome.panelToggleInset()}px`);
       expect(chrome.panelToggleInset()).toBe(8);
       expect(markup).toMatch(/data-slot="sidebar-title"[^>]+pl-0/);
     }
   });
 
-  it("aligns the Mac toggle before the title, clear of the traffic lights and above the divider", () => {
+  it("aligns the Mac toggle before the title, clear of the traffic lights", () => {
     onPlatform("MacIntel");
     const markup = header();
     expect(markup).toContain('data-tauri-drag-region="deep"');
     expect(chrome.panelToggleInset()).toBe(chrome.TRAFFIC_LIGHTS_INSET);
     expect(markup).toContain(`padding-left:${chrome.panelToggleInset()}px`);
-    expect(markup).toContain("shadow-[inset_0_-1px_0_var(--border)]");
     expect(markup).toMatch(/data-slot="sidebar-title"[^>]+pl-0/);
     expect(markup).toContain('aria-label="Hide side panel"');
     expect(markup.indexOf('aria-label="Hide side panel"')).toBeLessThan(markup.indexOf(">Home<"));

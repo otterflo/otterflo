@@ -4,6 +4,7 @@ import type { Request, Response } from 'express';
 import type { Repository } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { conflict, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
+import { safeText } from '../../common/lib/safe-text.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { mediaTypeFor } from '../../mcp/lib/paths.js';
@@ -12,41 +13,23 @@ import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { WorkspacesService } from '../../workspaces/services/workspaces.service.js';
-import { type ConfirmCompanyDto, LOGO_UPLOAD_BYTES, LOGO_UPLOAD_TYPES } from '../dto/onboarding.dto.js';
+import type { ConfirmCompanyDto } from '../dto/onboarding.dto.js';
 import type { OnboardingStateDto } from '../dto/onboarding-views.dto.js';
 import { WorkspaceBranding } from '../entities/workspace-branding.entity.js';
 import { WorkspaceOnboarding } from '../entities/workspace-onboarding.entity.js';
 import { BRAND_FOLDER, COMPANY_FOLDER, colorsMd, plainCompanyMd, tokensJson } from '../lib/company-files.js';
+import { droppedLogo, type LogoFile, logoFileName } from '../lib/logo-file.js';
 import type { ConfirmedCompany } from '../lib/onboarding-types.js';
 import { CompanyLookupService } from './company-lookup.service.js';
 import { OnboardingFilesService } from './onboarding-files.service.js';
 import { OnboardingViewerService } from './onboarding-viewer.service.js';
 import { OnboardingService } from './onboarding.service.js';
+import { PendingChangesService } from './pending-changes.service.js';
 
 const MARKDOWN = mediaTypeFor('company.md');
 const JSON_TYPE = mediaTypeFor('tokens.json');
-const EXTENSIONS: Record<string, string> = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/jpg': 'jpg',
-  'image/gif': 'gif',
-  'image/webp': 'webp',
-  'image/svg+xml': 'svg',
-  'image/x-icon': 'ico',
-  'image/vnd.microsoft.icon': 'ico',
-};
 /** The avatar is served at most this large. */
 const AVATAR_BYTES = 2 * 1024 * 1024;
-
-/** Whether bytes are what their media type says: a dropped file's type is the browser's guess. */
-function looksLike(bytes: Buffer, mediaType: string): boolean {
-  if (mediaType === 'image/png') return bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-  if (mediaType === 'image/jpeg') return bytes[0] === 0xff && bytes[1] === 0xd8;
-  if (mediaType === 'image/gif') return bytes.subarray(0, 4).toString('latin1') === 'GIF8';
-  if (mediaType === 'image/webp') return bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP';
-  if (mediaType === 'image/svg+xml') return /<svg[\s>]/i.test(bytes.subarray(0, 4096).toString('utf8'));
-  return false;
-}
 
 /**
  * Confirming the company (contracts/onboarding.md, "Company"): the workspace, its onboarding
@@ -68,6 +51,7 @@ export class CompanySetupService {
     private readonly viewers: OnboardingViewerService,
     private readonly files: OnboardingFilesService,
     private readonly onboarding: OnboardingService,
+    private readonly pending: PendingChangesService,
     private readonly redis: RedisService,
     @InjectEnv() env: Env,
   ) {
@@ -92,12 +76,14 @@ export class CompanySetupService {
     }
     try {
       const logo = await this.logoOf(input, claimed?.profile ?? null);
+      const name = safeText(input.name);
       const company: ConfirmedCompany = {
-        name: input.name,
-        shortName: input.shortName ?? input.name.slice(0, 64),
+        name,
+        // Cut between characters: half an emoji can't be stored.
+        shortName: safeText(input.shortName ?? [...name].slice(0, 64).join('')),
         domain: claimed?.lookup.domain ?? null,
         website: claimed?.profile.website ?? null,
-        description: input.description === undefined ? (findings?.description?.value ?? null) : input.description,
+        description: input.description === undefined ? (findings?.description?.value ?? null) : input.description && safeText(input.description),
         businessType: input.businessType ?? findings?.businessType.value ?? 'other',
         colors: (input.colors ?? findings?.colors.map((color) => color.hex) ?? []).map((hex) => hex.toUpperCase()),
         tools: findings ? (input.tools ? findings.tools.filter((tool) => input.tools!.includes(tool.id)) : findings.tools) : [],
@@ -106,10 +92,13 @@ export class CompanySetupService {
         lookupId: claimed?.lookup.id ?? null,
         files: [],
         logoPath: null,
+        links: findings?.links ?? [],
       };
 
       const workspace = await this.workspaces.create(req, res, actor, { name: company.shortName, ...(input.slug ? { slug: input.slug } : {}) });
       if (claimed) await this.lookups.markUsed(claimed.lookup.id, workspace.id);
+      // Its files come next: a change of the company from another tab waits for them.
+      const pending = this.pending.confirming();
       const record = await this.records.save(
         this.records.create({
           workspaceId: workspace.id,
@@ -117,7 +106,7 @@ export class CompanySetupService {
           lookupId: claimed?.lookup.id ?? null,
           step: 'company',
           steps: { company: 'confirmed', teams: 'pending', people: 'pending', tools: 'pending' },
-          company,
+          company: { ...company, pending },
           pages: claimed?.profile.pages ?? [],
           choices: { teams: [], sourceId: null, uploads: null },
           signedUpAt: viewer.createdAt,
@@ -127,12 +116,12 @@ export class CompanySetupService {
       );
 
       await this.files.guard(async () => {
-        const files = await this.files.as(actor, workspace.id);
+        const files = await this.files.asOtterflo(actor, workspace.id);
         const folder = `/General/${COMPANY_FOLDER}`;
         await files.write(`${folder}/company.md`, Buffer.from(plainCompanyMd(company)), MARKDOWN);
         company.files.push(`${folder}/company.md`);
         if (logo) {
-          const path = `${folder}/${BRAND_FOLDER}/logo.${EXTENSIONS[logo.mediaType] ?? 'png'}`;
+          const path = `${folder}/${BRAND_FOLDER}/${logoFileName(logo.mediaType)}`;
           const node = await files.write(path, logo.bytes, logo.mediaType);
           company.files.push(path);
           company.logoPath = path;
@@ -148,9 +137,10 @@ export class CompanySetupService {
         const logoFile = company.logoPath ? company.logoPath.slice(company.logoPath.lastIndexOf('/') + 1) : null;
         await files.write(`${folder}/${BRAND_FOLDER}/tokens.json`, Buffer.from(tokensJson(company, logoFile)), JSON_TYPE);
         company.files.push(`${folder}/${BRAND_FOLDER}/tokens.json`);
-      });
+      })
+        // Also when storage failed in the middle: a change writes the files that are missing.
+        .finally(() => this.pending.confirmed(workspace.id, pending, company));
       record.company = company;
-      await this.records.save(record);
 
       // With a model (included ones count), the built-in agent writes company.md and voice.md from
       // the pages now, and the first result starts at once, so the first answer comes early.
@@ -167,7 +157,10 @@ export class CompanySetupService {
   }
 
   /** The logo the person confirmed: the lookup's pick, one of its candidates, or a file they dropped. */
-  private async logoOf(input: ConfirmCompanyDto, profile: { logo: Buffer | null; logoMediaType: string | null; findings: { logo: { url: string } | null; logoCandidates: Array<{ url: string }> } } | null) {
+  private async logoOf(
+    input: ConfirmCompanyDto,
+    profile: { logo: Buffer | null; logoMediaType: string | null; findings: { logo: { url: string } | null; logoCandidates: Array<{ url: string }> } } | null,
+  ): Promise<LogoFile | null> {
     const logo = input.logo;
     if (!logo) return null;
     const given = [logo.from, logo.url, logo.data].filter((value) => value !== undefined).length;
@@ -181,13 +174,7 @@ export class CompanySetupService {
       if (!known) throw invalid('Pick one of the lookup’s logo candidates, or drop a file.');
       return this.lookups.fetchImage(logo.url);
     }
-    const mediaType = logo.mediaType;
-    if (!mediaType || !(LOGO_UPLOAD_TYPES as readonly string[]).includes(mediaType)) throw invalid(`A dropped logo needs its mediaType: ${LOGO_UPLOAD_TYPES.join(', ')}.`);
-    const bytes = Buffer.from(logo.data!, 'base64');
-    if (!bytes.length) throw invalid('The dropped logo is empty.');
-    if (bytes.length > LOGO_UPLOAD_BYTES) throw invalid('The logo can be at most 1 MB.');
-    if (!looksLike(bytes, mediaType)) throw invalid(`The dropped file isn't ${mediaType}.`);
-    return { bytes, mediaType };
+    return droppedLogo({ data: logo.data ?? '', mediaType: logo.mediaType });
   }
 
   /** The workspace's avatar, for its members. */

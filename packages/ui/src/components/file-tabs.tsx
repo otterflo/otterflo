@@ -5,82 +5,89 @@ import { cn } from "cn"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Cancel01Icon } from "@hugeicons/core-free-icons"
 
-import { moveRovingFocus } from "@otterflo/ui/lib/roving"
+import { moveRovingFocus, rowOver } from "@otterflo/ui/lib/roving"
 
 /*
- * File tabs (Paper board 05, File tabs; W04 and W05; browser-style since 2026-12-08): a 40 bar on
- * the sidebar gray with a hairline at its bottom. Tabs, 34 high, sit 6px below its top, side by side
- * with no gap, with rounded tops (8) and square bottoms. With nothing before them, the first tab
- * starts at the pane's left edge, its left hairline on the pane's divider (the founder, 2026-12-13;
- * that rule is in globals.css). The open tab is a card in the
- * content's color with a hairline on its top and sides, and no line under it, so it runs into the
- * page below; the others are gray text with no fill, a muted fill on hover. Every tab has the same
- * box (border, padding, weight, room for ✕), so opening one moves nothing; only colors change. A
- * blue dot means an agent changed the file, the blue spinner that one is writing it
- * now. Panel actions sit at the right end of the bar, centered on it.
+ * The files that are open, as a list under the name of the one in view (a header's last place opens it).
+ * Rows are as high as a menu's. Every row has the same box, open or not, so nothing moves when another
+ * one opens. Each row sits in an element with its id (`data-tab-id`), which is how a move names it.
  *
- * Keys: Tab reaches the open tab; the left and right arrows, Home and End move between tabs;
- * Enter or Space opens the focused one, and Delete closes it.
+ * Keys: the up and down arrows, Home and End move between rows, ↵ or Space opens one, Delete closes it,
+ * and ⌥ with an arrow moves it. A row can also be dragged, and a middle click closes it.
  */
+
+const idOf = (target: EventTarget | null) => (target instanceof Element ? (target.closest<HTMLElement>("[data-tab-id]")?.dataset.tabId ?? null) : null)
+const tabOf = (list: HTMLElement, id: string) => list.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id)}"] [role=tab]`)
 
 function FileTabs({
   className,
-  children,
-  actions,
-  leadingInset = 0,
-  leading,
+  onMove,
+  onKeyDown,
   ...props
 }: React.ComponentProps<"div"> & {
-  /** Ghost icon buttons at the right end (history, swap, expand, close). */
-  actions?: React.ReactNode
-  /** Empty room before the first tab, over the hairline (the Mac app's traffic lights). */
-  leadingInset?: number
-  /** Before the first tab, centered on the bar (the side panel's reopen button while it's closed). */
-  leading?: React.ReactNode
+  /** Puts one row in another's place. Without it, rows stay where they are. */
+  onMove?: (id: string, over: string) => void
 }) {
+  const dragged = React.useRef<string | null>(null)
+  const ref = React.useRef<HTMLDivElement>(null)
+  const inList = React.useRef(false)
+  // The row with the cursor went away (⌘W, a middle click): the cursor goes to the file that is open now.
+  React.useLayoutEffect(() => {
+    const list = ref.current
+    if (inList.current && list && !list.contains(list.ownerDocument.activeElement)) list.querySelector<HTMLElement>("[role=tab][aria-selected=true]")?.focus()
+  })
   return (
     <div
+      ref={ref}
+      role="tablist"
+      aria-orientation="vertical"
+      aria-label="Open files"
       data-slot="file-tabs"
-      className={cn(
-        // The hairline along the bar's bottom, which the open tab covers.
-        "relative flex h-10 shrink-0 bg-sidebar after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border",
-        className
-      )}
+      className={cn("flex flex-col", className)}
+      onFocus={() => {
+        inList.current = true
+      }}
+      onBlur={(event) => {
+        if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) inList.current = false
+      }}
+      onKeyDown={(event) => {
+        onKeyDown?.(event)
+        if (event.defaultPrevented) return
+        const list = event.currentTarget
+        const id = idOf(event.target)
+        if (onMove && id && event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+          event.preventDefault()
+          const over = rowOver(Array.from(list.querySelectorAll<HTMLElement>("[data-tab-id]"), (each) => each.dataset.tabId!), id, event)
+          if (!over) return
+          onMove(id, over)
+          // A row that changes its place in the page loses the cursor.
+          requestAnimationFrame(() => tabOf(list, id)?.focus())
+          return
+        }
+        if (moveRovingFocus(list, "[role=tab]", event.nativeEvent, { wrap: true })) event.preventDefault()
+      }}
+      onDragStart={(event) => {
+        dragged.current = onMove ? idOf(event.target) : null
+        // A row that can't move isn't something to drag either.
+        if (!dragged.current) return event.preventDefault()
+        event.dataTransfer.effectAllowed = "move"
+        // Firefox drags nothing that carries no data.
+        event.dataTransfer.setData("text/plain", "")
+      }}
+      onDragOver={(event) => {
+        if (!dragged.current) return
+        event.preventDefault()
+        const over = idOf(event.target)
+        if (over && over !== dragged.current) onMove?.(dragged.current, over)
+      }}
+      onDrop={(event) => {
+        if (dragged.current) event.preventDefault()
+      }}
+      onDragEnd={() => {
+        dragged.current = null
+      }}
       {...props}
-    >
-      {leadingInset > 0 ? <div aria-hidden data-slot="file-tabs-inset" className="shrink-0" style={{ width: leadingInset }} /> : null}
-      {/* Right after the inset on the Mac, 8px in elsewhere: where an open side panel has the same button.
-          Gone when it renders nothing (the reopen button while the panel is open). */}
-      {leading ? (
-        <div data-slot="file-tabs-leading" className={cn("flex shrink-0 items-center pr-1.5 empty:hidden", leadingInset > 0 ? "" : "pl-2")}>
-          {leading}
-        </div>
-      ) : null}
-      {/* Tabs scroll sideways when they don't fit; the actions never shrink. */}
-      <div
-        role="tablist"
-        aria-orientation="horizontal"
-        className="no-scrollbar flex min-w-0 items-end overflow-x-auto pt-1.5"
-        onKeyDown={(event) => {
-          const moved = moveRovingFocus(event.currentTarget, "[role=tab]", event.nativeEvent, {
-            orientation: "horizontal",
-            wrap: true,
-          })
-          if (moved) event.preventDefault()
-        }}
-        onWheel={(event) => {
-          if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY
-        }}
-      >
-        {children}
-      </div>
-      <div aria-hidden className="min-w-6 flex-1" />
-      {actions ? (
-        <div data-slot="file-tabs-actions" className="flex shrink-0 items-center gap-0.5 pr-1.5">
-          {actions}
-        </div>
-      ) : null}
-    </div>
+    />
   )
 }
 
@@ -89,6 +96,7 @@ function FileTab({
   active = false,
   icon,
   label,
+  note,
   preview = false,
   signal,
   onSelect,
@@ -98,16 +106,14 @@ function FileTab({
   ...props
 }: Omit<React.ComponentProps<"div">, "onSelect"> & {
   active?: boolean
-  /** The file's 14px icon. */
+  /** The file's 16px icon. */
   icon?: React.ReactNode
   label: React.ReactNode
-  /**
-   * The preview tab (opened by a single click in a tree; the next one replaces it): its name in
-   * italic. The name's room is the wider of its upright and italic widths, so the tab's box is the
-   * same either way.
-   */
+  /** What tells it from another one of the same name: its folder. */
+  note?: React.ReactNode
+  /** Opened by a single click in a tree, so the next one replaces it: its name in italic. */
   preview?: boolean
-  /** A 6px dot or the 12px-high halftone sea after the name (agent changed it, unsaved, agent writing). */
+  /** After the name: who else is in it, the halftone sea while an agent writes it, a dot for what isn't saved. */
   signal?: React.ReactNode
   onSelect?: () => void
   onClose?: () => void
@@ -115,8 +121,7 @@ function FileTab({
 }) {
   const ref = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => {
-    // Bring the open tab into view when the tabs scroll.
-    if (active) ref.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+    if (active) ref.current?.scrollIntoView?.({ block: "nearest" })
   }, [active])
 
   return (
@@ -128,9 +133,9 @@ function FileTab({
       title={title}
       data-slot="file-tab"
       data-active={active ? "" : undefined}
+      draggable
       onClick={onSelect}
       onAuxClick={(event) => {
-        // Middle click closes, as in editors.
         if (event.button === 1 && onClose) {
           event.preventDefault()
           onClose()
@@ -146,26 +151,16 @@ function FileTab({
         const plain = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
         if (event.key === "Delete" && plain && onClose) {
           event.preventDefault()
-          const tablist = event.currentTarget.closest<HTMLElement>("[role=tablist]")
+          // This row goes away: the cursor goes to the one below first, or above the last.
+          const rows = Array.from(event.currentTarget.closest("[role=tablist]")?.querySelectorAll<HTMLElement>("[role=tab]") ?? [])
+          const at = rows.indexOf(event.currentTarget)
+          ;(rows[at + 1] ?? rows[at - 1])?.focus()
           onClose()
-          // The closed tab goes away: keep focus in the bar, on the tab that's open now, unless
-          // something else took it (a dialog asking about unsaved changes).
-          requestAnimationFrame(() => {
-            if (!tablist?.isConnected) return
-            const focused = tablist.ownerDocument.activeElement
-            if (focused && focused !== tablist.ownerDocument.body && !tablist.contains(focused)) return
-            tablist.querySelector<HTMLElement>("[role=tab][aria-selected=true]")?.focus()
-          })
         }
       }}
       className={cn(
-                // One box for every tab, open or not (no layout shift on selecting one): the same border,
-        // padding and weight, and room kept for ✕. Only colors change.
-        "group/file-tab relative flex h-[34px] max-w-60 shrink-0 cursor-default items-center gap-2 rounded-t-lg border border-b-0 pr-2 pl-3 text-sm font-medium whitespace-nowrap outline-none select-none [&_[data-slot=file-tab-icon]>svg]:size-3.5",
-        active
-          ? // Above the bar's hairline, which it hides: the card runs into the page below.
-            "z-[1] border-border bg-background text-foreground focus-visible:bg-accent [&_[data-slot=file-tab-icon]>svg:not([class*='text-'])]:text-foreground"
-          : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground [&_[data-slot=file-tab-icon]>svg:not([class*='text-'])]:text-muted-foreground",
+        "group/file-tab flex h-[30px] shrink-0 cursor-default items-center gap-2 rounded-sm pr-1 pl-1.5 text-sm whitespace-nowrap text-foreground outline-none select-none [&_[data-slot=file-tab-icon]>svg]:size-4",
+        active ? "bg-selected" : "hover:bg-accent focus-visible:bg-accent",
         className
       )}
       {...props}
@@ -183,6 +178,12 @@ function FileTab({
           {label}
         </span>
       </span>
+      {note ? (
+        <span data-slot="file-tab-note" className="min-w-0 shrink-[2] truncate text-xs text-muted-foreground">
+          {note}
+        </span>
+      ) : null}
+      <span className="min-w-2 flex-1" />
       {signal ? (
         <span data-slot="file-tab-signal" className="flex shrink-0 items-center">
           {signal}
@@ -198,11 +199,7 @@ function FileTab({
             event.stopPropagation()
             onClose()
           }}
-          className={cn(
-            "flex size-[18px] shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground",
-            // Other tabs keep its room and show it on hover or focus, so no tab changes size when it opens.
-            !active && "opacity-0 group-hover/file-tab:opacity-100 group-focus-visible/file-tab:opacity-100"
-          )}
+          className="flex size-[22px] shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-0 outline-none group-hover/file-tab:opacity-100 group-focus-visible/file-tab:opacity-100 hover:bg-selected hover:text-foreground"
         >
           <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} className="size-3.5" />
         </button>
@@ -211,27 +208,9 @@ function FileTab({
   )
 }
 
-/** The 6px dot after a tab's name: blue when an agent changed the file, gray when you have unsaved changes. */
-function FileTabDot({
-  className,
-  variant = "agent",
-  label,
-  ...props
-}: React.ComponentProps<"span"> & { variant?: "agent" | "unsaved"; label?: string }) {
-  return (
-    <span
-      role="img"
-      aria-label={label ?? (variant === "agent" ? "Changed by an agent" : "Unsaved changes")}
-      data-slot="file-tab-dot"
-      data-variant={variant}
-      className={cn(
-        "size-1.5 shrink-0 rounded-full",
-        variant === "agent" ? "bg-agent" : "bg-muted-foreground",
-        className
-      )}
-      {...props}
-    />
-  )
+/** The 6px dot of a file with changes that aren't saved yet. */
+function FileTabDot({ className, label = "Not saved", ...props }: React.ComponentProps<"span"> & { label?: string }) {
+  return <span role="img" aria-label={label} title={label} data-slot="file-tab-dot" className={cn("size-1.5 shrink-0 rounded-full bg-muted-foreground", className)} {...props} />
 }
 
 export { FileTab, FileTabDot, FileTabs }

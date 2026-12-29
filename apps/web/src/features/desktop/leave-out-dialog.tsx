@@ -5,20 +5,20 @@ import {
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogMedia,
   AlertDialogTitle,
 } from "@otterflo/ui/components/alert-dialog";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
-import { OtterMark } from "@otterflo/ui/components/otter-mark";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
-import { CloudOffIcon, Folder01Icon, HugeiconsIcon, RefreshIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { OtterAppIcon } from "@otterflo/ui/components/otter-app-icon";
+import { CloudOffIcon, HugeiconsIcon, RefreshIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { FolderIcon, TeamFolderSquare } from "@/features/files/file-icon";
+import type { IconTeam } from "@/features/icons/team-look";
 import type { FolderRow } from "./bridge";
 import { canTrash, leaveOutNeighbors, uploadFirst } from "./folder";
 import { Done, FinderFolder } from "./folder-glyphs";
 import { formatBytes } from "./format";
-
-/** A team folder's square: its color and icon, from the workspace's teams. */
-export type TeamLook = (row: FolderRow) => { color: string | null | undefined; icon: IconSvgElement };
 
 /**
  * D27: "Leave Marketing out on this computer?" A picture of the team folder leaving the folder here
@@ -30,7 +30,7 @@ export function LeaveOutDialog({
   row,
   rows,
   displayPath,
-  teamLook,
+  teamOf,
   trash: trashName = "Trash",
   onCancel,
   onLeave,
@@ -39,7 +39,8 @@ export function LeaveOutDialog({
   row: FolderRow | null;
   rows: readonly FolderRow[];
   displayPath: string;
-  teamLook: TeamLook;
+  /** The workspace's team behind a row, for its icon. */
+  teamOf: (row: FolderRow) => IconTeam | undefined;
   /** The computer's trash: "Trash", or Windows' "Recycle Bin". */
   trash?: string;
   onCancel: () => void;
@@ -58,49 +59,49 @@ export function LeaveOutDialog({
         }
       }}
     >
-      <AlertDialogContent className="gap-0 p-0 data-[size=default]:sm:max-w-[460px]">
-        <div className="flex items-center gap-2.5 px-5 pt-[18px] pb-1.5">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
-            <HugeiconsIcon icon={CloudOffIcon} strokeWidth={1.75} aria-hidden className="size-4" />
-          </span>
-          <AlertDialogTitle className="text-md tracking-normal">Leave {row?.name} out on this computer?</AlertDialogTitle>
-        </div>
-        <div className="flex flex-col gap-3.5 px-5 pt-3 pb-[18px]">
-          <div aria-hidden className="flex items-center justify-center gap-3.5 rounded-lg border border-border bg-sidebar px-4 py-3.5">
+      <AlertDialogContent className="data-[size=default]:sm:max-w-[460px]">
+        <AlertDialogHeader className="items-center">
+          <AlertDialogMedia>
+            <HugeiconsIcon icon={CloudOffIcon} strokeWidth={1.5} />
+          </AlertDialogMedia>
+          <AlertDialogTitle className="wrap-anywhere">Leave {row?.name} out on this computer?</AlertDialogTitle>
+        </AlertDialogHeader>
+        <div className="flex flex-col gap-3.5">
+          <div aria-hidden className="flex items-center justify-center gap-3.5 rounded-lg border border-line-raised bg-muted px-4 py-3.5">
             <div className="flex w-[150px] shrink-0 flex-col gap-1.5">
-              <span className="flex items-center gap-1.5 pb-0.5">
+              <span className="mb-0.5 flex h-5 items-center gap-1.5">
                 <FinderFolder size={16} />
-                <span className="truncate text-[11px] leading-[14px]">{displayPath}</span>
+                <span className="truncate text-2xs">{displayPath}</span>
               </span>
               {neighbors.map(({ row: team, leaving }) => (
-                <Chip key={team.path} look={teamLook(team)} name={team.name} state={leaving ? "gone" : "plain"} />
+                <Chip key={team.path} team={teamOf(team)} name={team.name} state={leaving ? "gone" : "plain"} />
               ))}
             </div>
             <svg width="40" height="12" viewBox="0 0 40 12" className="shrink-0">
-              <path d="M2 6H36M32 2L36 6L32 10" fill="none" className="stroke-border-focus" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M2 6H36M32 2L36 6L32 10" fill="none" className="stroke-line-number" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
             </svg>
             <div className="flex w-[150px] shrink-0 flex-col gap-1.5">
-              <span className="flex items-center gap-1.5 pb-0.5">
-                <OtterMark size={20} />
-                <span className="text-[11px] leading-[14px] font-medium">In Otterflo</span>
+              <span className="mb-0.5 flex h-5 items-center gap-1.5">
+                <OtterAppIcon size={20} />
+                <span className="text-2xs font-medium">In Otterflo</span>
               </span>
               {neighbors.map(({ row: team, leaving }) => (
-                <Chip key={team.path} look={teamLook(team)} name={team.name} state={leaving ? "kept" : "plain"} />
+                <Chip key={team.path} team={teamOf(team)} name={team.name} state={leaving ? "kept" : "plain"} />
               ))}
             </div>
           </div>
           <ul className="flex flex-col gap-2.5">
             {row && row.pending > 0 ? (
-              <Fact icon={<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} className="size-[18px] text-primary" />} title={uploadFirst(row.pending)}>
+              <Fact icon={<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} className="size-[18px] text-link" />} title={uploadFirst(row.pending)}>
                 Then {row.name} stops syncing here
               </Fact>
             ) : null}
             {trash ? (
-              <Fact icon={<HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} className="size-[18px] text-muted-foreground" />} title={`Its files here go to the ${trashName}`}>
+              <Fact icon={<FolderIcon className="size-[18px]" />} title={`Its files here go to the ${trashName}`}>
                 Once its changes have uploaded
               </Fact>
             ) : (
-              <Fact icon={<HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} className="size-[18px] text-muted-foreground" />} title="Its files here stay as they are">
+              <Fact icon={<FolderIcon className="size-[18px]" />} title="Its files here stay as they are">
                 Nothing new comes down, nothing goes up
               </Fact>
             )}
@@ -116,7 +117,7 @@ export function LeaveOutDialog({
             </label>
           ) : null}
         </div>
-        <AlertDialogFooter className="mx-0 mb-0">
+        <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
             shortcut="mod+enter"
@@ -134,25 +135,24 @@ export function LeaveOutDialog({
 }
 
 /** A team folder in D27's picture: as it is, gone from this computer, or kept in Otterflo. */
-function Chip({ look, name, state }: { look: ReturnType<TeamLook>; name: string; state: "plain" | "gone" | "kept" }) {
+function Chip({ team, name, state }: { team: IconTeam | undefined; name: string; state: "plain" | "gone" | "kept" }) {
   return (
     <span
       className={cn(
         "flex h-6 shrink-0 items-center gap-1.5 rounded-sm px-1.5",
-        state === "gone" ? "border border-dashed border-border-focus" : "border border-border bg-background",
-        state === "kept" && "border-primary/25 bg-tint",
+        state === "gone" ? "border border-dashed border-border-focus" : "border border-line-raised bg-card",
       )}
     >
-      <TeamSquare color={look.color} icon={look.icon} size={16} className={cn(state === "gone" && "opacity-40")} />
+      <TeamFolderSquare team={team} className={cn(state === "gone" && "opacity-40")} />
       <span
         className={cn(
-          "truncate text-xs",
+          "min-w-0 flex-1 truncate text-xs",
           state === "gone" && "text-muted-foreground line-through decoration-1",
-          state === "kept" && "font-medium text-primary",
         )}
       >
         {name}
       </span>
+      {state === "kept" ? <Done /> : null}
     </span>
   );
 }

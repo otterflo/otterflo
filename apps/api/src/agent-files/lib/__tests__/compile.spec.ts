@@ -202,6 +202,11 @@ describe('folderNote', () => {
     expect(task).not.toContain(records);
   });
 
+  it("tells a task's run that people find its changes in History, and can undo them there", () => {
+    const task = folderNote('Acme', { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'task', folder: '/Marketing' });
+    expect(task).toContain('- You work in /Marketing: it is your current folder. What you change there is saved to Otterflo as versions when the run ends. Each change shows in History, where people can undo it.');
+  });
+
   it("tells a chat's run to put records it read from a plugin in record blocks, without secrets", () => {
     const chat = folderNote('Acme', { kind: 'run', personName: 'Alex Morgan', agentName: 'Claude Code', run: 'chat', folder: null });
     expect(chat).toContain(RECORDS_NOTE);

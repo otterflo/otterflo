@@ -1,75 +1,135 @@
-import { Button } from "@otterflo/ui/components/button";
-import { UserMessage } from "@otterflo/ui/components/first-light";
-import { ArrowTurnDownIcon, Cancel01Icon, Clock01Icon, HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
+import type { ComponentProps, ReactNode } from "react";
+import { Face } from "@otterflo/ui/components/face";
+import { ArrowTurnDownIcon, Clock01Icon, HugeiconsIcon, Message01Icon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { QUIET_LINKS, TALL_LINKS } from "@otterflo/ui/lib/quiet-links";
+import { cn } from "@otterflo/ui/lib/utils";
 import type { Message } from "@/lib/api/types";
 import { Markdown } from "@/lib/markdown";
-import { ChatLine, LineAttachments, LineHeader, PersonMark } from "./chat-lines";
+import { AboutMark } from "./about-mark";
+import { ChatLine, isOwnMessage, LineHeader, OwnBubble, PersonMessage, Words } from "./chat-lines";
+import { MessageFiles } from "./message-files";
+import type { QueuedMessage } from "./queue";
 import { type RunMessageBlock, waitingLabel } from "./run-messages";
+import { useSharedChat } from "./shared-chat";
 
 /*
  * A person's messages sent while an agent worked (./run-messages.ts): at the bottom of the chat,
- * faded and labeled, until the agent has them; then where they came in, among the agent's work,
- * as the person's own message.
+ * lighter and labeled, until the agent has them; then where they came in, among the agent's work,
+ * as any message of theirs.
  */
 
-type AttachmentLike = Parameters<typeof LineAttachments>[0]["attachments"][number];
+const LIGHTER = "bg-subtle/55 text-muted-foreground";
 
-/** The label's chip: "Sent while working", "Queued", or for a held message "Starts the next run". */
-function DeliveryChip({ message }: { message: Message }) {
-  const steering = !!message.runId && message.delivery?.mode === "steer";
+/** What a message waits for, and what its sender can do about it. */
+function WaitingFor({ icon, delivery, className, children }: { icon?: IconSvgElement; delivery?: string; className?: string; children: ReactNode }) {
   return (
-    <span className="flex h-4.5 shrink-0 items-center gap-1 text-xs text-muted-foreground" data-delivery={message.runId ? (message.delivery?.mode ?? "follow_up") : "held"}>
-      <HugeiconsIcon icon={steering ? ArrowTurnDownIcon : Clock01Icon} strokeWidth={2} aria-hidden className="size-3" />
-      {waitingLabel(message)}
-    </span>
+    <div data-delivery={delivery} className={cn("flex min-h-5 max-w-full min-w-0 flex-wrap items-center gap-x-3 text-[12px] leading-4 text-muted-foreground", QUIET_LINKS, TALL_LINKS, className)}>
+      {icon ? <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className="-mr-1.5 size-3.5 shrink-0" /> : null}
+      {children}
+    </div>
   );
 }
 
-/**
- * A message the agent doesn't have yet. Its sender may take it back (×) until it does; in a
- * shared chat it shows who sent it, as every person's message does there.
- */
+const WORD_BUTTON = "shrink-0 font-medium outline-none disabled:pointer-events-none disabled:opacity-50";
+
+/** A message the agent doesn't have yet. Its sender may take it back until it does. */
 export function WaitingMessage({
   message,
-  shared,
+  mine,
   canRemove,
   removing,
   onRemove,
   onOpen,
 }: {
   message: Message;
-  shared: boolean;
+  mine: boolean;
   canRemove: boolean;
   removing: boolean;
   onRemove: () => void;
   onOpen: (nodeId: string) => void;
 }) {
-  const remove = canRemove ? (
-    <Button size="icon-sm" variant="ghost" aria-label="Don't send it" disabled={removing} onClick={onRemove}>
-      <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
-    </Button>
-  ) : null;
-  if (shared) {
+  const steering = !!message.runId && message.delivery?.mode === "steer";
+  // "Sent while working", "Queued", or for a held message "Starts the next run".
+  const label = (
+    <WaitingFor icon={steering ? ArrowTurnDownIcon : Clock01Icon} delivery={message.runId ? (message.delivery?.mode ?? "follow_up") : "held"}>
+      <span>{waitingLabel(message)}</span>
+      {canRemove ? (
+        <WordButton disabled={removing} onClick={onRemove}>
+          Take back
+        </WordButton>
+      ) : null}
+    </WaitingFor>
+  );
+  if (!mine) {
     return (
-      <ChatLine mark={<PersonMark name={message.author.name} />} className="[&>div]:gap-1">
-        <div className="flex h-4.5 min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-semibold text-foreground">{message.author.name}</span>
-          <DeliveryChip message={message} />
-          {remove}
-        </div>
-        <p className="text-sm leading-[22px] wrap-anywhere whitespace-pre-wrap text-muted-foreground">{message.content}</p>
-        {message.attachments.length > 0 ? <LineAttachments chatId={message.chatId} attachments={message.attachments as AttachmentLike[]} onOpen={onOpen} /> : null}
+      <ChatLine mark={<Face name={message.author.name} aria-hidden />}>
+        <LineHeader name={message.author.name} at={message.createdAt} />
+        <AboutMark about={message.about} chatId={message.chatId} className="py-0.5" />
+        <Words text={message.content} className="text-muted-foreground" />
+        <MessageFiles message={message} onOpen={onOpen} className="py-1.5" />
+        {label}
       </ChatLine>
     );
   }
   return (
-    <div className="flex flex-col items-end gap-1.5" data-waiting-message={message.id}>
-      <UserMessage className="border border-dashed border-border-focus/60 bg-subtle/50 text-muted-foreground">{message.content}</UserMessage>
-      <div className="flex items-center gap-1.5">
-        <DeliveryChip message={message} />
-        {remove}
-      </div>
+    <div className="flex min-w-0 flex-col items-end gap-1.5" data-waiting-message={message.id}>
+      <AboutMark about={message.about} chatId={message.chatId} />
+      <OwnBubble text={message.content} at={message.createdAt} className={LIGHTER} />
+      <MessageFiles message={message} align="end" onOpen={onOpen} />
+      {label}
     </div>
+  );
+}
+
+/** The reader's own message that hasn't gone out yet: lighter, over what it waits for and what they can do about it. */
+export function UnsentMessage({ content, icon, children }: { content: string; icon?: IconSvgElement; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col items-end gap-1.5">
+      <OwnBubble text={content} className={LIGHTER} />
+      <WaitingFor icon={icon} className="justify-end gap-y-1 text-right">
+        {children}
+      </WaitingFor>
+    </div>
+  );
+}
+
+/** What someone can do about a message of theirs: a word they can press. */
+export function WordButton({ children, ...props }: Omit<ComponentProps<"button">, "type" | "className">) {
+  return (
+    <button type="button" className={WORD_BUTTON} {...props}>
+      {children}
+    </button>
+  );
+}
+
+/** A message of the reader's that this browser holds until the run at work ends (./queue.ts), or that couldn't go out. */
+export function MessageInQueue({
+  message,
+  first,
+  agentName,
+  onEdit,
+  onCancel,
+  onRetry,
+}: {
+  message: QueuedMessage;
+  /** The next one to go. The others wait for it, and for what it starts. */
+  first: boolean;
+  /** The agent at work. */
+  agentName: string;
+  onEdit: () => void;
+  onCancel: () => void;
+  onRetry: () => void;
+}) {
+  const { error, input } = message;
+  const files = input.attachments?.length ?? 0;
+  return (
+    <UnsentMessage content={input.content} icon={error ? undefined : Clock01Icon}>
+      {error ? <span className="min-w-0 wrap-anywhere text-destructive">Couldn't send: {error}</span> : <span className="min-w-0">{first ? `Sends when ${agentName} finishes` : "Sends after that one"}</span>}
+      {files > 0 ? <span>{files === 1 ? "1 file" : `${files} files`}</span> : null}
+      {error ? <WordButton onClick={onRetry}>Try again</WordButton> : null}
+      <WordButton onClick={onEdit}>Edit</WordButton>
+      <WordButton onClick={onCancel}>Take back</WordButton>
+    </UnsentMessage>
   );
 }
 
@@ -81,42 +141,37 @@ export function WaitingMessage({
 export function SentInRun({
   block,
   message,
-  shared,
+  viewerId,
   onOpen,
 }: {
   block: Pick<RunMessageBlock, "text" | "author">;
   message: Message | null;
-  shared: boolean;
+  viewerId: string;
   onOpen: (nodeId: string) => void;
 }) {
-  const text = message?.content ?? block.text;
-  const name = message?.author.name ?? block.author?.name ?? "";
-  const attachments = (message?.attachments ?? []) as AttachmentLike[];
-  if (shared) {
+  const { shared } = useSharedChat();
+  if (message) return <PersonMessage message={message} mine={isOwnMessage(message, viewerId)} onOpen={onOpen} />;
+  // An older server doesn't say who wrote it: in a chat of one's own, that is the reader.
+  if (block.author ? block.author.userId === viewerId : !shared) {
     return (
-      <ChatLine mark={<PersonMark name={name} />}>
-        <LineHeader name={name} at={message?.createdAt ?? null} />
-        <p className="text-sm leading-[22px] wrap-anywhere whitespace-pre-wrap text-foreground">{text}</p>
-        {message && attachments.length > 0 ? <LineAttachments chatId={message.chatId} attachments={attachments} onOpen={onOpen} /> : null}
-      </ChatLine>
+      <div className="flex min-w-0 flex-col items-end">
+        <OwnBubble text={block.text} />
+      </div>
     );
   }
+  const name = block.author?.name ?? "";
   return (
-    <div className="flex flex-col items-end gap-1.5">
-      <UserMessage>{text}</UserMessage>
-      {message && attachments.length > 0 ? (
-        <div className="flex max-w-full justify-end">
-          <LineAttachments chatId={message.chatId} attachments={attachments} onOpen={onOpen} />
-        </div>
-      ) : null}
-    </div>
+    <ChatLine mark={<Face name={name} aria-hidden />}>
+      <LineHeader name={name} />
+      <Words text={block.text} />
+    </ChatLine>
   );
 }
 
 /** In an agent's session: a person's message where it came in among the agent's steps. */
 export function SentMessageNote({ block }: { block: RunMessageBlock }) {
   return (
-    <div className="flex flex-col gap-1 rounded-md border border-border bg-muted px-2.5 py-1.5" data-sent-message={block.delivery}>
+    <div className="flex flex-col gap-1 rounded-md border border-line-raised bg-muted px-2.5 py-1.5" data-sent-message={block.delivery}>
       <span className="flex min-w-0 items-center gap-1.5 text-xs">
         <HugeiconsIcon icon={Message01Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="truncate font-medium text-foreground">{block.author?.name || "Someone"}</span>

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { Actor } from '../../auth/lib/actor.js';
+import { type Actor, isSignedIn } from '../../auth/lib/actor.js';
 import { AppError, conflict, forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
 import { type StorageSession, StoragePublicClient } from '../../storage/services/storage-public.client.js';
@@ -54,9 +54,8 @@ export class DesignFilesService {
    * agent's never does.
    */
   async forActor(actor: Actor, workspaceId: string, agent?: ActingAgent): Promise<DesignFiles> {
-    const session = !actor.apiKey && !actor.run && !actor.connection;
     try {
-      const { token } = await this.storageAccess.issue(actor, workspaceId, agent, session ? { myFiles: 'write' } : {});
+      const { token } = await this.storageAccess.issue(actor, workspaceId, agent, isSignedIn(actor) ? { myFiles: 'write' } : {});
       return new DesignFiles(this.storage.withToken(token));
     } catch (error) {
       httpError(error);

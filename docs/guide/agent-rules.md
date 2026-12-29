@@ -11,9 +11,9 @@ Every chat, task run, routine and connected agent works in one mode. **Auto** is
 | **Ask before changes** | Reading only. Every change asks first, even one you could undo |
 | **Accept edits** | Reading, and file, task and code edits. Restores, commands and other changes ask |
 | **Auto** (the default) | Every change you can undo, below. Deleting, sending, spending and sharing access ask |
-| **Full access** | Everything that isn't turned off |
+| **Full access** | Everything that isn't turned off, except what asks in every mode, below |
 
-Pick a mode when you start a task ("Start with an agent"), in a routine's editor, or for a connected agent in Settings › API keys and agents. In a chat, the **Mode** menu beside Send has **Auto**, **Ask** (every change asks first) and **Plan first**. Owners and admins can set the highest mode anyone in the workspace may use; a run never goes above it.
+Pick a mode when you start a task ("Start with an agent"), in a [routine's](routines.md) settings, or for a connected agent in Settings › API keys and agents. In a chat, the mode in the message box is **Auto**, **Ask** (every change asks first) or **Plan first**. Owners and admins can set the highest mode anyone in the workspace may use; a run never goes above it.
 
 ## Plan first
 
@@ -27,7 +27,7 @@ Only the person the run works for answers a plan. Everyone else, in a shared cha
 
 A run keeps planning wherever it goes on before its plan is approved: when you answer a question it asked, when someone allows it past a budget, and when it moves to another place.
 
-Turn it on with **Plan first** in the **Mode** menu beside Send in the chat's message box, under Approvals in "Start with an agent" for a task, or in a routine's editor, under Mode. It works on Otterflo's own runners and on your team's runners, not yet for runs on your own computer, server or cloud machine.
+Turn it on with **Plan first** in the mode's menu in the chat's message box, under Approvals in "Start with an agent" for a task, or in a routine's settings, under Limits. It works on Otterflo's own runners and on your team's runners, not yet for runs on your own computer, server or cloud machine.
 
 ## Ask
 
@@ -42,11 +42,11 @@ Pick **Ask** for a chat message when you want to see each change before it happe
 
 Runs on its own, because you can undo it:
 
-- Writing and converting files, and restoring an older version: every save is a new version, with **Keep** and **Rewind**.
+- Writing and converting files, and restoring an older version: every save is a new version, and the earlier ones stay.
 - Making and changing tasks.
 - Querying a database: it only reads, and masked columns stay masked.
-- Looking things up on the public web: searching it, and reading a public page as text. Every agent can, Claude Code included, without its sandbox going online. Pages on private or internal addresses are never read, and each search and page counts against your spend limits. To turn the web off, set **Search the web** and **Read a web page** to Off in Agent rules; turning **Sandbox internet access** Off turns them off too.
-- [Built-in lookups](lookups.md): looking up a company, searching the news, reading a whole site and the other lookups. Each only reads, at cost, within the workspace's monthly cap for lookups and your spend limits. In Agent rules they're under **Use built-in lookups**, by category; set one to Ask or Off there, or turn lookups off for everyone in **Plugins › Lookups**. **Sandbox internet access** doesn't touch them.
+- Looking things up on the public web: searching it, and reading a public page as text. Every agent can, Claude Code included, without its sandbox going online. Pages on private or internal addresses are never read, and each search and page counts against your spend limits. To turn the web off, set **Search the web** and **Read a web page** to **Blocked** in Agent rules; blocking **Sandbox internet access** blocks them too.
+- [Built-in lookups](lookups.md): looking up a company, searching the news, reading a whole site and the other lookups. Each only reads, at cost, within the workspace's monthly cap for lookups and your spend limits. In Agent rules, open **Use built-in lookups** to see them by category; set one to **Ask first** or **Blocked** there, or turn lookups off for everyone in **Plugins › Built-in Lookups**. **Sandbox internet access** doesn't touch them.
 - Commands and code edits in Otterflo's sandbox. The sandbox is thrown away after the run, and changed files come back as versions.
 - Starting subagents to help, within the run's own budget and your spend limits.
 - Making [images](images.md): each is a new file, and its cost counts against the run's budget and your spend limits.
@@ -59,9 +59,12 @@ Runs on its own, because you can undo it:
 Still asks you first:
 
 - Deleting a chat, merging a pull request, and rewriting a branch that was already pushed (a force push).
+- Deleting a whole artboard of a design, in every mode and every time: a yes is for that one artboard. Deleting layers runs on its own, since an earlier version of the artboard brings them back.
 - Pull requests and comments on any other branch.
 - In plugins: sending email, posting, direct messages, deleting, refunds, ad spend and other changes.
 - In custom plugins: a tool its server says deletes or destroys something.
+- Giving a [routine](#routines) more than it has, and turning on one that someone else paused.
+- Letting agents do more with an app's account, when you [ask for that in a chat](teamspace-plugins.md#ask-otterflo-to-change-them): in every mode and every time.
 - Using a secret in a chat, and sharing a private chat's context with subagents it starts.
 - An agent on your own Claude or ChatGPT plan, and anything that would cost money past a budget.
 - Tools from other MCP servers that Otterflo doesn't know, except what only reads in your own connectors on [your own computer](#on-your-own-computer).
@@ -83,7 +86,7 @@ A reply's card says who gets it in words, since the agent only names the message
 
 An agent can also send a draft that is already in your mailbox. It only says which one, so the card says that the email itself isn't shown there: read it in your mail app first, or say **Not now** and ask for a new email with the same words, whose card shows all of it.
 
-You don't have to answer at once. The agent waits a few minutes, then carries on with the rest of its work, and the card stays in your Inbox for a day: say yes in that time and it goes out, or **Not now** and it doesn't. The agent has moved on by then, so if you want something else from it, tell it in the chat or on the task. If the account, or that tool, was turned off in the meantime, nothing goes out, even when you say yes. Files of more than about 90 KB in all are too big to keep that long, so a card with such files ends when the agent stops waiting. The agent then hears that nothing went out, and can ask you again.
+You don't have to answer at once. The agent waits a few minutes, then carries on with the rest of its work, and the card stays in your Inbox for a day: say yes in that time and it goes out, or **Not now** and it doesn't. The agent has moved on by then, so if you want something else from it, tell it in the chat or on the task. When it asks again with the change in it, the new card takes the old one's place, so only the newest waits for you. If you have the old one open in [the Inbox](inbox.md), the new one opens in its place and shows what changed. If the account, or that tool, was turned off in the meantime, nothing goes out, even when you say yes. Files of more than about 90 KB in all are too big to keep that long, so a card with such files ends when the agent stops waiting. The agent then hears that nothing went out, and can ask you again.
 
 ## Custom plugins
 
@@ -105,7 +108,13 @@ When its computer doesn't hold the files it needs, as in a chat, it copies a wor
 
 ## Done · Undo
 
-When an agent restores a version, makes or changes a task, changes the Guide or makes an image without asking, the run shows a line such as **Restored pricing.md to version 12 · Undo**, **Moved DEV-12 to Done · Undo**, **Changed the Guide for Marketing · Undo** or **Generated hero.png · Undo** (with the image, small). Undo puts it back: the version before, or no task or image at all for one the agent made. Only the person the run works for sees Undo. In a shared chat, a line about a file someone can't open is hidden from them.
+When an agent restores a version, makes or changes a task, changes the Guide or makes an image without asking, the run shows a line such as **Restored pricing.md to version 12 · Undo**, **Moved DEV-12 to Done · Undo**, **Changed the Guide for Marketing · Undo** or **Generated hero.png · Undo** (with the image, small). Only the person the run works for sees Undo. In a shared chat, a line about a file someone can't open is hidden from them.
+
+Undo takes out what the agent did and nothing else, here as everywhere else ([History](history.md)):
+
+- **Someone changed the file later:** what they wrote stays. If they changed the very same words, lines or cells, Undo changes nothing and says so. **See both** then opens the file as it was before.
+- **The agent made the task or the image:** Undo deletes it. It asks first, and says who changed it since.
+- **You change your mind:** the message has **Put it back**. A task or an image that was deleted comes back with its history. These don't come back with it: its own icon, its place in people's favorites, a task's links to designs, and the task's list of code changes its agents made.
 
 ## On your own computer
 
@@ -125,10 +134,24 @@ Your own Claude Code settings can't let a run skip these: Otterflo's rules decid
 
 ## Routines
 
+[Routines](routines.md) has how to make one and what starts it. This is about what agents may do with them.
+
 A routine runs in its own mode, and an agent that makes or changes one can give it at most the mode the agent works in. An agent in Auto can pause any routine, but changes only routines in Auto or a lower mode.
+
+An agent never gives a routine more on its own. A higher mode, a bigger budget, more time or more runs a day asks you on a card that says from what to what, in every mode and every time: **Always allow** on it allows that one change. Turning on a routine that someone else paused asks too. So does making another one with the same name, when one that is there has less or someone else paused it. What it asks is all it gets: if the routine changed while the card waited and the change would now give it something the card didn't say, the agent has to ask again. Giving a routine less, pausing it, and changing what it does or when runs on its own.
 
 ## Changing the rules
 
-Settings › Agent rules lists every tool with its rule: **Allowed** runs, **Ask** asks first, **Off** isn't offered at all. Owners and admins set the workspace's rules; anyone can set their own on top, except that the workspace's Off always holds. A tool with no rule follows the defaults above.
+Settings › Agent rules lists what agents can do, by kind, each with its rule:
 
-On December 8, 2026, Auto became the default. Routines and connected agents still in Ask before changes moved to Auto where the workspace allows it, and rules saved as Ask for the tools that became Auto went back to their default. Anything set to Off, and any rule stricter than the old default, stayed as it was.
+| Rule | What it means |
+|---|---|
+| **Always allow** | Agents use it without asking |
+| **Ask first** | They ask before each use, even in Auto |
+| **Blocked** | They aren't offered it at all |
+
+Open a kind to see each of its tools and give one a rule of its own. **Set all** stands where the tools of a kind have different rules: it gives them the same one.
+
+Owners and admins set the workspace's rules; anyone can set their own on top, except that what the workspace blocks stays blocked. A tool with no rule follows the defaults above.
+
+On December 8, 2026, Auto became the default. Routines and connected agents still in Ask before changes moved to Auto where the workspace allows it, and rules saved as **Ask first** for the tools that became Auto went back to their default. Anything **Blocked**, and any rule stricter than the old default, stayed as it was.

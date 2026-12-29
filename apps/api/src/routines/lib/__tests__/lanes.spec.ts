@@ -200,6 +200,8 @@ describe('results', () => {
     expect(resultState('skipped', null, false)).toBe('skipped');
     expect(resultState('failed_to_start', null, false)).toBe('failed');
     expect(resultState('started', { status: 'waiting_approval', finishedAt: null }, false)).toBe('running');
+    // A lead whose turn is over while the agents it started still work goes on: it hasn't failed.
+    expect(resultState('started', { status: 'waiting_helpers', finishedAt: null }, false)).toBe('running');
     expect(resultState('started', finished, false)).toBe('review');
     expect(resultState('started', finished, true)).toBe('done');
     expect(resultState('started', { status: 'failed', finishedAt: new Date() }, false)).toBe('failed');

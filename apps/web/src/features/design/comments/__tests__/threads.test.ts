@@ -7,6 +7,7 @@ import {
   countThreads,
   filterThreads,
   numberThreads,
+  openCommentsLabel,
   removeComment,
   shortAgo,
   upsertComment,
@@ -39,6 +40,12 @@ const story: Thread = { root: comment("c1", { createdAt: ago(120) }), replies: [
 const linkedin: Thread = { root: comment("c2", { createdAt: ago(12) }), replies: [] };
 const instagram: Thread = { root: comment("c3", { createdAt: ago(200), resolvedAt: ago(30) }), replies: [] };
 const threads = [linkedin, instagram, story];
+
+describe("the number of open comments, on top of a design", () => {
+  it("counts them, and is the panel's name when there are none", () => {
+    expect([0, 1, 3].map(openCommentsLabel)).toEqual(["Comments", "1 comment", "3 comments"]);
+  });
+});
 
 describe("counts", () => {
   it("counts open and resolved threads", () => {

@@ -7,7 +7,6 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Field, FieldError, FieldLabel } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { toast } from "@otterflo/ui/components/sonner";
-import { TEAM_COLORS } from "@otterflo/ui/lib/team-colors";
 import { membersQuery, teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
@@ -16,13 +15,13 @@ import { TeamFolderSquare } from "@/features/files/file-icon";
 import { IconPicker, useSetTeamIcon } from "@/features/icons";
 import { useCreateTeam, useTeamMembers } from "@/features/settings/api";
 import { PersonAvatar } from "@/features/settings/settings-page";
-import { teamNameProblem } from "@/features/settings/team-form";
+import { nextTeamColor, teamNameProblem } from "@/features/settings/team-form";
 
 /*
  * The side panel's "New team folder" (Team Folders ··· › New team folder): a teamspace made in place,
- * with its name, an icon and who's in it. Its color is the next one no teamspace uses yet and its
- * task key the API's suggestion; both change later in Settings › Teamspaces. The person making it
- * is in it. Owners and admins only, as in Settings.
+ * with its name, an icon and who's in it. Its color is the next one no teamspace uses yet, for its
+ * look until it has an icon of its own, and its task key the API's suggestion, which changes later
+ * in Settings › Team Folders. The person making it is in it. Owners and admins only, as in Settings.
  */
 let shown = false;
 const listeners = new Set<() => void>();
@@ -70,8 +69,7 @@ function NewTeamspaceForm({ onDone }: { onDone: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const busy = create.isPending || setIcon.isPending || people.isPending;
 
-  const used = new Set((teams.data ?? []).map((team) => team.color));
-  const color = TEAM_COLORS.find((each) => !used.has(each)) ?? TEAM_COLORS[(teams.data?.length ?? 0) % TEAM_COLORS.length]!;
+  const color = nextTeamColor(teams.data ?? []);
   const others = (members.data ?? []).filter((member) => member.userId !== me.user.id);
 
   async function submit() {
@@ -115,8 +113,8 @@ function NewTeamspaceForm({ onDone }: { onDone: () => void }) {
               value={icon}
               onPick={setIconValue}
               trigger={
-                <button type="button" aria-label={icon ? "Change icon" : "Add icon"} className="shrink-0 rounded-[8px] outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring">
-                  <TeamFolderSquare team={{ name: name.trim() || "?", color, customIcon: icon }} size={28} />
+                <button type="button" aria-label={icon ? "Change icon" : "Add icon"} className="shrink-0 rounded-[8px] outline-none hover:opacity-90 focus-visible:bg-accent">
+                  <TeamFolderSquare team={{ color, customIcon: icon }} size={28} />
                 </button>
               }
             />
@@ -138,7 +136,7 @@ function NewTeamspaceForm({ onDone }: { onDone: () => void }) {
         </Field>
         <Field>
           <FieldLabel id="new-teamspace-people">People</FieldLabel>
-          <div role="group" aria-labelledby="new-teamspace-people" className="flex max-h-56 flex-col gap-0.5 overflow-y-auto rounded-lg border border-border p-1">
+          <div role="group" aria-labelledby="new-teamspace-people" className="flex max-h-56 flex-col gap-0.5 overflow-y-auto rounded-lg border border-line-raised p-1">
             <div className="flex h-8 items-center gap-2 px-2 text-sm text-muted-foreground">
               <PersonAvatar name={me.user.name || me.user.email} image={me.user.image ?? null} size={20} />
               <span className="min-w-0 flex-1 truncate">{me.user.name || me.user.email} (you)</span>

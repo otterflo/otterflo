@@ -14,9 +14,14 @@ export function rememberWorkspace(workspaceId: string): void {
   writeStored(KEY, workspaceId);
 }
 
+const remember = () => readStored(KEY, null, isString);
+
+/** The one of the person's workspaces this browser opened last, or null when it hasn't opened any. */
+export function lastWorkspace(me: Pick<Me, "workspaces">, remembered: string | null = remember()): WorkspaceSummary | null {
+  return me.workspaces.find((workspace) => workspace.id === remembered) ?? null;
+}
+
 /** The workspace `/` opens, or null when the person picks (W90). */
-export function homeWorkspace(me: Me, remembered: string | null = readStored(KEY, null, isString)): WorkspaceSummary | null {
-  const last = remembered ? me.workspaces.find((workspace) => workspace.id === remembered) : undefined;
-  if (last) return last;
-  return me.workspaces.length === 1 ? me.workspaces[0]! : null;
+export function homeWorkspace(me: Pick<Me, "workspaces">, remembered: string | null = remember()): WorkspaceSummary | null {
+  return lastWorkspace(me, remembered) ?? (me.workspaces.length === 1 ? me.workspaces[0]! : null);
 }

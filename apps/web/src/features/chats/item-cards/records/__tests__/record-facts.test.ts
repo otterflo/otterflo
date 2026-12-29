@@ -14,7 +14,6 @@ import {
   rangeTrailing,
   routineTrailing,
   runsLine,
-  shortAgo,
   tableTrailing,
   taskTrailing,
 } from "../record-facts";
@@ -25,20 +24,22 @@ const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toIS
 
 const task = { status: "todo" as const, due: null, running: null, lastRun: null, updatedAt: ago(60) };
 
-describe("the fact at the right of a task's row", () => {
-  it("says what its run does, then how it ended, then its due date, then its status", () => {
+describe("the fact that counts in a task's row", () => {
+  it("says what its run does, then how it ended, then when it is due, then its status", () => {
     expect(taskTrailing({ ...task, status: "in_progress", running: { runId: "r", agentName: "Otterflo", startedFor: "Alex", startedAt: ago(5) } }, NOW)).toEqual({ text: "Working" });
     expect(taskTrailing({ ...task, status: "in_progress", lastRun: { status: "failed", changedFiles: 0 } }, NOW)).toEqual({ text: "Run failed", tone: "destructive" });
     expect(taskTrailing({ ...task, status: "done", updatedAt: new Date(2026, 11, 2, 15).toISOString() }, NOW)).toEqual({ text: "Done Dec 2" });
     expect(taskTrailing({ ...task, status: "canceled" }, NOW)).toEqual({ text: "Canceled" });
-    expect(taskTrailing({ ...task, due: "2026-12-19" }, NOW)).toEqual({ text: "Dec 19" });
-    expect(taskTrailing({ ...task, due: "2027-01-08" }, NOW)).toEqual({ text: "Jan 8, 2027" });
+    expect(taskTrailing({ ...task, due: "2026-12-19" }, NOW)).toEqual({ text: "Due Dec 19" });
+    expect(taskTrailing({ ...task, due: "2026-12-03" }, NOW)).toEqual({ text: "Due today" });
+    expect(taskTrailing({ ...task, due: "2026-12-01" }, NOW)).toEqual({ text: "2 days late", tone: "destructive" });
     expect(taskTrailing({ ...task, status: "in_review" }, NOW)).toEqual({ text: "In review" });
     expect(taskTrailing({ ...task, status: null }, NOW)).toBeNull();
   });
 
-  it("forgets a failed run once the task is done or canceled", () => {
+  it("forgets a failed run and a due date once the task is done or canceled", () => {
     expect(taskTrailing({ ...task, status: "canceled", lastRun: { status: "failed", changedFiles: 0 } }, NOW)).toEqual({ text: "Canceled" });
+    expect(taskTrailing({ ...task, status: "canceled", due: "2026-12-01" }, NOW)).toEqual({ text: "Canceled" });
   });
 });
 
@@ -67,12 +68,10 @@ describe("other kinds", () => {
     expect(projectSplit(statuses.map((status) => ({ status })))).toEqual({ done: 2, review: 1, progress: 1, todo: 2 });
   });
 
-  it("says when a file or a design changed, short enough for the row", () => {
-    expect(shortAgo(ago(0), NOW)).toBe("just now");
-    expect(shortAgo(ago(4), NOW)).toBe("4 min ago");
-    expect(changedLabel("Edited", ago(120), NOW)).toBe("Edited 2h ago");
-    expect(changedLabel("Built", ago(60 * 30), NOW)).toBe("Built yesterday");
-    expect(changedLabel("Edited", new Date(2026, 10, 28, 9).toISOString(), NOW)).toBe("Edited Nov 28");
+  it("says when a file or a design changed as every list does, never how long ago", () => {
+    expect(changedLabel("Edited", ago(120), NOW)).toBe("Edited 8:00 AM");
+    expect(changedLabel("Built", ago(60 * 30), NOW)).toBe("Built Wed");
+    expect(changedLabel("Edited", new Date(2026, 10, 20, 9).toISOString(), NOW)).toBe("Edited Nov 20");
     expect(changedLabel("Edited", null, NOW)).toBeNull();
   });
 
@@ -86,8 +85,8 @@ describe("other kinds", () => {
 
   it("says when a routine runs next, or that it is paused", () => {
     expect(routineTrailing({ state: "active", nextRunAt: new Date(2026, 11, 7, 9).toISOString() }, NOW)).toEqual({ text: "Next Mon" });
-    expect(routineTrailing({ state: "active", nextRunAt: new Date(2026, 11, 4, 9).toISOString() }, NOW)).toEqual({ text: "Tomorrow" });
-    expect(routineTrailing({ state: "active", nextRunAt: new Date(2026, 11, 3, 18).toISOString() }, NOW)).toEqual({ text: "Next today" });
+    expect(routineTrailing({ state: "active", nextRunAt: new Date(2026, 11, 4, 9).toISOString() }, NOW)).toEqual({ text: "Runs tomorrow" });
+    expect(routineTrailing({ state: "active", nextRunAt: new Date(2026, 11, 3, 18).toISOString() }, NOW)).toEqual({ text: "Runs today" });
     expect(routineTrailing({ state: "active", nextRunAt: new Date(2026, 11, 15, 9).toISOString() }, NOW)).toEqual({ text: "Next Dec 15" });
     expect(routineTrailing({ state: "paused", nextRunAt: null }, NOW)).toEqual({ text: "Paused" });
     expect(routineTrailing({ state: "active", nextRunAt: null }, NOW)).toBeNull();
@@ -111,11 +110,13 @@ describe("other kinds", () => {
     expect(lastRuns(firings, 1).map((run) => run.id)).toEqual(["a"]);
   });
 
-  it("gives plugins a status and a dot, and tables their rows", () => {
-    expect(databaseStatus("ready")).toEqual({ trailing: { text: "Connected" }, dot: "success" });
-    expect(databaseStatus("unreachable")).toEqual({ trailing: { text: "Unreachable", tone: "destructive" }, dot: "destructive" });
-    expect(accountStatus("needs_reconnect")).toEqual({ trailing: { text: "Reconnect", tone: "destructive" }, dot: "destructive" });
-    expect(accountStatus("disconnected").dot).toBe("muted");
+  it("says in words whether a plugin is connected, and how many rows a table has", () => {
+    expect(databaseStatus("ready")).toEqual({ text: "Connected" });
+    expect(databaseStatus("warning")).toEqual({ text: "Connected, with a warning" });
+    expect(databaseStatus("unreachable")).toEqual({ text: "Unreachable", tone: "destructive" });
+    expect(accountStatus("needs_reconnect")).toEqual({ text: "Needs reconnecting", tone: "destructive" });
+    expect(accountStatus("disconnected")).toEqual({ text: "Disconnected" });
+    expect(accountStatus("paused")).toEqual({ text: "Paused" });
     expect(tableTrailing(1284)).toEqual({ text: "1,284 rows" });
     expect(tableTrailing(undefined)).toBeNull();
     expect(peopleLabel(3)).toBe("3 people");
@@ -127,7 +128,7 @@ describe("a failed run's box", () => {
   it("titles it with the error's first line when it has several", () => {
     expect(failureLines("The repo checkout failed\nfatal: could not read from remote repository (exit 128)", ago(60 * 48), NOW)).toEqual({
       title: "The repo checkout failed",
-      detail: "fatal: could not read from remote repository (exit 128) · Dec 1",
+      detail: "fatal: could not read from remote repository (exit 128) · Tue",
     });
   });
 

@@ -22,6 +22,7 @@ import { WorkspaceJoinBlock } from './entities/workspace-join-block.entity.js';
 import { WorkspaceOnboarding } from './entities/workspace-onboarding.entity.js';
 import { ENRICHMENT_PROVIDER, LOOKUP_FETCH_POLICY } from './lib/enrichment.js';
 import { DEFAULT_FETCH_POLICY } from './lib/safe-fetch.js';
+import { CompanyChangesService } from './services/company-changes.service.js';
 import { CompanyLookupService } from './services/company-lookup.service.js';
 import { CompanySetupService } from './services/company-setup.service.js';
 import { DomainJoinService } from './services/domain-join.service.js';
@@ -30,11 +31,12 @@ import { OnboardingFilesService } from './services/onboarding-files.service.js';
 import { OnboardingStepsService } from './services/onboarding-steps.service.js';
 import { OnboardingViewerService } from './services/onboarding-viewer.service.js';
 import { OnboardingService } from './services/onboarding.service.js';
+import { PendingChangesService } from './services/pending-changes.service.js';
 
 /**
- * Onboarding (contracts/onboarding.md): the company lookup, confirming the company (the workspace,
- * its files and avatar), suggested teams, colleagues and domain join, the tools step's database and
- * uploads, the company knowledge run and the first result.
+ * Onboarding (contracts/onboarding.md): the company lookup, confirming and changing the company (the
+ * workspace, its files and avatar), suggested teams, colleagues and domain join, the tools step's
+ * database and uploads, the company knowledge run and the first result.
  */
 @Module({
   imports: [
@@ -69,9 +71,11 @@ import { OnboardingService } from './services/onboarding.service.js';
     OnboardingViewerService,
     CompanyLookupService,
     OnboardingFilesService,
+    PendingChangesService,
     DomainJoinService,
     OnboardingService,
     CompanySetupService,
+    CompanyChangesService,
     OnboardingStepsService,
   ],
 })

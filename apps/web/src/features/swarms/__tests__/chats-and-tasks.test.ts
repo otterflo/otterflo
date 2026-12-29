@@ -9,7 +9,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
   Link: ({ className, children }: { className?: string; children: ReactNode }) => createElement("a", { href: "#task", className }, children),
 }));
 
-const { standingLeadOf, standingState, standingText, withStandingLeads } = await import("../standing-lead");
+const { standingLeadOf, standingState } = await import("../standing-lead");
 const { AgentsItStartedView, StartedFromView, agentTaskState, helperOfTask, leadStateWord } = await import("../task-lines");
 
 const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
@@ -38,29 +38,6 @@ describe("a lead that stays, in Chats", () => {
     expect(standingState(chat("c1", { activeRun: { id: "r", status: "waiting_approval" } }), lead)).toEqual({ kind: "needs_you" });
     expect(standingState(chat("c1"), { ...lead, needsYou: 1 })).toEqual({ kind: "needs_you" });
     expect(standingState(chat("c1"), { ...lead, going: 0 })).toEqual({ kind: "idle" });
-    expect(standingText(chat("c1", { lead: { going: 2, total: 5 }, activeRun: { id: "r", status: "waiting_helpers" as never } }))).toBe("Waiting on 2 of 5");
-    expect(standingText(chat("c2"))).toBeNull();
-  });
-
-  it("puts standing leads first in their own group, never under Pinned unless pinned", () => {
-    const lead = chat("lead", { lead: { going: 1, total: 2 } });
-    const groups = withStandingLeads([{ id: "own", label: null, chats: [chat("a"), lead] }]);
-    expect(groups.map((group) => [group.id, group.label, group.chats.map((each) => each.id)])).toEqual([["own", null, ["lead", "a"]]]);
-    expect(groups[0]!.chats[0]!.pinned).toBeUndefined();
-    const shared = withStandingLeads([
-      { id: "pinned", label: "Pinned", chats: [chat("p", { pinned: true })] },
-      { id: "shared", label: "Shared with you", chats: [chat("s"), lead] },
-    ]);
-    expect(shared.map((group) => [group.id, group.chats.map((each) => each.id)])).toEqual([
-      ["pinned", ["p"]],
-      ["shared", ["lead", "s"]],
-    ]);
-    // A lead the person pinned stays where they put it.
-    const pinnedLead = chat("pl", { pinned: true, lead: { going: 0, total: 1 } });
-    const pinned = withStandingLeads([{ id: "pinned", label: "Pinned", chats: [chat("p", { pinned: true }), pinnedLead] }]);
-    expect(pinned[0]!.chats.map((each) => each.id)).toEqual(["p", "pl"]);
-    const none = [{ id: "own", label: null, chats: [chat("a")] }];
-    expect(withStandingLeads(none)).toEqual(none);
   });
 });
 
@@ -97,25 +74,38 @@ describe("an agent's task", () => {
     expect(helperOfTask(task("DEV-1"))).toBeNull();
   });
 
-  it("says Started from the lead's task, or from a chat, then its agent and state, in the task's Properties panel", () => {
+  it("says which task it was started from, or that it was a chat, then the lead's agent and its state", () => {
     const fromTask = textOf(renderToStaticMarkup(createElement(StartedFromView, { of: { runId: "r", leadAgent: "Claude Code", leadTaskId: "DEV-12", startedFor: "Alex Morgan", parent: { id: "DEV-12", title: "Rebuild the pricing page" } }, leadState: leadStateWord("waiting_helpers") })));
-    expect(fromTask).toBe("Started from DEV-12 Rebuild the pricing page Claude Code Waiting for its subagents");
-    // A lead at work shows its sea between its name and its state.
-    expect(renderToStaticMarkup(createElement(StartedFromView, { of: { runId: "r", leadAgent: "Claude Code", leadTaskId: "DEV-12", startedFor: "Alex Morgan", parent: null }, leadState: "Working" }))).toContain('data-state="working"');
+    expect(fromTask).toBe("DEV-12 Rebuild the pricing page Claude Code · Waiting for its subagents");
+    // One in a folder the reader can't open has no title, and leads nowhere.
+    const closed = renderToStaticMarkup(createElement(StartedFromView, { of: { runId: "r", leadAgent: "Claude Code", leadTaskId: "HR-4", startedFor: "Alex Morgan", parent: { id: "HR-4", title: "" } }, leadState: null }));
+    expect(textOf(closed)).toBe("HR-4 Claude Code");
+    expect(closed).not.toContain("<a");
     const fromChat = textOf(renderToStaticMarkup(createElement(StartedFromView, { of: { runId: "r", leadAgent: "Claude Code", leadTaskId: null, startedFor: "Alex Morgan", parent: null }, leadState: leadStateWord("finished") })));
-    expect(fromChat).toBe("Started from a chat for Alex Morgan Claude Code · Done");
+    expect(fromChat).toBe("a chat for Alex Morgan Claude Code · Done");
     expect(leadStateWord("running")).toBe("Working");
     expect(leadStateWord("something")).toBeNull();
   });
 
-  it("lists a task lead's agents with their states", () => {
-    expect(agentTaskState(task("DEV-13", { running: { runId: "r", agentName: "OpenCode", startedFor: "Alex Morgan", startedAt: "x" }, lastRun: { status: "running", changedFiles: 0 } }))).toEqual({ label: "Working", working: true, waiting: false });
-    expect(agentTaskState(task("DEV-14", { running: { runId: "r", agentName: "OpenCode", startedFor: "Alex Morgan", startedAt: "x" }, lastRun: { status: "waiting_approval", changedFiles: 0 } }))).toEqual({ label: "Needs you", working: true, waiting: true });
-    expect(agentTaskState(task("DEV-15", { status: "in_review" }))).toMatchObject({ label: "Ready for review" });
-    expect(agentTaskState(task("DEV-16", { lastRun: { status: "failed", changedFiles: 0 } }))).toMatchObject({ label: "Failed" });
-    expect(agentTaskState(task("DEV-17", { status: "done" }))).toMatchObject({ label: "Done" });
-    const html = renderToStaticMarkup(createElement(AgentsItStartedView, { tasks: [task("DEV-13", { title: "Pricing table component", status: "in_review" }), task("DEV-19", { title: "Currency formatting", status: "done" })] }));
-    expect(textOf(html)).toBe("Subagents it started 2 DEV-13 Pricing table component Ready for review DEV-19 Currency formatting Done");
-    expect(renderToStaticMarkup(createElement(AgentsItStartedView, { tasks: [] }))).toBe("");
+  it("says how each of a task lead's subagents stands: its agent while that goes, else its task", () => {
+    const running = { runId: "r", agentName: "OpenCode", startedFor: "Alex Morgan", startedAt: "x" };
+    const alex = { type: "user", id: "u-alex", name: "Alex Morgan" } as const;
+    const state = (id: string, overrides: Parameters<typeof task>[1], me = "u-alex") => agentTaskState(task(id, overrides), me);
+    expect(state("DEV-13", { running, lastRun: { status: "running", changedFiles: 0 } })).toEqual({ label: null, tone: "gray", mark: "moving" });
+    expect(state("DEV-14", { running, startedBy: alex, lastRun: { status: "waiting_approval", changedFiles: 0 } })).toEqual({ label: "Waiting for you", tone: "amber", mark: "moving" });
+    expect(state("DEV-14", { running, startedBy: alex, lastRun: { status: "waiting_approval", changedFiles: 0 } }, "u-sam")).toEqual({ label: "Waiting for Alex", tone: "gray", mark: "still" });
+    expect(state("DEV-20", { running, lastRun: { status: "queued", changedFiles: 0 } })).toEqual({ label: "Starting", tone: "gray", mark: "still" });
+    expect(state("DEV-15", { status: "in_review" })).toEqual({ label: "In review", tone: "gray", mark: "status" });
+    expect(state("DEV-16", { lastRun: { status: "failed", changedFiles: 0 } })).toEqual({ label: "Failed", tone: "red", mark: "status" });
+    expect(state("DEV-18", { lastRun: { status: "stopped", changedFiles: 0 } })).toEqual({ label: "Stopped", tone: "gray", mark: "status" });
+    expect(state("DEV-17", { status: "done", lastRun: { status: "failed", changedFiles: 0 } })).toEqual({ label: "Done", tone: "gray", mark: "status" });
+  });
+
+  it("lists them with a link to each", () => {
+    const tasks = [task("DEV-13", { title: "Pricing table component", status: "in_review" }), task("DEV-19", { title: "Currency formatting", status: "done" })];
+    const html = renderToStaticMarkup(createElement(AgentsItStartedView, { tasks, me: "u-alex", linkOf: (each: TaskSummary) => ({ href: `/w/acme/task/${each.id}`, onOpen: () => undefined }) }));
+    expect(textOf(html)).toBe("Subagents it started 2 Pricing table component DEV-13 In review Currency formatting DEV-19 Done");
+    expect(html).toContain('href="/w/acme/task/DEV-13"');
+    expect(renderToStaticMarkup(createElement(AgentsItStartedView, { tasks: [], me: "u-alex" }))).toBe("");
   });
 });

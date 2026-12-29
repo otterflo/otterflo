@@ -2,7 +2,7 @@ import * as React from "react"
 import { cn } from "cn"
 
 /*
- * Card (Paper board 02): radius 12, a 10% ink line, no shadow. Prefer plain surfaces; use a
+ * Card: radius 12, the edge of a raised surface, no shadow. Prefer plain surfaces; use a
  * card only to group a thing you act on. A card is a shortcut scope: its buttons' shortcuts
  * work while focus is inside it.
  */
@@ -18,7 +18,7 @@ function Card({
       data-size={size}
       data-shortcut-scope=""
       className={cn(
-        "group/card flex flex-col overflow-hidden rounded-xl border border-foreground/10 bg-card text-sm text-card-foreground outline-none *:[img:first-child]:rounded-t-xl *:[img:last-child]:rounded-b-xl",
+        "group/card flex flex-col overflow-hidden rounded-xl border border-line-raised bg-card text-sm text-card-foreground outline-none *:[img:first-child]:rounded-t-xl *:[img:last-child]:rounded-b-xl",
         className
       )}
       {...props}

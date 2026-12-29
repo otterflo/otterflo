@@ -13,7 +13,6 @@ import {
 } from "@otterflo/ui/components/alert-dialog";
 import {
   DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -35,23 +34,22 @@ import {
   Tick02Icon,
   UserCircleIcon,
 } from "@otterflo/ui/lib/icons";
+import { CUT, showCutText } from "@otterflo/ui/lib/cut-text";
 import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
-import { cn } from "@otterflo/ui/lib/utils";
 import type { WorkspaceSummary } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { workspaceShortcutIndex } from "@/shell/account-menu";
+import type { RowPlace } from "@/shell/row-place";
+import { useRowMenu } from "@/shell/use-row-menu";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
-import { WorkspaceMenuItems, WorkspaceMenuTrigger, workspaceMenuPosition, type WorkspaceMenuPlace } from "@/shell/workspace-menu-trigger";
+import { WorkspaceMenuContent, WorkspaceMenuItems, WorkspaceMenuList, WorkspaceMenuTrigger } from "@/shell/workspace-menu";
 import { accountInitials, afterSignOut, menuGroups, rowForShortcut, staysSignedIn, switchPlan, type MenuRow } from "./accounts";
 import { bridgeErrorMessage, type DesktopAccount } from "./bridge";
 import { signOutLine } from "./platform";
 import { useBridge, useDesktopAccounts, useDesktopDrives, useDesktopPlatform } from "./queries";
 import { addAccount as addAccountInBrowser } from "./sign-in";
 import { markSwitching } from "./switching";
-
-/** Avatar tints per account, in the order they were added (D11: blue, then green). */
-const ACCOUNT_TINTS = ["bg-tint text-tint-foreground", "bg-success/15 text-success", "bg-agent-tint text-agent-foreground", "bg-muted text-muted-foreground"];
 
 /** The active account alone, from `/v1/me`, until the bridge answers. */
 function fallbackAccounts(me: ReturnType<typeof useActiveWorkspace>["me"]): DesktopAccount[] {
@@ -69,11 +67,11 @@ function fallbackAccounts(me: ReturnType<typeof useActiveWorkspace>["me"]): Desk
 }
 
 /**
- * The workspace menu in the Otterflo app (D11), from the side panel's footer or the activity bar's square: every signed-in account with its
- * workspaces, ⌃1–⌃9 across them, Add another account, the workspace's settings, the drives on
+ * The workspace menu in the Otterflo app (D11), from the workspace row: every signed-in account with
+ * its workspaces, ⌃1–⌃9 across them, Add another account, the workspace's settings, the drives on
  * this computer, and signing one account out while the others stay.
  */
-export function DesktopAccountMenu({ place = "bar" }: { place?: WorkspaceMenuPlace }) {
+export function DesktopAccountMenu({ place }: { place: RowPlace }) {
   const { me, workspace } = useActiveWorkspace();
   const bridge = useBridge();
   const navigate = useNavigate();
@@ -81,6 +79,7 @@ export function DesktopAccountMenu({ place = "bar" }: { place?: WorkspaceMenuPla
   const accountsQuery = useDesktopAccounts();
   const drives = useDesktopDrives();
   const desktop = useDesktopPlatform();
+  const menu = useRowMenu();
   const [signingOut, setSigningOut] = useState<DesktopAccount | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -93,7 +92,8 @@ export function DesktopAccountMenu({ place = "bar" }: { place?: WorkspaceMenuPla
     if (row.current) return;
     const plan = switchPlan(accounts, row);
     if (!plan.switchTo) {
-      void navigate({ to: plan.path, search: {} });
+      // Without the chat beside this workspace's page.
+      void navigate({ to: plan.path, search: { chat: undefined } });
       return;
     }
     try {
@@ -143,67 +143,70 @@ export function DesktopAccountMenu({ place = "bar" }: { place?: WorkspaceMenuPla
   const others = staysSignedIn(accounts, active.userId);
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu {...menu}>
         <WorkspaceMenuTrigger place={place} workspace={workspace} label={`${workspace.name}: workspaces and accounts`} />
-        {/* D11: 300 wide, every row 26 high. */}
-        <DropdownMenuContent {...workspaceMenuPosition(place)} className="w-[300px]">
-          {groups.map((group, groupIndex) => (
-            <DropdownMenuGroup key={group.account.userId} aria-label={group.account.email}>
-              {groupIndex > 0 ? <DropdownMenuSeparator /> : null}
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger className="text-xs font-medium text-muted-foreground [&>svg:last-child]:hidden">
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "inline-flex size-[18px] shrink-0 items-center justify-center rounded-full text-[8px] leading-[10px] font-bold",
-                      ACCOUNT_TINTS[groupIndex % ACCOUNT_TINTS.length],
-                    )}
-                  >
-                    {accountInitials(group.account)}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">{group.account.email}</span>
-                  {group.account.needsSignIn ? <span className="shrink-0 text-2xs text-warning">Signed out</span> : null}
-                  <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} aria-label="Account actions" className="size-3.5" />
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="w-56">
-                  {group.account.needsSignIn ? (
-                    <DropdownMenuItem onClick={() => void addAccount()}>
-                      <HugeiconsIcon icon={Login01Icon} strokeWidth={1.5} />
-                      Sign in again
+        {/* D11: 300 wide, for its accounts' addresses. */}
+        <WorkspaceMenuContent place={place} className="w-[300px]">
+          <WorkspaceMenuList rows={groups.reduce((sum, group) => sum + 1 + group.rows.length, 0)}>
+            {groups.map((group, groupIndex) => (
+              <DropdownMenuGroup key={group.account.userId} aria-label={group.account.email}>
+                {groupIndex > 0 ? <DropdownMenuSeparator /> : null}
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger onPointerEnter={showCutText} className="text-xs font-medium text-muted-foreground [&>svg:last-child]:hidden">
+                    <span
+                      aria-hidden
+                      className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-face text-[8px] leading-[10px] font-bold text-face-foreground"
+                    >
+                      {accountInitials(group.account)}
+                    </span>
+                    <span {...CUT} className="min-w-0 flex-1 truncate text-left">
+                      {group.account.email}
+                    </span>
+                    {group.account.needsSignIn ? <span className="shrink-0 text-2xs text-warning">Signed out</span> : null}
+                    <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} aria-label="Account actions" className="size-3.5" />
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-56">
+                    {group.account.needsSignIn ? (
+                      <DropdownMenuItem onClick={() => void addAccount()}>
+                        <HugeiconsIcon icon={Login01Icon} strokeWidth={1.5} />
+                        Sign in again
+                      </DropdownMenuItem>
+                    ) : null}
+                    {group.account.active ? (
+                      <DropdownMenuItem onClick={() => void navigate(at.settings("account"))}>
+                        <HugeiconsIcon icon={UserCircleIcon} strokeWidth={1.5} />
+                        Account and profile
+                      </DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuItem onClick={() => setSigningOut(group.account)}>
+                      <HugeiconsIcon icon={Logout01Icon} strokeWidth={1.5} />
+                      <span className="truncate">Sign out of {group.account.email}</span>
                     </DropdownMenuItem>
-                  ) : null}
-                  {group.account.active ? (
-                    <DropdownMenuItem onClick={() => void navigate(at.settings("account"))}>
-                      <HugeiconsIcon icon={UserCircleIcon} strokeWidth={1.5} />
-                      Account and profile
-                    </DropdownMenuItem>
-                  ) : null}
-                  <DropdownMenuItem onClick={() => setSigningOut(group.account)}>
-                    <HugeiconsIcon icon={Logout01Icon} strokeWidth={1.5} />
-                    <span className="truncate">Sign out of {group.account.email}</span>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                {group.rows.map((row) => (
+                  <DropdownMenuItem key={`${row.account.userId}.${row.workspace.id}`} onClick={() => void open(row)} onPointerEnter={showCutText}>
+                    <WorkspaceAvatar
+                      name={row.workspace.name}
+                      logo={row.workspace.logo}
+                      color={row.workspace.color}
+                      size={16}
+                      className="size-[18px] rounded-[5px] text-[10px] leading-3"
+                    />
+                    <span {...CUT} className="min-w-0 flex-1 truncate text-left">
+                      {row.workspace.name}
+                    </span>
+                    {row.current ? (
+                      <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-label="Current workspace" className="size-3.5 text-foreground" />
+                    ) : null}
+                    {platform === "mac" && row.shortcut !== null ? (
+                      <DropdownMenuShortcut className="w-[22px] pl-0 text-right">⌃{row.shortcut + 1}</DropdownMenuShortcut>
+                    ) : null}
                   </DropdownMenuItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              {group.rows.map((row) => (
-                <DropdownMenuItem key={`${row.account.userId}.${row.workspace.id}`} onClick={() => void open(row)}>
-                  <WorkspaceAvatar
-                    name={row.workspace.name}
-                    logo={row.workspace.logo}
-                    color={row.workspace.color}
-                    size={16}
-                    className="size-[18px] rounded-[5px] text-[10px] leading-3"
-                  />
-                  <span className="min-w-0 flex-1 truncate">{row.workspace.name}</span>
-                  {row.current ? (
-                    <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-label="Current workspace" className="size-3.5 text-foreground" />
-                  ) : null}
-                  {platform === "mac" && row.shortcut !== null ? (
-                    <DropdownMenuShortcut className="w-[22px] text-right">⌃{row.shortcut + 1}</DropdownMenuShortcut>
-                  ) : null}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-          ))}
+                ))}
+              </DropdownMenuGroup>
+            ))}
+          </WorkspaceMenuList>
           <DropdownMenuItem onClick={() => void addAccount()}>
             <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} />
             Add another account…
@@ -229,8 +232,8 @@ export function DesktopAccountMenu({ place = "bar" }: { place?: WorkspaceMenuPla
             <HugeiconsIcon icon={Logout01Icon} strokeWidth={1.5} />
             <span className="truncate">Sign out of {active.email}</span>
           </DropdownMenuItem>
-          {others ? <div className="pr-2 pb-1.5 pl-[31px] text-2xs text-muted-foreground">{others}</div> : null}
-        </DropdownMenuContent>
+          {others ? <div className="pr-2.5 pb-1.5 pl-[34px] text-2xs text-muted-foreground">{others}</div> : null}
+        </WorkspaceMenuContent>
       </DropdownMenu>
       <AlertDialog open={signingOut !== null} onOpenChange={(open) => (open ? undefined : setSigningOut(null))}>
         <AlertDialogContent>

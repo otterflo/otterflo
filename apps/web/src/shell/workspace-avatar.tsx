@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { cn } from "@otterflo/ui/lib/utils";
-import { teamGradient } from "@otterflo/ui/lib/team-colors";
 import { useApiImage } from "@/features/desktop/api-image";
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -16,9 +15,9 @@ function letterColor(hex: string): string {
 }
 
 /**
- * A workspace's square (W02, title bar, switcher): its logo when it has one (`logo` on `/v1/me`,
- * contracts/product-api.md), else its first letter on its brand color, else on the indigo
- * gradient. 20px with radius 5 in the switcher and the onboarding field.
+ * A workspace's square (the workspace row and its menu, the picker): its logo when it has one
+ * (`logo` on `/v1/me`, contracts/product-api.md), else its first letter on its brand color, else on
+ * the indigo gradient. 20px with radius 6 in the workspace row.
  */
 export function WorkspaceAvatar({
   name,
@@ -37,29 +36,30 @@ export function WorkspaceAvatar({
   // desktop app it is fetched with the account's token first (features/desktop/api-image.ts).
   const [failed, setFailed] = useState<string | null>(null);
   const src = useApiImage(logo);
-  const box = cn(size === 16 && "size-4 rounded-[4px]", size === 20 && "size-5 rounded-[5px]", size === 24 && "size-6 rounded-sm", size === 28 && "size-7 rounded-[7px]", size === 32 && "size-8 rounded-md");
+  const box = cn(size === 16 && "size-4 rounded-[4px]", size === 20 && "size-5 rounded-sm", size === 24 && "size-6 rounded-sm", size === 28 && "size-7 rounded-[7px]", size === 32 && "size-8 rounded-md");
   if (logo && failed !== logo && src !== null) {
     // Still loading: an empty square of the same size, so the letter doesn't flash first.
     if (src === undefined) return <span aria-hidden className={cn("shrink-0 bg-muted", box, className)} />;
     return <img src={src} alt="" aria-hidden onError={() => setFailed(logo)} className={cn("shrink-0 object-cover", box, className)} />;
   }
   const brand = color && HEX.test(color) ? color : null;
-  const letter = name.trim().charAt(0).toUpperCase() || "?";
+  // By whole characters: an emoji at the start of a name is two of a string's units, and half of one draws as a box.
+  const letter = Array.from(name.trim())[0]?.toUpperCase() ?? "?";
   return (
     <span
       aria-hidden
       className={cn(
-        "inline-flex shrink-0 items-center justify-center font-bold",
+        "inline-flex shrink-0 items-center justify-center font-semibold",
         box,
         size === 16 && "text-[9px] leading-[10px]",
-        size === 20 && "text-[11px] leading-3",
+        size === 20 && "text-2xs",
         size === 24 && "text-xs leading-[14px]",
         size === 28 && "text-[13px] leading-4",
         size === 32 && "text-sm leading-4",
-        brand ? "" : "text-white",
+        !brand && "bg-(image:--team-indigo) text-white",
         className,
       )}
-      style={brand ? { backgroundColor: brand, color: letterColor(brand) } : { backgroundImage: teamGradient("indigo").gradient }}
+      style={brand ? { backgroundColor: brand, color: letterColor(brand) } : undefined}
     >
       {letter}
     </span>

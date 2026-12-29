@@ -29,6 +29,8 @@ describe('what a task run hears about accounts outside its set (contracts/plugin
     expect(canceledReason('task_team', 'alex@acme.example')).toBe("It didn't run: by the time it was approved, not everyone on its task's team could use alex@acme.example.");
     expect(canceledReason('no_longer_allowed', 'alex@acme.example')).toBe("It didn't run: by the time it was approved, the account or its rule no longer let it.");
     expect(canceledReason('too_big', 'alex@acme.example')).toBe("It didn't run: it was too big to keep once its agent had stopped waiting.");
+    expect(canceledReason('replaced', 'alex@acme.example')).toBe("It didn't run: a newer version took its place.");
+    expect(canceledReason('answered_first', 'alex@acme.example')).toBe("It wasn't asked: the one it would have replaced was answered first.");
     expect(canceledReason(null, 'alex@acme.example')).toBeNull();
     expect(canceledReason('rate_limited', 'alex@acme.example')).toBeNull();
   });

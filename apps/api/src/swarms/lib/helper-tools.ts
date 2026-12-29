@@ -163,7 +163,7 @@ export function registerHelperTools(server: McpServer, toolset: HelperToolset, t
     'list_helpers',
     {
       title: 'List subagents',
-      description: "Your helpers, in the order they were started, with each one's state, progress, spend and what is left to review.",
+      description: "Your helpers, in the order they were started, with each one's state, progress, spend and what it changed.",
       inputSchema: {
         state: z.array(z.enum(HELPER_STATES)).max(HELPER_STATES.length).optional().describe('Only these states.'),
         ...(local ? { swarm: swarmId.optional() } : {}),

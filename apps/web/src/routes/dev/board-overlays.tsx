@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AgentTile } from "@otterflo/ui/components/agent-tile";
+import { AgentAvatar } from "@otterflo/ui/components/agent-avatar";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -19,16 +19,15 @@ import { Input } from "@otterflo/ui/components/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "@otterflo/ui/components/sheet";
 import { Toaster, toast } from "@otterflo/ui/components/sonner";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { Alert, AlertDescription, AlertTitle } from "@otterflo/ui/components/alert";
 import {
   AlertCircleIcon,
-  ArrowTurnBackwardIcon,
-  Database01Icon,
+  Delete02Icon,
   HugeiconsIcon,
   Link01Icon,
   SquareLock02Icon,
 } from "@otterflo/ui/lib/icons";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { BoardBody, Group, PinnedExamplesContext, Stage, useGalleryTheme } from "./gallery-kit";
 
 /** Keeps a dialog open in the gallery without trapping focus or locking the page. */
@@ -97,26 +96,24 @@ function ShareDialog() {
   );
 }
 
-function RewindAlert() {
+function DeleteQuestion() {
   const example = useOverlayExample();
   return (
     <OverlayStage height={260}>
       <AlertDialog {...example.root}>
-        {!example.pinned && <AlertDialogTrigger render={<Button variant="outline" />}>Rewind changes</AlertDialogTrigger>}
+        {!example.pinned && <AlertDialogTrigger render={<Button variant="outline" />}>Delete a file</AlertDialogTrigger>}
         <AlertDialogContent {...example.content}>
           <AlertDialogHeader>
-            <AlertDialogMedia>
-              <HugeiconsIcon icon={ArrowTurnBackwardIcon} strokeWidth={1.5} />
+            <AlertDialogMedia className="text-destructive">
+              <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
             </AlertDialogMedia>
-            <AlertDialogTitle>Rewind 12 changes?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Claude Code's edits to customer tracking.xlsx go back to 9:12. You can redo them from history.
-            </AlertDialogDescription>
+            <AlertDialogTitle>Delete “customer tracking.xlsx”?</AlertDialogTitle>
+            <AlertDialogDescription>It goes away for everyone in Customer Success.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction variant="destructive" shortcut="mod+backspace" onClick={example.close}>
-              Rewind
+              Delete
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -147,7 +144,7 @@ function FileSheet() {
           </SheetHeader>
           <SheetBody>
             <DetailRow label="Folder">
-              <TeamSquare color="red" icon={Database01Icon} size={16} />
+              <TeamFolderSquare team={{ icon: "data", color: "red" }} />
               customer data
             </DetailRow>
             <DetailRow label="Owner">
@@ -157,7 +154,7 @@ function FileSheet() {
               Alex Morgan
             </DetailRow>
             <DetailRow label="Last change">
-              <AgentTile size="sm" />
+              <AgentAvatar agent={{ id: "claude-code" }} />
               Claude Code for Alex
             </DetailRow>
             <DetailRow label="Shared with">3 people, 1 channel</DetailRow>
@@ -181,7 +178,7 @@ function Toasts() {
       toast("Claude Code finished", {
         ...options,
         description: "12 cells in customer tracking.xlsx",
-        icon: <AgentTile />,
+        icon: <AgentAvatar agent={{ id: "claude-code" }} size={24} />,
         action: { label: "Review", onClick: () => {} },
       }),
       toast.success("Link copied", options),
@@ -218,9 +215,9 @@ function Alerts() {
 export function OverlaysBoard() {
   return (
     <BoardBody>
-      <Group title="Dialog and alert dialog" note="Radius 12 on a 10% scrim. One blue action, bottom right. Alerts ask one question.">
+      <Group title="Windows" note="A dialog, and the small one that asks a question. The buttons stand over a thin line and stay in view while the rest scrolls. Behind it the page fades.">
         <ShareDialog />
-        <RewindAlert />
+        <DeleteQuestion />
       </Group>
       <Group title="Sheet" note="Sheets hold detail behind a click, docked right at 360.">
         <FileSheet />

@@ -38,7 +38,7 @@ const api: Api = {
 const selection = (overrides: Partial<Api> = {}) => render(createElement(SelectionToolbar, { api: { ...api, ...overrides }, controller }));
 
 describe("the design canvas toolbar", () => {
-  it("keeps tools, zoom and extension actions reachable in the compact view", () => {
+  it("keeps the tools and the zoom reachable in the compact view", () => {
     const page = render(createElement(DesignToolbar, {
       panels: { open: "inspector", toggle: () => {} },
       readOnly: true,
@@ -46,13 +46,11 @@ describe("the design canvas toolbar", () => {
       zoom: 0.5,
       onTool: () => {},
       onZoom: () => {},
-      actions: "Export",
     }));
     for (const name of ["Artboards and layers", "Inspector", "Move", "Frame", "Text", "Rectangle", "Image", "Comment", "Zoom"]) {
       expect(page).toContain(`aria-label="${name}"`);
     }
     expect(page).toContain("50%");
-    expect(page).toContain("Export");
     const buttons = page.match(/<button\b[^>]*>/g) ?? [];
     for (const name of ["Frame", "Text", "Rectangle", "Image"]) {
       expect(buttons.find((button) => button.includes(`aria-label="${name}"`))).toMatch(/ (?:disabled=""|aria-disabled="true")/);

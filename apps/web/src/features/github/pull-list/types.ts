@@ -1,4 +1,4 @@
-// The repo page's pull request list (G12, contracts/github.md, "The repo page"):
+// The repo page's pull request list (contracts/github.md, "The repo page"):
 // `GET /v1/plugins/repos/:mountId/pull-request-list`, and the quick views' counts,
 // `GET …/pull-request-list/views`.
 

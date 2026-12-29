@@ -101,6 +101,8 @@ describe('the Inbox reviews (e2e)', () => {
       kind: 'chat',
       taskId: null,
       chatId,
+      // The chat has no title yet (test/inbox-titles.e2e-spec.ts has the rest).
+      title: null,
       path: null,
       agent: { id: 'otterflo', name: 'Otterflo' },
       status: 'finished',

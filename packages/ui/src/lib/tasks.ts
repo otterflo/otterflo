@@ -15,7 +15,7 @@ export type RunStatus = (typeof RUN_STATUSES)[number]
 /** Sentence-case names, as the board shows them. */
 export const taskStatusLabels: Record<TaskStatus, string> = {
   backlog: "Backlog",
-  todo: "Todo",
+  todo: "To do",
   in_progress: "In progress",
   in_review: "In review",
   done: "Done",
@@ -42,6 +42,7 @@ export function initials(name: string, max = 2): string {
   const parts = name.trim().split(/\s+/).filter(Boolean)
   return parts
     .slice(0, max)
-    .map((part) => part.charAt(0).toUpperCase())
+    // By character, not by code unit: a name can start with an emoji or a letter outside the first plane.
+    .map((part) => ([...part][0] ?? "").toUpperCase())
     .join("")
 }

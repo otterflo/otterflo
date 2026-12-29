@@ -3,11 +3,10 @@ import { toast } from "@otterflo/ui/components/sonner";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { findChild, nodeAtPath } from "@/lib/tree/tree-state";
-import { filesStore } from "@/features/files/files-store";
+import { findChild, getNode, type TreeState } from "@/lib/tree/tree-state";
 import { nodeDelta } from "@/features/files/tree-ops";
 import { errorMessage } from "@/features/tasks/api";
-import { parentPath } from "../new-design/request";
+import { useShowFolder } from "../designs/use-show-folder";
 import type { LoadedDesign } from "../extensions";
 import { exportDesign, saveBlob } from "./api";
 import { downloadName, folderLabel, type ExportFormat, type ExportScale } from "./files";
@@ -24,9 +23,16 @@ export interface ExportChoice {
   scale: ExportScale;
 }
 
+const nameOf = (folder: SaveFolder) => folder.path.split("/").pop() ?? "";
+
+/** The folder as the tree has it now: `exports` is found in its parent once it is made. */
+const nodeIn = (state: TreeState, folder: SaveFolder) =>
+  folder.node ? getNode(state, folder.node.id) : folder.parent && findChild(state, folder.parent.id, nameOf(folder));
+
 export function useExporter(design: LoadedDesign) {
   const { workspace } = useActiveWorkspace();
   const session = useWorkspaceStorage();
+  const showFolder = useShowFolder();
   const [pending, setPending] = useState<"download" | "save" | null>(null);
 
   const names = (ids: readonly string[]) =>
@@ -52,13 +58,10 @@ export function useExporter(design: LoadedDesign) {
   /** The folder, made when it isn't there yet (`exports` beside the design). */
   async function ensureFolder(folder: SaveFolder): Promise<boolean> {
     if (folder.node || !session) return Boolean(folder.node);
-    const state = session.tree.getState();
-    const parent = nodeAtPath(state, parentPath(folder.path));
-    const name = folder.path.split("/").filter(Boolean).pop();
-    if (!parent || parent.kind !== "folder" || !name) return false;
-    if (findChild(state, parent.id, name)) return true;
+    if (!folder.parent) return false;
+    if (nodeIn(session.tree.getState(), folder)) return true;
     try {
-      const made = await session.storage.createNode({ parentId: parent.id, name, kind: "folder" });
+      const made = await session.storage.createNode({ parentId: folder.parent.id, name: nameOf(folder), kind: "folder" });
       const delta = nodeDelta(session.tree.getState(), made);
       if (delta) session.tree.load(delta);
       return true;
@@ -83,11 +86,8 @@ export function useExporter(design: LoadedDesign) {
         action: {
           label: "Show",
           onClick: () => {
-            const target = session ? nodeAtPath(session.tree.getState(), folder.path) : undefined;
-            if (!target) return;
-            const store = filesStore(workspace.id);
-            store.setExpanded(target.id, true);
-            store.select(target.id);
+            const target = session ? nodeIn(session.tree.getState(), folder) : undefined;
+            if (target) showFolder(target);
           },
         },
       });

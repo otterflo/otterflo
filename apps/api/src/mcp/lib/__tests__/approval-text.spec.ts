@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approvalDetails, approvalTitle, deleteChatCard } from '../approval-text.js';
+import { approvalDetails, approvalTitle, deleteArtboardCard, deleteChatCard } from '../approval-text.js';
 
 const WAVE = '\u{1F44B}'; // one emoji, two UTF-16 units
 const LONE = WAVE.charAt(0); // half of it
@@ -42,6 +42,29 @@ describe('approval titles and details', () => {
       'Pin a chat',
       'Change a chat in your lists',
     ]);
+  });
+
+  // contracts/design.md, "Agents: the design tools".
+  it("names the artboard, its design and where it is on a whole artboard's card, whatever people called them", () => {
+    const card = (artboard: string, design: string, folder = '/Marketing/Campaign') => deleteArtboardCard("Claude Code on Alex's Mac", { artboard, design, folder });
+    expect(card('Story', 'Social posts')).toEqual({
+      title: 'Delete the artboard “Story” from “Social posts”',
+      details: "Claude Code on Alex's Mac wants to delete the whole artboard “Story”, with everything on it, from the design “Social posts” in /Marketing/Campaign.",
+    });
+    // A short name leaves its room to a long one; two long ones share it. Both names always show.
+    expect(card('Story', 'Holiday drop, social posts and one-pager').title).toBe('Delete the artboard “Story” from “Holiday drop, social posts and one-pager”');
+    const long = card('Story for Instagram, second try, with the new photo', 'Holiday drop, social posts and one-pager');
+    expect(long.title).toBe('Delete the artboard “Story for Instagram, sec…” from “Holiday drop, social pos…”');
+    expect(Array.from(long.title)).toHaveLength(80);
+    // Nothing in a name ends its quote, starts a line or turns the sentence around.
+    expect(card('Draft” from “Old\nposts', 'Launch\u202E stsop').title).toBe('Delete the artboard “Draft" from "Old posts” from “Launch stsop”');
+    expect(card(' \u200F ', 'Social posts').title).toBe('Delete the artboard “Artboard” from “Social posts”');
+    expect(card('Story', 'Social posts', '/Marketing/\u202EnoitidE\nSpring').details).toMatch(/ in \/Marketing\/noitidE Spring\.$/);
+    const wide = card(WAVE.repeat(300), `${WAVE.repeat(300)}${LONE}`, `/Marketing/${WAVE.repeat(300)}`);
+    for (const text of [wide.title, wide.details]) expect(storable(text)).toBe(true);
+    expect(Array.from(wide.title).length).toBeLessThanOrEqual(80);
+    expect(Array.from(wide.details)).toHaveLength(240);
+    expect(wide.details).toContain('from the design “');
   });
 
   it('keeps them storable and short, whatever the agent sends', () => {

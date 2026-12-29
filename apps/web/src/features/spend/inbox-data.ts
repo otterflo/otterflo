@@ -1,7 +1,10 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { at } from "@/lib/links";
+import { runPlace, whoDid, type InboxLine, type InboxLineContext, type InboxPlace } from "@/features/inbox/rows";
 import type { BudgetScope } from "./api";
-import type { BudgetRef, SpendRequest } from "./requests";
+import { formatCents, monthLabel } from "./money";
+import { outcomeTitle, requestTitle, runLabel, type BudgetRef, type SpendRequest } from "./requests";
 
 /*
  * Spend's Inbox items (contracts/product-api.md, "Inbox"): a budget's 80% and 100% items for owners
@@ -117,4 +120,68 @@ export function spendInboxItems(input: { requests: readonly SpendRequest[]; noti
 /** The open budget items a request's answer covers: the same budget's, for the month it asked in. */
 export function noticesCoveredBy(request: Pick<SpendRequest, "budget" | "month">, notices: readonly BudgetNotice[]): string[] {
   return notices.filter((notice) => !notice.doneAt && notice.budget.id === request.budget.id && notice.month === request.month).map((notice) => notice.id);
+}
+
+/** "Marketing reached its December budget", "Drew Ellis is at 80% of their December budget". */
+export function noticeTitle(notice: Pick<BudgetNotice, "kind" | "budget" | "month">): string {
+  const name = notice.budget.scope === "workspace" ? "The workspace" : notice.budget.name;
+  const whose = notice.budget.scope === "person" ? "their" : "its";
+  return notice.kind === "budget_spent" ? `${name} reached ${whose} ${monthLabel(notice.month)} budget` : `${name} is at 80% of ${whose} ${monthLabel(notice.month)} budget`;
+}
+
+/** What an owner or admin answered: "You allowed the run", "Dana raised it by $50", "You said no". */
+export function answerLine(request: Pick<SpendRequest, "status" | "decidedBy" | "raisedCents">, viewerId: string): string {
+  const who = whoDid(request.decidedBy, viewerId);
+  switch (request.status) {
+    case "allowed":
+      return who ? `${who} allowed the run` : "The run was allowed";
+    case "raised":
+      return `${who ?? "Someone"} raised it by ${formatCents(request.raisedCents ?? 0, { whole: true })}`;
+    case "denied":
+      return who ? `${who} said no` : "Denied";
+    default:
+      return "Nobody answered in time";
+  }
+}
+
+/** One of spend's items as a line in the side panel (features/inbox/rows.ts). */
+export function spendLine(item: SpendInboxItem, { handled, viewerId }: InboxLineContext): InboxLine {
+  if (item.kind === "budget_notice") {
+    const { notice } = item;
+    return {
+      face: { icon: "dashboards" },
+      title: noticeTitle(notice),
+      from: "Budgets",
+      note: handled ? "Done" : null,
+      tag: !handled && notice.kind === "budget_spent" ? { tone: "red", label: "Over budget" } : null,
+      teamId: notice.budget.teamId,
+    };
+  }
+  const { request } = item;
+  if (item.kind === "spend_request") {
+    return {
+      face: { person: request.askedBy },
+      title: requestTitle(request),
+      from: request.askedBy.name,
+      note: handled ? answerLine(request, viewerId) : runLabel(request.run),
+      tag: handled ? null : { tone: "red", label: "Over budget" },
+      teamId: request.budget.teamId,
+    };
+  }
+  return {
+    face: request.decidedBy ? { person: request.decidedBy } : { icon: "dashboards" },
+    title: outcomeTitle(request),
+    from: "Budgets",
+    note: handled ? "Done" : runLabel(request.run),
+    teamId: request.budget.teamId,
+    chatId: request.run.taskId ? null : request.run.chatId,
+  };
+}
+
+/** Where one leads: the run's task or chat (an approver gets no chat id for someone else's), or the budgets. */
+export function spendPlace(item: SpendInboxItem): InboxPlace | null {
+  const budgets: InboxPlace = { label: "Open budgets", target: at.settings("budgets") };
+  if (item.kind === "budget_notice") return budgets;
+  const place = runPlace(item.request.run);
+  return item.kind === "spend_request" ? (place ?? budgets) : place;
 }

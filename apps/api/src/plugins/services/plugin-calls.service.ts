@@ -1,4 +1,5 @@
-import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { type BeforeApplicationShutdown, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { DataSource } from 'typeorm';
@@ -6,11 +7,15 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { linksFrom, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import { AppError, conflict, invalid } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
+import { nameInQuotes } from '../../common/lib/quoted-text.js';
+import { NOT_TAKEN_MINUTES } from '../../approvals/lib/card-outcomes.js';
+import { type CardPlace, cardToReplace, type NamedCard, noLongerWaits, notHereToChange } from '../../approvals/lib/replaced-cards.js';
 import { PluginDecisions, type PluginDecision } from '../../approvals/services/plugin-decisions.service.js';
 import { readMountEntries } from '../../github/lib/mount-entries.js';
 import { isAtOrInside } from '../../github/lib/mount-paths.js';
+import { replacedResult } from '../../mcp/lib/local-session.js';
 import { ToolError } from '../../mcp/lib/paths.js';
-import { type HeldRun, type LocalSession, McpApprovalsService } from '../../mcp/services/mcp-approvals.service.js';
+import { duration, type HeldPluginCard, type HeldRun, type LocalSession, McpApprovalsService } from '../../mcp/services/mcp-approvals.service.js';
 import { Run } from '../../runs/entities/run.entity.js';
 import { DEFAULT_RUN_MODE } from '../../runs/lib/run-types.js';
 import { type RunPluginScope, RunStorageService } from '../../runs/services/run-storage.service.js';
@@ -27,17 +32,18 @@ import { accountsNamed, quotedNames } from '../lib/account-names.js';
 import { keptCard, withFiles, withStandIns } from '../lib/card-size.js';
 import { actionSummary, buildCard, ruleLabel } from '../lib/cards.js';
 import type { ConnectApi, ConnectCallResult } from '../lib/connect-client.js';
-import { changeErrorCode, codeMayBeDone, isOwnAnswer, mayBeDone, nextCall, NO_ANSWER_YET, unanswered } from '../lib/lost-answers.js';
+import { codeMayBeDone, errorCode, isOwnAnswer, mayBeDone, nextCall, NO_ANSWER_YET, unanswered } from '../lib/lost-answers.js';
 import { MailError, type MailSku, parseMailInput } from '../lib/mail/mail-client.js';
 import { refusedText } from '../lib/refused-text.js';
 import { canceledReason, type CanceledCode, notConnectedText, outsideTaskText, teamOfFolder } from '../lib/task-accounts.js';
 import { eachPersonEndedText, eachPersonHint, eachPersonKey, eachPersonMissingText, liveEntries } from '../lib/team-plugins.js';
+import { endOf, endOfWrite, type WriteEnd } from '../lib/write-ends.js';
 import { BLOCK_MESSAGES, ConnectService } from './connect.service.js';
 import { MailClientService } from './mail-client.service.js';
 import { type AccessEntry, type AccountRow, accountReaches, PluginAccountsService, providerName, type Reach } from './plugin-accounts.service.js';
 import { SuspensionGate } from '../../workspaces/services/suspension-gate.service.js';
 import { planLockedPluginText } from '../../plans/lib/plan-words.js';
-import type { PolicySnapshot } from '../../plugin-policy/lib/policy.js';
+import type { PolicySnapshot, PolicyTools } from '../../plugin-policy/lib/policy.js';
 import { PluginPolicyService } from '../../plugin-policy/services/plugin-policy.service.js';
 
 type Json = Record<string, unknown>;
@@ -46,9 +52,14 @@ type Json = Record<string, unknown>;
 const CARD_HOURS = 24;
 /** A run has at most this many waiting cards; then its writes are refused at once. */
 const MAX_WAITING = 20;
+/** The instance that holds a card's call acts on an answer well within this; after it, the one that took the answer does. */
+const HOLDER_SECONDS = 10;
 const MAX_BATCH = 50;
 /** `Prefer: wait=N` on the connect service's calls. */
 const WAIT_SECONDS = 25;
+/** How long a write the connect service is still making is asked after, and the seconds between two asks. */
+const FOLLOW_MS = 10 * 60_000;
+const FOLLOW_EVERY = { least: 1, most: 15 };
 
 /** Who calls the tools: a run's agent (with its run) or an MCP client with a key. */
 export interface PluginCaller {
@@ -95,6 +106,8 @@ export interface RunInput {
   input?: Json;
   inputs?: Json[];
   reason?: string;
+  /** A card of the caller's that still waits: this call's takes its place (contracts/plugins.md, "Changing a card that waits"). */
+  replaces?: string;
   fields?: string[];
   maxItems?: number;
 }
@@ -134,8 +147,7 @@ const madeOf = (inputs: readonly Json[], results: readonly Json[]): Json[] => (r
 /**
  * Custom plugins' side of the agent tools (contracts: custom plugins, "Agents"), registered by the
  * mcp-servers module: the servers a caller can use, a tool's rule under the workspace's policy,
- * and a call. Errors it throws carry words for the agent: a ToolError when the tool surely didn't
- * run, any other when nobody can tell (lib/lost-answers.ts).
+ * and a call, which throws a CustomPluginError when it gives no result.
  */
 export interface McpPluginSource {
   usable(input: { workspaceId: string; userId: string; reach: Reach; task: RunPluginScope | null }): Promise<McpPluginServer[]>;
@@ -184,9 +196,24 @@ type EachPersonTeams = Map<string, string>;
 const json = (value: unknown): CallToolResult => ({ content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] });
 
 
+/** What a call that names a card to replace hears when it only reads. */
+const READS_ONLY = 'This only reads, so it asks nobody and changes no card. Leave out replaces.';
+/** After the words on a card that waits: how to change it. */
+const toChange = (approvalId: string): string => `To change it, call this again with replaces set to ${approvalId}.`;
+
 /** What an agent hears of an app its workspace doesn't allow (contracts/plugins.md, "Workspace policy"). */
 export const notAllowedText = (provider: string): string =>
   `Your workspace doesn't allow ${providerName(provider)} right now, so its accounts are paused. An owner or admin can allow it in Plugins › Workspace policy; anyone can ask for it there. Carry on without it.`;
+
+/** How an action's calls are written down, once they ended. */
+interface ActionEnd {
+  summary: (ran: boolean) => string;
+  requestIds: string[];
+  items: number;
+  /** A person allowed it, on a card. */
+  approved: boolean;
+  decidedBy: string | null;
+}
 
 /** Most characters of text a custom plugin's result keeps, all its content together; the rest is cut. */
 const MCP_RESULT_CHARS = 100_000;
@@ -213,8 +240,9 @@ const words = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/)
  * the cloud count no money (they are in the plan, "Spend"). Agents never see the cloud key.
  */
 @Injectable()
-export class PluginCallsService implements OnModuleInit {
+export class PluginCallsService implements OnModuleInit, BeforeApplicationShutdown {
   private readonly logger = new Logger(PluginCallsService.name);
+  private readonly closing = new AbortController();
   /** Custom plugins' side, once the mcp-servers module registers it; null without it. */
   mcp: McpPluginSource | null = null;
 
@@ -238,6 +266,10 @@ export class PluginCallsService implements OnModuleInit {
   onModuleInit(): void {
     this.decisions.check = (approvalId, plugin, inputs) => this.checkDecision(approvalId, plugin, inputs);
     this.decisions.decided = (decision) => this.decided(decision);
+  }
+
+  beforeApplicationShutdown(): void {
+    this.closing.abort();
   }
 
   // --- who and what -----------------------------------------------------------------------------
@@ -397,6 +429,32 @@ export class PluginCallsService implements OnModuleInit {
       );
     }
     throw new ToolError(`Use plugin with one of: ${quotedNames(candidates.map((item) => item.account))}.`);
+  }
+
+  /**
+   * The account a caller means, for a tool that changes the account itself (contracts/plugins.md,
+   * "Asked for in a chat"): one it can use now, named as run_plugin_api takes it. A run's use of it
+   * is recorded, so a shared chat hides what follows from readers who couldn't use it.
+   */
+  async accountFor(caller: PluginCaller, name: string): Promise<{ account: AccountRow; reach: Reach; policy: PolicyTools }> {
+    const set = await this.usable(caller);
+    const named = accountsNamed(set.list.map((item) => item.account), name);
+    const server = this.mcpNamed(await this.mcpServers(set), name);
+    if (server && !named.length) {
+      throw new ToolError(`${nameInQuotes(server.name)} is a custom plugin. What agents may do with it is changed by a person, on its page${server.url ? `: ${server.url}` : ' in Plugins.'}`);
+    }
+    if (server && named[0]!.id !== name.trim()) {
+      throw new ToolError(`${nameInQuotes(name)} names an account and a custom plugin. For the account, use plugin with its id: ${named.map((account) => account.id).join(' or ')}.`);
+    }
+    // Names are one of a kind for each app, not across them.
+    if (named.length > 1) {
+      const each = named.map((account) => `${account.id} (${providerName(account.provider)}, ${nameInQuotes(account.handle)})`);
+      throw new ToolError(`${nameInQuotes(name)} names more than one account. Use plugin with the id of the one you mean: ${each.join(', ')}.`);
+    }
+    if (!named.length) this.refusePaused(set, null, name);
+    const { account } = this.pick(set, null, name);
+    await this.noteUse(set.ctx, account);
+    return { account, reach: set.reach, policy: set.policy.tools(account.provider) };
   }
 
   // --- tools ------------------------------------------------------------------------------------
@@ -726,6 +784,7 @@ export class PluginCallsService implements OnModuleInit {
     const abilityLabel = labelOf(account.provider, ability);
     // A run that plans first reads, but writes nothing until its plan is approved (contracts/agent-runs.md, "Plan first").
     if (writes && (await caller.planning?.())) throw new ToolError(planLockedPluginText(abilityLabel, account.name));
+    if (!writes && input.replaces) throw new ToolError(READS_ONLY);
     const strict = (await caller.strict?.()) ?? false;
     // The workspace's lock or floor first (contracts/plugins.md, "Workspace policy"); then Needs approval
     // runs in Auto and asks in the other modes ("Rules").
@@ -733,8 +792,8 @@ export class PluginCallsService implements OnModuleInit {
     const accountRule = settleRule(policed.rule, strict);
     const toolRule = settleRule(await caller.toolRule(), strict);
     const ruled = stricter(accountRule, toolRule);
-    // Ask: a write that would run asks first (contracts/agent-runs.md, "Ask").
-    const rule = ruled === 'allowed' && writes && (await caller.askChanges?.()) ? 'ask' : ruled;
+    // Ask: a write that would run asks first (contracts/agent-runs.md, "Ask"). So does one that changes a card: its person was asked.
+    const rule = ruled === 'allowed' && writes && (input.replaces || (await caller.askChanges?.())) ? 'ask' : ruled;
     if (rule === 'off') {
       // Kept as an action, so Lately can say "Off · didn't run" (contracts/plugins.md, "Actions"). Nothing reached the account.
       await this.record(ctx, account, api, ability, writes, inputs, 'refused', { approvalId: null, ran: false, errorCode: accountRule === 'off' ? 'off' : 'tool_off' }).catch((error: unknown) =>
@@ -827,15 +886,17 @@ export class PluginCallsService implements OnModuleInit {
     },
   ): Promise<CallToolResult> {
     const local = !caller.run ? (caller.local ?? null) : null;
+    // The card this one changes: one of the caller's own that still waits, or its agent hears how that one ended.
+    const replaces = input.replaces ? (await this.cardToChange(caller, input.replaces)).id : null;
     const waiting: Array<{ count: number }> = local
       ? await this.db.query(
           `SELECT count(*)::int AS "count" FROM "approvals" WHERE "connection_id" IS NOT DISTINCT FROM $1 AND "api_key_id" IS NOT DISTINCT FROM $2 AND "run_id" IS NULL
-             AND "status" = 'pending' AND COALESCE(("plugin"->>'waiting')::boolean, false)`,
-          [local.connectionId, local.apiKeyId],
+             AND "status" = 'pending' AND COALESCE(("plugin"->>'waiting')::boolean, false) AND "id" IS DISTINCT FROM $3::uuid`,
+          [local.connectionId, local.apiKeyId, replaces],
         )
       : await this.db.query(
-          `SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'pending' AND COALESCE(("plugin"->>'waiting')::boolean, false)`,
-          [(await caller.run!()).id],
+          `SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'pending' AND COALESCE(("plugin"->>'waiting')::boolean, false) AND "id" IS DISTINCT FROM $2::uuid`,
+          [(await caller.run!()).id, replaces],
         );
     if ((waiting[0]?.count ?? 0) >= MAX_WAITING) {
       throw new ToolError(
@@ -844,54 +905,87 @@ export class PluginCallsService implements OnModuleInit {
           : `${MAX_WAITING} changes of this run already wait for a person. Finish without more, and say what you need in your last message.`,
       );
     }
-    if (local) return this.askLocal(local, caller, input, parts);
+    if (local) return this.askLocal(local, caller, input, parts, replaces);
     const plugin = keptCard(parts.plugin);
     const instead = (parts.plugin.ability as Json).id === 'send' ? 'Send less, or save it as a draft.' : 'Send less at once.';
     if (!plugin) throw new ToolError(`This is too much for one approval card, so it did not go out. ${instead}`);
     let callId: string | null = null;
     const heldRun = caller.held!;
+    const person = (await heldRun()).startedBy;
+    const settled = async (held: Exclude<HeldPluginCard, { status: 'waiting' }>): Promise<CallToolResult> => {
+      if (held.status === 'late') return this.answeredFirst(caller, held.approvalId, replaces!);
+      if (held.status === 'refused') {
+        if (callId) {
+          const outcome = held.result._meta && (held.result._meta as Json).otterflo ? ((held.result._meta as { otterflo: { approval?: string } }).otterflo.approval ?? 'canceled') : 'canceled';
+          // A denial says who said no (W122's "Dana Brooks said no"), as one answered after the hold does.
+          await this.db.query(
+            `UPDATE "plugin_calls" c SET "outcome" = $2, "finished_at" = now(),
+               "decided_by" = CASE WHEN $2 = 'denied' THEN (SELECT a."decided_by" FROM "approvals" a WHERE a."id" = c."approval_id") ELSE c."decided_by" END
+             WHERE c."id" = $1 AND c."outcome" = 'waiting'`,
+            [callId, outcome === 'denied' ? 'denied' : 'canceled'],
+          );
+        }
+        return held.result;
+      }
+      if (held.status === 'expired') {
+        await this.db.query(`UPDATE "plugin_calls" SET "outcome" = 'expired', "finished_at" = now() WHERE "id" = $1 AND "outcome" = 'waiting'`, [callId]);
+        const name = await this.nameOf(person);
+        return {
+          isError: true,
+          content: [{ type: 'text', text: `${name} didn't answer in time, and this is too big to keep, so it did not go out. ${instead}` }],
+          _meta: { otterflo: { approval: 'expired' } },
+        };
+      }
+      return this.runApproved(held.approvalId, parts);
+    };
     const held = await this.approvals.holdPluginCard({
       run: await heldRun(),
       args: input as unknown as Json,
       signal: caller.signal,
       card: { title: parts.card.title, details: parts.card.details, plugin },
+      replaces,
       expiresAt: parts.expiresAt,
       onCard: async (approvalId) => {
         callId = await parts.record(approvalId);
       },
     });
-    if (held.status === 'refused') {
-      if (callId) {
-        const outcome = held.result._meta && (held.result._meta as Json).otterflo ? ((held.result._meta as { otterflo: { approval?: string } }).otterflo.approval ?? 'canceled') : 'canceled';
-        // A denial says who said no (W122's "Dana Brooks said no"), as one answered after the hold does.
-        await this.db.query(
-          `UPDATE "plugin_calls" c SET "outcome" = $2, "finished_at" = now(),
-             "decided_by" = CASE WHEN $2 = 'denied' THEN (SELECT a."decided_by" FROM "approvals" a WHERE a."id" = c."approval_id") ELSE c."decided_by" END
-           WHERE c."id" = $1 AND c."outcome" = 'waiting'`,
-          [callId, outcome === 'denied' ? 'denied' : 'canceled'],
-        );
-      }
-      return held.result;
-    }
-    if (held.status === 'expired') {
-      await this.db.query(`UPDATE "plugin_calls" SET "outcome" = 'expired', "finished_at" = now() WHERE "id" = $1 AND "outcome" = 'waiting'`, [callId]);
-      const name = await this.nameOf((await heldRun()).startedBy);
-      return {
-        isError: true,
-        content: [{ type: 'text', text: `${name} didn't answer in time, and this is too big to keep, so it did not go out. ${instead}` }],
-        _meta: { otterflo: { approval: 'expired' } },
-      };
-    }
-    if (held.status === 'waiting') {
-      const person = (await heldRun()).startedBy;
-      const name = await this.nameOf(person);
-      return json({
-        status: 'waiting',
-        approvalId: held.approvalId,
-        message: `${name} hasn't answered yet. It waits in their Inbox and goes out when they approve, within ${CARD_HOURS} hours. Don't send it again.`,
-      });
-    }
-    return this.runApproved(held.approvalId, parts);
+    if (held.status !== 'waiting') return settled(held);
+    // Too big to keep, and its agent goes on with the person's words: a yes before its end still sends it from here.
+    void held.rest
+      ?.then((rest) => (rest.status === 'waiting' ? undefined : settled(rest)))
+      .catch((error: unknown) => this.logger.warn(`Approval ${held.approvalId}: what was too big to keep did not go out: ${error instanceof Error ? error.message : String(error)}`));
+    const name = await this.nameOf(person);
+    const within = held.until ? duration(Math.max(1, Math.ceil((held.until.getTime() - Date.now()) / 60_000)) * 60) : `${CARD_HOURS} hours`;
+    return json({
+      status: 'waiting',
+      approvalId: held.approvalId,
+      message:
+        (held.letGo ? `${name} wrote to you about it before answering: you get their message next. It still waits` : `${name} hasn't answered yet. It waits`) +
+        ` in their Inbox and goes out when they approve, within ${within}. Don't send it again. ${toChange(held.approvalId)}`,
+    });
+  }
+
+  /** Where a call comes from, for the cards it may change. */
+  private async placeOf(caller: PluginCaller): Promise<CardPlace> {
+    const run = await caller.run?.();
+    if (run) return { workspaceId: run.workspaceId, userId: run.startedBy, run };
+    const local = caller.local!;
+    return { workspaceId: local.workspaceId, userId: local.userId, session: local };
+  }
+
+  /** The card a call names in `replaces`: throws with the words for the agent when it isn't one it may change, or no longer waits. */
+  private async cardToChange(caller: PluginCaller, id: string): Promise<NamedCard> {
+    const card = isUuid(id) ? await cardToReplace((sql, params) => this.db.query(sql, params), id, await this.placeOf(caller)) : null;
+    if (!card) throw new ToolError(notHereToChange(id));
+    if (!card.waits) throw new ToolError(noLongerWaits(card));
+    return card;
+  }
+
+  /** A change whose card was never made: the one it names was answered, or ended, while this was on its way. */
+  private async answeredFirst(caller: PluginCaller, approvalId: string, replaces: string): Promise<CallToolResult> {
+    await this.cancelCall(approvalId, 'answered_first');
+    await this.cardToChange(caller, replaces);
+    throw new ToolError('That card could not be changed just now. Try again in a moment.');
   }
 
   /** An approved card's call while its agent still waits: claimed once, sent with the person's edits, unless it was turned off meanwhile. */
@@ -932,18 +1026,22 @@ export class PluginCallsService implements OnModuleInit {
       run: (inputs: Json[], approval: { approvalId: string; callId: string; decidedBy: string | null }) => Promise<Json>;
       inputs: Json[];
     },
+    replaces: string | null,
   ): Promise<CallToolResult> {
     const held = await this.approvals.holdLocalPluginCard({
       session: local,
       signal: caller.signal,
       card: { title: parts.card.title, details: parts.card.details, plugin: parts.plugin },
       args: input as unknown as Json,
+      replaces,
       expiresAt: parts.expiresAt,
       progress: caller.progress,
       onCard: async (approvalId) => {
         await parts.record(approvalId);
       },
     });
+    if (held.status === 'late') return this.answeredFirst(caller, held.approvalId, replaces!);
+    if (held.status === 'replaced') return replacedResult(held.by);
     if (held.status === 'denied') {
       await this.db.query(
         `UPDATE "plugin_calls" c SET "outcome" = 'denied', "finished_at" = now(),
@@ -968,7 +1066,7 @@ export class PluginCallsService implements OnModuleInit {
       return json({
         status: 'waiting',
         approvalId: held.approvalId,
-        message: `${local.personName} hasn't answered yet. It waits in their Inbox and goes out when they approve, within ${CARD_HOURS} hours. Call check_approval with this approvalId to wait for it; don't send it again.`,
+        message: `${local.personName} hasn't answered yet. It waits in their Inbox and goes out when they approve, within ${CARD_HOURS} hours. Call check_approval with this approvalId to wait for it; don't send it again. ${toChange(held.approvalId)}`,
       });
     }
     return this.runApproved(held.approvalId, parts);
@@ -979,6 +1077,7 @@ export class PluginCallsService implements OnModuleInit {
    * API sends it; this waits a few seconds for the call to finish, and answers its outcome.
    */
   async localCardResult(approvalId: string): Promise<Json> {
+    let going: string[] = [];
     for (let attempt = 0; attempt < 40; attempt += 1) {
       const rows: Array<{ outcome: string; summary: string | null; request_ids: string[] | null; error_code: string | null; writes: boolean }> = await this.db.query(
         `SELECT "outcome", "summary", "request_ids", "error_code", "writes" FROM "plugin_calls" WHERE "approval_id" = $1 ORDER BY "created_at" DESC LIMIT 1`,
@@ -1001,9 +1100,10 @@ export class PluginCallsService implements OnModuleInit {
           ...(message ? { message } : {}),
         };
       }
+      going = row?.request_ids ?? [];
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
-    return { status: 'running', approvalId, message: 'It was approved and is going out now. Carry on; check the account later.' };
+    return { status: 'running', approvalId, ...(going.length ? { requestIds: going } : {}), message: 'It was approved and is going out now. Carry on; check the account later.' };
   }
 
   /**
@@ -1195,32 +1295,73 @@ export class PluginCallsService implements OnModuleInit {
     } catch (error) {
       failure = error instanceof Error ? error : new Error(String(error));
     }
-    const changes = ability !== 'read';
-    const lost = changes && asked && !!failure && mayBeDone(failure);
-    const ran = !failure || results.length > 0;
-    const summary = actionSummary({ provider: account.provider, providerName: providerName(account.provider), ability, apiTitle: api.title, sku: api.api, inputs: madeOf(inputs, results), ran, items });
-    await this.db.query(
-      `UPDATE "plugin_calls" SET "outcome" = $2, "summary" = $3, "request_ids" = $4, "items" = $5, "error_code" = $6, "finished_at" = now(),
-         "decided_by" = COALESCE($7, "decided_by")
-       WHERE "id" = $1`,
-      [
-        callId,
-        failure && !results.length ? 'failed' : options.approvalId ? 'allowed' : 'ran',
-        summary,
-        requestIds,
-        Math.max(inputs.length, 1),
-        !failure ? null : changes ? changeErrorCode(failure, lost) : ((failure as CloudError).code ?? (failure as MailError).code ?? 'failed'),
-        options.decidedBy ?? null,
-      ],
-    );
+    const stopped = failure && errorCode(failure, asked && mayBeDone(failure));
+    const action: ActionEnd = {
+      summary: (ran) => actionSummary({ provider: account.provider, providerName: providerName(account.provider), ability, apiTitle: api.title, sku: api.api, inputs: madeOf(inputs, results), ran, items }),
+      requestIds,
+      items: Math.max(inputs.length, 1),
+      approved: !!options.approvalId,
+      decidedBy: options.decidedBy ?? null,
+    };
+    // A read is done once it was asked. A write is done only when its answers say so.
+    const ends = results.map(endOf);
+    const end: WriteEnd = ability !== 'read' ? endOfWrite(ends, stopped) : { did: !stopped ? 'all' : results.length ? 'some' : 'none', code: stopped };
+    await this.keepEnd(callId, end, action);
+    if (end.did === 'unknown') {
+      void this.follow(ctx.workspaceId, callId, ends, stopped, action).catch((error: unknown) => {
+        if (!this.closing.signal.aborted) this.logger.warn(`Call ${callId}: could not read how it ended: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    }
     await this.db.query(`UPDATE "plugin_accounts" SET "last_used_at" = now() WHERE "id" = $1`, [account.id]);
     if (failure) {
-      const error = lost ? new ToolError(unanswered(nextCall(results.length, inputs.length))) : this.toolErrorOf(failure, account);
+      const error = ability !== 'read' && codeMayBeDone(stopped) ? new ToolError(unanswered(nextCall(results.length, inputs.length))) : this.toolErrorOf(failure, account);
       if (!results.length) throw error;
       return { status: 'done', results, failed: error.message, note: this.fence(account.provider, account.name) };
     }
     if (account.status !== 'connected') await this.accounts.setStatus(account.id, 'connected', null);
     return { status: 'done', results, note: this.fence(account.provider, account.name) };
+  }
+
+  /** Writes down how an action ended. One that still goes stays `running`, with the ids its answers are read by. */
+  private async keepEnd(callId: string, end: WriteEnd, action: ActionEnd): Promise<void> {
+    const ran = end.did === 'all' || end.did === 'some';
+    const outcome = end.did === 'unknown' ? 'running' : !ran ? 'failed' : action.approved ? 'allowed' : 'ran';
+    await this.db.query(
+      `UPDATE "plugin_calls" SET "outcome" = $2, "summary" = $3, "request_ids" = $4, "items" = $5, "error_code" = $6, "finished_at" = CASE WHEN $2 = 'running' THEN NULL ELSE now() END,
+         "decided_by" = COALESCE($7, "decided_by")
+       WHERE "id" = $1`,
+      [callId, outcome, action.summary(ran), action.requestIds, action.items, end.code, action.decidedBy],
+    );
+  }
+
+  /** A write the connect service was still making when its agent's wait ended: asked after until it says how it went, so nobody is told before. */
+  private async follow(workspaceId: string, callId: string, ends: readonly WriteEnd[], stopped: string | null, action: ActionEnd): Promise<void> {
+    const until = Date.now() + FOLLOW_MS;
+    const settled: WriteEnd[] = [];
+    // The ids are in the calls' order, one for each that was asked.
+    for (const [n, end] of ends.entries()) settled.push(end.did === 'unknown' ? await this.endOfRunning(workspaceId, action.requestIds[n]!, until) : end);
+    await this.keepEnd(callId, endOfWrite(settled, stopped), action);
+  }
+
+  /** How one of them ended; `unsure` when its answer is gone, or didn't come in time. */
+  private async endOfRunning(workspaceId: string, requestId: string, until: number): Promise<WriteEnd> {
+    let seconds = FOLLOW_EVERY.least;
+    while (Date.now() < until) {
+      await sleep(seconds * 1000, undefined, { ref: false, signal: this.closing.signal });
+      seconds = FOLLOW_EVERY.most;
+      try {
+        const result = await this.connect.client.result(workspaceId, requestId, { maxItems: 1 });
+        if (result.status === 'done') return endOf(this.resultOf(result));
+        seconds = Math.min(Math.max(result.retryAfterSeconds, FOLLOW_EVERY.least), FOLLOW_EVERY.most);
+      } catch (error) {
+        // A call that failed answers its own error; one whose answer is no longer kept, that it is gone.
+        if (!isOwnAnswer(error)) continue;
+        const { code } = error as CloudError;
+        if (code === 'not_found') break;
+        return { did: 'none', code };
+      }
+    }
+    return { did: 'none', code: 'unsure' };
   }
 
   /** The connect service's or the mail client's refusal as words the agent can act on; notes the account's state. */
@@ -1263,12 +1404,13 @@ export class PluginCallsService implements OnModuleInit {
 
   // --- decisions on write cards -----------------------------------------------------------------
 
-  /** Takes a waiting call for whoever runs it: once only. */
+  /** Takes an approved call for whoever runs it: once only, and not long after the yes, when its person was already told that it didn't go out. */
   private async claim(approvalId: string): Promise<{ callId: string; decidedBy: string | null } | null> {
     const rows: Array<{ id: string; decided_by: string | null }> = await this.db.query(
       `UPDATE "plugin_calls" c SET "outcome" = 'running', "decided_by" = a."decided_by" FROM "approvals" a
-       WHERE c."approval_id" = $1 AND a."id" = c."approval_id" AND c."outcome" = 'waiting' RETURNING c."id", c."decided_by"`,
-      [approvalId],
+       WHERE c."approval_id" = $1 AND a."id" = c."approval_id" AND c."outcome" = 'waiting' AND a."status" = 'allowed' AND a."decided_at" > now() - make_interval(mins => $2)
+       RETURNING c."id", c."decided_by"`,
+      [approvalId, NOT_TAKEN_MINUTES],
     );
     const raw = Array.isArray(rows[0]) ? (rows[0] as unknown as Array<{ id: string; decided_by: string | null }>) : rows;
     return raw[0] ? { callId: raw[0].id, decidedBy: raw[0].decided_by } : null;
@@ -1400,12 +1542,26 @@ export class PluginCallsService implements OnModuleInit {
   }
 
   /**
-   * After an answer on a write card: when no MCP server instance holds the call any more (a waiting
-   * action), the API runs it now as the run's person, if they can still use the account and its rule
-   * still lets it run; a denial is recorded.
+   * After an answer on a write card: the MCP server instance that holds its call acts on it, within
+   * seconds. When that instance died, only its key is left, so the call is looked at once more here.
    */
   private async decided(decision: PluginDecision): Promise<void> {
-    if (await this.approvals.pluginCardHeld(decision.approvalId)) return;
+    if (!(await this.approvals.pluginCardHeld(decision.approvalId))) return this.actOn(decision);
+    void sleep(HOLDER_SECONDS * 1000, undefined, { ref: false, signal: this.closing.signal })
+      .then(async () => {
+        const left: unknown[] = await this.db.query(`SELECT 1 FROM "plugin_calls" WHERE "approval_id" = $1 AND "outcome" = 'waiting'`, [decision.approvalId]);
+        if (left.length) await this.actOn(decision);
+      })
+      .catch((error: unknown) => {
+        if (!this.closing.signal.aborted) this.logger.error(`Approval ${decision.approvalId}: its answer was left to a call that is gone: ${String(error)}`);
+      });
+  }
+
+  /**
+   * An answer to a write card no call waits on (a waiting action): the API runs it now as the run's
+   * person, if they can still use the account and its rule still lets it run; a denial is recorded.
+   */
+  private async actOn(decision: PluginDecision): Promise<void> {
     if (decision.status === 'denied') {
       await this.db.query(`UPDATE "plugin_calls" SET "outcome" = 'denied', "decided_by" = $2, "finished_at" = now() WHERE "approval_id" = $1 AND "outcome" = 'waiting'`, [
         decision.approvalId,
@@ -1569,11 +1725,12 @@ export class PluginCallsService implements OnModuleInit {
     const writes = tool.kind !== 'read';
     const title = tool.title ?? tool.name;
     if (writes && (await caller.planning?.())) throw new ToolError(planLockedPluginText(title, server.name));
+    if (!writes && input.replaces) throw new ToolError(READS_ONLY);
     const strict = (await caller.strict?.()) ?? false;
     const serverRule = await this.mcpRule(caller, server, tool, strict);
     const toolRule = settleRule(await caller.toolRule(), strict);
     const ruled = stricter(serverRule, toolRule);
-    const rule = ruled === 'allowed' && writes && (await caller.askChanges?.()) ? 'ask' : ruled;
+    const rule = ruled === 'allowed' && writes && (input.replaces || (await caller.askChanges?.())) ? 'ask' : ruled;
     const target = { accountId: null, mcpServerId: server.id, handle: server.name, provider: 'mcp' };
     const summary = (ran: boolean) => actionSummary({ provider: 'mcp', providerName: server.name, ability, apiTitle: title, sku: tool.name, inputs, ran, items: 0 });
     if (rule === 'off') {
@@ -1660,28 +1817,25 @@ export class PluginCallsService implements OnModuleInit {
     } catch (error) {
       failure = error instanceof Error ? error : new Error(String(error));
     }
-    const lost = writes && !!failure && mayBeDone(failure);
+    const stopped = failure && errorCode(failure, mayBeDone(failure));
     const allErrors = results.length > 0 && results.every((result) => (result.output as Json).isError === true);
-    await this.db.query(
-      `UPDATE "plugin_calls" SET "outcome" = $2, "summary" = $3, "items" = $4, "error_code" = $5, "finished_at" = now(), "decided_by" = COALESCE($6, "decided_by") WHERE "id" = $1`,
-      [
-        callId,
-        failure && !results.length ? 'failed' : options.approvalId ? 'allowed' : 'ran',
-        summary(!failure || results.length > 0, results.length),
-        Math.max(inputs.length, 1),
-        failure ? (writes && !lost ? 'plugin_unreachable' : 'server_error') : allErrors ? 'tool_error' : null,
-        options.decidedBy ?? null,
-      ],
-    );
+    const end: WriteEnd = writes ? endOfWrite(results.map(endOf), stopped) : { did: !stopped ? 'all' : results.length ? 'some' : 'none', code: stopped ?? (allErrors ? 'tool_error' : null) };
+    await this.keepEnd(callId, end, {
+      summary: (ran) => summary(ran, results.length),
+      requestIds: [],
+      items: Math.max(inputs.length, 1),
+      approved: !!options.approvalId,
+      decidedBy: options.decidedBy ?? null,
+    });
     if (failure) {
-      const message = lost ? unanswered(nextCall(results.length, inputs.length)) : failure.message.slice(0, 500) || `${server.name} couldn’t run ${title}.`;
+      const message = writes && codeMayBeDone(stopped) ? unanswered(nextCall(results.length, inputs.length)) : failure.message.slice(0, 500) || `${server.name} couldn’t run ${title}.`;
       if (!results.length) throw new ToolError(message);
       return { status: 'done', results, failed: message, note: this.mcpFence(server) };
     }
     return { status: 'done', results, note: this.mcpFence(server) };
   }
 
-  /** A custom plugin's write card: its approval row, when the card is one. `call` is what the agent's open call writes, for a card kept without it. */
+  /** A custom plugin's write card: its approval row, when the card is one. `call` as `cardParts` takes it. */
   private async mcpCardOf(approvalId: string, call: Json | null = null): Promise<{ run_id: string | null; workspace_id: string; requested_for: string; agent: { id: string | null; name: string } | null; plugin: Json } | null> {
     const rows: Array<{ run_id: string | null; workspace_id: string; requested_for: string; agent: { id: string | null; name: string } | null; plugin: Json | null }> = await this.db.query(
       `SELECT "run_id", "workspace_id", "requested_for", "agent", "plugin" FROM "approvals" WHERE "id" = $1`,

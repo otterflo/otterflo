@@ -29,7 +29,7 @@ export class FixesController {
     description:
       'Starts a run of the built-in agent (`kind: "fix"`) that repairs one file that reads as broken: a task file or project.md with an `error`, ' +
       "a design.json that won't read, or an artboard whose checks fail. It acts for the caller, in Accept edits, may change only that file, " +
-      "and has 2 minutes on the workspace's fast model. Its edit waits for Keep or Rewind like any agent edit; a run that can't fix the file " +
+      "and has 2 minutes on the workspace's fast model. Its edit is a version like any agent's, and shows in History; a run that can't fix the file " +
       'changes nothing and says why in its summary.',
   })
   @ApiCreatedResponse({ type: FixStartedDto })

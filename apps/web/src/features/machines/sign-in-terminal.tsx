@@ -5,7 +5,7 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { Button } from "@otterflo/ui/components/button";
 import { Input } from "@otterflo/ui/components/input";
-import { Alert02Icon, Cancel01Icon, CheckmarkCircle02Icon, ComputerTerminal01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { Cancel01Icon, CheckmarkCircle02Icon, ComputerTerminal01Icon, HugeiconsIcon, InformationCircleIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { closeTerminal, readTerminal, resizeTerminal, typeInto, wantsCode } from "./terminal-stream";
 import type { TerminalEvent } from "./types";
@@ -122,9 +122,9 @@ export function SignInTerminal({ link, expiresAt, onDone }: { link: TerminalLink
       {result ? (
         <div
           role="status"
-          className={cn("flex items-start gap-3 rounded-xl border px-3.5 py-3", result.ok ? "border-success/40 bg-success/10" : "border-border bg-muted/40")}
+          className={cn("flex items-start gap-3 rounded-xl border px-3.5 py-3", result.ok ? "border-success/40 bg-success/10" : "border-line-raised bg-card")}
         >
-          <HugeiconsIcon icon={result.ok ? CheckmarkCircle02Icon : Alert02Icon} strokeWidth={1.75} aria-hidden className={cn("mt-px size-4 shrink-0", result.ok ? "text-success" : "text-warning")} />
+          <HugeiconsIcon icon={result.ok ? CheckmarkCircle02Icon : InformationCircleIcon} strokeWidth={1.75} aria-hidden className={cn("mt-px size-4 shrink-0", result.ok ? "text-success" : "text-muted-foreground")} />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-sm font-medium text-foreground">{result.title}</span>
             {result.detail ? <span className="text-xs text-muted-foreground">{result.detail}</span> : null}
@@ -134,13 +134,13 @@ export function SignInTerminal({ link, expiresAt, onDone }: { link: TerminalLink
           </Button>
         </div>
       ) : (
-        <ol className="flex flex-col gap-1 rounded-xl border border-border px-3.5 py-3 text-xs text-muted-foreground">
+        <ol className="flex flex-col gap-1 rounded-xl border border-line-raised bg-card px-3.5 py-3 text-xs text-muted-foreground">
           <li className={cn(!asking && "text-foreground")}>1. Open the link below. It goes to claude.ai, in a new tab.</li>
           <li>2. Sign in there with your own Claude account.</li>
           <li className={cn(asking && "font-medium text-foreground")}>3. claude.ai shows you a code: paste it into the terminal, or the field under it, and press Enter.</li>
         </ol>
       )}
-      <div className="overflow-hidden rounded-xl border border-border bg-[#111113]">
+      <div className="overflow-hidden rounded-xl border border-line-raised bg-[#111113]">
         <div className="flex h-8 items-center gap-2 border-b border-white/10 px-3 text-xs text-white/60">
           <HugeiconsIcon icon={ComputerTerminal01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
           <span className="flex-1 truncate">Sign in to Claude · your cloud machine</span>
@@ -149,7 +149,7 @@ export function SignInTerminal({ link, expiresAt, onDone }: { link: TerminalLink
             <button
               type="button"
               aria-label="Close the sign-in"
-              className="flex size-6 items-center justify-center rounded-sm text-white/60 hover:bg-white/10 hover:text-white"
+              className="flex size-6 items-center justify-center rounded-sm text-white/60 outline-none hover:bg-white/10 hover:text-white focus-visible:bg-white/10 focus-visible:text-white"
               onClick={() => void link.close()}
             >
               <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} className="size-3.5" />
@@ -176,9 +176,9 @@ export function SignInTerminal({ link, expiresAt, onDone }: { link: TerminalLink
             onChange={(event) => setCode(event.target.value)}
             autoComplete="off"
             spellCheck={false}
-            className={cn("h-8 text-xs", asking && "ring-2 ring-primary/40")}
+            className={cn("text-xs", asking && "border-primary")}
           />
-          <Button type="submit" size="sm" disabled={!code.trim()}>
+          <Button type="submit" disabled={!code.trim()}>
             Send code
           </Button>
         </form>

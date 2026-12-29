@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Request, Response } from 'express';
-import type { Repository } from 'typeorm';
+import type { EntityManager, Repository } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { callAuthAsCaller } from '../../auth/lib/auth-call.js';
 import type { Auth } from '../../auth/lib/auth.options.js';
@@ -40,6 +40,8 @@ export function slugError(slug: string, problem: SlugProblem) {
   if (problem === 'reserved') return invalid(`That address is reserved: "${slug}" can't be a workspace's address.`);
   return conflict(`The address "${slug}" is taken.`);
 }
+
+export type WorkspaceChanges = Partial<Pick<Workspace, 'name' | 'slug'>>;
 
 @Injectable()
 export class WorkspacesService {
@@ -167,22 +169,8 @@ export class WorkspacesService {
   /** Renames a workspace or changes its slug (owners and admins). */
   async update(actor: Actor, workspaceId: string, input: UpdateWorkspaceDto): Promise<WorkspaceDto> {
     const { workspace, role } = await this.access.requireAdmin(actor, workspaceId, 'change the workspace');
-    const changes: Partial<Pick<Workspace, 'name' | 'slug'>> = {};
-    if (input.name !== undefined && input.name !== workspace.name) changes.name = input.name;
-    // The old slug stays the workspace's (the `workspaces_slug_history` trigger keeps it), so its
-    // links keep working and it can be taken back.
-    if (input.slug !== undefined && input.slug !== workspace.slug) {
-      await this.assertSlugFree(input.slug, workspace.id);
-      changes.slug = input.slug;
-    }
-    if (Object.keys(changes).length) {
-      try {
-        await this.workspaces.update({ id: workspace.id }, changes);
-      } catch (error) {
-        if (changes.slug && isUniqueViolation(error)) throw slugError(changes.slug, 'taken');
-        throw error;
-      }
-    }
+    const changes = await this.changesOf(workspace, input);
+    await this.writeChanges(workspace.id, changes);
     const updated = { ...workspace, ...changes };
     return {
       id: updated.id,
@@ -194,6 +182,33 @@ export class WorkspacesService {
       suspended: await this.suspendedOf(updated.id),
       createdAt: updated.createdAt,
     };
+  }
+
+  /** What of `input` differs from the workspace's name and slug, the slug checked: 400 or 409 when the workspace can't take it. */
+  async changesOf(workspace: Pick<Workspace, 'id' | 'name' | 'slug'>, input: UpdateWorkspaceDto): Promise<WorkspaceChanges> {
+    const changes: WorkspaceChanges = {};
+    if (input.name !== undefined && input.name !== workspace.name) changes.name = input.name;
+    // The old slug stays the workspace's (the `workspaces_slug_history` trigger keeps it), so its
+    // links keep working and it can be taken back.
+    if (input.slug !== undefined && input.slug !== workspace.slug) {
+      await this.assertSlugFree(input.slug, workspace.id);
+      changes.slug = input.slug;
+    }
+    return changes;
+  }
+
+  /**
+   * Writes changes of a workspace's row, for a caller who has checked who may make them; in
+   * `manager`'s transaction when one is given. 409 when another workspace took the slug meanwhile.
+   */
+  async writeChanges(workspaceId: string, changes: WorkspaceChanges & Partial<Pick<Workspace, 'logo'>>, manager: EntityManager = this.workspaces.manager): Promise<void> {
+    if (!Object.keys(changes).length) return;
+    try {
+      await manager.getRepository(Workspace).update({ id: workspaceId }, changes);
+    } catch (error) {
+      if (changes.slug && isUniqueViolation(error)) throw slugError(changes.slug, 'taken');
+      throw error;
+    }
   }
 
   /** The caller's workspaces (only the key's workspace for an API key), oldest membership first. */

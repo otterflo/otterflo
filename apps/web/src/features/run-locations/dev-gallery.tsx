@@ -3,6 +3,7 @@ import { Toaster } from "@otterflo/ui/components/sonner";
 import type { MacRuns } from "@/features/desktop/bridge";
 import { MacRunsCard } from "@/features/desktop/mac-runs-card";
 import type { Runner } from "@/features/runners/types";
+import { SettingsCard } from "@/features/settings/settings-page";
 import { KeepAwakeControl } from "./keep-awake";
 import { AUTO, PlaceList } from "./place-picker";
 import { RunPlaceNoteView } from "./run-place-rows";
@@ -127,7 +128,7 @@ function Picker({ places, order, initial, id, title, harness = "claude-code" }: 
   const [value, setValue] = useState(initial);
   return (
     <Section id={id} title={title}>
-      <div className="w-[340px] rounded-lg border border-border bg-popover p-1 shadow-sm">
+      <div className="w-[340px] rounded-lg border border-line-raised bg-popover p-1 shadow-sm">
         <PlaceList places={places} order={order} value={value} onChange={setValue} workspaceName="Acme" harness={harness} />
       </div>
     </Section>
@@ -138,7 +139,9 @@ function KeepAwakeDemo({ initial, keeping, id, title }: { initial: KeepAwake; ke
   const [value, setValue] = useState(initial);
   return (
     <Section id={id} title={title}>
-      <KeepAwakeControl value={value} keepingAwake={keeping} next="alex-server" onChange={setValue} />
+      <SettingsCard>
+        <KeepAwakeControl value={value} keepingAwake={keeping} next="alex-server" onChange={setValue} />
+      </SettingsCard>
     </Section>
   );
 }

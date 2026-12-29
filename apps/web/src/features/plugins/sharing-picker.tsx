@@ -1,80 +1,80 @@
 import { useEffect, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@otterflo/ui/components/button";
+import { ChoiceButton } from "@otterflo/ui/components/choice-button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@otterflo/ui/components/dropdown-menu";
-import { FieldError } from "@otterflo/ui/components/field";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { IconSlot } from "@otterflo/ui/components/icon-slot";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import { ArrowDown01Icon, HugeiconsIcon, LockIcon, UserMultipleIcon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, LockIcon, UserMultipleIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { pluginsApi, useChangeOwner } from "./api";
-import { teamList } from "./format";
-import { ownerChangeLines, sharingState, type ChangeLine } from "./sharing";
-import { everyTeamEntry, UsedByField, useUsedByChoices } from "./used-by";
+import { failureText } from "@/lib/http/failure-text";
+import { pluginsApi, useChangeOwner, useSaveAccount } from "./api";
+import { ownerChangeLines, sharingState, teamWords, usedByWords, type ChangeLine } from "./sharing";
+import { everyTeamEntry, toggleEntry, USED_BY_MENU, UsedByField, UsedByItems, useUsedByChoices, whoIcon } from "./used-by";
 import type { Account, OwnerChoice, UsedByEntry } from "./types";
 
 /*
- * P20: "Shared with the team ⌄" in the account strip, beside Use in a chat. Picking the other
- * choice opens a confirm that lists what stops; sharing also asks which team folders get it
- * (General first). Its name and rules stay either way.
+ * "Used by everyone ⌄", at the right of an account's name: who can use it, and the menu that changes it.
+ * Its team folders are ticked in place. Taking it for oneself, or sharing one's own, can stop routines, so
+ * that asks in a window that says what stops. Its name and its rules stay either way.
  */
 
-/** The picker, or nothing when the caller can't move the account (someone else's own, a member on a shared one). */
-export function SharingPicker({ account }: { account: Account }) {
+/** Who can use an account. Only the words where this person can change nothing about that. */
+export function UsedByPicker({ account }: { account: Account }) {
   const { workspace, me } = useActiveWorkspace();
-  const state = sharingState(account, { userId: me.user.id, role: workspace.role });
+  const { choices, teamOf, teams } = useUsedByChoices(workspace.id);
+  const save = useSaveAccount(workspace.id, account.id);
   const [moving, setMoving] = useState<OwnerChoice | null>(null);
-  if (!state) return null;
-  const shared = state.current === "workspace";
-  const usedBy = teamList((account.usedBy ?? []).map((entry) => entry.name));
+  if (!teams) return <Skeleton className="h-8 w-36 rounded-[7px]" />;
+
+  const shared = account.owner.kind === "workspace";
+  const usedBy = account.usedBy ?? [];
+  const words = usedByWords(account, teams, me.user.id);
+  const icon = whoIcon(words, teamOf);
+
+  const state = sharingState(account, { userId: me.user.id, role: workspace.role });
+  const picks = shared && account.canManage;
+  const keeps = shared && Boolean(state?.canKeep);
+  const shares = !shared && Boolean(state?.canShare);
+  if (!picks && !keeps && !shares) {
+    return (
+      <span className="flex min-w-0 items-center gap-[7px] text-sm text-muted-foreground">
+        <IconSlot icon={icon} size={14} />
+        <span className="min-w-0 truncate">{words.text}</span>
+      </span>
+    );
+  }
+
+  const toggle = (entry: UsedByEntry) =>
+    save.mutate({ usedBy: toggleEntry(usedBy, entry) }, { onError: (error) => toast.error("Couldn’t change who can use it", { description: failureText(error, "Try again in a moment.") }) });
+
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="outline" className="shrink-0" />}>
-          <HugeiconsIcon icon={shared ? UserMultipleIcon : LockIcon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
-          {shared ? "Shared with the team" : "Only me"}
-          <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} data-icon="inline-end" className="size-3.5 text-muted-foreground" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-72">
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>Who can use {account.name}</DropdownMenuLabel>
-            <DropdownMenuRadioGroup
-              value={state.current}
-              onValueChange={(value: OwnerChoice) => {
-                if (value !== state.current) setMoving(value);
-              }}
-            >
-              <DropdownMenuRadioItem value="workspace" disabled={!state.canShare} closeOnClick className="items-start py-1.5">
-                <HugeiconsIcon icon={UserMultipleIcon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-4 shrink-0" />
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-sm text-foreground">Shared with the team</span>
-                  <span className="text-xs text-muted-foreground">
-                    {shared
-                      ? `${usedBy || "Nobody"} ${account.usedBy && account.usedBy.length > 1 ? "use" : "uses"} it · change folders below`
-                      : state.canShare
-                        ? "Agents in the team folders you pick use it"
-                        : "Only owners and admins can share an account"}
-                  </span>
-                </span>
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="me" disabled={!state.canKeep} closeOnClick className="items-start py-1.5">
-                <HugeiconsIcon icon={LockIcon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-4 shrink-0" />
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-sm text-foreground">Only me</span>
-                  <span className="text-xs text-muted-foreground">{shared ? "It becomes yours: agents use it only when working for you" : "Agents use it only when working for you"}</span>
-                </span>
-              </DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-          </DropdownMenuGroup>
+        <DropdownMenuTrigger
+          render={
+            <ChoiceButton size="lg" icon={icon}>
+              {words.text}
+            </ChoiceButton>
+          }
+        />
+        <DropdownMenuContent align="end" className={USED_BY_MENU}>
+          {picks ? <UsedByItems value={usedBy} choices={choices} onToggle={toggle} keepsOne /> : null}
+          {picks && keeps ? <DropdownMenuSeparator /> : null}
+          {keeps ? (
+            <DropdownMenuItem onClick={() => setMoving("me")}>
+              <HugeiconsIcon icon={LockIcon} strokeWidth={1.5} aria-hidden />
+              Only me…
+            </DropdownMenuItem>
+          ) : null}
+          {shares ? (
+            <DropdownMenuItem onClick={() => setMoving("workspace")}>
+              <HugeiconsIcon icon={UserMultipleIcon} strokeWidth={1.5} aria-hidden />
+              Share with the team…
+            </DropdownMenuItem>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
       <KeepConfirm account={account} open={moving === "me"} onOpenChange={(open) => !open && setMoving(null)} />
@@ -83,17 +83,17 @@ export function SharingPicker({ account }: { account: Account }) {
   );
 }
 
-/** What stops, as P20's gray box; "Nothing else stops." when the list is empty. */
+/** What stops, in a soft gray box. */
 function ChangeList({ lines, loading, error }: { lines: ChangeLine[]; loading: boolean; error: unknown }) {
   return (
-    <div className="flex flex-col gap-2.5 rounded-lg bg-sidebar px-4 py-3.5 text-sm text-foreground">
+    <div className="flex flex-col gap-2.5 rounded-xl bg-muted px-4 py-3.5 text-sm text-foreground">
       {loading ? (
         <>
           <Skeleton className="h-4 w-48" />
           <Skeleton className="h-4 w-72" />
         </>
       ) : error ? (
-        <p className="text-muted-foreground">Couldn’t check what stops. {error instanceof Error ? error.message : ""}</p>
+        <p className="text-muted-foreground">Couldn’t check what stops. {failureText(error, "Try again in a moment.")}</p>
       ) : lines.length === 0 ? (
         <p className="text-muted-foreground">Nothing else stops.</p>
       ) : (
@@ -111,7 +111,7 @@ function ChangeList({ lines, loading, error }: { lines: ChangeLine[]; loading: b
   );
 }
 
-/** → Only me: "Keep {name} to yourself?" with what stops. */
+/** Takes a shared account for oneself. */
 function KeepConfirm({ account, open, onOpenChange }: { account: Account; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { workspace } = useActiveWorkspace();
   const change = useChangeOwner(workspace.id);
@@ -128,12 +128,12 @@ function KeepConfirm({ account, open, onOpenChange }: { account: Account; open: 
           onOpenChange(false);
           toast.success(`${account.name} is only yours now`, { description: "Agents use it only when they work for you." });
         },
-        onError: (error) => toast.error("Couldn't keep it to yourself", { description: error instanceof Error ? error.message : undefined }),
+        onError: (error) => toast.error("Couldn’t keep it to yourself", { description: failureText(error, "Try again in a moment.") }),
       },
     );
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[640px]">
+      <DialogContent className="sm:max-w-[480px]">
         <DialogHeader>
           <DialogTitle>Keep {account.name} to yourself?</DialogTitle>
           <DialogDescription>Agents will use it only when they work for you. Its rules stay as they are.</DialogDescription>
@@ -150,13 +150,12 @@ function KeepConfirm({ account, open, onOpenChange }: { account: Account; open: 
   );
 }
 
-/** → Shared with the team: which team folders get it (every one to start with), then what stops. */
+/** Shares one's own: which team folders get it, every one to start with, and what stops. */
 function ShareConfirm({ account, open, onOpenChange }: { account: Account; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { workspace } = useActiveWorkspace();
   const change = useChangeOwner(workspace.id);
-  const { choices } = useUsedByChoices(workspace.id);
+  const { choices, teams } = useUsedByChoices(workspace.id);
   const [usedBy, setUsedBy] = useState<UsedByEntry[]>([]);
-  const [missing, setMissing] = useState(false);
   const fieldId = useId();
   // Sharing is for owners and admins: every team folder starts on.
   const everyTeam = everyTeamEntry(choices, true);
@@ -165,7 +164,6 @@ function ShareConfirm({ account, open, onOpenChange }: { account: Account; open:
   useEffect(() => {
     if (!open) return;
     setUsedBy(everyTeam);
-    setMissing(false);
   }, [open, everyTeam.map((entry) => entry.teamId).join(",")]);
 
   const teamIds = [...new Set(usedBy.map((entry) => entry.teamId))];
@@ -174,25 +172,21 @@ function ShareConfirm({ account, open, onOpenChange }: { account: Account; open:
     queryFn: () => pluginsApi.ownerChange(account.id, "workspace", teamIds),
     enabled: open && teamIds.length > 0,
   });
-  const share = () => {
-    if (usedBy.length === 0) {
-      setMissing(true);
-      return;
-    }
+  const share = () =>
     change.mutate(
       { accountId: account.id, owner: "workspace", usedBy: usedBy.map(({ teamId, folder }) => ({ teamId, folder })) },
       {
         onSuccess: (saved) => {
           onOpenChange(false);
-          toast.success(`${account.name} is shared with ${teamList((saved.usedBy ?? []).map((entry) => entry.name)) || "the team"}`);
+          const { who, short } = teamWords(saved.usedBy ?? [], teams ?? []);
+          toast.success(`${account.name} is shared with ${who === "everyone" ? "everyone" : short}`);
         },
-        onError: (error) => toast.error("Couldn't share it", { description: error instanceof Error ? error.message : undefined }),
+        onError: (error) => toast.error("Couldn’t share it", { description: failureText(error, "Try again in a moment.") }),
       },
     );
-  };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[640px]">
+      <DialogContent className="sm:max-w-[480px]">
         <DialogHeader>
           <DialogTitle>Share {account.name} with the team?</DialogTitle>
           <DialogDescription>Agents working in the team folders you pick can use it. Its name and rules stay as they are.</DialogDescription>
@@ -201,22 +195,12 @@ function ShareConfirm({ account, open, onOpenChange }: { account: Account; open:
           <label htmlFor={fieldId} className="text-sm font-medium text-foreground">
             Who can use it
           </label>
-          <UsedByField
-            id={fieldId}
-            value={usedBy}
-            workspaceId={workspace.id}
-            invalid={missing && usedBy.length === 0}
-            onChange={(next) => {
-              setUsedBy(next);
-              setMissing(false);
-            }}
-          />
-          {missing && usedBy.length === 0 ? <FieldError>Pick at least one team folder or subfolder.</FieldError> : null}
+          <UsedByField id={fieldId} value={usedBy} workspaceId={workspace.id} onChange={setUsedBy} />
         </div>
         {teamIds.length ? <ChangeList lines={preview.data ? ownerChangeLines(preview.data) : []} loading={preview.isPending} error={preview.error} /> : null}
         <DialogFooter>
           <DialogClose render={<Button variant="outline" shortcut="escape" />}>Cancel</DialogClose>
-          <Button shortcut="mod+enter" loading={change.isPending} onClick={share}>
+          <Button shortcut="mod+enter" loading={change.isPending} disabled={usedBy.length === 0} onClick={share}>
             Share it
           </Button>
         </DialogFooter>

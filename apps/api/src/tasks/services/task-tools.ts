@@ -1,14 +1,18 @@
 import { Injectable } from '@nestjs/common';
+import { AGENTS } from '@otterflo/agent-registry';
 import type { Actor } from '../../auth/lib/actor.js';
 import { linksFrom, type WorkspaceLinks, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import { AppError } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { ToolError } from '../../mcp/lib/paths.js';
+import { once } from '../../mcp/lib/run-scope.js';
 import { describeAuthor } from '../../mcp/lib/workspace-files.js';
 import type { ProjectDto } from '../dto/projects.dto.js';
 import { ProjectsService } from './projects.service.js';
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import { TaskAccessService, type TeamRef } from './task-access.service.js';
+import { parseRef } from '../lib/fields.js';
+import { findPerson, type NamedPerson, personYouWorkFor, shownError, shownPerson } from '../lib/person-name.js';
 import type { TaskPriority, TaskStatus } from '../lib/task-file.js';
 import type { ActivityItemDto, RefDto, TaskDto, TaskSummaryDto } from '../dto/tasks.dto.js';
 import type { StorageSession } from '../../storage/services/storage-public.client.js';
@@ -24,7 +28,10 @@ export interface ListTasksInput {
   team?: string;
   project?: string;
   status?: TaskStatus[];
+  /** "me" (the agent), "none", "user:<id>", "agent:<id>" or a member's name. */
   assignee?: string;
+  /** YYYY-MM-DD: due on that day or before it. */
+  dueBy?: string;
   query?: string;
   limit?: number;
 }
@@ -36,8 +43,9 @@ export interface CreateTaskInput {
   description?: string;
   status?: TaskStatus;
   priority?: TaskPriority;
+  /** "me" (the agent), "user:<id>", "agent:<id>" or a member's name. */
   assignee?: string | null;
-  /** "user:<id>": who approves. */
+  /** Who approves: "user:<id>" or a member's name. */
   reviewer?: string | null;
   labels?: string[];
   due?: string | null;
@@ -63,10 +71,13 @@ export interface UpdateTaskInput {
   baseVersion?: number;
 }
 
-const ref = (value: RefDto | null) => (value ? { id: `${value.type}:${value.id}`, name: value.name } : null);
+/** A name as agents read it: never the email the app shows people for someone without a name (contracts/tasks-api.md, "People by name"). */
+const nameOf = (value: RefDto) => (value.type === 'user' ? shownPerson(value.name) : value.name);
+
+const ref = (value: RefDto | null) => (value ? { id: `${value.type}:${value.id}`, name: nameOf(value) } : null);
 
 const who = (by: { name: string; agent: { id: string; name: string } | null } | null) =>
-  by ? describeAuthor({ userId: '', name: by.name, agent: by.agent }) : null;
+  by ? describeAuthor({ userId: '', name: shownPerson(by.name), agent: by.agent }) : null;
 
 const RUN_STATUS_TEXT: Record<string, string> = {
   queued: 'waiting to start',
@@ -83,17 +94,17 @@ function describeActivity(item: ActivityItemDto): string {
   if (item.type === 'run') {
     const run = item.run!;
     const changed = run.changedFiles.length ? ` Changed: ${run.changedFiles.join(', ')}.` : '';
-    const outcome = run.status === 'failed' ? (run.error ?? '') : (run.summary ?? '');
+    const outcome = run.status === 'failed' ? shownError(run.error ?? '') : (run.summary ?? '');
     return `Agent run, ${RUN_STATUS_TEXT[run.status] ?? run.status}.${outcome ? ` ${outcome}` : ''}${changed}`;
   }
-  if (item.restoredFrom) return `Rewound to version ${item.restoredFrom}.`;
+  if (item.restoredFrom) return `Went back to version ${item.restoredFrom}.`;
   if (!item.changes) return `Saved version ${item.version}.`;
   if (!item.changes.length) return 'Created the task.';
   return item.changes
     .map((change) => {
       if (change.field === 'description') return 'description changed';
       const show = (value: unknown) =>
-        value === null || value === undefined ? 'none' : typeof value === 'object' && 'name' in value ? String(value.name) : JSON.stringify(value);
+        value === null || value === undefined ? 'none' : typeof value === 'object' && 'name' in value ? nameOf(value as RefDto) : JSON.stringify(value);
       return `${change.field}: ${show(change.from)} → ${show(change.to)}`;
     })
     .join('; ');
@@ -134,6 +145,7 @@ export class TaskTools {
       const team = input.team ? await this.team(input.team) : null;
       const project = input.project ? await this.project(input.project, team) : null;
       const limit = input.limit ?? DEFAULT_LIST_LIMIT;
+      const { assignee } = await this.meant({ assignee: input.assignee });
       // The database stops at the limit, and counts the rest.
       const { tasks, total } = await this.tasks.page(
         this.actor,
@@ -142,7 +154,9 @@ export class TaskTools {
           teamId: team?.id,
           projectId: project?.id,
           status: input.status?.length ? input.status.join(',') : undefined,
-          assignee: this.assignee(input.assignee) ?? undefined,
+          // "none" is nobody, as null is where a task is changed.
+          assignee: assignee === null ? 'none' : assignee,
+          dueBy: input.dueBy,
           q: input.query,
         },
         limit,
@@ -179,6 +193,7 @@ export class TaskTools {
     return this.explain(async () => {
       const team = await this.team(input.team);
       const project = input.project ? await this.project(input.project, team) : null;
+      const { assignee, reviewer } = await this.meant(input);
       const task = await this.tasks.create(this.acting, this.workspaceId, {
         teamId: team.id,
         projectId: project?.id,
@@ -186,8 +201,8 @@ export class TaskTools {
         description: input.description,
         status: input.status,
         priority: input.priority,
-        assignee: this.assignee(input.assignee),
-        reviewer: input.reviewer,
+        assignee,
+        reviewer,
         labels: input.labels,
         due: input.due,
         design: input.design,
@@ -200,7 +215,8 @@ export class TaskTools {
   async update(input: UpdateTaskInput) {
     return this.explain(async () => {
       const { id, comment, baseVersion, linkDesigns, unlinkDesigns, ...fields } = input;
-      const changes = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+      // First of all, as a name that fits nobody or two fails the whole call.
+      const changes = Object.fromEntries(Object.entries({ ...fields, ...(await this.meant(fields)) }).filter(([, value]) => value !== undefined));
       const relinks = !!(linkDesigns?.length || unlinkDesigns?.length);
       if (!Object.keys(changes).length && !comment && !relinks) {
         throw new ToolError(
@@ -220,10 +236,11 @@ export class TaskTools {
         task = await this.tasks.update(
           this.acting,
           id,
-          { ...changes, ...(fields.assignee !== undefined ? { assignee: this.assignee(fields.assignee) } : {}), baseVersion },
+          { ...changes, baseVersion },
           this.workspaceId,
         );
-        this.onDone?.(updatedTaskNotice(task, Object.keys(changes), typeof changes.status === 'string' ? changes.status : undefined, before));
+        // One moved to where it was already changed nothing, so there is nothing to undo.
+        if (task.version !== before) this.onDone?.(updatedTaskNotice(task, Object.keys(changes), typeof changes.status === 'string' ? changes.status : undefined, before));
       }
       // A comment sent with a change comes after that change in the task's activity.
       const added = comment ? await this.tasks.addComment(this.acting, id, comment, this.workspaceId, { after: task?.updatedAt }) : null;
@@ -241,7 +258,7 @@ export class TaskTools {
         return {
           task: null,
           you: `agent:${this.agent.id}`,
-          message: `Nothing is assigned to you (agent:${this.agent.id}) in Todo or In progress, apart from tasks an agent run is already working on. Use list_tasks to find work.`,
+          message: `Nothing is assigned to you (agent:${this.agent.id}) in To do or In progress, apart from tasks an agent run is already working on. Use list_tasks to find work.`,
         };
       }
       return { task: await this.detail(task), you: `agent:${this.agent.id}` };
@@ -250,9 +267,47 @@ export class TaskTools {
 
   // --- helpers -------------------------------------------------------------------------------
 
-  /** "me" is this agent. */
-  private assignee(value: string | null | undefined): string | null | undefined {
-    return value === 'me' ? `agent:${this.agent.id}` : value;
+  /**
+   * Who the agent means by `assignee` and `reviewer`, as "user:<id>" or "agent:<id>": "me" is this
+   * agent, "none" is nobody (null), and what isn't an ID is a member's name (lib/person-name.ts).
+   * The workspace's people are read once, and only for a name.
+   */
+  private async meant(input: { assignee?: string | null; reviewer?: string | null }) {
+    const people = once(async () => this.access.people(await this.access.scope(this.actor, this.workspaceId)));
+    return {
+      assignee: await this.assignee(input.assignee, people),
+      reviewer: await this.reviewer(input.reviewer, people),
+    };
+  }
+
+  private async assignee(value: string | null | undefined, people: () => Promise<NamedPerson[]>): Promise<string | null | undefined> {
+    const given = value?.trim();
+    if (!given) return value;
+    if (/^none$/i.test(given)) return null;
+    if (/^me$/i.test(given)) return `agent:${this.agent.id}`;
+    return parseRef(given) ? given : this.called(given, await people(), [this.agent, ...AGENTS.filter((agent) => agent.id !== this.agent.id)]);
+  }
+
+  /** A person: the agent itself can't review. */
+  private async reviewer(value: string | null | undefined, people: () => Promise<NamedPerson[]>): Promise<string | null | undefined> {
+    const given = value?.trim();
+    if (!given) return value;
+    if (/^none$/i.test(given)) return null;
+    const id = parseRef(given);
+    if (id?.type === 'user') return given;
+    if (id || /^me$/i.test(given)) throw new ToolError(`A person reviews, not an agent: name them, or use user:<id>. ${personYouWorkFor(this.person)}`);
+    return this.called(given, await people(), []);
+  }
+
+  private called(name: string, people: NamedPerson[], agents: ReadonlyArray<{ id: string; name: string }>): string {
+    const found = findPerson(name, people, { person: this.person, agents });
+    if ('problem' in found) throw new ToolError(found.problem);
+    return `user:${found.id}`;
+  }
+
+  /** The person this agent works for. */
+  private get person(): NamedPerson {
+    return { id: this.actor.userId, name: this.actor.name };
   }
 
   private allTeams(): Promise<TeamRef[]> {
@@ -312,7 +367,7 @@ export class TaskTools {
       project: task.projectId ? (names.projects.get(task.projectId) ?? null) : null,
       path: task.path,
       ...(task.error ? { error: task.error } : {}),
-      ...(task.running ? { running: `${task.running.agentName} for ${task.running.startedFor}` } : {}),
+      ...(task.running ? { running: `${task.running.agentName} for ${shownPerson(task.running.startedFor)}` } : {}),
       // A file without an ID has no task page.
       ...(names.links && task.id ? { url: names.links.task({ id: task.id, title: task.title }) } : {}),
     };

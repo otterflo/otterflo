@@ -1,12 +1,16 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { DiffFile, FileViewed } from '@otterflo/diff';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
-import { notFound } from '../../common/lib/errors.js';
+import { AppError, notFound } from '../../common/lib/errors.js';
 import type { GithubAction } from '../../github/lib/github-actor.js';
 import { GITHUB_PROVIDER, type GithubProvider, ProviderError } from '../../github/lib/github-provider.js';
 import type { MirrorOp, MirrorRequest } from '../../github/lib/git-reads.js';
 import { GithubCheckLogsService } from '../../github/services/github-check-logs.service.js';
+import { MergeStatesService } from '../../github/services/merge-states.service.js';
 import { RepoMirrorClient } from '../../github/services/repo-mirror.client.js';
+import { cutCodePoints } from '../../search/lib/text.js';
+import { wordsNow } from '../lib/file-words.js';
+import { withoutFooter } from '../lib/footer.js';
 import { githubPulls } from '../lib/github-pulls.js';
 import {
   ASSIGNABLE_USERS,
@@ -17,7 +21,8 @@ import {
   VIEWER_FILES,
 } from '../lib/graphql-operations.js';
 import { allowedMethods, checkFailed, checkPassed, mergeBox } from '../lib/merge-box.js';
-import { diffFiles, type GithubFile } from '../lib/patches.js';
+import { blobOf, diffFiles, type GithubFile } from '../lib/patches.js';
+import { checksError, checksProblem } from '../lib/pull-list-trouble.js';
 import { isBotLogin, type PeopleContext, type PostedBy, personOf, type RawPerson } from '../lib/pull-people.js';
 import type {
   MergeMethod,
@@ -31,6 +36,7 @@ import type {
   PullFiles,
   PullPage,
   PullPerson,
+  PullProblem,
   PullThreads,
   PullTimeline,
   Reviewer,
@@ -130,6 +136,8 @@ const ACTIONS: GithubAction[] = ['comment', 'line_comment', 'reply', 'review_com
 const MAX_FILES = 3_000;
 
 const SUMMARY_CHARS = 400;
+/** A comment's whole text on the timeline, at most. GitHub takes 65,536 characters. */
+const MAX_COMMENT = 20_000;
 
 /** GraphQL's variables for one pull request. */
 export const repoVars = (repo: string, number: number) => {
@@ -164,6 +172,7 @@ export class PullReadsService {
     @Inject(PULL_ACTORS) private readonly actors: PullActors,
     @Inject(PULL_VIEWS) private readonly views: PullViews,
     @Inject(GITHUB_PROVIDER) private readonly provider: GithubProvider,
+    private readonly mergeStates: MergeStatesService,
   ) {}
 
   // --- shared --------------------------------------------------------------------------------------
@@ -173,14 +182,14 @@ export class PullReadsService {
     const ctx = await this.github.open(actor, mountId, number);
     if (fresh) await this.github.changed(ctx.mount.repo, number);
     const data = await this.github
-      .cached(ctx, 'page', () => this.github.graphql<{ repository: RawRepo | null }>(ctx, this.github.reader, PULL_REQUEST_PAGE, repoVars(ctx.mount.repo, number)))
+      .cached(ctx, 'page', () => this.readPage(ctx))
       .catch((error: unknown) => {
         if (error instanceof ProviderError && error.status === 404) return { repository: null };
         throw error;
       });
     const pull = data.repository?.pullRequest;
     if (!data.repository || !pull) throw notFound(`${ctx.mount.repo} has no pull request #${number}.`);
-    const conversation = await this.records.conversation(mountId, number);
+    const conversation = await this.records.conversation(mountId, number, actor.userId);
     const logins = new Set<string>();
     const add = (person: RawPerson | null | undefined) => person?.login && !isBotLogin(person.login) && logins.add(person.login);
     add(pull.author);
@@ -189,6 +198,21 @@ export class PullReadsService {
     for (const request of pull.reviewRequests.nodes) add(request.requestedReviewer);
     const members = await this.actors.peopleByLogin(ctx.mount.workspaceId, [...logins]).catch(() => new Map<string, { userId: string; name: string }>());
     return { ctx, repo: data.repository, pull, conversation, people: { members: lowerKeys(members) } };
+  }
+
+  /** From GitHub. What it says of the merge is kept for the lists too (contracts/github.md, "Ready to merge"). */
+  private async readPage(ctx: PullCtx): Promise<{ repository: RawRepo | null }> {
+    const ref = { workspaceId: ctx.mount.workspaceId, mountId: ctx.mount.id, repo: ctx.mount.repo, number: ctx.number };
+    const [row, data] = await Promise.all([
+      this.mergeStates.row(ref).catch(() => null),
+      this.github.graphql<{ repository: RawRepo | null }>(ctx, this.github.reader, PULL_REQUEST_PAGE, repoVars(ctx.mount.repo, ctx.number)),
+    ]);
+    const pull = data.repository?.pullRequest;
+    if (!pull) return data;
+    const { headRefOid: headSha, baseRefName: baseRef, updatedAt, additions, deletions, changedFiles: files } = pull;
+    const answer = { open: pull.state === 'OPEN', state: pull.mergeStateStatus?.toLowerCase() ?? null, headSha, baseRef, updatedAt, additions, deletions, files };
+    await this.mergeStates.said(ref, row, answer).catch((error: unknown) => this.logger.warn(`Whether ${ref.repo}#${ref.number} merges: ${error instanceof Error ? error.message : String(error)}`));
+    return data;
   }
 
   /** What the viewer may do, as `actorFor` would decide each action. */
@@ -228,8 +252,8 @@ export class PullReadsService {
   async page(actor: Actor, mountId: string, number: number): Promise<PullPage> {
     const view = await this.view(actor, mountId, number);
     const { ctx, pull, repo, conversation, people } = view;
-    const [checks, threads, posted, bodyBy, account] = await Promise.all([
-      this.checksOf(view).catch(() => [] as PullCheck[]),
+    const [{ checks, problem }, threads, posted, bodyBy, account] = await Promise.all([
+      this.checksOrWhy(view),
       this.rawThreads(ctx).catch(() => [] as RawThread[]),
       this.records.postedBy(mountId, number),
       this.records.bodyBy(mountId, number),
@@ -308,6 +332,7 @@ export class PullReadsService {
         failed: checks.filter(checkFailed).length,
         running: checks.filter((check) => check.status !== 'completed').length,
         items: checks,
+        problem,
       },
       reviewers,
       reviewDecision: decisionOf(pull.reviewDecision),
@@ -365,7 +390,7 @@ export class PullReadsService {
       files = files.filter((file) => file.path === path);
       if (!files.length) throw notFound(`${path} isn't changed in #${number}.`);
     }
-    const viewed = await this.viewedOf(actor, view, files);
+    const [viewed, words] = await Promise.all([this.viewedOf(actor, view, files), this.records.fileWords(mountId, number)]);
     const shown = files.slice(0, 1_000);
     const more = files.slice(1_000);
     return {
@@ -380,6 +405,7 @@ export class PullReadsService {
       files: shown,
       moreFiles: more.length ? { count: more.length, additions: more.reduce((sum, file) => sum + file.additions, 0), deletions: more.reduce((sum, file) => sum + file.deletions, 0) } : null,
       viewed,
+      words: wordsNow(words, shown),
     };
   }
 
@@ -538,7 +564,22 @@ export class PullReadsService {
 
   async checks(actor: Actor, mountId: string, number: number): Promise<{ headSha: string; checks: PullCheck[] }> {
     const view = await this.view(actor, mountId, number);
-    return { headSha: view.pull.headRefOid, checks: await this.checksOf(view) };
+    try {
+      return { headSha: view.pull.headRefOid, checks: await this.checksOf(view) };
+    } catch (error) {
+      // A bug is nobody's refusal.
+      if (!(error instanceof AppError || error instanceof ProviderError)) throw error;
+      throw checksError(error, await this.github.whereOf(view.ctx));
+    }
+  }
+
+  /** The checks on the head, or why they can't be read. */
+  private async checksOrWhy(view: PullView): Promise<{ checks: PullCheck[]; problem: PullProblem | null }> {
+    try {
+      return { checks: await this.checksOf(view), problem: null };
+    } catch (error) {
+      return { checks: [], problem: checksProblem(error, await this.github.whereOf(view.ctx)) };
+    }
   }
 
   /** The check runs and statuses on the head, with whether each is required. */
@@ -687,11 +728,6 @@ function lowerKeys<T>(map: ReadonlyMap<string, T>): Map<string, T> {
 
 const ghost = (): PullPerson => ({ login: 'ghost', name: 'Someone', avatarUrl: null, kind: 'person', otterflo: null, agent: null });
 
-/** A file's blob for a viewed mark: its new blob, or its old one when deleted. */
-export function blobOf(file: Pick<DiffFile, 'newSha' | 'oldSha'>): string | null {
-  return file.newSha ?? file.oldSha ?? null;
-}
-
 const cutSummary = (text: string | null | undefined): string | null => {
   const value = (text ?? '').trim();
   return value ? (value.length > SUMMARY_CHARS ? `${value.slice(0, SUMMARY_CHARS - 1)}…` : value) : null;
@@ -743,8 +779,14 @@ export function checkView(context: RawContext): PullCheck {
 function timelineItem(node: Record<string, any> & { __typename: string }, people: PeopleContext, posted: ReadonlyMap<string, PostedBy>): TimelineItem | null {
   const by = (raw: RawPerson | null | undefined, id?: number | null) => personOf(raw, people, id ? (posted.get(String(id)) ?? null) : null);
   const excerpt = (text: string | null | undefined) => {
-    const value = (text ?? '').replace(/\n---\n[^\n]*$/, '').replace(/\s+/g, ' ').trim();
+    const value = withoutFooter(text ?? '').replace(/\s+/g, ' ').trim();
     return value.length > 140 ? `${value.slice(0, 139)}…` : value;
+  };
+  // The whole text. Otterflo's line under it goes when the person says the same ("Alex Morgan via Otterflo").
+  const whole = (text: string | null | undefined, person: PullPerson | null) => {
+    const value = person?.kind === 'agent' || person?.kind === 'via_otterflo' ? withoutFooter(text ?? '') : (text ?? '');
+    const cut = cutCodePoints(value, MAX_COMMENT);
+    return cut === value ? value : `${cutCodePoints(value, MAX_COMMENT - 1)}…`;
   };
   switch (node.__typename) {
     case 'PullRequestCommit':
@@ -756,12 +798,15 @@ function timelineItem(node: Record<string, any> & { __typename: string }, people
       };
     case 'HeadRefForcePushedEvent':
       return { kind: 'force_pushed', at: node.createdAt, by: by(node.actor), detail: null };
-    case 'IssueComment':
-      return { kind: 'commented', at: node.createdAt, by: by(node.author, node.databaseId), detail: { commentId: String(node.databaseId), excerpt: excerpt(node.body) } };
+    case 'IssueComment': {
+      const person = by(node.author, node.databaseId);
+      return { kind: 'commented', at: node.createdAt, by: person, detail: { commentId: String(node.databaseId), excerpt: excerpt(node.body), body: whole(node.body, person) } };
+    }
     case 'PullRequestReview': {
       const state = reviewState(node.state);
       if (!state) return null;
-      return { kind: 'reviewed', at: node.submittedAt ?? node.createdAt, by: by(node.author, node.databaseId), detail: { state, excerpt: excerpt(node.body) } };
+      const person = by(node.author, node.databaseId);
+      return { kind: 'reviewed', at: node.submittedAt ?? node.createdAt, by: person, detail: { state, excerpt: excerpt(node.body), body: whole(node.body, person) } };
     }
     case 'ReviewRequestedEvent': {
       const reviewer = node.requestedReviewer;

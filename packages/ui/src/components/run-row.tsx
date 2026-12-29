@@ -7,14 +7,14 @@ import { cn } from "cn"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { AlertCircleIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 
-import { AgentTile } from "@otterflo/ui/components/agent-tile"
+import { AgentAvatar } from "@otterflo/ui/components/agent-avatar"
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea"
 import type { RunStatus } from "@otterflo/ui/lib/tasks"
 
 /*
  * Run rows (Paper board 07, "Agent run"): one agent on one task, named with whose access it
  * works, in activity and My tasks. 36 high with hairlines between. The halftone sea while the
- * agent works, with blue words, or waits for a person, with amber words; a green check when it
+ * agent works, or waits for a person, with amber words; a green check when it
  * finished, gray when someone stopped it.
  */
 
@@ -62,7 +62,7 @@ function RunStatusIcon({ status, className }: { status: RunStatus; className?: s
     case "queued":
       return (
         <svg viewBox="0 0 16 16" fill="none" role="img" aria-label={runStatusLabels.queued} className={cn("size-3 shrink-0", className)}>
-          <circle cx="8" cy="8" r="6" stroke="var(--border-focus)" strokeWidth="1.5" strokeDasharray="2.2 2" />
+          <circle cx="8" cy="8" r="6" stroke="var(--line-number)" strokeWidth="1.5" strokeDasharray="2.2 2" />
         </svg>
       )
   }
@@ -83,6 +83,8 @@ function RunList({ className, ...props }: React.ComponentProps<"div">) {
 type RunRowProps = useRender.ComponentProps<"div"> & {
   /** The agent's name, such as `Claude Code`. */
   agentName: string
+  /** The agent, for its mark. */
+  agent?: { id: string }
   /** The person whose access it works with. */
   startedFor: string
   status: RunStatus
@@ -95,6 +97,7 @@ type RunRowProps = useRender.ComponentProps<"div"> & {
 function RunRow({
   className,
   agentName,
+  agent,
   startedFor,
   status,
   activity,
@@ -114,7 +117,7 @@ function RunRow({
         ),
         children: (
           <>
-            <AgentTile size="sm" variant={ended ? "muted" : "default"} />
+            <AgentAvatar agent={agent} muted={ended} />
             <span className="w-40 shrink-0 truncate text-muted-foreground">
               <span className="font-semibold text-foreground">{agentName}</span> for {startedFor}
             </span>

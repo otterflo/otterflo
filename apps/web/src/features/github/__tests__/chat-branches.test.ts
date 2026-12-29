@@ -6,9 +6,16 @@ import { ApiError } from "@/lib/http/errors";
 import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
 import { applyBranchUpdated, createGithubApi, githubKeys, githubLoadState, withWatch } from "../api";
 import { ChatBranches, ChatBranchStrip } from "../chat-branches";
-import { aheadLine, chatChecksSummary, openedText, stripChecks, stripStatus, watchFinished, watchStopText } from "../format";
-import { CodeCard } from "../task-code";
-import type { ChatBranch, TaskBranch, Watch } from "../types";
+import { aheadLine, openedText, stripChecks, watchFinished, watchGaveUp, watchStopText } from "../format";
+import type { ChatBranch, Watch } from "../types";
+import type { ChangeRef } from "@/features/code/place";
+import type { OpenItem } from "@/shell/open-item";
+
+const page = vi.hoisted(() => ({ change: null as ChangeRef | null }));
+vi.mock("@/shell/use-open-item", () => ({
+  useOpenItem: () => ({ href: (item: OpenItem) => (item.kind === "pull" ? `/pulls/${item.number}` : item.kind === "change" ? "/changes/its-own" : "/?"), open: () => undefined }),
+}));
+vi.mock("@/features/code/place", () => ({ useCodePlace: () => ({ list: null, mountId: page.change?.mountId ?? null, change: page.change }) }));
 
 const watching: Watch = { on: true, stoppedReason: null, wakes: 0 };
 /** A member of workspace ws_1, as the app frame gives it. */
@@ -107,11 +114,16 @@ describe("the strip's words", () => {
     expect(watchFinished({ stoppedReason: "no_progress" })).toBe(false);
   });
 
-  it("reads one-word checks and what Open pull request answered", () => {
-    expect(chatChecksSummary("failing")).toEqual({ state: "failed", short: "Checks failed" });
-    expect(chatChecksSummary("passing").short).toBe("Checks passed");
-    expect(chatChecksSummary("pending").state).toBe("running");
-    expect(chatChecksSummary(null).state).toBe("none");
+  it("says that a watch gave up only while there is something left to do", () => {
+    expect(watchGaveUp("open", { on: false, stoppedReason: "no_progress", wakes: 10 })).toBe("Not watching · Stopped after 10 tries without new commits");
+    expect(watchGaveUp("open", { on: false, stoppedReason: "no_access", wakes: 2 })).toBe("Not watching · Stopped: no access to the repo's folder");
+    expect(watchGaveUp("open", { on: false, stoppedReason: "turned_off", wakes: 0 })).toBeNull();
+    expect(watchGaveUp("open", watching)).toBeNull();
+    expect(watchGaveUp("closed", { on: false, stoppedReason: "no_progress", wakes: 10 })).toBeNull();
+    expect(watchGaveUp(undefined, null)).toBeNull();
+  });
+
+  it("says what Open pull request answered", () => {
     expect(openedText({ number: 482 })).toBe("Opened #482");
     expect(openedText({ number: 482, alreadyOpen: true })).toBe("#482 is already open");
   });
@@ -203,7 +215,7 @@ describe("the chat's branch strip (\"Chats\")", () => {
     // GitHub's status hasn't said yet: nothing, rather than the wrong line.
     expect(failing(unavailable)).toBe("");
     const unreachable = failing(unavailable, (client) => client.setQueryData(githubKeys.status("ws_1"), { configured: true }));
-    expect(unreachable).toContain("Couldn&#x27;t reach GitHub. Try again.");
+    expect(unreachable).toContain("Couldn&#x27;t reach GitHub.");
     expect(buttons(unreachable)).toEqual(["Try again"]);
     const failed = failing(new ApiError("api", 500, "internal", "Boom"));
     expect(failed).toContain("The chat&#x27;s branches didn&#x27;t load.");
@@ -220,60 +232,46 @@ describe("the chat's branch strip (\"Chats\")", () => {
     expect(githubLoadState(new Error("boom"), true)).toBe("failed");
   });
 
+  it("opens the pull request here by its name, and on GitHub by a link of its own", () => {
+    const html = render(createElement(ChatBranches, { branches: [withPull], canAct: false, hrefOf: (branch) => `/pulls/${branch.pullRequest?.number}` }));
+    expect(html).toMatch(/<a href="\/pulls\/482"[^>]*>#482 Add CSV export to orders<\/a>/);
+    expect(html).toMatch(/<a href="https:\/\/github\.com\/acme\/web\/pull\/482"[^>]*aria-label="Open #482 on GitHub"/);
+  });
+
+  it("opens the change by the branch's name before there is a pull request, and a merged one by its number", () => {
+    const strip = (branch: ChatBranch) => render(createElement(ChatBranchStrip, { chatId: "c1", canAct: true }), (client) => client.setQueryData(githubKeys.chatBranches("c1"), [branch]));
+    expect(strip(pushedNoPull)).toMatch(/<a href="\/changes\/its-own"[^>]*>otterflo\/chat-3f9a12bc-csv-export<\/a>/);
+    expect(strip({ ...withPull, pullRequest: { ...withPull.pullRequest!, state: "merged" } })).toMatch(/<a href="\/pulls\/482"/);
+  });
+
+  it("doesn't repeat the change that is on the page beside the chat", () => {
+    const strip = (change: Partial<ChangeRef>, branch: ChatBranch) => {
+      page.change = { mountId: "m1", number: null, chatId: null, taskId: null, ...change };
+      const html = render(createElement(ChatBranchStrip, { chatId: "c1", canAct: true }), (client) => client.setQueryData(githubKeys.chatBranches("c1"), [branch]));
+      page.change = null;
+      return html;
+    };
+    expect(strip({ number: 482 }, withPull)).toBe("");
+    expect(strip({ chatId: "c1" }, pushedNoPull)).toBe("");
+    expect(strip({ number: 483 }, withPull)).toContain("#482");
+    expect(strip({ mountId: "m2", number: 482 }, withPull)).toContain("#482");
+    expect(strip({ chatId: "another" }, pushedNoPull)).toContain("csv-export");
+  });
+
   it("renders the strip from the chat's branches", () => {
     const html = render(createElement(ChatBranchStrip, { chatId: "c1", canAct: true }), (client) =>
       client.setQueryData(githubKeys.chatBranches("c1"), [pushedNoPull, { ...withPull, mountId: "m2" }]),
     );
-    expect(buttons(html)).toEqual(["Open pull request"]);
+    // The watch switch of the second has an icon and a name of its own.
+    expect(buttons(html).filter(Boolean)).toEqual(["Open pull request"]);
+    expect(switches(html)).toHaveLength(1);
     expect(html).toContain("#482 Add CSV export to orders");
   });
 });
 
-describe("the task's Code card watch (\"Watching a pull request\")", () => {
-  const branch: TaskBranch = {
-    mountId: "m1",
-    repo: "acme/web",
-    path: "/Development/web",
-    branch: "otterflo/ENG-12-csv-export",
-    baseBranch: "main",
-    pushedSha: "d".repeat(40),
-    pushedAt: "2026-12-03T11:56:00Z",
-    pullRequest: { number: 482, url: "https://github.com/acme/web/pull/482", title: "Add CSV export to orders", state: "open", draft: false, headSha: null, mergedAt: null },
-    commitsAhead: 3,
-    checks: [],
-    watch: watching,
-  };
-  const now = new Date("2026-12-03T12:00:00Z");
-
-  it("adds a Watch row with the switch for the task's person", () => {
-    const html = render(createElement(CodeCard, { branches: [branch], live: null, now, watching: { canChange: true, pending: null, onChange: () => {} } }));
-    expect(html).toContain(">Watch</span>");
-    expect(html).toContain("Watching");
-    expect(switches(html)).toHaveLength(1);
-  });
-
-  it("reads it without a switch for others, and leaves it out without a pull request or a watch", () => {
-    const html = render(createElement(CodeCard, { branches: [{ ...branch, watch: { on: false, stoppedReason: "turned_off", wakes: 0 } }], live: null, now }));
-    expect(switches(html)).toHaveLength(0);
-    expect(html).toContain("Not watching");
-    expect(html).toContain("Turned off");
-    expect(render(createElement(CodeCard, { branches: [{ ...branch, watch: undefined }], live: null, now }))).not.toContain(">Watch</span>");
-    expect(render(createElement(CodeCard, { branches: [{ ...branch, pullRequest: null }], live: null, now }))).not.toContain(">Watch</span>");
-  });
-
-  it("with no push waiting, the pull request opens when a run that pushed it ends (pushes are Allowed by default)", () => {
-    const html = render(createElement(CodeCard, { branches: [{ ...branch, pullRequest: null, pushedAt: null, pushedSha: null }], live: null, now }));
-    expect(html).toContain("Opens when a run that pushed it ends");
-    expect(html).not.toContain("Opens when the run ends");
-  });
-});
-
-describe("the strip's new states (contracts/git-changes.md, G1)", () => {
+describe("the strip's other states", () => {
   it("says a push waits for the person's OK before it is on GitHub", () => {
     expect(aheadLine({ ...pushedNoPull, pushedAt: null, ahead: null, waitingPush: true })).toBe("Not pushed · waiting for your OK");
-    expect(stripStatus({ ...pushedNoPull, pushedAt: null, waitingPush: true })).toEqual({ pushed: false, text: "Not pushed", detail: "waiting for your OK" });
-    expect(stripStatus({ ...pushedNoPull, pushedAt: null })).toEqual({ pushed: false, text: "Not pushed", detail: null });
-    expect(stripStatus({ ...pushedNoPull, ahead: 2 })).toEqual({ pushed: true, text: "Pushed", detail: "2 commits ahead of main" });
   });
 
   it("reads checks on the pushed head before there is a pull request, and the pull request's after", () => {

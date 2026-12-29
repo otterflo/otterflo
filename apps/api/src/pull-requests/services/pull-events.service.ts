@@ -2,6 +2,7 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@ne
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { MeEventsHub } from '../../agent-files/services/me-events.hub.js';
+import { type AskWhen, MergeStatesService } from '../../github/services/merge-states.service.js';
 import { mergeParts, type PullPart } from '../lib/pull-parts.js';
 import { pullSignals } from '../lib/pull-signals.js';
 import { PullRecordsService, sha256 } from './pull-records.service.js';
@@ -26,6 +27,7 @@ export class PullEventsService implements OnModuleInit, OnModuleDestroy {
     private readonly hub: MeEventsHub,
     private readonly github: PullGithubService,
     private readonly records: PullRecordsService,
+    private readonly mergeStates: MergeStatesService,
   ) {}
 
   onModuleInit(): void {
@@ -34,6 +36,8 @@ export class PullEventsService implements OnModuleInit, OnModuleDestroy {
       if (signal.body) await this.bodyEdited(signal.mountId, signal.number, signal.body.text);
       await this.changed(signal);
     });
+    // GitHub said whether one merges (contracts/github.md, "Ready to merge"). Not `changed`: that would have it asked again.
+    this.mergeStates.tellWith((pull) => this.send({ ...pull, parts: ['merge'] }));
   }
 
   /** A description Otterflo didn't write was written on GitHub. */
@@ -49,9 +53,24 @@ export class PullEventsService implements OnModuleInit, OnModuleDestroy {
     this.pending.clear();
   }
 
-  /** The pull request changed in these parts: its caches drop now, its event goes within 2 seconds. */
-  async changed(input: { workspaceId: string; mountId: string; repo: string; number: number; parts: readonly PullPart[] }): Promise<void> {
-    await this.github.changed(input.repo, input.number);
+  /**
+   * The pull request changed in these parts: its caches drop now, its event goes within 2 seconds.
+   * Whether it merges isn't known from then on, before anyone reads it again. An open thread can be
+   * what keeps it from merging, too.
+   */
+  async changed(input: { workspaceId: string; mountId: string; repo: string; number: number; parts: readonly PullPart[]; ask?: AskWhen }): Promise<void> {
+    const { workspaceId, mountId, repo, number, parts, ask = parts.includes('header') ? 'later' : 'soon' } = input;
+    const known =
+      (parts.includes('merge') || parts.includes('threads')) &&
+      (await this.mergeStates.changed({ workspaceId, mountId, repo, number }, ask).catch((error: unknown) => {
+        this.logger.warn(`Whether ${repo}#${number} merges: ${error instanceof Error ? error.message : String(error)}`);
+        return false;
+      }));
+    await this.send({ workspaceId, mountId, repo, number, parts: known ? mergeParts(parts, ['merge']) : parts });
+  }
+
+  private async send(input: { workspaceId: string; mountId: string; repo: string; number: number; parts: readonly PullPart[] }): Promise<void> {
+    await this.github.changed(input.repo, input.number, { list: input.parts.includes('header') });
     if (!input.parts.length) return;
     const key = `${input.mountId}#${input.number}`;
     const now = Date.now();

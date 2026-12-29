@@ -41,7 +41,7 @@ Background: a growing view among people building agent platforms is that showing
 **In a task's activity:**
 
 - An agent's posts become comments by "<agent> for <person>".
-- The run is one row, "Codex worked 6 min · 14 steps · 3 files changed", with Keep and Rewind as today; it opens the session.
+- The run is one row, "Codex worked 6 min · 14 steps · 3 files changed"; it opens the session. What it changed stands in cards under the answer, each with an Undo.
 
 ## How it works
 

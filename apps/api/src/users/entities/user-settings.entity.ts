@@ -1,10 +1,12 @@
 import { Check, Column, Entity, JoinColumn, OneToOne, PrimaryColumn, type Relation, UpdateDateColumn } from 'typeorm';
 import { type Effort, effortCheck } from '../../runs/lib/effort.js';
+import { type View, VIEWS } from '../lib/view.js';
 import { User } from './user.entity.js';
 
 /** A person's account settings (contracts/product-api.md, "Settings · Account"). No row: every default. */
 @Entity({ name: 'user_settings' })
 @Check(effortCheck('default_effort', true))
+@Check(`"view" IS NULL OR "view" IN (${VIEWS.map((view) => `'${view}'`).join(', ')})`)
 export class UserSettings {
   @PrimaryColumn({ type: 'uuid' })
   userId: string;
@@ -22,6 +24,10 @@ export class UserSettings {
    */
   @Column({ type: 'text', nullable: true })
   defaultEffort: Effort | null;
+
+  /** `detailed` while they have "More detail" on in the web app. Null: never chosen, so `simple`. */
+  @Column({ type: 'text', nullable: true })
+  view: View | null;
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;

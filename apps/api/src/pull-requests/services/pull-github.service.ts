@@ -2,6 +2,8 @@ import { Inject, Injectable, Logger, type OnApplicationBootstrap, type BeforeApp
 import type { Redis } from 'ioredis';
 import type { Actor } from '../../auth/lib/actor.js';
 import { AppError, notFound, unavailable } from '../../common/lib/errors.js';
+import { InjectEnv } from '../../config/config.module.js';
+import type { Env } from '../../config/lib/env.js';
 import { ErrorReportsService } from '../../error-reports/services/error-reports.service.js';
 import type { RepoMountDto } from '../../github/dto/github.dto.js';
 import type { GithubAction, GithubActor } from '../../github/lib/github-actor.js';
@@ -16,6 +18,8 @@ import { GITHUB_PROVIDER, type GithubLink, type GithubProvider, ProviderError } 
 import { GithubInstallationsService, linkOf } from '../../github/services/github-installations.service.js';
 import { RepoMountsService } from '../../github/services/repo-mounts.service.js';
 import { RedisService } from '../../redis/services/redis.service.js';
+import { troubleWhere, type TroubleWhere } from '../lib/pull-list-trouble.js';
+import { OpenPullsService } from './open-pulls.service.js';
 
 /** What every call about one pull request works with. */
 export interface PullCtx {
@@ -52,6 +56,8 @@ export class PullGithubService implements OnApplicationBootstrap, BeforeApplicat
     private readonly installations: GithubInstallationsService,
     private readonly mounts: RepoMountsService,
     private readonly redis: RedisService,
+    private readonly openPulls: OpenPullsService,
+    @InjectEnv() private readonly env: Env,
     @Optional() private readonly reports?: ErrorReportsService,
   ) {}
 
@@ -60,8 +66,8 @@ export class PullGithubService implements OnApplicationBootstrap, BeforeApplicat
     this.subscriber.on('error', () => undefined);
     this.subscriber.on('message', (_channel: string, message: string) => {
       try {
-        const { repo, number } = JSON.parse(message) as { repo: string; number: number };
-        this.dropLocal(repo, number);
+        const { repo, number, list } = JSON.parse(message) as { repo: string; number: number; list?: boolean };
+        this.dropLocal(repo, number, list);
       } catch {
         // Not ours.
       }
@@ -129,15 +135,19 @@ export class PullGithubService implements OnApplicationBootstrap, BeforeApplicat
     return value;
   }
 
-  /** Drops what every instance keeps of a pull request: a write or a webhook changed it. */
-  async changed(repo: string, number: number): Promise<void> {
-    this.dropLocal(repo, number);
-    await this.redis.client.publish(PULL_CHANGED_CHANNEL, JSON.stringify({ repo, number })).catch(() => undefined);
+  /**
+   * Drops what every instance keeps of a pull request: a write or a webhook changed it. With `list`,
+   * its repo's open pull requests too: it opened, closed, or reads differently there.
+   */
+  async changed(repo: string, number: number, { list = false }: { list?: boolean } = {}): Promise<void> {
+    this.dropLocal(repo, number, list);
+    await this.redis.client.publish(PULL_CHANGED_CHANNEL, JSON.stringify({ repo, number, list })).catch(() => undefined);
   }
 
-  private dropLocal(repo: string, number: number): void {
+  private dropLocal(repo: string, number: number, list = false): void {
     const prefix = `${repo.toLowerCase()}#${number}#`;
     for (const key of [...this.cache.keys()]) if (key.startsWith(prefix)) this.cache.delete(key);
+    if (list) this.openPulls.changed(repo);
   }
 
   /**
@@ -167,9 +177,17 @@ export class PullGithubService implements OnApplicationBootstrap, BeforeApplicat
       }
     }
     if (error instanceof ProviderError) {
-      if (error.problem) return error.problem;
-      if (error.transient) return unavailable("GitHub can't be reached right now. Try again shortly.");
+      const problem = error.problem ?? (error.transient ? unavailable("GitHub can't be reached right now. Try again shortly.") : null);
+      if (!problem) return error;
+      // What GitHub said, for a caller with words of its own (`checksProblem`).
+      problem.cause ??= error;
+      return problem;
     }
     return error;
+  }
+
+  /** The installation the pull request's repo is reached through, for a refusal's words. */
+  async whereOf(ctx: PullCtx): Promise<TroubleWhere> {
+    return troubleWhere(this.env.GITHUB_URL ?? 'https://github.com', ctx.mount.repo, await this.installations.forWorkspace(ctx.mount.workspaceId));
   }
 }

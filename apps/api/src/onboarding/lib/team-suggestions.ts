@@ -17,17 +17,18 @@ export interface SuggestedTeam {
 
 interface Template {
   name: string;
+  /** Set when the icon its name would get says too little, or is another suggested team's. */
   icon?: TeamIcon;
   starters: string[];
 }
 
 const TEMPLATES: Record<string, Template> = {
   development: { name: 'Development', starters: ['incidents/', 'architecture.md'] },
-  product: { name: 'Product', starters: ['roadmap.md', 'specs/', 'feedback.md'] },
+  product: { name: 'Product', icon: 'data', starters: ['roadmap.md', 'specs/', 'feedback.md'] },
   marketing: { name: 'Marketing', starters: ['campaigns/', 'brand.md'] },
   sales: { name: 'Sales', starters: ['accounts/', 'playbook.md', 'pricing.md'] },
   support: { name: 'Support', starters: ['help-center/', 'conversations/', 'macros.md'] },
-  'customer-success': { name: 'Customer success', starters: ['accounts/', 'onboarding.md'] },
+  'customer-success': { name: 'Customer success', icon: 'people', starters: ['accounts/', 'onboarding.md'] },
   'customer-support': { name: 'Customer support', starters: ['help-center/', 'conversations/', 'macros.md'] },
   'patient-support': { name: 'Patient support', icon: 'support', starters: ['help-center/', 'conversations/', 'macros.md'] },
   operations: { name: 'Operations', starters: ['processes/', 'vendors.md'] },
@@ -35,9 +36,9 @@ const TEMPLATES: Record<string, Template> = {
   compliance: { name: 'Compliance', starters: ['policies/', 'audits/'] },
   design: { name: 'Design', starters: ['brand/', 'reviews/'] },
   'client-services': { name: 'Client services', icon: 'briefcase', starters: ['clients/', 'briefs/'] },
-  delivery: { name: 'Delivery', icon: 'briefcase', starters: ['Projects/', 'retros/'] },
+  delivery: { name: 'Delivery', icon: 'code', starters: ['Projects/', 'retros/'] },
   programs: { name: 'Programs', icon: 'people', starters: ['programs/', 'impact.md'] },
-  fundraising: { name: 'Fundraising', icon: 'money', starters: ['donors/', 'grants/'] },
+  fundraising: { name: 'Fundraising', icon: 'chart', starters: ['donors/', 'grants/'] },
   communications: { name: 'Communications', icon: 'megaphone', starters: ['stories/', 'newsletter/'] },
   admissions: { name: 'Admissions', icon: 'people', starters: ['applications/', 'faq.md'] },
 };

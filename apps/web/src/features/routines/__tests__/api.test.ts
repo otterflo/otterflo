@@ -44,7 +44,8 @@ describe("the routines API", () => {
     await routines.firings("r1", { limit: 100, before: "f9" });
     await routines.notices("ws", { status: "open" });
     await routines.markNoticesDone("ws", { noticeIds: ["n1"] });
-    await routines.activeRuns("ws", true);
+    await routines.versions("r1");
+    await routines.runMessages("c1", "run 1");
     expect(calls.map(([method, path]) => `${method} ${path}`)).toEqual([
       "GET /v1/workspaces/ws%201/routines?teamId=t1",
       "POST /v1/workspaces/ws/routines",
@@ -58,7 +59,8 @@ describe("the routines API", () => {
       "GET /v1/routines/r1/firings?limit=100&before=f9",
       "GET /v1/workspaces/ws/inbox/routines?status=open",
       "POST /v1/workspaces/ws/inbox/routines/done",
-      "GET /v1/workspaces/ws/runs?status=active&limit=200&startedBy=me",
+      "GET /v1/routines/r1/versions?limit=200",
+      "GET /v1/chats/c1/messages?run=run+1",
     ]);
   });
 });
@@ -81,9 +83,17 @@ describe("run now", () => {
     expect(outcome.kind !== "error" && outcome.kind !== "started" && outcome.message).toMatch(/still going/);
   });
 
+  it("waits for its chat: the same answer, with until when it does", () => {
+    const waits = firing({ status: "skipped", reason: "still_running", run: null, retryUntil: "2026-11-23T22:30:00.000Z" });
+    const outcome = runNowOutcome({ error: apiError(409, "conflict", { reason: "still_running", firing: waits }) }, now);
+    expect(outcome).toMatchObject({ kind: "waits", firing: { id: "f1" } });
+    expect(outcome.kind === "waits" && outcome.message).toMatch(/starts by itself when the chat is free/);
+  });
+
   it("today's runs used up: 429 until the next UTC midnight", () => {
     const outcome = runNowOutcome({ error: apiError(429, "rate_limited", { reason: "daily_limit", firing: firing({ status: "skipped", reason: "daily_limit" }) }) }, now);
     expect(outcome).toMatchObject({ kind: "daily_limit", firing: { reason: "daily_limit" } });
+    expect(outcome.kind === "daily_limit" && outcome.message).toMatch(/again after \d{1,2}:\d\d [AP]M\.$/);
     expect(nextUtcMidnight(now).toISOString()).toBe("2026-11-24T00:00:00.000Z");
   });
 

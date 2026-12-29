@@ -2,6 +2,7 @@
  * Product API types, from contracts/product-api.md. Times are ISO 8601 strings.
  */
 import type { Effort } from "@/lib/effort";
+import type { View } from "@/lib/theme/view";
 
 export type WorkspaceRole = "owner" | "admin" | "member";
 
@@ -34,6 +35,8 @@ export interface Me {
   activeWorkspaceId: string | null;
   /** One of the server's admins, who see Settings › Server › Scoreboard. Older servers leave it out. */
   serverAdmin?: boolean;
+  /** `detailed` while they have "More detail" on; screens read it with `useView` (lib/theme/view.ts). Older servers leave it out. */
+  view?: View;
 }
 
 export interface Workspace extends WorkspaceSummary {
@@ -63,14 +66,14 @@ export interface Team {
   key: string;
   color: TeamColor;
   /**
-   * What the team's square shows: `home`, `megaphone`, `chart` and so on (contracts/product-api.md).
-   * The API gives every team one; lib/teams draws it.
+   * What the team is: `home`, `megaphone`, `chart` and so on (contracts/product-api.md). The API
+   * gives every team one; its icon and its colors go by it (features/icons/team-look.ts).
    */
   icon: string;
   /**
    * The teamspace's own icon (contracts/icons-and-design-links.md, "Teamspaces"): an emoji,
-   * `icon:<name>:<color>` or `upload:<id>`; null for the default, its color square with its
-   * first letter. Older servers leave it out.
+   * `icon:<name>:<color>` or `upload:<id>`; null for the default, the icon of what it is. Older
+   * servers leave it out.
    */
   customIcon?: string | null;
   /** The team's folder: its share root in the storage service. */
@@ -232,6 +235,11 @@ export interface Message {
    * (`down`), null for none (contracts/product-api.md, "Rating an answer"). Older servers leave it out.
    */
   myRating?: MessageRating | null;
+  /**
+   * What a person's message was about (contracts/product-api.md, "What a message is about"). Null when
+   * it doesn't say, and on every agent's message; older servers leave it out.
+   */
+  about?: MessageAboutRead | null;
 }
 
 /** Good answer or Bad answer, each person's own. */
@@ -251,9 +259,63 @@ export type MessageReport =
   | { hidden?: false; helper: string; runId: string; status: "finished" | "failed" | "stopped"; task: { id: string; title: string; team: string } }
   | { hidden: true; team: string };
 
+/** What a message can be about (contracts/product-api.md, "What a message is about"). */
+export type MessageAboutKind =
+  | "node"
+  | "task"
+  | "project"
+  | "routine"
+  | "account"
+  | "database"
+  | "table"
+  | "repo"
+  | "pull"
+  | "branch"
+  | "chat"
+  | "approval"
+  | "guide";
+
+/** A part of it that was pointed at: a line, a layer, a row. */
+export interface MessageAboutPart {
+  kind: string;
+  /** The words on the chip: one line, at most 200 characters. */
+  label: string;
+  /** What the agent's tools take for it. */
+  id?: string;
+  /** What it is in: its artboard, its heading. */
+  in?: { id?: string; label?: string };
+  /** "line 14 to 20". */
+  place?: string;
+  /** What stands there now, at most 2,000 characters. */
+  text?: string;
+  version?: number;
+  /** For a change: the version before it. */
+  fromVersion?: number;
+}
+
+/** What a message is about: the thing in view, or the parts of it that were pointed at (at most 10). */
+export interface MessageAbout {
+  kind: MessageAboutKind;
+  id: string;
+  parts?: MessageAboutPart[];
+}
+
+/**
+ * What a message was about, as it reads back. `name` is what the thing was called then; `nodeId` the
+ * file or folder it is, or the one behind a task or a project, which is among the attachments too. A
+ * reader who couldn't open the thing gets only that something is hidden: nothing on screen may hint at it.
+ */
+export type MessageAboutRead =
+  | { hidden?: false; kind: MessageAboutKind; id: string; name: string; nodeId: string | null; parts: MessageAboutPart[] }
+  | { hidden: true };
+
 export interface PostMessageInput {
   content: string;
   attachments?: MessageAttachment[];
+  /** Only where the agent settings' `messageFields` lists it: older servers refuse fields they don't know. */
+  about?: MessageAbout;
+  /** `false`: for the chat's people, so no agent answers. Never with `agent`, and only where `messageFields` lists it. */
+  answer?: false;
   /**
    * Starts a run with this agent; it becomes the chat's agent (contracts/agent-runs.md). `where`
    * sends this message's run to a remote runner (contracts/remote-runners.md); the chat keeps the agent, not where.

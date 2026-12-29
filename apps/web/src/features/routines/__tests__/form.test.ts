@@ -8,10 +8,12 @@ import {
   emptyDraft,
   overRoleCap,
   perRunCents,
+  rebased,
+  runsADay,
   updateInput,
   type RoutineDraft,
 } from "../form";
-import { newTrigger } from "../triggers";
+import { newTrigger, type ScheduleTriggerDraft } from "../triggers";
 import type { Routine } from "../types";
 
 const TEAM = "11111111-1111-4111-8111-111111111111";
@@ -132,7 +134,7 @@ describe("the form", () => {
     expect(updateInput({ ...draft, effort: null }, saved)).toEqual({ agent: { id: "claude-code", model: { provider: "anthropic", id: "claude-haiku-5-5" }, effort: null } });
   });
 
-  it("sends runs to a runner, and back to Otterflo cloud (W102)", () => {
+  it("sends runs to a runner, and back to Otterflo cloud", () => {
     const mac = "runner:3f8e1c2a-0000-4000-8000-000000000001" as const;
     expect(createInput(filled({ agentId: "claude-code", where: mac })).agent).toEqual({ id: "claude-code", where: mac });
     expect(createInput(filled({ agentId: "claude-code" })).agent).toEqual({ id: "claude-code" });
@@ -157,12 +159,24 @@ describe("the form", () => {
     expect(updateInput({ ...draftFromRoutine(automatic), where: null }, automatic).agent).toMatchObject({ where: null });
   });
 
+  it("counts the runs its schedules can start, not every one its limit allows", () => {
+    const weekdays = newTrigger("schedule", "America/Chicago") as ScheduleTriggerDraft;
+    weekdays.schedule = { ...weekdays.schedule, repeat: "weekdays", days: [1, 2, 3, 4, 5], time: "08:00" };
+    const draft = { budget: "5", triggers: [weekdays], lanes: [], maxRunsPerDay: 24 };
+    expect(runsADay(draft)).toBe(1);
+    expect(dailyCap(draft, null)).toBe(500);
+    expect(runsADay({ ...draft, triggers: [weekdays, { ...weekdays, key: "second" }] })).toBe(2);
+    expect(runsADay({ ...draft, triggers: [{ ...weekdays, schedule: { ...weekdays.schedule, repeat: "hours", everyHours: 1 } }], maxRunsPerDay: 10 })).toBe(10);
+    // A file that changes can start it as often as its limit says.
+    expect(runsADay({ ...draft, triggers: [weekdays, newTrigger("event")] })).toBe(24);
+  });
+
   it("adds up the day's cost cap", () => {
     expect(perRunCents({ budget: "2.00" }, 500)).toBe(200);
     expect(perRunCents({ budget: "" }, 500)).toBe(500);
     expect(perRunCents({ budget: "" }, null)).toBeNull();
     expect(perRunCents({ budget: "20" }, 500, 1000)).toBe(1000);
-    expect(dailyCap({ budget: "2", maxRunsPerDay: 24 }, 500)).toBe(4800);
+    expect(dailyCap({ budget: "2", triggers: [], lanes: [], maxRunsPerDay: 24 }, 500)).toBe(4800);
     expect(overRoleCap({ budget: "20" }, 1000)).toBe(true);
     expect(overRoleCap({ budget: "5" }, 1000)).toBe(false);
   });
@@ -177,6 +191,64 @@ describe("the form", () => {
     const hook = draftFromTemplate("webhook-task", base, "Sales");
     expect(createInput(hook)).toMatchObject({ triggers: [{ kind: "webhook" }], action: { kind: "task", status: "todo" } });
     for (const draft of [brief, watch, hook]) expect(draftProblems(draft)).toEqual([]);
+  });
+});
+
+describe("a routine that changes while its form is open", () => {
+  const LANES = [
+    { id: "l1", name: "Sales", folder: { teamId: "t1", projectId: null, name: "Sales", path: "/Sales" }, keeper: null, inputs: [] },
+    { id: "l2", name: "Marketing", folder: { teamId: "t2", projectId: null, name: "Marketing", path: "/Marketing" }, keeper: null, inputs: [] },
+  ];
+
+  it("sends only what the person changed, and shows the rest as it is now", () => {
+    const draft = { ...draftFromRoutine(routine), name: "Daily brief" };
+    // Meanwhile an agent changed what it does, its model and one of its limits.
+    const now: Routine = { ...routine, instruction: "Lead with the customer.", agent: { ...routine.agent, model: { provider: "anthropic", id: "claude-sonnet-5-5" } }, limits: { ...routine.limits, maxRunsPerDay: 6 } };
+    const next = rebased(draft, routine, now);
+    expect(next).toMatchObject({ name: "Daily brief", instruction: "Lead with the customer.", modelKey: "anthropic/claude-sonnet-5-5", maxRunsPerDay: 6 });
+    expect(updateInput(next, now)).toEqual({ name: "Daily brief" });
+  });
+
+  it("keeps what the person changed, also where the other changed the same thing", () => {
+    const next = rebased({ ...draftFromRoutine(routine), instruction: "Mine." }, routine, { ...routine, instruction: "Theirs." });
+    expect(updateInput(next, { ...routine, instruction: "Theirs." })).toEqual({ instruction: "Mine." });
+  });
+
+  it("goes through the triggers one by one", () => {
+    const draft = draftFromRoutine(routine);
+    const [schedule, webhook] = draft.triggers as [ScheduleTriggerDraft, ...typeof draft.triggers];
+    const later = { ...schedule, schedule: { ...schedule.schedule, time: "10:00" } };
+    // The person moved the schedule and added a change in the folder; an agent added a GitHub trigger.
+    const now: Routine = { ...routine, triggers: [...routine.triggers, { id: "g1", kind: "github", on: ["check.failed"] }] };
+    const next = rebased({ ...draft, triggers: [later, webhook!, newTrigger("event")] }, routine, now);
+    expect(updateInput(next, now).triggers?.map((trigger) => [trigger.kind, trigger.id])).toEqual([
+      ["schedule", "s1"],
+      ["webhook", "w1"],
+      ["event", undefined],
+      ["github", "g1"],
+    ]);
+    expect(updateInput(next, now).triggers?.[0]).toMatchObject({ cron: "0 10 * * 1-5" });
+    // A row stays the same one on screen.
+    expect(next.triggers[1]!.key).toBe(webhook!.key);
+  });
+
+  it("leaves out what someone took away, and takes away what the person did", () => {
+    const [schedule, webhook] = routine.triggers;
+    expect(rebased(draftFromRoutine(routine), routine, { ...routine, triggers: [schedule!] }).triggers.map((trigger) => trigger.kind)).toEqual(["schedule"]);
+    const draft = draftFromRoutine(routine);
+    const without = rebased({ ...draft, triggers: draft.triggers.slice(1) }, routine, { ...routine, name: "Daily brief" });
+    expect(updateInput(without, { ...routine, name: "Daily brief" })).toEqual({ triggers: [{ id: webhook!.id, kind: "webhook" }] });
+  });
+
+  it("goes through the lanes one by one", () => {
+    const was: Routine = { ...routine, lanes: LANES };
+    const draft = draftFromRoutine(was);
+    const renamed = { ...draft, lanes: [{ ...draft.lanes[0]!, name: "Sales, daily" }, draft.lanes[1]!] };
+    const now: Routine = { ...was, lanes: [LANES[0]!, { ...LANES[1]!, inputs: [{ name: "Tone", value: "Short" }] }] };
+    expect(updateInput(rebased(renamed, was, now), now).lanes).toEqual([
+      { id: "l1", name: "Sales, daily", folder: { teamId: "t1" }, keeperId: null, inputs: [] },
+      { id: "l2", name: "Marketing", folder: { teamId: "t2" }, keeperId: null, inputs: [{ name: "Tone", value: "Short" }] },
+    ]);
   });
 });
 

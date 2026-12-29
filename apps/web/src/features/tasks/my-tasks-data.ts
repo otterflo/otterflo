@@ -1,59 +1,52 @@
-import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { OPEN_STATUSES, sortTasks } from "./board";
-import { approvalsQuery, tasksQuery } from "./queries";
-import type { Approval, TaskFilters, TaskSummary } from "./types";
+import { sortTasks } from "./board";
+import { isOpenTask } from "./counts";
+import { useWorkspaceTasks } from "./queries";
+import { isSubagentTask, isWorking, waitsForReader, type TaskReader } from "./task-display";
+import type { TaskSummary } from "./types";
+import { useTaskReader } from "./use-task-reader";
 
 /*
- * My tasks (W20): agents the person started that are still at work or wait for their review,
- * then the open tasks assigned to them. The sidebar counts the same lists.
+ * My tasks: what waits for the person, the agents they started that are still at it or whose work
+ * nobody has looked at yet, and the open tasks they have themselves. A task is in one of the three,
+ * the first that fits. The side panel counts the same lists.
  */
 
-export const STARTED_BY_ME: TaskFilters = { startedBy: "me", status: ["in_progress", "in_review"] };
-export const ASSIGNED_TO_ME: TaskFilters = { assignee: "me", status: OPEN_STATUSES };
-
 export interface MyTasks {
-  /** Agents the person started: waiting for them first, then ready to review, then at work. */
+  /** An agent asks them something, or finished work is theirs to look at. */
+  waiting: TaskSummary[];
+  /** Agents they started, the ones at work last. */
   agents: TaskSummary[];
-  /** Open tasks assigned to the person, without the ones above. */
+  /** Open tasks assigned to them. */
   assigned: TaskSummary[];
-  /** The person's pending approvals by task ID. */
-  waiting: ReadonlyMap<string, Approval>;
-  count: number;
-  loading: boolean;
-  error: unknown;
 }
 
-function attention(task: TaskSummary, waiting: ReadonlyMap<string, Approval>): number {
-  if (task.id && waiting.has(task.id)) return 0;
-  if (task.status === "in_review") return 1;
-  if (task.running) return 2;
-  return 3;
+/**
+ * The person's own out of every task they can see. The parts a lead gave to its subagents are left out:
+ * the lead's own task stands for them, until one of them asks the person something.
+ */
+export function myTasks(tasks: readonly TaskSummary[], reader: TaskReader): MyTasks {
+  const mine: MyTasks = { waiting: [], agents: [], assigned: [] };
+  for (const task of sortTasks(tasks)) {
+    if (!isOpenTask(task)) continue;
+    if (waitsForReader(task, reader)) mine.waiting.push(task);
+    else if (isSubagentTask(task)) continue;
+    else if (startedBy(task, reader.me)) mine.agents.push(task);
+    else if (task.assignee?.type === "user" && task.assignee.id === reader.me) mine.assigned.push(task);
+  }
+  mine.agents.sort((a, b) => Number(isWorking(a)) - Number(isWorking(b)));
+  return mine;
 }
 
-export function useMyTasks(workspaceId: string): MyTasks {
-  const started = useQuery(tasksQuery(workspaceId, STARTED_BY_ME));
-  const assigned = useQuery(tasksQuery(workspaceId, ASSIGNED_TO_ME));
-  const approvals = useQuery(approvalsQuery(workspaceId));
+/** Whether an agent they started is on it, or did it and somebody has to look. A task that only says so, in a copy, had no agent. */
+const startedBy = (task: TaskSummary, me: string) =>
+  task.startedBy?.id === me && (task.status === "in_progress" || task.status === "in_review") && Boolean(task.running || task.lastRun || task.assignee?.type === "agent");
 
-  return useMemo(() => {
-    const waiting = new Map<string, Approval>();
-    for (const approval of approvals.data ?? []) {
-      const taskId = approval.run?.taskId;
-      if (approval.status === "pending" && taskId && !waiting.has(taskId)) waiting.set(taskId, approval);
-    }
-    const agents = sortTasks((started.data ?? []).filter((task) => task.id)).sort(
-      (a, b) => attention(a, waiting) - attention(b, waiting),
-    );
-    const agentIds = new Set(agents.map((task) => task.id));
-    const mine = sortTasks((assigned.data ?? []).filter((task) => task.id && !agentIds.has(task.id)));
-    return {
-      agents,
-      assigned: mine,
-      waiting,
-      count: agents.length + mine.length,
-      loading: started.isPending || assigned.isPending,
-      error: started.error ?? assigned.error,
-    };
-  }, [started.data, assigned.data, approvals.data, started.isPending, assigned.isPending, started.error, assigned.error]);
+export const myTasksCount = ({ waiting, agents, assigned }: MyTasks): number => waiting.length + agents.length + assigned.length;
+
+export function useMyTasks(workspaceId: string) {
+  const tasks = useWorkspaceTasks(workspaceId);
+  const reader = useTaskReader(workspaceId);
+  const groups = useMemo(() => (tasks.data ? myTasks(tasks.data, reader) : null), [tasks.data, reader]);
+  return { groups, reader, loading: tasks.isPending, error: tasks.data ? null : tasks.error, retry: () => void tasks.refetch() };
 }

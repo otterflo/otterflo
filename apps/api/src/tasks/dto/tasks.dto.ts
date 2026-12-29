@@ -239,6 +239,22 @@ export class ListTasksQueryDto {
   assignee?: string;
 
   @ApiPropertyOptional({
+    enum: ['me'],
+    description: '"me": the tasks the caller reviews. With status=in_review, the ones that wait for their review. Nobody else\'s can be asked for.',
+  })
+  @IsOptional()
+  @IsIn(['me'], { message: 'reviewer must be "me"' })
+  reviewer?: 'me';
+
+  @ApiPropertyOptional({
+    example: '2026-12-04',
+    description: 'A day, YYYY-MM-DD: the tasks due on it or before it, late ones included. Tasks without a date are left out.',
+  })
+  @IsOptional()
+  @IsCalendarDate()
+  dueBy?: string;
+
+  @ApiPropertyOptional({
     example: 'me',
     description: '"me" or "user:<id>": tasks whose latest agent run that person started. With status=in_review, the Inbox.',
   })
@@ -259,6 +275,14 @@ export class ListTasksQueryDto {
   @IsOptional()
   @Matches(new RegExp(TASK_ID_PATTERN), { message: 'parent must be a task ID such as DEV-12.' })
   parent?: string;
+
+  @ApiPropertyOptional({
+    example: 'designs',
+    description: 'More on each task, by name, with commas between them: `designs` adds the designs linked to it. An unknown name is a 400. Without it the answer has nothing more.',
+  })
+  @IsOptional()
+  @IsString()
+  include?: string;
 }
 
 export class RepairTaskDto {
@@ -378,6 +402,13 @@ export class TaskLastRunDto {
 
   @ApiProperty({ example: 3, description: 'How many files the run changed (its `changedFiles`).' })
   changedFiles: number;
+
+  @ApiProperty({
+    type: AgentDto,
+    nullable: true,
+    description: "The agent that ran: who worked on the task last, once `running` is null again and the task is a person's. Null when the run doesn't say.",
+  })
+  agent: AgentDto | null;
 }
 
 /** The task whose run started this task's agent (the front matter's `parent`). */
@@ -521,9 +552,12 @@ export class TaskSummaryDto {
   @ApiProperty({
     type: TaskLastRunDto,
     nullable: true,
-    description: "The task's newest agent run, of any status, with how many files it changed; null when it has none. In the same query as the list.",
+    description: "The task's newest agent run, of any status, with its agent and how many files it changed; null when it has none. In the same query as the list.",
   })
   lastRun: TaskLastRunDto | null;
+
+  @ApiProperty({ type: RefDto, nullable: true, description: "Who started the task's latest agent run: the person it worked for." })
+  startedBy: RefDto | null;
 
   @ApiProperty({ type: String, format: 'date-time', nullable: true, description: "When the task file was made: its first version's time." })
   createdAt: Date | null;
@@ -534,6 +568,16 @@ export class TaskSummaryDto {
     description: "Who made the task: the author of the file's first version, with `agent` set when an agent made it for the person. Null for a file the index met before it kept authors.",
   })
   createdBy: AuthorDto | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    format: 'uuid',
+    isArray: true,
+    description:
+      "Only in the list, with `include=designs`: the designs linked to the task that the caller can open now, by their folders' node ids, " +
+      'in the order they were linked, 4 at most. Designs they can\'t open are left out and not counted.',
+  })
+  designs?: string[];
 }
 
 export class TaskDto extends TaskSummaryDto {
@@ -542,9 +586,6 @@ export class TaskDto extends TaskSummaryDto {
 
   @ApiProperty({ example: 3, description: 'The file version. Send it back as baseVersion.' })
   version: number;
-
-  @ApiProperty({ type: RefDto, nullable: true, description: "Who started the task's latest agent run." })
-  startedBy: RefDto | null;
 
   @ApiProperty({ type: AuthorDto, nullable: true })
   updatedBy: AuthorDto | null;
@@ -597,7 +638,7 @@ export class ActivityItemDto {
   @ApiPropertyOptional({ example: 4, description: 'For versions: the file version.' })
   version?: number;
 
-  @ApiPropertyOptional({ type: Number, nullable: true, description: 'For versions made by Rewind: the version restored.' })
+  @ApiPropertyOptional({ type: Number, nullable: true, description: 'For versions that put the file back to an earlier one: that version.' })
   restoredFrom?: number | null;
 
   @ApiPropertyOptional({

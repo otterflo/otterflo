@@ -175,7 +175,7 @@ function LayoutSection({ api }: { api: DesignApi }) {
   return (
     <Section title="Auto layout" aside={aside}>
       <div className="flex items-center gap-2">
-        <div role="radiogroup" aria-label="Direction" className="flex gap-0.5 rounded-sm bg-muted p-0.5">
+        <div role="radiogroup" aria-label="Direction" className="flex gap-0.5 rounded-sm bg-subtle p-0.5">
           {(["row", "column"] as const).map((direction) => {
             const active = (direction === "row") === row;
             return (
@@ -189,7 +189,7 @@ function LayoutSection({ api }: { api: DesignApi }) {
                 onClick={() => setStyles(api, selected, { "flex-direction": direction })}
                 className={cn(
                   "flex h-5 w-7 items-center justify-center rounded-[4px] text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground",
-                  active && "bg-background text-foreground shadow-xs",
+                  active && "bg-segment text-foreground shadow-segment",
                 )}
               >
                 <HugeiconsIcon icon={direction === "row" ? ArrowRight02Icon : ArrowDown02Icon} strokeWidth={1.5} className="size-3.5" />
@@ -198,7 +198,7 @@ function LayoutSection({ api }: { api: DesignApi }) {
           })}
         </div>
         <NumberField label="Gap" value={gap} min={0} disabled={readOnly} onCommit={(value) => setStyles(api, selected, { gap: `${Math.round(value)}px`, "row-gap": null, "column-gap": null })} />
-        <div role="radiogroup" aria-label="Alignment" className="grid shrink-0 grid-cols-3 gap-0.75 rounded-sm bg-muted p-1">
+        <div role="radiogroup" aria-label="Alignment" className="grid shrink-0 grid-cols-3 gap-0.75 rounded-sm bg-subtle p-1 forced-color-adjust-none">
           {[0, 1, 2].flatMap((y) =>
             [0, 1, 2].map((x) => {
               const active = x === across && y === down;
@@ -216,7 +216,7 @@ function LayoutSection({ api }: { api: DesignApi }) {
                       "align-items": ALIGN[row ? y : x],
                     })
                   }
-                  className={cn("size-1 rounded-[1px] bg-[#C9C9D0] outline-none dark:bg-white/25", active && "bg-primary dark:bg-link")}
+                  className={cn("size-1 rounded-[1px] bg-border-focus outline-none", active && "bg-primary")}
                 />
               );
             }),
@@ -511,8 +511,8 @@ function BrandKitSection({ api }: { api: DesignApi }) {
                   disabled={readOnly || !selected}
                   onClick={() => selected && setStyles(api, selected, swatchStyles(selected.node, colorVar(color)))}
                   className={cn(
-                    "size-5.5 shrink-0 rounded-sm shadow-[inset_0_0_0_1px_rgb(14_15_18/0.08)] outline-none disabled:cursor-default",
-                    active && "ring-[1.5px] ring-primary ring-offset-[1.5px] ring-offset-background dark:ring-link",
+                    "size-5.5 shrink-0 rounded-sm shadow-[inset_0_0_0_1px_rgb(14_15_18/0.08)] outline-none disabled:cursor-default dark:shadow-[inset_0_0_0_1px_var(--border)]",
+                    active && "ring-[1.5px] ring-primary ring-offset-[1.5px] ring-offset-background",
                   )}
                   style={{ background: color.value }}
                 />
@@ -529,7 +529,7 @@ function BrandKitSection({ api }: { api: DesignApi }) {
                   onClick={() => selected && setStyles(api, selected, { "font-family": fontVar(font), ...(font.weight ? { "font-weight": String(font.weight) } : {}) })}
                   className={cn(
                     "flex h-6.5 min-w-0 flex-1 items-center gap-1.5 rounded-sm border border-border px-2 outline-none hover:bg-accent focus-visible:border-border-focus disabled:hover:bg-transparent",
-                    currentFont?.id === font.id && "border-primary dark:border-link",
+                    currentFont?.id === font.id && "border-primary",
                   )}
                 >
                   <span className="shrink-0 text-sm leading-4 font-semibold text-foreground" style={{ fontFamily: font.family }}>

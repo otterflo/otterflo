@@ -59,7 +59,7 @@ export type TableAction =
   | { type: "sortFile"; sort: ViewSort }
   | { type: "undo" }
   | { type: "redo" }
-  /** The file changed outside the table (an agent's save, "Show theirs", a rewind). */
+  /** The file changed outside the table (an agent's save, "Show theirs", an undo). */
   | { type: "reload"; doc: SheetDoc };
 
 /** How much history to keep: fewer steps for big files, as each step holds the row list. */

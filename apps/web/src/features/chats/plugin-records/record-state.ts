@@ -3,8 +3,7 @@ import { readStored, writeStored } from "@/lib/local-storage";
 
 /*
  * What a record block has become: the file it was saved to, the tasks made from it. Kept per
- * answer and block in this browser's local storage (lib/local-storage.ts, the useStoredState
- * pattern features/tasks/properties-width.ts uses): saved state is per browser for now, so
+ * answer and block in this browser's local storage (lib/local-storage.ts): saved state is per browser for now, so
  * another device, or another reader of a shared chat, sees the block unsaved. The answer's own
  * message id doesn't reach the Markdown renderer, so a block is known by its chat and a hash of
  * its text: the same block in the same chat is the same record.

@@ -1,116 +1,89 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState, type ReactNode } from "react";
-import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { TaskList } from "@otterflo/ui/components/task-list";
-import { CheckmarkSquare02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { Link } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
+import { buttonVariants } from "@otterflo/ui/components/button";
+import { EmptyState } from "@otterflo/ui/components/empty-state";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
 import { useStoredState } from "@/lib/local-storage";
-import { errorMessage } from "./api";
-import { taskKey } from "./board";
-import { BoardView } from "./board-view";
-import { ListRow } from "./list-view";
-import { useMyTasks } from "./my-tasks-data";
-import { projectsQuery } from "./queries";
-import { AgentTile, EmptyState, PageHeader, PersonMark, useNow } from "./task-bits";
-import { applyFilter, NO_FILTER, TaskFilterMenu, type TaskFilter } from "./task-filter";
+import { leftOut } from "./counts";
+import type { TaskGroupOf } from "./list-view";
+import { myTasks, myTasksCount } from "./my-tasks-data";
+import { projectsQuery, useWorkspaceTasks } from "./queries";
+import { useCanAddTasks, useCanChangeTask } from "./task-files";
+import { applyFilter, filterCount, NO_FILTER, type TaskFilter } from "./task-filter";
+import { useTaskLook } from "./task-look";
 import type { TaskView } from "./task-paths";
-import { NewTaskButton, ViewSwitch } from "./team-tasks-page";
+import { NoTasksAtAll } from "./tasks-empty";
+import { countLine, TasksPageHead } from "./tasks-page-head";
 import { tasksUi } from "./tasks-ui";
-import type { TaskSummary } from "./types";
+import { TasksView } from "./tasks-view";
 
 const isView = (value: unknown): value is TaskView => value === "board" || value === "list";
 
-/**
- * My tasks (W20): across every team, the agents the person started (waiting for them first),
- * then what is assigned to them.
- */
+/** My tasks, across every team folder: what waits for the person, the agents they started, and what is assigned to them. */
 export function MyTasksPage() {
   const { me, workspace } = useActiveWorkspace();
-  const mine = useMyTasks(workspace.id);
+  const tasks = useWorkspaceTasks(workspace.id);
   const projects = useQuery(projectsQuery(workspace.id));
+  const look = useTaskLook(workspace.id, "team");
+  const canChange = useCanChangeTask();
+  const canAdd = useCanAddTasks()();
   const [view, setView] = useStoredState<TaskView>(`otterflo.tasks.${workspace.id}.my-view`, "list", isView);
   const [filter, setFilter] = useState<TaskFilter>(NO_FILTER);
-  const now = useNow();
-  const projectsById = useMemo(() => new Map((projects.data ?? []).map((project) => [project.id, project])), [projects.data]);
-  const agents = useMemo(() => applyFilter(mine.agents, filter, me.user.id), [mine.agents, filter, me.user.id]);
-  const assigned = useMemo(() => applyFilter(mine.assigned, filter, me.user.id), [mine.assigned, filter, me.user.id]);
 
-  const row = (task: TaskSummary) => (
-    <ListRow
-      key={taskKey(task)}
-      task={task}
-      projects={projectsById}
-      lane="team"
-      now={now}
-      waiting={task.id ? (mine.waiting.get(task.id) ?? null) : null}
-      you={me.user.id}
-    />
-  );
+  const { reader } = look;
+  const mine = useMemo(() => tasks.data && myTasks(tasks.data, reader), [tasks.data, reader]);
+  const groups = useMemo((): TaskGroupOf[] | null => {
+    if (!mine) return null;
+    const groups: TaskGroupOf[] = [
+      { key: "waiting", title: "Waiting for you", tasks: applyFilter(mine.waiting, filter, me.user.id) },
+      { key: "agents", title: "Agents you started", tasks: applyFilter(mine.agents, filter, me.user.id) },
+      { key: "assigned", title: "Assigned to you", tasks: applyFilter(mine.assigned, filter, me.user.id) },
+    ];
+    return groups.filter((group) => group.tasks.length > 0);
+  }, [mine, filter, me.user.id]);
+  const shown = useMemo(() => groups?.flatMap((group) => group.tasks), [groups]);
 
-  let body: ReactNode;
-  if (mine.error) {
-    body = <EmptyState title="Can't show your tasks" note={errorMessage(mine.error)} />;
-  } else if (mine.loading) {
-    body = (
-      <div className="flex flex-col gap-2 px-4 pt-3" aria-busy="true" aria-label="Loading your tasks">
-        {Array.from({ length: 5 }, (_, index) => (
-          <Skeleton key={index} className="h-6 w-full" />
-        ))}
-      </div>
-    );
-  } else if (agents.length + assigned.length === 0) {
-    body = (
-      <EmptyState
-        icon={<HugeiconsIcon icon={CheckmarkSquare02Icon} strokeWidth={1.5} className="size-[18px]" />}
-        title={mine.count === 0 ? "Nothing on your plate" : "Nothing matches the filter"}
-        note={mine.count === 0 ? "Tasks assigned to you and agents you start show up here." : undefined}
+  if (tasks.data?.length === 0) return <NoTasksAtAll newTask={canAdd ? { mine: true } : null} />;
+  return (
+    <>
+      <TasksPageHead
+        title="My tasks"
+        count={mine && shown ? countLine(shown.length, myTasksCount(mine), leftOut(tasks.data ?? []).open) : null}
+        view={view}
+        onView={setView}
+        filter={filter}
+        onFilter={setFilter}
+        projects={projects.data ?? []}
+        newTask={canAdd ? { mine: true } : null}
+        mine
       />
-    );
-  } else if (view === "board") {
-    body = <BoardView tasks={[...agents, ...assigned]} onAdd={(status) => tasksUi.openQuickCreate({ status })} />;
-  } else {
-    body = (
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <TaskList aria-label="My tasks">
-          {agents.length > 0 ? (
-            <Section icon={<AgentTile size="xs" />} title="Agents you started" count={agents.length} />
-          ) : null}
-          {agents.map(row)}
-          {assigned.length > 0 ? (
-            <Section icon={<PersonMark name={me.user.name} />} title="Assigned to you" count={assigned.length} />
-          ) : null}
-          {assigned.map(row)}
-        </TaskList>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader
-        actions={
-          <>
-            <ViewSwitch view={view} onChange={setView} />
-            <TaskFilterMenu filter={filter} onChange={setFilter} projects={projects.data ?? []} />
-            <NewTaskButton defaults={{}} />
-          </>
+      <TasksView
+        tasks={shown}
+        error={tasks.error}
+        onRetry={() => void tasks.refetch()}
+        view={view}
+        look={look}
+        groups={groups ?? NO_GROUPS}
+        canChange={canChange}
+        onAdd={canAdd ? (status) => tasksUi.openQuickCreate({ status, mine: true }) : undefined}
+        filtered={filterCount(filter) > 0}
+        onClearFilters={() => setFilter(NO_FILTER)}
+        empty={
+          <EmptyState
+            title="Nothing for you to do"
+            note="Tasks assigned to you and agents you start show up here."
+            action={
+              <Link {...at.allTasks()} className={buttonVariants({ variant: "outline", size: "page" })}>
+                See all tasks
+              </Link>
+            }
+          />
         }
-      >
-        <h1 className="truncate text-sm font-semibold text-foreground">My tasks</h1>
-        <span className="truncate text-xs text-muted-foreground @max-4xl/task-bar:hidden">Yours and the agents you started</span>
-      </PageHeader>
-      {body}
-    </div>
+      />
+    </>
   );
 }
 
-/** A section header of My tasks: the sidebar gray, an icon, the name and a count. */
-function Section({ icon, title, count }: { icon: ReactNode; title: string; count: number }) {
-  return (
-    <div className="flex h-9 shrink-0 items-center gap-2 rounded-md bg-sidebar px-3 not-first:mt-5">
-      <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
-      <span className="text-sm font-medium text-foreground">{title}</span>
-      <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
-    </div>
-  );
-}
+const NO_GROUPS: readonly TaskGroupOf[] = [];

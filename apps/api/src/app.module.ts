@@ -31,6 +31,7 @@ import { GitChangesModule } from './git-changes/git-changes.module.js';
 import { GithubAccountsModule } from './github-accounts/github-accounts.module.js';
 import { PullRequestsModule } from './pull-requests/pull-requests.module.js';
 import { HealthModule } from './health/health.module.js';
+import { HistoryModule } from './history/history.module.js';
 import { InboxModule } from './inbox/inbox.module.js';
 import { InvitationsModule } from './invitations/invitations.module.js';
 import { LookupsModule } from './lookups/lookups.module.js';
@@ -111,6 +112,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     FileReviewsModule,
     // Files Home: Jump back in and Since you were here, and each person's visits (contracts/product-api.md, "Files Home").
     FilesHomeModule,
+    // Everything that changed, page by page (contracts/product-api.md, "History").
+    HistoryModule,
     // Each person's UI settings and favorites in a workspace: the side panel (contracts/side-panel.md).
     SidePanelModule,
     // Sharing a private item with people (contracts/person-shares.md).

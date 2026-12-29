@@ -1,141 +1,110 @@
-import type { ReactNode } from "react";
-import { ArrowUpRight01Icon, Calendar03Icon, HugeiconsIcon, Mail01Icon, Tick02Icon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { useEffect, useRef, type ReactNode } from "react";
+import { ArrowUpRight01Icon, HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { buttonVariants } from "@otterflo/ui/components/button";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
+import { IconSlot } from "@otterflo/ui/components/icon-slot";
+import { Skeleton } from "@otterflo/ui/components/skeleton";
+import type { ColorIconName } from "@otterflo/ui/lib/color-icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { textHash, type RecordSavedFile } from "./record-state";
-import type { RecordSource, RecordTone } from "./record-parse";
+import { pageTime } from "@/lib/time";
+import { ROLE_DRAWINGS } from "@/features/icons/drawings";
+import { RECORD_ROW, RECORD_WORDS } from "../item-cards/records/record-row";
+import type { RecordSavedFile } from "./record-state";
+import type { RecordTone } from "./record-parse";
 
 /*
- * The parts both record cards share (Paper "Chat · Record cards library", board 06): the card's
- * frame, the source strip on top, the plugin's tile, and how a value's tone and a time read.
- * Theme tokens only, so light and dark both hold.
+ * What a plugin's record and its table share: the card, the mark of what it is, how a value that
+ * stands out looks, its buttons, and the line that says where it was saved.
  */
 
-/** The card: the workspace record rows' frame (radius 10, a border), clipped for the strip. */
-export const CARD_CLASS = "flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-border bg-card text-card-foreground";
+/** The card of the workspace's own records (../item-cards/records/record-list.tsx). What is in it knows how wide it is. */
+export const CARD_CLASS = "@container/records flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-line-raised text-foreground";
 
-/** A value's color. */
+/** A value that stands out. A warning has no color of its own: amber says that something waits for the reader. */
 export const TONE_CLASS: Record<RecordTone, string> = {
-  warning: "text-warning",
+  warning: "font-medium",
   destructive: "text-destructive",
   success: "text-success",
 };
 
-/** The tile's fill, one team gradient per plugin name, so a plugin keeps its color. */
-const TILE_FILLS = [
-  "bg-(image:--team-indigo) text-white",
-  "bg-(image:--team-violet) text-white",
-  "bg-(image:--team-magenta) text-white",
-  "bg-(image:--team-red) text-white",
-  "bg-(image:--team-orange) text-white",
-  "bg-(image:--team-saffron) text-[#0e0f12]",
-] as const;
+/** Icons for kinds of record people know by sight; any other shows the plugins' own. */
+const KIND_DRAWINGS: ReadonlyMap<string | null, ColorIconName> = new Map([
+  ["email", "mail"],
+  ["mail", "mail"],
+  ["message", "mail"],
+  ["event", "calendar"],
+  ["meeting", "calendar"],
+]);
 
-/** Glyphs for kinds of record people know by sight; any other shows the plugin's initial. */
-const KIND_GLYPHS: Record<string, IconSvgElement> = {
-  email: Mail01Icon,
-  mail: Mail01Icon,
-  message: Mail01Icon,
-  event: Calendar03Icon,
-  meeting: Calendar03Icon,
-};
-
-/** The plugin's 16px tile: its color, and the kind's glyph or the plugin's initial. */
-export function SourceTile({ plugin, kind }: { plugin: string; kind: string | null }) {
-  const fill = TILE_FILLS[Number.parseInt(textHash(plugin.toLowerCase()).slice(-2), 16) % TILE_FILLS.length];
-  const glyph = kind ? KIND_GLYPHS[kind] : undefined;
-  return (
-    <span aria-hidden className={cn("flex size-4 shrink-0 items-center justify-center rounded-[4px]", fill)}>
-      {glyph ? <HugeiconsIcon icon={glyph} strokeWidth={2} className="size-2.5" /> : <span className="text-[9px] leading-none font-bold">{plugin.charAt(0).toUpperCase()}</span>}
-    </span>
-  );
+export function KindIcon({ kind }: { kind: string | null }) {
+  return <IconSlot icon={<ColorIcon name={KIND_DRAWINGS.get(kind) ?? ROLE_DRAWINGS.plugins} />} />;
 }
 
-/**
- * The strip on top: "From Mail · sam@acme.example", and on the right "Not saved", or a check and
- * "Saved to <path>" that opens the file.
- */
-export function SourceStrip({
-  source,
-  kind,
-  place,
-  saved,
-  onOpenSaved,
-}: {
-  source: RecordSource;
-  kind: string | null;
-  /** More places after the account: a set's title. */
-  place?: string | null;
-  saved: RecordSavedFile | null;
-  onOpenSaved?: (file: RecordSavedFile) => void;
-}) {
-  const where = [source.account, place].filter((part): part is string => Boolean(part));
+/** While an answer still writes a record: its row, with bars for the words. */
+export function RecordComing() {
   return (
-    <div className="flex h-[30px] shrink-0 items-center gap-2 border-b border-border bg-muted/60 px-3 text-[12px] leading-4">
-      <SourceTile plugin={source.plugin} kind={kind} />
-      <span className="shrink-0 text-foreground/80">From {source.plugin}</span>
-      {where.map((part, index) => (
-        <span key={index} className="flex min-w-0 items-center gap-2 text-muted-foreground">
-          <span aria-hidden>·</span>
-          <span className="truncate">{part}</span>
+    <div aria-busy="true" aria-label="Loading a record" role="status" className={CARD_CLASS} data-plugin-record="coming">
+      <div className={RECORD_ROW}>
+        <Skeleton className="size-4 shrink-0" />
+        <span className={cn(RECORD_WORDS, "@lg/records:justify-between")}>
+          <span className="flex h-5 items-center">
+            <Skeleton className="h-2.5 w-44 max-w-full" />
+          </span>
+          <span className="flex h-4 items-center">
+            <Skeleton className="h-2 w-24 max-w-full" />
+          </span>
         </span>
-      ))}
-      <span className="min-w-2 flex-1" />
-      {saved ? (
-        <button
-          type="button"
-          onClick={() => onOpenSaved?.(saved)}
-          disabled={!onOpenSaved}
-          title={`Open ${saved.path}`}
-          className="flex min-w-0 items-center gap-[5px] rounded-sm text-success outline-none hover:underline focus-visible:underline disabled:no-underline"
-        >
-          <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-3 shrink-0" />
-          <span className="truncate">Saved to {saved.path}</span>
-        </button>
-      ) : (
-        <span className="flex shrink-0 items-center gap-[5px] text-muted-foreground">
-          <span aria-hidden className="size-1.5 rounded-full border-[1.2px] border-current" />
-          Not saved
-        </span>
-      )}
+      </div>
     </div>
   );
 }
 
 /** "Open in Mail ↗": the record in the plugin itself, in a new tab. */
-export function OpenInPlugin({ plugin, url }: { plugin: string; url: string }) {
+export function OpenInPlugin({ plugin, url, main = false }: { plugin: string; url: string; /** It is the only thing to do here. */ main?: boolean }) {
   return (
-    <a href={url} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: "ghost", size: "sm" })}>
-      Open in {plugin}
-      <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} data-icon="inline-end" className="size-3 text-muted-foreground" />
+    <a href={url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ variant: main ? "outline" : "ghost", size: "sm" }), "min-w-0 max-w-full shrink no-underline")}>
+      <span className="truncate">Open in {plugin}</span>
+      <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} data-icon="inline-end" aria-hidden className="size-3 text-muted-foreground" />
     </a>
   );
 }
 
-/** A row of a card's buttons, 24px, with room between. */
-export function ActionRow({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("flex min-w-0 flex-wrap items-center gap-2", className)}>{children}</div>;
+/** The buttons, and at the right what else there is to say, or under them where there is no room. */
+export function ActionRow({ children, note, className }: { children: ReactNode; note?: ReactNode; className?: string }) {
+  return (
+    <div className={cn("flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2", className)}>
+      <span className="flex max-w-full min-w-0 flex-wrap items-center gap-1.5 empty:hidden">{children}</span>
+      {note ? <span className="min-w-0 text-[12px] leading-4 wrap-anywhere text-muted-foreground">{note}</span> : null}
+    </div>
+  );
 }
 
-const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+/**
+ * Where it was saved, at the card's end and there while the card is closed. It opens the file. The button
+ * that saved it is gone then, so the keyboard goes on from here, unless it is somewhere else by now.
+ */
+export function SavedTo({ file, justNow = false, onOpen }: { file: RecordSavedFile; justNow?: boolean; onOpen?: (file: RecordSavedFile) => void }) {
+  const self = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (justNow && (document.activeElement === null || document.activeElement === document.body)) self.current?.focus({ preventScroll: true });
+  }, [justNow]);
+  const words = (
+    <>
+      <IconSlot icon={Tick02Icon} className="text-success" />
+      <span className="min-w-0 wrap-anywhere">Saved to {file.path}</span>
+    </>
+  );
+  const line = "flex min-h-9 w-full min-w-0 items-center gap-2.5 border-t border-line-subtle px-3 py-2 text-left text-[12px] leading-4 text-muted-foreground pointer-coarse:min-h-11";
+  if (!onOpen) return <p className={line}>{words}</p>;
+  return (
+    <button ref={self} type="button" title={`Open ${file.path}`} onClick={() => onOpen(file)} className={cn(line, "outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground")}>
+      {words}
+    </button>
+  );
+}
 
-/** A record's time on its row: "Today 9:12", "Yesterday", "Dec 14", "Dec 14, 2025"; words the agent wrote as they are. */
-export function whenLabel(when: string | null, now: Date = new Date()): string {
+/** When it was, by the clock: "9:12 AM", "Fri 4:40 PM", "Dec 14"; words the agent wrote as they are. */
+export function whenWords(when: string | null, now: Date = new Date()): string {
   if (!when) return "";
-  if (!/^\d{4}-\d{2}-\d{2}T/.test(when)) return when;
-  const date = new Date(when);
-  if (Number.isNaN(date.getTime())) return "";
-  if (sameDay(date, now)) return `Today ${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (sameDay(date, yesterday)) return "Yesterday";
-  const options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
-  if (date.getFullYear() !== now.getFullYear()) options.year = "numeric";
-  return date.toLocaleDateString("en-US", options);
-}
-
-/** "5 open RFIs" from "Open RFIs": the count, and the title with a lowercase first letter unless its word is all capitals. */
-export function countLabel(total: number, title: string): string {
-  const lower = /^[A-Z][a-z]/.test(title) ? title.charAt(0).toLowerCase() + title.slice(1) : title;
-  return `${total} ${lower}`;
+  return /^\d{4}-\d{2}-\d{2}(T|$)/.test(when) ? pageTime(when, now) : when;
 }

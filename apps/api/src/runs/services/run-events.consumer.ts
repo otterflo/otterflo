@@ -7,9 +7,11 @@ import pg from 'pg';
 import type { DataSource } from 'typeorm';
 import { rowToApproval, toApprovalDto } from '../../approvals/lib/approval-mapper.js';
 import { DECISION_CARD_SQL, isDecisionCard } from '../../approvals/lib/decision-cards.js';
+import { cardToReplace, closeReplaced } from '../../approvals/lib/replaced-cards.js';
+import { replacesOf } from '../../approvals/lib/write-cards.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
-import { isHelperResultTool, OTTERFLO_SERVER } from '../../sharing/lib/step-places.js';
+import { isHelperResultTool, OTTERFLO_SERVER, RECALL_USE_REF } from '../../sharing/lib/step-places.js';
 import { SANDBOX_TOOLS } from '../../tool-rules/lib/tool-catalog.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
@@ -114,12 +116,18 @@ interface Applied {
   ended?: boolean;
   /** Runs in the event's transaction once it is stored, with its `seq`. */
   after?: (seq: number) => Promise<void>;
+  /** The card a new one took the place of, for the run it was asked in. */
+  replaced?: ReplacedCard;
+}
+
+interface ReplacedCard {
+  runId: string;
+  approvalId: string;
+  by: string;
 }
 
 /** The `run_roots` ref of what a run's workspace view touched (`view.roots`). */
 export const VIEW_ROOTS_REF = 'workspace-view';
-/** The `run_roots` ref of what a run's `recall` returned (`recall.used`, contracts/memory.md, "Hidden parts"). */
-export const RECALL_USE_REF = 'recall';
 
 /** A chat run: its steps record the share roots they use, for its chat's hidden parts. */
 const isChatRun = (run: Run) => run.kind === 'chat' && !!run.chatId;
@@ -130,6 +138,7 @@ const isTaskRun = (run: Run) => run.kind === 'task' && !!run.taskId;
 interface Stored {
   event?: StoredRunEvent;
   ended?: RunEndedEvent;
+  replaced?: ReplacedCard;
 }
 
 function compareIds(a: string, b: string): number {
@@ -385,6 +394,14 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     if (stored.event) await this.hub.publish(liveEvent(stored.event)).catch((error: unknown) => this.logger.warn(`Run events: ${describe(error)}`));
     if (stored.event) this.listeners.stored(stored.event);
     if (stored.ended) this.queueHook(stored.ended);
+    if (stored.replaced) await this.tellReplaced(stored.replaced);
+  }
+
+  /** Whoever watches the run an older card was asked in sees it close, and that run stops waiting for it. */
+  private async tellReplaced({ runId, approvalId, by }: ReplacedCard): Promise<void> {
+    await this.streams
+      .appendEvent(runId, 'approval.resolved', { approvalId, status: 'canceled', decision: null, by: null, replacedBy: by })
+      .catch((error: unknown) => this.logger.warn(`Could not record that approval ${approvalId} was replaced: ${describe(error)}`));
   }
 
   /** How many times the stream delivered an entry (its XPENDING delivery count). */
@@ -472,7 +489,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       // Counted by the operator's failed-runs alarm (contracts/product-api.md, "Log lines for alarms"); a stopped run isn't.
       if (type === 'run.failed' && updated.status === 'failed') this.logger.warn(runFailedLine(updated));
       const stored: StoredRunEvent = { runId: run.id, seq: updated.lastSeq, type, data: eventData };
-      return { event: stored, ended: applied.ended ? this.endedEvent(updated, person) : undefined };
+      return { event: stored, ended: applied.ended ? this.endedEvent(updated, person) : undefined, replaced: applied.replaced };
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw error;
@@ -573,12 +590,13 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         return { data };
       case 'message.delivered': {
         // The runner's: the agent got it. The message is the run's, in its chat; it enters the
-        // conversation now (its `created_at`), after the agent's words so far. One its sender
-        // removed as it went out counts as delivered: the agent saw it.
+        // conversation now (its `created_at`; `sent_with.at` keeps when it was sent), after the
+        // agent's words so far. One its sender removed as it went out counts as delivered: the
+        // agent saw it.
         const delivered = cleanMessageDelivered(data);
         if (!delivered || !isChatRun(run)) return null;
         const found = await client.query<{ content: string; author_user_id: string | null; author_name: string; delivery: string | null; source_roots: string[] | null }>(
-          `UPDATE "chat_messages" SET "delivery_state" = 'delivered', "created_at" = now()
+          `UPDATE "chat_messages" SET "delivery_state" = 'delivered', "created_at" = now(), "sent_with" = "sent_with" || jsonb_build_object('at', "created_at")
            WHERE "id" = $1 AND "chat_id" = $2 AND "run_id" = $3 AND "delivery_state" IN ('queued', 'removed')
            RETURNING "content", "author_user_id", "author_name", "delivery", "source_roots"`,
           [delivered.messageId, run.chatId, run.id],
@@ -647,10 +665,11 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       }
       case 'recall.used': {
         // What a run's `recall` returned, from the MCP server (contracts/memory.md, "Hidden parts"),
-        // or what a message told it of (RunsService.tellOf): the share roots of its memories and
-        // history, recorded as a step named `recall`, the looks at data sources (`sources`) behind
-        // what it was told, and the chats its messages came from, which the run's later messages
-        // record. Never sent to clients.
+        // or what a message told it of (RunsService.tellOf) or is about (contracts/agent-runs.md,
+        // "What a message is about"): the share roots of its memories and history, recorded as a
+        // step named `recall`, the looks at data sources (`sources`) behind what it was told, and
+        // the chats its messages came from, which the run's later messages record. Never sent to
+        // clients.
         const roots = cleanViewRoots(data.roots) ?? [];
         const chats = cleanChats(data.chats);
         const looks = cleanUsedSources(data.sources);
@@ -676,6 +695,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const decision = isDecisionCard(approval);
         // A run someone already stopped gets the approval, but nobody is asked.
         const status = isActiveStatus(run.status) || (decision && !run.finishedAt) ? 'pending' : 'canceled';
+        // A changed write takes the place of the card it was on (contracts/plugins.md, "Changing a card that waits"): that one is
+        // held from here, and closed below. When it was answered first, no card is made, and the call that waits for this one finds out.
+        const query = async (sql: string, params: unknown[]) => (await client.query(sql, params)).rows as Array<Record<string, unknown>>;
+        const replaces = status === 'pending' && approval.source === 'mcp' ? replacesOf(approval.plugin) : null;
+        const older = replaces && isUuid(replaces) ? await cardToReplace(query, replaces, { workspaceId: run.workspaceId, userId: run.startedBy, run }, { hold: true }) : null;
+        if (replaces && !older?.waits) return null;
         const inserted = await client.query(
           `INSERT INTO "approvals" ("id", "run_id", "workspace_id", "requested_for", "tool", "title", "details", "input", "status", "source", "expires_at", "plugin", "card")
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT ("id") DO NOTHING RETURNING *`,
@@ -697,15 +722,17 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         );
         const row = inserted.rows[0] as Record<string, unknown> | undefined;
         if (!row) return null;
+        if (older) await closeReplaced(query, older.id, approval.id);
+        const replaced = older?.runId && older.runGoes ? { runId: older.runId, approvalId: older.id, by: approval.id } : undefined;
         const changes: Record<string, ColumnValue> = status === 'pending' && !decision && isActiveStatus(run.status) ? { status: 'waiting_approval' } : {};
         const dto = toApprovalDto(rowToApproval(row), run, person.name);
         if (!isChatRun(run)) {
           // A task run's write card for someone's own account shows only to that person (contracts/plugins.md, "Task runs").
           const account = isTaskRun(run) ? cardAccount(approval.plugin) : null;
           const own = account ? await this.pluginUses.ownAmong(run.workspaceId, [account]) : [];
-          if (!own.length) return { changes, data: { approval: dto } };
+          if (!own.length) return { changes, data: { approval: dto }, replaced };
           const used: StepUse = { roots: [], sources: null, plugins: { accounts: own, unplaced: false } };
-          return { changes, data: { approval: dto, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'approval', approval.id, used) };
+          return { changes, data: { approval: dto, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'approval', approval.id, used), replaced };
         }
         // A card the MCP server holds is for an Otterflo tool; one the runner asks for is for a
         // sandbox tool. The built-in agent's runner cards are sandbox tools' by their rule key
@@ -717,7 +744,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         // A write card's own account is its call's, as the MCP server picked it (contracts/chat-sharing.md, "Plugins").
         const account = cardAccount(approval.plugin);
         const used: StepUse = account ? { roots: asked.roots, sources: asked.sources, plugins: { accounts: [account], unplaced: false } } : asked;
-        return { changes, data: { approval: dto, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'approval', approval.id, used) };
+        return { changes, data: { approval: dto, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'approval', approval.id, used), replaced };
       }
       case 'approval.resolved': {
         const approvalId = isUuid(data.approvalId) ? data.approvalId : null;
@@ -725,7 +752,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const expired = data.status === 'expired';
         // A write to an app account nobody answered in time: its card stays, waiting, and the run goes on (contracts/plugins.md, "Waiting actions").
         const waiting = data.status === 'waiting';
-        // A decision card closed by its run, or replaced by a newer one (contracts/agent-swarms.md, "Asking the person").
+        // A decision card closed by its run, or replaced by a newer one (contracts/agent-swarms.md, "Asking the person"); or a write card a newer one took the place of.
         const canceled = data.status === 'canceled';
         if ((expired || canceled) && approvalId) {
           await client.query(
@@ -754,9 +781,11 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         }
         // A plan card's answer (contracts/agent-runs.md, "Plan first"): approved, changed or canceled.
         const planAnswer = !ended && (data.planAnswer === 'approved' || data.planAnswer === 'changed' || data.planAnswer === 'canceled') ? { planAnswer: data.planAnswer } : {};
+        // The newer card (contracts/plugins.md, "Changing a card that waits").
+        const replacedBy = canceled && isUuid(data.replacedBy) ? { replacedBy: data.replacedBy } : {};
         return {
           changes,
-          data: { approvalId, status, decision: ended ? null : decision, by: ended ? null : cleanPerson(data.by), message, ...planAnswer },
+          data: { approvalId, status, decision: ended ? null : decision, by: ended ? null : cleanPerson(data.by), message, ...planAnswer, ...replacedBy },
         };
       }
       case 'run.plan_approved': {

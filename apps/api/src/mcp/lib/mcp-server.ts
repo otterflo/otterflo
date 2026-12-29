@@ -14,6 +14,7 @@ import { AppError } from '../../common/lib/errors.js';
 import { type DocumentToolset, registerDocumentTools } from '../../documents/lib/document-tools.js';
 import { registerSearchTools, type SearchToolset } from '../../search/lib/mcp-tools.js';
 import { registerSourceTools, type SourceToolset } from '../../sources/lib/source-tools.js';
+import { type PluginRuleToolset, registerPluginRuleTool } from '../../plugins/lib/plugin-rule-tool.js';
 import { registerPluginTools } from '../../plugins/lib/plugin-tools.js';
 import type { PluginToolset } from '../../plugins/services/plugin-calls.service.js';
 import { readDesignPath } from '../../tasks/lib/design-path.js';
@@ -136,6 +137,8 @@ export function createMcpServer(
    * own, and the instructions' lines for the ones turned off or answered by a plugin.
    */
   lookups?: { toolset: () => LookupToolset; listed: readonly LookupEntry[]; instructions: readonly string[] },
+  /** change_plugin_rules, for a run its person started in a chat, signed in (contracts/plugins.md, "Asked for in a chat"). */
+  pluginRules?: PluginRuleToolset,
 ): McpServer {
   const serverInstructions = lookups?.instructions.length ? [MCP_INSTRUCTIONS, ...lookups.instructions].join(' ') : MCP_INSTRUCTIONS;
   const server = new McpServer(
@@ -252,7 +255,7 @@ export function createMcpServer(
     {
       title: 'Restore a version',
       description:
-        'Rewinds a file to an earlier version. History is kept: the restored content becomes a new version. ' +
+        'Puts a file back to an earlier version. History is kept: the restored content becomes a new version. ' +
         "For a task file, the answer has taskProblem when that version doesn't read as a task.",
       inputSchema: { path, version: version.describe('The version to go back to.') },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -286,6 +289,8 @@ export function createMcpServer(
   if (github) registerGithubTools(server, github, tools);
   // list_plugins, find_plugin_apis, describe_plugin_api, get_plugin_result and run_plugin_api (contracts/plugins.md, "Agent tools").
   if (plugins) registerPluginTools(server, plugins, tools, gate);
+  // change_plugin_rules (contracts/plugins.md, "Asked for in a chat").
+  if (pluginRules) registerPluginRuleTool(server, pluginRules, tools);
   // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").
   if (instructions) registerInstructionTools(server, instructions, tools, gate);
   // remember and recall (contracts/memory.md, "MCP tools"): listed while memory is on.
@@ -376,20 +381,20 @@ const team = z.string().min(1).max(100).describe('Team name or key, such as Mark
 const project = z.string().min(1).max(200).describe('Project name, such as Spring launch');
 const taskStatus = z.enum(TASK_STATUSES);
 const taskPriority = z.enum(TASK_PRIORITIES);
-const assignee = z
-  .string()
-  .regex(/^(me|(user|agent):[A-Za-z0-9][A-Za-z0-9._-]{0,127})$/, 'Use "me", "user:<id>" or "agent:<id>"')
-  .describe('"me" (you), "user:<id>" for a person, or "agent:<id>"');
+/** A person or an agent as a tool takes them. TaskTools reads what isn't an ID or "me" as a member's name (tasks/lib/person-name.ts). */
+const someone = z.string().trim().min(1).max(200).regex(/^[^\r\n]*$/, 'A name is one line');
+const ASSIGNEE =
+  'Who works on it: a member by name (Sam Taylor, or Sam when only one person is called that), "user:<id>", "agent:<id>" or "me". ' +
+  "To give it to the person you work for, use their name. 'me' is you, the agent.";
+const REVIEWER = 'Who looks at the work and approves it: a member by name, or "user:<id>". A person, never an agent.';
+const assignee = someone.describe(ASSIGNEE);
 const title = z.string().trim().min(1).max(200).regex(/^[^\r\n]*$/, 'A title is one line');
 /** How to name other items in what people read on a task: the app draws these as links. */
 const NAME_ITEMS = "Link files, folders, designs, projects and chats you name with their url: [plan.md](url). A task's ID (MKT-12) becomes a link by itself.";
 const description = z.string().max(100_000).describe(`Markdown. ${NAME_ITEMS}`);
 const labels = z.array(z.string().trim().min(1).max(50).regex(/^[^,\r\n]+$/, 'No commas in labels')).max(20);
 const date = z.string().refine(isIsoDate, 'Use a date such as 2026-12-04').describe('YYYY-MM-DD');
-const reviewer = z
-  .string()
-  .regex(/^user:[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/, 'Use "user:<id>": a person approves')
-  .describe('Who approves the task: "user:<id>", a person in the workspace');
+const reviewer = someone.describe(REVIEWER);
 const design = z
   .string()
   .refine((value) => readDesignPath(value) !== null, 'Use the path of a design folder, such as /Marketing/Projects/Spring launch/Social posts')
@@ -405,16 +410,15 @@ function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: R
     {
       title: 'List tasks',
       description:
-        'Tasks by team, project, status or assignee, in board order (by status, then rank). Each has its ID, properties and file path.',
+        'Tasks by team, project, status, assignee or due date, in board order (by status, then rank). Each has its ID, properties and file path.',
       inputSchema: {
         team: team.optional(),
         project: project.optional(),
         status: z.array(taskStatus).max(6).optional().describe('Only these statuses.'),
-        assignee: z
-          .string()
-          .regex(/^(me|none|(user|agent):[A-Za-z0-9][A-Za-z0-9._-]{0,127})$/, 'Use "me", "none", "user:<id>" or "agent:<id>"')
+        assignee: someone.optional().describe('Whose tasks: a member by name, "user:<id>", "agent:<id>", "me" (you, the agent) or "none".'),
+        dueBy: date
           .optional()
-          .describe('"me" (you), "none", "user:<id>" or "agent:<id>".'),
+          .describe('YYYY-MM-DD: tasks due on that day or before it. The app\'s "Due this week" is open tasks due by Sunday, late ones included.'),
         query: z.string().min(1).max(200).optional().describe('Text in the ID, title or description.'),
         limit: z.number().int().min(1).max(200).optional().describe('At most this many tasks, 1–200. Default 50.'),
       },
@@ -465,17 +469,19 @@ function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: R
       title: 'Update a task',
       description:
         'Changes a task (status, assignee, priority, title, description, labels, due date, reviewer, design), links or unlinks designs, and can add a comment. ' +
+        "Take a task yourself (assignee 'me') when you do its work. " +
+        'When the work is done and someone should look, set it to in_review and name them as reviewer: the person you work for, unless they named someone else. ' +
         'Pass baseVersion, the version from get_task: if someone changed the task after it, nothing is saved and the error says so.',
       inputSchema: {
         id: taskId,
         status: taskStatus.optional(),
-        assignee: assignee.nullable().optional().describe('"me" (you), "user:<id>" or "agent:<id>"; null unassigns.'),
+        assignee: assignee.nullable().optional().describe(`${ASSIGNEE} null unassigns.`),
         priority: taskPriority.optional(),
         title: title.optional(),
         description: description.optional().describe(`The whole new description, in Markdown. ${NAME_ITEMS}`),
         labels: labels.optional().describe('Replaces the labels.'),
         due: date.nullable().optional().describe('YYYY-MM-DD; null clears it.'),
-        reviewer: reviewer.nullable().optional().describe('"user:<id>": who approves; null clears it.'),
+        reviewer: reviewer.nullable().optional().describe(`${REVIEWER} null clears it.`),
         design: design.nullable().optional().describe('The path of a design folder; null clears it.'),
         linkDesigns: designPaths.optional().describe("Designs to link to the task: their folders' paths. A design can be linked to many tasks."),
         unlinkDesigns: designPaths.optional().describe("Linked designs to unlink: their folders' paths."),
@@ -492,7 +498,7 @@ function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: R
     {
       title: 'Next task',
       description:
-        'The next task assigned to you: your task in progress, else your most urgent Todo. ' +
+        'The next task assigned to you: your task in progress, else your most urgent To do. ' +
         'Set its status to in_progress with update_task when you start, and to in_review when you are done.',
       inputSchema: { team: team.optional(), project: project.optional() },
       annotations: { readOnlyHint: true, openWorldHint: false },

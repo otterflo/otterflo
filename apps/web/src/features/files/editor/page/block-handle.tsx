@@ -8,8 +8,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components
 import { DragDropVerticalIcon, HugeiconsIcon, PlusSignIcon } from "@otterflo/ui/lib/icons";
 
 /*
- * A block's + and ⋮⋮ (W64), at its first line, 50px left of it: + adds a block below and opens
- * the "/" menu, ⋮⋮ selects the block and drags it somewhere else. List items get their own.
+ * A block's + and ⋮⋮, at its first line, 50px left of it: + adds a block below and opens
+ * the "/" menu, ⋮⋮ selects the block and drags it somewhere else. List items get their own, left of
+ * their bullet or number. They stand where the bar beside a change does (./changed-bars.tsx), and hide it on their line.
  */
 
 interface Target {
@@ -17,6 +18,8 @@ interface Target {
   node: PMNode;
   top: number;
   left: number;
+  /** The first line's height, which they fill. */
+  height: number;
   /** A list item's box, for its hover tint (W64's "Bullet / hover"). */
   item: { top: number; left: number; width: number; height: number } | null;
   /** A narrow page's margin: the ⋮⋮ alone (blocks are still added with / or Enter). */
@@ -60,21 +63,22 @@ export function BlockHandle({ editor, page }: { editor: Editor; page: RefObject<
       if (!(element instanceof HTMLElement)) return hide();
       const rect = element.getBoundingClientRect();
       const box = surface.getBoundingClientRect();
-      // Center the 22px handle on the block's first line.
+      // Beside the block's first line.
       const line = element.matches("li") ? (element.querySelector("p") ?? element) : element;
       const style = getComputedStyle(line);
       const lineHeight = Number.parseFloat(style.lineHeight) || 22;
       const padding = Number.parseFloat(style.paddingTop) || 0;
-      const top = rect.top - box.top + (line === element ? padding : line.getBoundingClientRect().top - rect.top + padding) + (lineHeight - 22) / 2;
+      const top = rect.top - box.top + (line === element ? padding : line.getBoundingClientRect().top - rect.top + padding);
       // A list item's own lines (not its nested list) get the hover tint.
-      const height = line === element ? rect.height : line.getBoundingClientRect().bottom - rect.top + padding;
-      const item = ITEM_TYPES.has(block.node.type.name)
-        ? { top: rect.top - box.top, left: rect.left - box.left - 6, width: rect.width + 12, height }
-        : null;
-      // A narrow page has 32 at the left: only the ⋮⋮ fits there, 24 left of the text.
-      const margin = rect.left - box.left;
-      const compact = margin < 50;
-      setTarget({ pos: block.pos, node: block.node, top, left: margin - (compact ? 24 : 50), item, compact });
+      const itemHeight = line === element ? rect.height : line.getBoundingClientRect().bottom - rect.top + padding;
+      const isItem = ITEM_TYPES.has(block.node.type.name);
+      const list = isItem ? element.parentElement : null;
+      const marker = list ? Number.parseFloat(getComputedStyle(list).paddingLeft) || 0 : 0;
+      const margin = rect.left - marker - box.left;
+      const item = isItem ? { top: rect.top - box.top, left: margin - 6, width: rect.width + marker + 12, height: itemHeight } : null;
+      // Beside a chat a page has too little at its left for both: only the ⋮⋮ is there, 24 left of the text.
+      const compact = content.left - box.left < 50;
+      setTarget({ pos: block.pos, node: block.node, top, left: margin - (compact ? 24 : 50), height: Math.max(22, lineHeight), item, compact });
     }
 
     surface.addEventListener("mousemove", onMove);
@@ -148,8 +152,8 @@ export function BlockHandle({ editor, page }: { editor: Editor; page: RefObject<
       <div
         ref={handle}
         contentEditable={false}
-        className="absolute z-10 flex items-center gap-0.5"
-        style={{ top: target.top, left: target.left }}
+        className="absolute z-10 flex items-center gap-0.5 bg-background"
+        style={{ top: target.top, left: target.left, height: target.height }}
       >
         {target.compact ? null : (
           <Tooltip>

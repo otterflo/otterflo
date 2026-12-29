@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LOOKUPS } from '@otterflo/lookups';
 import { planningRules, rulesForMode } from '../../../runs/lib/run-modes.js';
+import { RUN_MODES } from '../../../runs/lib/run-types.js';
 import { SCOPED_RUN_OFF } from '../../../runs/services/runs.service.js';
 import {
   ALLOW_BY_DEFAULT,
@@ -9,6 +10,7 @@ import {
   BUTTON_TOOLS,
   DECISION_TOOLS,
   defaultRule,
+  GITHUB_TOOLS,
   HELPER_TOOLS,
   LOOKUP_TOOLS,
   NO_ASK_TOOLS,
@@ -16,10 +18,12 @@ import {
   OWN_BRANCH_TOOLS,
   PLAN_KEEPS,
   planLocks,
+  PLUGIN_TOOLS,
   ruleForTool,
   ruleKeyOf,
   rulesTaken,
   settleNoAskTools,
+  SOURCE_TOOLS,
   stricterRule,
   TOOL_CATALOG,
   TOOL_GROUPS,
@@ -94,6 +98,7 @@ describe('tool groups for the agent rules page', () => {
       ['describe_plugin_api', 'Use plugins'],
       ['run_plugin_api', 'Use plugins'],
       ['get_plugin_result', 'Use plugins'],
+      ['change_plugin_rules', 'Use plugins'],
       ['list_routines', 'Routines'],
       ['create_routine', 'Routines'],
       ['update_routine', 'Routines'],
@@ -372,7 +377,7 @@ describe('tool groups for the agent rules page', () => {
   });
 
   it('takes only Ask or Off for use_secret: secrets in chats ask each time (contracts/secrets.md)', () => {
-    expect([...ASK_ONLY_TOOLS]).toEqual(['use_secret', 'delete_chat', 'merge_pull_request']);
+    expect([...ASK_ONLY_TOOLS]).toEqual(['use_secret', 'delete_chat', 'merge_pull_request', 'change_plugin_rules']);
     expect(rulesTaken('use_secret')).toEqual(['ask', 'off']);
     expect(defaultRule('use_secret', false)).toBe('ask');
     expect(ruleForTool('use_secret', {}, false)).toBe('ask');
@@ -394,6 +399,29 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('delete_chat', { delete_chat: 'off' }, false)).toBe('off');
     expect(toolsByGroup().find((tool) => tool.tool === 'delete_chat')).toMatchObject({ default: 'ask', takes: ['ask', 'off'] });
   });
+
+  it('takes only Ask or Off for change_plugin_rules: nothing opens the tool that opens rules (contracts/plugins.md, "Asked for in a chat")', () => {
+    expect(rulesTaken('change_plugin_rules')).toEqual(['ask', 'off']);
+    expect(ruleForTool('change_plugin_rules', {}, false)).toBe('ask');
+    expect(ruleForTool('change_plugin_rules', { '*': 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('change_plugin_rules', { change_plugin_rules: 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('change_plugin_rules', { change_plugin_rules: 'off' }, false)).toBe('off');
+    for (const mode of RUN_MODES) expect(ruleForTool('change_plugin_rules', rulesForMode(mode, {}), false), mode).toBe('ask');
+    expect(toolsByGroup().find((tool) => tool.tool === 'change_plugin_rules')).toMatchObject({ default: 'ask', takes: ['ask', 'off'] });
+    // Not while a run plans, and never for one kept to a folder or a file.
+    expect(planLocks('change_plugin_rules', false)).toBe(true);
+    expect(SCOPED_RUN_OFF.change_plugin_rules).toBe('off');
+  });
+
+  it('gives a run kept to one folder nothing that people connected: no app account, no database, no GitHub', () => {
+    for (const { tool } of [...PLUGIN_TOOLS, ...SOURCE_TOOLS, ...GITHUB_TOOLS]) expect(SCOPED_RUN_OFF[tool], tool).toBe('off');
+    for (const tool of ['run_plugin_api', 'get_plugin_result', 'query_source', 'design_bind_data', 'get_pull_request', 'open_pull_request', 'git_push', 'git_force_push']) {
+      expect(SCOPED_RUN_OFF[tool], tool).toBe('off');
+    }
+    // What it works with in its folder goes by the rules of the person it works for.
+    for (const tool of ['list_files', 'read_file', 'write_file', 'search_files', 'search', 'restore_version', 'read_document', 'shell']) expect(SCOPED_RUN_OFF, tool).not.toHaveProperty(tool);
+  });
+
   it("starts, reads, messages and stops agents by default (contracts/agent-swarms.md, \"The MCP tools\")", () => {
     const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, [tool.group.id, tool.default, tool.takes.join('/')]]));
     expect(shown.start_helpers).toEqual(['helpers', 'allowed', 'allowed/ask/off']);

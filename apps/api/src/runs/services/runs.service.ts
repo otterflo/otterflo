@@ -3,6 +3,7 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, type EntityManager, In, IsNull, LessThan, LessThanOrEqual, MoreThan, Raw, type Repository } from 'typeorm';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
 import { AgentSettingsService, fastModelFor, includedFastModel } from '../../agent-settings/services/agent-settings.service.js';
+import { withLateEnds } from '../../approvals/lib/late-ends.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { MY_FILES_NOTE } from '../../my-files/lib/my-files.js';
 import { SHARED_WITH_YOU_NOTE } from '../../person-shares/lib/person-shares.js';
@@ -33,6 +34,7 @@ import { SuspensionGate } from '../../workspaces/services/suspension-gate.servic
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import {
   canOpenPath,
+  forOwnRun,
   hiddenBy,
   hiddenChats,
   hiddenRoots,
@@ -41,6 +43,7 @@ import {
   newsHiddenBy,
   OPENS_EVERY_FOLDER,
   type Reader,
+  readerOfMessage,
   RunEventsView,
   SEES_EVERY_SOURCE,
   type SourceContext,
@@ -55,7 +58,10 @@ import { spendError } from '../../spend/lib/spend-errors.js';
 import { SLICE_CENTS } from '../../spend/lib/spend-types.js';
 import { LedgerService, type RunCharge } from '../../spend/services/ledger.service.js';
 import { ModelPricesService } from '../../spend/services/model-prices.service.js';
+import { ActionItemsService } from '../../sharing/services/action-items.service.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
+import { allFileChanges, readFileChanges } from '../../sharing/lib/file-changes.js';
+import { filesThatLeft, type LeftFiles, withoutLeft } from '../../sharing/lib/left-files.js';
 import type { SourceUse } from '../../sharing/lib/source-uses.js';
 import { ACCOUNT_USE_ROWS, hiddenAccounts, type PluginReader, taskRunsHiddenFrom } from '../../sharing/lib/plugin-uses.js';
 import { OwnAccountUsesService } from '../../sharing/services/own-account-uses.service.js';
@@ -77,14 +83,16 @@ import { RunFields } from './run-fields.js';
 import { type ContextRouting, RunRoutingService } from './run-routing.service.js';
 import { DEFAULT_EFFORT, type Effort, resolveEffort } from '../lib/effort.js';
 import { autoOnlyMessage, isAutoModel } from '../../model-providers/lib/routing-catalog.js';
-import { LOOKUP_TOOLS, ruleForTool, webToolRules } from '../../tool-rules/lib/tool-catalog.js';
+import { GITHUB_TOOLS, LOOKUP_TOOLS, PLUGIN_TOOLS, ruleForTool, SOURCE_TOOLS, webToolRules } from '../../tool-rules/lib/tool-catalog.js';
 import { askRules, cappedMode, macRules, modeRank, planningRules, runRules } from '../lib/run-modes.js';
 import { PLAN_FIRST_NOTE, PLAN_FIRST_NOT_HERE, PLAN_FIRST_NOT_HERE_REASON, PLAN_TOOL, planFirstRefusedAt } from '../../plans/lib/plan-words.js';
 import { ASK_NOTE, permissionModeFor } from '../lib/permission-mode.js';
 import { ChatFocusService } from '../../tasks/services/chat-focus.service.js';
 import { type ChatFocus, focusNote, type RunFocus } from '../../tasks/lib/chat-focus.js';
 import { RunStorageService } from './run-storage.service.js';
-import type { ActionDone } from '../lib/action-notices.js';
+import { type RunAbouts, RunAboutsService } from './run-abouts.service.js';
+import { RunPeopleWordsService } from './run-people-words.service.js';
+import { type ActionDone, type ActionItem, actionItemOf, itemKey } from '../lib/action-notices.js';
 import { runFailedLine } from '../lib/failure-reasons.js';
 import { toldEvents } from '../lib/run-event-data.js';
 import {
@@ -116,6 +124,7 @@ import { machineIdOf } from '../../machines/lib/anthropic-tokens.js';
 import { machineSecrets } from '../../machines/lib/machine-types.js';
 import { MachinesService } from '../../machines/services/machines.service.js';
 import { RunnerTargetsService } from '../../runners/services/runner-targets.service.js';
+import { HANDOFF_SENT_MESSAGES } from '../../run-locations/lib/handoff.js';
 import { type PlacementRecord, RunLocationsService } from '../../run-locations/services/run-locations.service.js';
 import { SandboxTimeService } from '../../sandbox-time/services/sandbox-time.service.js';
 import { RunnersService } from '../../runners/services/runners.service.js';
@@ -149,7 +158,9 @@ export interface RunView {
 
 /**
  * Tools a run kept to one folder (`writeScope`) never gets: they write elsewhere, or reach the web,
- * the built-in lookups included (contracts/lookups.md, "Rules": it spends nothing outside its folder).
+ * the built-in lookups included (contracts/lookups.md, "Rules": it spends nothing outside its folder),
+ * or what people connected: app accounts and custom plugins, databases and GitHub. Such a run reads
+ * a website anybody could have written something on (contracts/onboarding.md).
  */
 export const SCOPED_RUN_OFF: Record<string, ToolRuleValue> = {
   create_task: 'off',
@@ -159,7 +170,11 @@ export const SCOPED_RUN_OFF: Record<string, ToolRuleValue> = {
   webfetch: 'off',
   web_search: 'off',
   web_fetch: 'off',
-  ...Object.fromEntries(LOOKUP_TOOLS.map((tool) => [tool.tool, 'off' as ToolRuleValue])),
+  // A push goes to GitHub, and a design's live data comes from a database.
+  git_push: 'off',
+  git_force_push: 'off',
+  design_bind_data: 'off',
+  ...Object.fromEntries([...LOOKUP_TOOLS, ...PLUGIN_TOOLS, ...SOURCE_TOOLS, ...GITHUB_TOOLS].map(({ tool }) => [tool, 'off' as ToolRuleValue])),
 };
 
 /**
@@ -186,6 +201,7 @@ export const FIX_RUN_OFF: Record<string, ToolRuleValue> = {
 
 /** How often a long event stream reads its reader's access again, so access changes apply. */
 const READER_REFRESH_MS = 15_000;
+const NONE_LEFT: LeftFiles = new Map();
 
 /** How long a run's MCP token lives past its time budget: the agent can't fetch a new one mid-run. */
 const SANDBOX_TOKEN_HOURS = 24;
@@ -519,6 +535,11 @@ export class RunsService {
     // A chat's focus, its runs' context (contracts/agent-runs.md, "A chat's focus").
     private readonly chatFocus: ChatFocusService,
     private readonly runStorage: RunStorageService,
+    // What its messages are about, as its agent reads it (contracts/agent-runs.md, "What a message is about").
+    private readonly abouts: RunAboutsService,
+    private readonly peopleWords: RunPeopleWordsService,
+    // The names of the things without a file a run's lines are about, for who may open them (contracts/chat-sharing.md, "Hidden parts").
+    private readonly actionItems: ActionItemsService,
   ) {
     // A session counts as used when its run ends, too (its TTL runs from then).
     this.hooks.add((event) => this.sessions.touchRun(event.runId));
@@ -810,10 +831,14 @@ export class RunsService {
   async get(actor: Actor, runId: string): Promise<RunDto> {
     const { run, contentHidden, sharedChat, taskRun } = await this.findForActor(actor, runId);
     const placed = (await this.runLocations.fieldsFor([run])).get(run.id);
+    const left = contentHidden ? NONE_LEFT : await this.filesLeft(run.workspaceId, actor.userId, [run]);
+    const leftPaths = left.get(run.id);
     const dto: RunDto = {
-      ...toRunDto(run, await this.personName(run, actor), { contentHidden }),
+      ...withoutLeft(toRunDto(run, await this.personName(run, actor), { contentHidden }), left),
       ...(contentHidden ? withoutWork(placed) : placed),
       ...(await this.fields.for([run], actor)).get(run.id),
+      // A task's run writes in its task's folder only, so whoever sees the run may see all of it but what has left since. A chat's is read for each reader, below.
+      fileChanges: contentHidden || sharedChat ? null : allFileChanges(run.fileChanges && { ...run.fileChanges, files: run.fileChanges.files.filter((file) => !leftPaths?.has(file.path)) }),
     };
     if (this.sandboxTime.on) dto.usage = { ...dto.usage, sandboxSeconds: run.runnerId ? null : ((await this.sandboxTime.runSeconds([run.id])).get(run.id) ?? 0) };
     if (taskRun) {
@@ -827,12 +852,23 @@ export class RunsService {
     // Who it waits for, as its events name them to this reader; its own person sees them all, as in GET /v1/runs/:runId/helpers.
     if (dto.helpersWait && run.startedBy !== actor.userId) dto.helpersWait = { ...dto.helpersWait, helpers: view.helpersFor(dto.helpersWait.helpers) };
     // The repos whose changes a move left behind: those in folders this reader can open.
-    const left = placed?.fallback?.notPushed;
-    if (left?.length) {
+    const unpushed = placed?.fallback?.notPushed;
+    if (unpushed?.length) {
       const folders = new Map((await readMountEntries(this.dataSource, run.workspaceId)).map((mount) => [mount.id, mount.rootId]));
-      Object.assign(dto, { fallback: { ...placed!.fallback, notPushed: left.filter((repo) => view.opensRepoIn(folders.get(repo.mountId))) } });
+      Object.assign(dto, { fallback: { ...placed!.fallback, notPushed: unpushed.filter((repo) => view.opensRepoIn(folders.get(repo.mountId))) } });
     }
-    return view.run(dto);
+    const reader = await this.shareRoots.reader(run.workspaceId, actor.userId, undefined, run.chatId);
+    // Its own person reads all it did with private files, as `view` lets them.
+    const as = run.startedBy === actor.userId ? forOwnRun(reader) : reader;
+    const fileChanges = await readFileChanges((sql, params) => this.dataSource.query(sql, params), run.workspaceId, run.fileChanges, as);
+    return { ...view.run(dto), fileChanges };
+  }
+
+  /** Which of the files these runs changed have left since, for one reader (sharing/lib/left-files.ts). */
+  private async filesLeft(workspaceId: string, userId: string, runs: readonly Run[]): Promise<LeftFiles> {
+    if (runs.every((run) => run.startedBy === userId || !run.fileChanges)) return NONE_LEFT;
+    const reader = await this.shareRoots.reader(workspaceId, userId);
+    return filesThatLeft((sql, params) => this.dataSource.query(sql, params), workspaceId, userId, (rootId) => reader.canOpen(rootId), runs);
   }
 
   /**
@@ -843,17 +879,42 @@ export class RunsService {
    */
   async eventsFor(run: Run, userId: string, since: number, stillReads?: () => Promise<unknown>): Promise<(event: StoredRunEvent) => Promise<StoredRunEvent>> {
     const view = await this.readerView(run, userId, since);
+    // What the run's lines are about, by name as this reader may see it now; null when they may not.
+    const names = new Map<string, string | null>();
     let readAt = Date.now();
     return async (event) => {
       if (Date.now() - readAt > READER_REFRESH_MS) {
         readAt = Date.now();
+        names.clear();
         // A run is its own person's to read as long as it goes.
         if (run.startedBy !== userId) await stillReads?.();
         if (isTaskRun(run)) view.setReader(OPENS_EVERY_FOLDER, SEES_EVERY_SOURCE, await this.pluginUses.taskReader(run.workspaceId, userId, run.startedBy));
         else view.setReader(await this.shareRoots.reader(run.workspaceId, userId, undefined, run.chatId), await this.sourceContext(run, userId), await this.pluginUses.reader(run.workspaceId, userId));
+        await this.readChats(run, userId, view);
       }
-      return view.view(event);
+      const item = event.type === 'action.done' ? actionItemOf(event.data) : null;
+      if (item && !names.has(itemKey(item))) await this.readItemNames(run, userId, item, names);
+      const shown = view.view(event, item && names.get(itemKey(item)));
+      // It may have been given words of another chat: whether the reader reads that one, before the next event.
+      if (event.type === 'recall.used') await this.readChats(run, userId, view);
+      return shown;
     };
+  }
+
+  /** Tells a view which of the chats its run was given words of the reader can read now. A task run hides none from its readers. */
+  private async readChats(run: Run, userId: string, view: RunEventsView): Promise<void> {
+    view.setReadableChats(isTaskRun(run) ? 'all' : await readableChats((sql, params) => this.dataSource.query(sql, params), run.workspaceId, userId, view.chatsUsed()));
+  }
+
+  /** Reads, in one look, the names of `item` and of all the run's lines are about so far, as one reader may see them. */
+  private async readItemNames(run: Run, userId: string, item: ActionItem, names: Map<string, string | null>): Promise<void> {
+    const lines: Array<{ data: Record<string, unknown> }> = await this.dataSource.query(
+      `SELECT DISTINCT jsonb_build_object('tool', "data" -> 'tool', 'item', "data" -> 'item') AS "data" FROM "run_events" WHERE "run_id" = $1 AND "type" = 'action.done' AND "data" -> 'item' IS NOT NULL`,
+      [run.id],
+    );
+    const items = [item, ...lines.flatMap((line) => actionItemOf(line.data) ?? [])];
+    const found = await this.actionItems.names(items, { workspaceId: run.workspaceId, userId });
+    for (const key of items.map(itemKey)) names.set(key, found.get(key) ?? null);
   }
 
   /** Whether someone who reads a run may have what its later turns were asked, as they would read it in its events now (hidden-parts.ts). */
@@ -902,7 +963,7 @@ export class RunsService {
             // `view.roots`: what its workspace view touched (contracts/chat-sharing.md, "The workspace view").
             // `plugin.used`: the app accounts its calls picked (contracts/chat-sharing.md, "Plugins").
             // `run.woken`: what the agents it started used, carried in their results (contracts/chat-sharing.md, "Hidden parts").
-            // `recall.used`: what its recall returned (contracts/memory.md, "Hidden parts").
+            // `recall.used`: what its recall returned (contracts/memory.md, "Hidden parts"), and what its messages are about.
             // `helper.*`: where the tasks of the agents it started are, for whom it waits for (contracts/agent-swarms.md, "Who sees a helper").
             where: {
               runId: run.id,
@@ -925,8 +986,20 @@ export class RunsService {
         : Promise.resolve([]),
     ]);
     const view = new RunEventsView(reader, personRoots, sources, plugins, run.startedBy === userId);
+    view.useChats(await this.chatsFromStart(run.id));
+    view.leaveOut((await this.filesLeft(run.workspaceId, userId, [run])).get(run.id));
     for (const row of rows) view.view({ runId: row.runId, seq: row.seq, type: row.type, data: row.data });
+    await this.readChats(run, userId, view);
     return view;
+  }
+
+  /**
+   * The chats a run was given words of before its first event, which its events don't say: what the
+   * run it carries on was given (contracts/chat-sharing.md, "Moved runs").
+   */
+  private async chatsFromStart(runId: string): Promise<string[]> {
+    const rows: Array<{ chat: string }> = await this.dataSource.query(`SELECT DISTINCT unnest("chats") AS "chat" FROM "run_roots" WHERE "run_id" = $1 AND "seq" <= ${MAP_ROOTS_SEQ}`, [runId]);
+    return rows.map((row) => row.chat);
   }
 
   /** What a reader's view of a chat run needs of data sources: the rules now, its person's sources now, and its calls. */
@@ -1023,12 +1096,13 @@ export class RunsService {
     const hidden = await taskRunsHiddenFrom((sql, params) => this.dataSource.query(sql, params), actor.userId, rows);
     const placed = await this.runLocations.fieldsFor(rows);
     const extra = await this.fields.for(rows, actor);
+    const left = await this.filesLeft(workspaceId, actor.userId, rows.filter((row) => row.kind !== 'chat'));
     const seconds = this.sandboxTime.on ? await this.sandboxTime.runSeconds(rows.map((row) => row.id)) : null;
     return rows.map((row) => {
       const contentHidden = row.kind === 'chat' && row.startedBy !== actor.userId;
       const dto = {
         ...(contentHidden ? withoutWork(placed.get(row.id)) : placed.get(row.id)),
-        ...toRunDto(row, names.get(row.startedBy) ?? row.startedBy, { contentHidden }),
+        ...withoutLeft(toRunDto(row, names.get(row.startedBy) ?? row.startedBy, { contentHidden }), left),
         ...extra.get(row.id),
       };
       if (seconds) dto.usage = { ...dto.usage, sandboxSeconds: row.runnerId ? null : (seconds.get(row.id) ?? 0) };
@@ -1223,10 +1297,11 @@ export class RunsService {
     return (result.affected ?? 0) > 0;
   }
 
-  /** Stored events after `afterSeq`, oldest first. */
+  /** Stored events after `afterSeq`, oldest first, with how each card ended that did so once the run was over (approvals/lib/late-ends.ts). */
   async eventsAfter(runId: string, afterSeq: number): Promise<StoredRunEvent[]> {
     const rows = await this.events.find({ where: { runId, seq: MoreThan(afterSeq) }, order: { seq: 'ASC' }, take: REPLAY_PAGE });
-    return rows.map((row) => ({ runId: row.runId, seq: row.seq, type: row.type, data: row.data }));
+    const events = rows.map((row) => ({ runId: row.runId, seq: row.seq, type: row.type, data: row.data }));
+    return withLateEnds((sql, params) => this.dataSource.query(sql, params), runId, events);
   }
 
   async hasEnded(runId: string): Promise<boolean> {
@@ -1256,15 +1331,20 @@ export class RunsService {
     ]);
     if (!user || !workspace) throw notFound('Run not found.');
     if (!(await this.access.isMember(run.workspaceId, run.startedBy))) {
-      throw forbidden(`${user.name || user.email} is no longer a member of this workspace, so the run can't act for them.`);
+      // Kept as the run's error, which others read: never an email.
+      throw forbidden(`${user.name?.trim() || 'The person this run works for'} is no longer a member of this workspace, so the run can't act for them.`);
     }
     const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
     const personName = displayName(actor);
     // A run on the person's cloud machine: Claude Code on their own plan, with no key, model route or money of Otterflo's.
     const machineId = machineIdOf(run.sandbox);
+    // What its messages are about, first: a file attached for that is told only when the run can open it.
+    const abouts = this.abouts.for(run, actor);
+    const started = await this.startedWith(run);
+    const about = await abouts.own([...started, ...(await this.sentBefore(run))]);
     const [attached, history, model, rules, folder, fastModel, prices, spend, session, focus] = await Promise.all([
-      this.attachedFiles(run, actor),
-      run.kind === 'chat' && run.chatId ? this.historyFor(run) : Promise.resolve([]),
+      this.attachedFiles(run, actor, started.filter((message) => message.id === run.messageId || message.startedRunId === run.id), about.files),
+      run.kind === 'chat' && run.chatId ? this.historyFor(run, abouts) : Promise.resolve([]),
       // A remote runner gets no key: the saved one isn't even opened for it. Nor does a cloud machine's run.
       remote || machineId ? Promise.resolve(remoteModel(run.model)) : this.providers.credentialsFor(run.workspaceId, run.model),
       this.rulesFor(run),
@@ -1315,11 +1395,14 @@ export class RunsService {
       agent: { id: run.agent.id, name: run.agent.name },
       ttlSeconds,
     });
-    // The run's own words, then Otterflo's: the attached files, and for a coding agent's run with
-    // posts, that it posts (contracts/agent-runs.md, "Posts and the session").
+    // The run's own words, then Otterflo's: the attached files, what its messages are about, what
+    // people wrote to each other before them, and for a coding agent's run with posts, that it posts
+    // (contracts/agent-runs.md, "Posts and the session").
+    const lines = [...about.lines, ...(await this.peopleWords.forStart(run, abouts))];
     const parts = instructionParts(
       run,
       attached.map((file) => file.path),
+      lines,
     );
     // Their own files, when they let the run reach them (contracts/product-api.md, "Runs and My files").
     if (run.myFiles && run.kind === 'chat') {
@@ -1336,7 +1419,7 @@ export class RunsService {
     if (focus) parts.notes.push(focusNote(focus));
     const extras = await this.contextParts.for(run, { remote });
     // A woken lead's earlier turns follow its chat's messages (contracts/agent-swarms.md, "Runner protocol").
-    const fullHistory = await this.contextParts.history(run, history);
+    const fullHistory = await this.contextParts.history(run, history, lines);
     // Other modules' lines: the repos a chat run didn't get (contracts/github.md, "Chats").
     parts.notes.push(...(await this.contextParts.notes(run, { remote })));
     return {
@@ -1373,7 +1456,7 @@ export class RunsService {
       machine: machineId ? { id: machineId } : null,
       // A chat's focus, whose folder the instruction names (contracts/agent-runs.md, "A chat's focus").
       focus: focus ? { kind: focus.kind, id: focus.id, name: focus.name, path: focus.path, teamId: focus.teamId } : null,
-      messages: await this.queuedMessages(run),
+      messages: await this.queuedMessages(run, abouts),
     };
   }
 
@@ -1386,23 +1469,37 @@ export class RunsService {
   /**
    * A person's message sent while the run works, as its runner hears it (contracts/agent-runs.md,
    * "Messages while a run works"): its words, then a line naming the files attached to it that the
-   * run's person can open, as a run's instruction names its own.
+   * run's person can open, one for what it is about, as a run's instruction has its own, and what
+   * people wrote to each other since the run last heard from the chat.
    */
-  async messageForRunner(run: Run, message: ChatMessage): Promise<RunMessageControl> {
+  async messageForRunner(run: Run, message: ChatMessage, reading?: RunAbouts): Promise<RunMessageControl> {
     let paths: string[] = [];
-    if (message.attachments?.length) {
-      const user = await this.users.findOneBy({ id: run.startedBy });
-      if (user) {
-        const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
-        paths = (await this.attachedFiles(run, actor, message)).map((file) => file.path);
-      }
+    let lines: string[] = [];
+    const user = await this.users.findOneBy({ id: run.startedBy });
+    if (user) {
+      const actor: Actor = { userId: user.id, name: user.name, email: user.email, image: user.image, apiKey: null, activeWorkspaceId: run.workspaceId };
+      const abouts = reading ?? this.abouts.for(run, actor);
+      const about = await abouts.own([message]);
+      if (message.attachments?.length) paths = (await this.attachedFiles(run, actor, [message], about.files, { sent: true })).map((file) => file.path);
+      lines = [...about.lines, ...(await this.peopleWords.forMessage(run, message, abouts))];
     }
     return {
       messageId: message.id,
-      text: instructionOf(instructionParts({ ...run, instruction: message.content, posts: false }, paths)),
+      text: instructionOf(instructionParts({ ...run, instruction: message.content, posts: false }, paths, lines)),
       name: message.authorName,
       delivery: message.delivery ?? 'follow_up',
     };
+  }
+
+  /**
+   * A message that wakes a lead waiting for its agents, as the lead reads it (contracts/agent-swarms.md,
+   * "Waiting and waking"): its words, then the line for what it is about, and what people wrote to
+   * each other while the lead worked and waited.
+   */
+  async wakingWords(run: Run, actor: Actor, message: ChatMessage): Promise<string> {
+    const abouts = this.abouts.for(run, actor);
+    const { lines } = await abouts.own([message]);
+    return instructionOf({ text: message.content, notes: [...lines, ...(await this.peopleWords.forMessage(run, message, abouts))] });
   }
 
   /**
@@ -1427,8 +1524,8 @@ export class RunsService {
    * A message tells a run at work, or one that wakes with it, of something in these folders: they count as used from here
    * on, as what a recall returned does. So do the data sources and app accounts behind a card's answer (`more`).
    */
-  async tellOf(runId: string, roots: readonly string[], more: { sources?: readonly string[] | null; accounts?: readonly string[] | null } = {}): Promise<void> {
-    for (const { type, data } of toldEvents(roots, more.sources ?? [], more.accounts ?? [])) await this.streams.appendEvent(runId, type, data);
+  async tellOf(runId: string, roots: readonly string[], more: { sources?: readonly string[] | null; accounts?: readonly string[] | null; chats?: readonly string[] | null } = {}): Promise<void> {
+    for (const { type, data } of toldEvents(roots, more.sources ?? [], more.accounts ?? [], more.chats ?? [])) await this.streams.appendEvent(runId, type, data);
   }
 
   /**
@@ -1471,10 +1568,10 @@ export class RunsService {
   }
 
   /** The run's messages its agent doesn't have yet, oldest first, for its context. */
-  private async queuedMessages(run: Run): Promise<RunMessageControl[]> {
+  private async queuedMessages(run: Run, abouts: RunAbouts): Promise<RunMessageControl[]> {
     if (run.kind !== 'chat' || !run.chatId) return [];
     const queued = await this.messages.find({ where: { chatId: run.chatId, runId: run.id, deliveryState: 'queued' }, order: { createdAt: 'ASC', id: 'ASC' }, take: 50 });
-    return Promise.all(queued.map((message) => this.messageForRunner(run, message)));
+    return Promise.all(queued.map((message) => this.messageForRunner(run, message, abouts)));
   }
 
   /**
@@ -1664,24 +1761,52 @@ export class RunsService {
     return rows[0]!;
   }
 
-  /** The files attached to the run's chat message, that the run's person can still open. */
-  private async attachedFiles(run: Run, actor: Actor, sent?: ChatMessage): Promise<RunAttachment[]> {
-    // The run's message, and the messages a held batch started it with (contracts/agent-runs.md,
-    // "Messages while a run works"), or one message sent to it while it works.
-    const started = sent ? [] : await this.messages.find({ where: { startedRunId: run.id }, order: { createdAt: 'ASC', id: 'ASC' } });
-    const first = sent ?? (run.messageId ? await this.messages.findOneBy({ id: run.messageId }) : null);
-    const messages = [...(first ? [first] : []), ...started.filter((message) => message.id !== first?.id)];
-    const attachments = messages.flatMap((message) => message.attachments ?? []);
+  /**
+   * The messages a run started with: its own, then the rest of a held batch (contracts/agent-runs.md,
+   * "Messages while a run works"). A run a move carried on has its batch by the run that started with it.
+   */
+  private async startedWith(run: Run): Promise<ChatMessage[]> {
+    const first = run.messageId ? await this.messages.findOneBy({ id: run.messageId }) : null;
+    const started = await this.messages.find({ where: { startedRunId: In([run.id, ...(first?.startedRunId ? [first.startedRunId] : [])]) }, order: { createdAt: 'ASC', id: 'ASC' } });
+    return [...(first ? [first] : []), ...started.filter((message) => message.id !== first?.id)];
+  }
+
+  /**
+   * What people sent the runs this one carries on while those worked, and they had, oldest first: a
+   * move's note repeats the words of these (run-locations/lib/handoff.ts), and alone they would read
+   * as about what the first message is about. The runs a move made answer the same message.
+   */
+  private async sentBefore(run: Run): Promise<ChatMessage[]> {
+    if (!run.chatId || !run.messageId) return [];
+    const newest = await this.messages
+      .createQueryBuilder('m')
+      .where(`m."run_id" IN (SELECT r."id" FROM "runs" r WHERE r."chat_id" = :chatId AND r."message_id" = :messageId AND r."id" <> :runId)`)
+      .andWhere(`m."delivery_state" = 'delivered' AND m."started_run_id" IS NULL`)
+      .setParameters({ chatId: run.chatId, messageId: run.messageId, runId: run.id })
+      .orderBy('m.createdAt', 'DESC')
+      .addOrderBy('m.id', 'DESC')
+      .limit(HANDOFF_SENT_MESSAGES)
+      .getMany();
+    return newest.reverse();
+  }
+
+  /**
+   * The files attached to these messages of the run's, that its person can still open. `about`: the
+   * files the messages are about, looked up already; one attached only for that is left out when
+   * the run can't open it. `sent`: the message came while the run works.
+   */
+  private async attachedFiles(run: Run, actor: Actor, messages: readonly ChatMessage[], about: ReadonlyMap<string, StorageNode>, { sent = false } = {}): Promise<RunAttachment[]> {
+    const attachments = messages.flatMap((message) => message.attachments ?? []).filter((attachment) => !attachment.about || about.has(attachment.nodeId));
     const nodeIds = [...new Set(attachments.map((attachment) => attachment.nodeId).filter(isUuid))];
     if (!nodeIds.length) return [];
     let files: StorageNode[];
     try {
       // With the run named, the token also reaches the chat's own files (pasted and dropped ones:
       // contracts/access-token.md, "Run tokens"), so those are attached like any file.
-      const { token } = await this.storageAccess.issue(actor, run.workspaceId, undefined, { runId: run.id });
+      const token = nodeIds.some((nodeId) => !about.has(nodeId)) ? (await this.storageAccess.issue(actor, run.workspaceId, undefined, { runId: run.id })).token : null;
       const found = await Promise.all(
         nodeIds.map((nodeId) =>
-          storageJson<StorageNode>(this.storageUrl, `/v1/nodes/${idSegment(nodeId)}`, { token }).then(
+          Promise.resolve(about.get(nodeId) ?? storageJson<StorageNode>(this.storageUrl, `/v1/nodes/${idSegment(nodeId)}`, { token: token! })).then(
             (node) => (node.path ? node : null),
             () => null,
           ),
@@ -1693,9 +1818,10 @@ export class RunsService {
       return [];
     }
     // The agent is told to read them, so their folders count as used from there on, as the map's do
-    // (contracts/chat-sharing.md, "Hidden parts"). The chat's own files hide nothing: every reader opens them.
-    const chatFiles = new Set(attachments.filter((attachment) => attachment.chatFile).map((attachment) => attachment.nodeId));
-    const told = files.filter((file) => !chatFiles.has(file.id));
+    // (contracts/chat-sharing.md, "Hidden parts"). The chat's own files hide nothing: every reader
+    // opens them. One the message is about is counted where that is told.
+    const uncounted = new Set(attachments.filter((attachment) => attachment.chatFile || attachment.about).map((attachment) => attachment.nodeId));
+    const told = files.filter((file) => !uncounted.has(file.id));
     if (run.kind === 'chat' && told.length) {
       const [reader, mine] = await Promise.all([this.shareRoots.reader(run.workspaceId, run.startedBy, undefined, run.chatId), this.shareRoots.myFilesOfRun(run)]);
       // One someone else shared with the person counts as the person's own: no other reader opens those.
@@ -1713,24 +1839,29 @@ export class RunsService {
   /**
    * The summaries of the chat's earlier runs with posts that ended before `before`, newest first,
    * as `history` entries: what each said it did and the files it changed. Only those the run's
-   * person may read: a run that used a folder they can't open, or looked at a data source, is
-   * left out (its summary may carry what it read), and changed files they can't open are too.
+   * person may read: a run that used a folder they can't open, looked at a data source, or was given
+   * words of a chat they can't read is left out (its summary may carry what it read), and changed
+   * files they can't open are too.
+   * `alone`: as in `historyFor`.
    */
-  private async runSummaries(run: Run, before: Date, reader: Reader, plugins: PluginReader): Promise<RunSummaryEntry[]> {
+  private async runSummaries(run: Run, before: Date, reader: Reader, alone: boolean, plugins: PluginReader): Promise<RunSummaryEntry[]> {
     const rows: Array<{
       agent: { name?: string };
+      started_by: string;
       summary: string | null;
       changed_files: string[] | null;
       finished_at: Date;
       roots: string[];
       looked: boolean;
       accounts: string[];
+      chats: string[];
     }> =
       await this.dataSource.query(
-        `SELECT r."agent", r."summary", r."changed_files", r."finished_at",
+        `SELECT r."agent", r."started_by", r."summary", r."changed_files", r."finished_at",
            COALESCE((SELECT array_agg(DISTINCT u."root") FROM "run_roots" rr, unnest(rr."roots") AS u("root") WHERE rr."run_id" = r."id"), '{}') AS "roots",
            COALESCE((SELECT array_agg(DISTINCT p."account") FROM "run_roots" rr, unnest(rr."plugins") AS p("account")
              WHERE rr."run_id" = r."id" AND ${ACCOUNT_USE_ROWS}), '{}') AS "accounts",
+           COALESCE((SELECT array_agg(DISTINCT c."chat") FROM "run_roots" rr, unnest(rr."chats") AS c("chat") WHERE rr."run_id" = r."id"), '{}') AS "chats",
            (EXISTS (SELECT 1 FROM "run_roots" rr WHERE rr."run_id" = r."id" AND cardinality(rr."sources") > 0)
              OR EXISTS (SELECT 1 FROM "run_source_calls" c WHERE c."run_id" = r."id")) AS "looked"
          FROM "runs" r
@@ -1738,18 +1869,21 @@ export class RunsService {
          ORDER BY r."finished_at" DESC LIMIT $4`,
         [run.chatId, before, run.id, HISTORY_MESSAGES],
       );
+    const readable = await readableChats((sql, params) => this.dataSource.query(sql, params), run.workspaceId, run.startedBy, rows.flatMap((row) => row.chats ?? []));
     const entries: RunSummaryEntry[] = [];
     for (const row of rows) {
-      if (row.looked || hiddenRoots(row.roots ?? [], reader).length || hiddenAccounts(row.accounts ?? [], plugins).length) continue;
+      const roots = row.roots ?? [];
+      const as = alone && row.started_by === run.startedBy ? forOwnRun(reader) : reader;
+      if (row.looked || hiddenRoots(roots, as).length || hiddenAccounts(row.accounts ?? [], plugins).length || hiddenChats(row.chats, readable).length) continue;
       const name = row.agent?.name || 'The agent';
       const changed = (row.changed_files ?? []).filter((path) => canOpenPath(path, reader));
       const content = runSummaryLine(name, row.summary, changed);
-      if (content) entries.push({ at: new Date(row.finished_at), entry: { role: 'assistant', content, name } });
+      if (content) entries.push({ at: new Date(row.finished_at), roots, entry: { role: 'assistant', content, name } });
     }
     return entries;
   }
 
-  private async historyFor(run: Run): Promise<HistoryMessage[]> {
+  private async historyFor(run: Run, abouts: RunAbouts): Promise<HistoryMessage[]> {
     const start = run.messageId ? await this.messages.findOneBy({ id: run.messageId }) : null;
     const before = start?.createdAt ?? run.createdAt;
     const rows = await this.messages.find({
@@ -1782,33 +1916,54 @@ export class RunsService {
       return legacy.get(userId)!;
     };
     const chats = await readableChats((sql, params) => this.dataSource.query(sql, params), run.workspaceId, run.startedBy, rows.flatMap((row) => row.sourceChats ?? []));
+    // In a chat nobody else reads, what their own runs said with a file somebody shared with them goes on too (`forOwnRun`).
+    // This run may say it again, so it counts as having used all those did (`carried`). Where others read the chat it stays
+    // left out: with it, everything this run says would be hidden from them.
+    const alone = !(await this.ownAccounts.chatShared(run.chatId!, run.startedBy));
     // Earlier runs with posts give their summaries, after their posts (contracts/agent-runs.md).
-    const summaries = await this.runSummaries(run, before, reader, plugins);
+    const summaries = await this.runSummaries(run, before, reader, alone, plugins);
+    // What the last messages were about, so a later "make it shorter" still has its "it" (contracts/agent-runs.md, "What a message is about").
+    const about = await abouts.earlier(rows.filter((row) => row.id !== run.messageId));
     const history: HistoryMessage[] = [];
+    const carried = new Set<string>();
+    const give = (entry: HistoryMessage, roots: readonly string[]) => {
+      if (hiddenRoots(roots, reader).length) for (const root of roots) carried.add(root);
+      history.push(entry);
+    };
     let chars = 0;
     for (const row of rows) {
-      while (summaries.length && summaries[0]!.at > row.createdAt) history.push(summaries.shift()!.entry);
+      while (summaries.length && summaries[0]!.at > row.createdAt) {
+        const { entry, roots } = summaries.shift()!;
+        give(entry, roots);
+      }
       if (row.id === run.messageId) continue;
+      let roots: readonly string[] = [];
       if (row.role === 'assistant') {
-        const roots = messageRoots(row.sourceRoots, row.sourceRoots ? [] : await personRoots(row.authorUserId));
+        roots = messageRoots(row.sourceRoots, row.sourceRoots ? [] : await personRoots(row.authorUserId));
         const uses = messageUses(row.sourceUses, row.sourceUses ? [] : await personSources(row.authorUserId));
-        if (hiddenBy(roots, uses, reader, sourceReader, { accounts: row.pluginUses ?? [], reader: plugins })) continue;
+        const as = alone ? readerOfMessage(row, reader, run.startedBy) : reader;
+        if (hiddenBy(roots, uses, as, sourceReader, { accounts: row.pluginUses ?? [], reader: plugins })) continue;
         // An answer opened as a chat that quoted a chat the run's person can't read now.
         if (hiddenChats(row.sourceChats, chats).length) continue;
       }
       // A routine's or GitHub's news, or words Otterflo wrote in someone's name, that the run's person can't see in the chat.
-      if (newsHiddenBy(row, unplacedNews(row) ? await personRoots(row.authorUserId) : [], reader, sourceReader, plugins)) continue;
+      if (newsHiddenBy(row, unplacedNews(row) ? await personRoots(row.authorUserId) : [], reader, sourceReader, plugins, chats)) continue;
       const said = row.content.length > MESSAGE_CHARS ? `${row.content.slice(0, MESSAGE_CHARS)}…` : row.content;
       // An agent's report is that agent's own words: quoted, so none of it reads as the person's or this agent's.
-      const content = row.source === 'report' ? reportInHistory(row.report?.helper ?? 'An agent', said) : said;
+      const words = row.source === 'report' ? reportInHistory(row.report?.helper ?? 'An agent', said) : said;
+      const content = about.has(row.id) ? `${words}\n\n${about.get(row.id)}` : words;
       chars += content.length;
       if (chars > HISTORY_CHARS) break;
-      history.push({
-        role: row.role === 'assistant' ? 'assistant' : 'user',
-        content,
-        name: row.role === 'assistant' && row.authorAgent ? row.authorAgent.name : row.authorName,
-      });
+      give(
+        {
+          role: row.role === 'assistant' ? 'assistant' : 'user',
+          content,
+          name: row.role === 'assistant' && row.authorAgent ? row.authorAgent.name : row.authorName,
+        },
+        roots,
+      );
     }
+    await this.recordUsedAtStart(run.id, { roots: [...carried] });
     return history.reverse();
   }
 }
@@ -1821,6 +1976,8 @@ export function reportInHistory(helper: string, text: string): string {
 /** Placed by `RunsService.runSummaries` below. */
 interface RunSummaryEntry {
   at: Date;
+  /** The share roots its run used. */
+  roots: string[];
   entry: HistoryMessage;
 }
 

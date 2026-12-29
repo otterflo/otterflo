@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
-import { approvalKeyDecision, cardsStanding, composerKeyAction, mayAnswerCard, READ_FIRST_MS, STOP_SHORTCUT, UPLOAD_SHORTCUT } from "../keys";
+import { EMAIL_CARD } from "@/features/plugins/__tests__/fixtures";
+import { approvalKeyDecision, boxKeyAction, cardsStanding, chatKeyDecision, composerKeyAction, mayAnswerCard, READ_FIRST_MS, STOP_SHORTCUT, UPLOAD_SHORTCUT, type ChatKeyContext } from "../keys";
+import type { Approval } from "../run-types";
 
 type Key = Partial<Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "repeat" | "keyCode">> & { key: string; code?: string; isComposing?: boolean };
 
@@ -15,6 +17,17 @@ const press = ({ key, code, ...mods }: Key) => ({
 });
 
 const outside = { inApprovalCard: false, fieldText: null, platform: "mac" as const };
+
+/** An element as the rules read it: its tag, what is around it, its attributes, and what is written in it. */
+const element = (tagName: string, { inside = [], attributes = [], value }: { inside?: string[]; attributes?: string[]; value?: string } = {}) =>
+  ({
+    tagName,
+    type: "text",
+    value,
+    isContentEditable: false,
+    closest: (selector: string) => (inside.includes(selector) ? {} : null),
+    hasAttribute: (name: string) => attributes.includes(name),
+  }) as unknown as Element;
 
 describe("approval keys from the chat panel", () => {
   it("answers ⌘↵ with Allow once and ⌥⌘↵ with Always allow", () => {
@@ -131,15 +144,6 @@ describe("a key that wasn't pressed for the card", () => {
   });
 
   it("comes from a dialog or a menu, a field of its own, or a link", () => {
-    /** An element as the rule reads it: its tag, what is around it, and its attributes. */
-    const element = (tagName: string, { inside = [], attributes = [] }: { inside?: string[]; attributes?: string[] } = {}) =>
-      ({
-        tagName,
-        type: "text",
-        isContentEditable: false,
-        closest: (selector: string) => (inside.includes(selector) ? {} : null),
-        hasAttribute: (name: string) => attributes.includes(name),
-      }) as unknown as Element;
     const search = element("INPUT");
     const chat = { contains: (node: unknown) => node !== search } as unknown as Element;
 
@@ -152,6 +156,84 @@ describe("a key that wasn't pressed for the card", () => {
     expect(mayAnswerCard(element("INPUT"), chat)).toBe(false);
     // ⌘↵ on a link opens it in a new tab.
     expect(mayAnswerCard(element("A", { inside: ["a[href]"] }), chat)).toBe(false);
+  });
+});
+
+describe("a key pressed in the chat, and the card that waits there", () => {
+  const card = (more: Partial<Approval> = {}): Approval => ({
+    id: "approval-1",
+    runId: "run-1",
+    tool: "shell",
+    title: "Run a command",
+    details: "Otterflo wants to run a command in its sandbox.",
+    input: { command: "pnpm test" },
+    requestedFor: { userId: "user-1", name: "Alex Morgan" },
+    createdAt: "2026-11-23T10:00:00.000Z",
+    status: "pending",
+    decision: null,
+    message: null,
+    decidedAt: null,
+    expiresAt: null,
+    ...more,
+  });
+  const yes = { key: "Enter", metaKey: true };
+  const always = { ...yes, altKey: true };
+  const no = { key: "Backspace", metaKey: true };
+  const chat = { contains: () => true } as unknown as Element;
+  const box = element("TEXTAREA", { attributes: ["data-message-box"], value: "" });
+  /** Pressed in the empty message box, five seconds after the card came, unless `more` says otherwise. */
+  const answer = (key: Key, approval: Approval, more: Partial<ChatKeyContext> = {}) =>
+    chatKeyDecision(
+      { ...press(key), timeStamp: 6_000 },
+      { approval, run: null, target: box, chat, platform: "mac", writing: { now: false, until: 0 }, standing: { ids: "approval-1", since: 1_000 }, ...more },
+    );
+
+  it("answers what the agent does in its own sandbox", () => {
+    for (const target of [box, element("SECTION"), element("BUTTON")]) {
+      expect(answer(yes, card(), { target })).toBe("allow_once");
+      expect(answer(always, card(), { target })).toBe("always_allow");
+      expect(answer(no, card(), { target })).toBe("deny");
+    }
+  });
+
+  it("never answers what sends an email, posts or changes something in an app, wherever the focus is", () => {
+    const out = [
+      card({ tool: "run_plugin_api", plugin: EMAIL_CARD }),
+      // The server had nothing of it to show.
+      card({ tool: "run_plugin_api", plugin: null }),
+      // An app the person gave their own agent: only this sentence says so.
+      card({ tool: "send_email", details: "It uses send_email on gmail, one of your Claude Code's MCP servers." }),
+    ];
+    for (const approval of out) {
+      for (const target of [box, element("SECTION"), element("BUTTON")]) {
+        for (const key of [yes, always, no]) expect(answer(key, approval, { target })).toBeNull();
+      }
+    }
+  });
+
+  it("is left to the message while there is one, and for a moment after it went", () => {
+    for (const key of [yes, always, no]) {
+      expect(answer(key, card(), { writing: { now: true, until: 2_000 } })).toBeNull();
+      expect(answer(key, card(), { target: element("TEXTAREA", { attributes: ["data-message-box"], value: "Say sorry first" }) })).toBeNull();
+      expect(answer(key, card(), { writing: { now: false, until: 5_900 } })).toBeNull();
+      // The card came, or the one before it was answered, just now.
+      expect(answer(key, card(), { standing: { ids: "approval-1", since: 5_900 } })).toBeNull();
+    }
+  });
+
+  it("is the card's own inside it, and nobody's in a dialog or another field", () => {
+    for (const key of [yes, always, no]) {
+      expect(answer(key, card(), { target: element("BUTTON", { inside: ["[data-approval-card]"] }) })).toBeNull();
+      expect(answer(key, card(), { target: element("INPUT", { value: "" }) })).toBeNull();
+      expect(answer(key, card(), { chat: { contains: () => false } as unknown as Element })).toBeNull();
+    }
+  });
+
+  it("allows nothing that came cut short, and nothing for good in a run in Ask", () => {
+    const cut = card({ inputTruncated: true });
+    expect([answer(yes, cut), answer(always, cut), answer(no, cut)]).toEqual([null, null, "deny"]);
+    const run = { permissionMode: "ask" };
+    expect([answer(yes, card(), { run }), answer(always, card(), { run }), answer(no, card(), { run })]).toEqual(["allow_once", null, "deny"]);
   });
 });
 
@@ -201,6 +283,40 @@ describe("composer keys", () => {
     // A plain u is typing; ⌥⌘U and ⇧⌘U are someone else's.
     expect(composerKeyAction(press({ key: "u", code: "KeyU" }), { mentionOpen: false, platform: "mac" })).toBeNull();
     expect(composerKeyAction(press({ key: "u", code: "KeyU", metaKey: true, shiftKey: true }), { mentionOpen: false, platform: "mac" })).toBeNull();
+  });
+});
+
+describe("whose a key pressed in the message box is", () => {
+  const written = { from: "field" as const, mentionOpen: false, running: true, platform: "mac" as const, hasText: true, about: true, empty: false };
+  const send = press({ key: "Enter", metaKey: true });
+  const esc = press({ key: "Escape" });
+
+  it("is the menu's, for one of its menus: they are drawn elsewhere on the page", () => {
+    const menu = { ...written, from: "menu" as const };
+    for (const key of [send, press({ key: "Enter" }), press({ key: "Enter", altKey: true }), press({ key: "u", code: "KeyU", metaKey: true })]) expect(boxKeyAction(key, menu)).toBeNull();
+    expect(boxKeyAction(esc, { ...menu, hasText: false, empty: true })).toBeNull();
+  });
+
+  it("is the button's, for one of its buttons, but for ⌘↵ over a message", () => {
+    const button = { ...written, from: "button" as const };
+    expect(boxKeyAction(send, button)).toBe("send");
+    expect(boxKeyAction(press({ key: "Enter", ctrlKey: true }), { ...button, platform: "other" })).toBe("send");
+    // Enter presses the button, and Esc closes its tooltip.
+    expect(boxKeyAction(press({ key: "Enter" }), button)).toBeNull();
+    expect(boxKeyAction(esc, { ...button, hasText: false, empty: true })).toBeNull();
+    // With nothing written ⌘↵ is for the card that waits.
+    expect(boxKeyAction(send, { ...button, hasText: false, empty: true })).toBeNull();
+  });
+
+  it("is the message's, in its text, and Esc takes away what it is about once nothing is written", () => {
+    expect(boxKeyAction(send, written)).toBe("send");
+    expect(boxKeyAction(press({ key: "Enter", altKey: true }), written)).toBe("queue");
+    expect(boxKeyAction(esc, written)).toBeNull();
+    const bare = { ...written, hasText: false, empty: true };
+    expect(boxKeyAction(esc, bare)).toBe("clear-about");
+    expect(boxKeyAction(esc, { ...bare, about: false })).toBeNull();
+    // The @ list goes first.
+    expect(boxKeyAction(esc, { ...bare, mentionOpen: true })).toBe("mention-close");
   });
 });
 

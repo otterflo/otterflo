@@ -4,7 +4,7 @@ import { fitField, MAX_FIELD_HEIGHT, onWidthChange, type GrowingField, type Widt
 /*
  * The composer's field grows with its text and measures again when its width changes. It used to
  * measure only when its text changed: a chat column that mounted squeezed (its placeholder wrapping
- * a word a line) left an empty field stuck at the full 200px after a reload, or on going from Home
+ * a word a line) left an empty field stuck at its full height after a reload, or on going from Home
  * to a tab. These stand-ins play the textarea (its text wraps by width) and the browser's
  * ResizeObserver (the test reports each new size).
  */
@@ -71,7 +71,7 @@ describe("the composer's field", () => {
     // The old measure, in a column a few pixels wide: stuck at the full height.
     element.width = 24;
     element.style.height = `${Math.min(element.scrollHeight, MAX_FIELD_HEIGHT)}px`;
-    expect(element.style.height).toBe("200px");
+    expect(element.style.height).toBe(`${MAX_FIELD_HEIGHT}px`);
     onWidthChange({} as Element, () => fitField(element), Observer);
     element.width = 548;
     resize(548);

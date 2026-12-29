@@ -1,20 +1,16 @@
 import { memo, useCallback, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
 import { useKbdPlatform } from "@otterflo/ui/components/kbd";
-import type { SheetChanges } from "../diff";
-import { changedCellsInView, stepChange } from "./sheet/changes";
 import { formatClipboard } from "./sheet/clipboard";
 import { FormulaBar } from "./sheet/formula-bar";
 import { pageRows } from "./sheet/layout";
 import { cellName, rangeOf, single, isSingle, type Selection } from "./sheet/selection";
-import { SheetFooter, type SheetReview } from "./sheet/sheet-footer";
-import { SheetGrid } from "./sheet/sheet-grid";
+import { SheetFooter } from "./sheet/sheet-footer";
+import { SheetGrid, type SheetChange } from "./sheet/sheet-grid";
 import { moveCell, tableCommand } from "./sheet-keys";
 
 /*
- * A sheet to read (W05, W69b): XLSX files, old versions, files too big to edit, and folders the
- * person can only read. The formula bar shows a lock. Cells an agent changed show their values in
- * the agent blue, their column header carries the agent's face, and the footer steps through them
- * (First Light, "Chat + CSV").
+ * A sheet to read: XLSX files, old versions, files too big to edit, and folders the person can only
+ * read. The formula bar shows a lock.
  *
  * Keys: Tab reaches the grid, and the selection moves with the arrows, Home, End and Page Up or
  * Down (⌘ or Ctrl jumps to the edge; ⇧ stretches it). ⌘C copies the selected cells.
@@ -22,16 +18,7 @@ import { moveCell, tableCommand } from "./sheet-keys";
 
 const MIN_ROWS = 30;
 
-export const SheetView = memo(function SheetView({
-  rows,
-  changes,
-  review,
-}: {
-  rows: readonly (readonly string[])[];
-  changes?: SheetChanges | null;
-  /** The agent's changes, for the footer: shown while `changes` are. */
-  review?: SheetReview | null;
-}) {
+export const SheetView = memo(function SheetView({ rows, change }: { rows: readonly (readonly string[])[]; change?: SheetChange | null }) {
   const [selection, setSelection] = useState<Selection | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const platform = useKbdPlatform();
@@ -42,14 +29,6 @@ export const SheetView = memo(function SheetView({
   }, [rows]);
   const row = useCallback((index: number) => rows[index], [rows]);
   const size = { rows: rows.length, columns };
-  const changedCells = useMemo(() => changedCellsInView(changes), [changes]);
-
-  function stepToChange(direction: 1 | -1) {
-    const to = stepChange(changedCells, selection?.anchor ?? null, direction);
-    if (!to) return;
-    setSelection(single(to));
-    gridRef.current?.focus({ preventScroll: true });
-  }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.target !== event.currentTarget) return;
@@ -88,8 +67,7 @@ export const SheetView = memo(function SheetView({
         rowCount={rows.length}
         columnCount={columns}
         row={row}
-        changes={changes}
-        agent={review?.agent}
+        change={change}
         selection={selection}
         onSelect={setSelection}
         gridRef={gridRef}
@@ -97,7 +75,7 @@ export const SheetView = memo(function SheetView({
         onCopy={onCopy}
         minRows={MIN_ROWS}
       />
-      <SheetFooter rowCount={rows.length} columnCount={columns} review={changes ? review : null} steps={changedCells.length} onStep={stepToChange} />
+      <SheetFooter rowCount={rows.length} columnCount={columns} />
     </div>
   );
 });

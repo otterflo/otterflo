@@ -445,6 +445,30 @@ describe('routines on plugin events (e2e)', () => {
       await t.db.query(`UPDATE plugin_accounts SET status = 'connected', status_message = NULL WHERE id = $1`, [salesInbox]);
     });
 
+    it('tells no task of an email whose account that folder can’t use, when the routine changed while its start waited for its chat', async () => {
+      const routine = (
+        await create(alex, {
+          name: 'Renewals',
+          folder: { teamId: sales.id },
+          instruction: 'Answer it.',
+          triggers: [{ kind: 'plugin', accountId: salesInbox, event: 'email.received', conditions: [{ field: 'subject', op: 'has_any', values: ['renewal'] }] }],
+        }).expect(201)
+      ).body as Json;
+      const { runId } = (await alex.agent.post(`/v1/chats/${routine.action.chatId}/messages`).send({ content: 'How is it going?', agent: { id: 'otterflo' } }).expect(201)).body as Json;
+      await mail(salesInbox, { from: 'jamie@brightside.example', subject: 'Our renewal' });
+      await closeWindows();
+      expect((await firings(routine.id))[0]).toMatchObject({ trigger: { kind: 'plugin' }, status: 'skipped', error: 'Its chat was busy', retryUntil: expect.any(String) });
+
+      // Everyone in Support reads what its tasks' runs do.
+      await alex.agent.patch(`/v1/routines/${routine.id}`).send({ folder: { teamId: support.id }, action: { kind: 'task', title: 'Answer mail' }, triggers: [{ kind: 'webhook' }] }).expect(200);
+      await end(runId);
+      await tick(new Date());
+      const refused = "sales@acme.example is for Sales only, so a routine in /Support can't start on it.";
+      expect((await firings(routine.id))[0]).toMatchObject({ status: 'failed_to_start', error: refused, retryUntil: null, run: null });
+      expect((await t.db.query(`SELECT 1 FROM runs WHERE routine_id = $1`, [routine.id])).rowCount).toBe(0);
+      await alex.agent.delete(`/v1/routines/${routine.id}`).expect(204);
+    });
+
     it('pauses the routines a disconnected account starts, a kept trigger whose event went among them', async () => {
       const res = await alex.agent.delete(`/v1/plugins/accounts/${notion}`).expect(200);
       expect(res.body.pausedRoutines).toEqual([{ id: legacy.id, name: 'Old mentions' }]);

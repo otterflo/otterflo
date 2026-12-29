@@ -26,6 +26,7 @@ import { RoutineToolsService } from '../../routines/services/routine-tools.servi
 import { ChatPostsService } from '../../chats/services/chat-posts.service.js';
 import { ChatToolsService } from '../../chats/services/chat-tools.service.js';
 import { CommentToolsService } from '../../comments/services/comment-tools.service.js';
+import { artboardDeleteRule, deletesArtboard } from '../../design/lib/artboard-delete.js';
 import { DesignToolsService } from '../../design/services/design-tools.service.js';
 import { DesignDataToolsService } from '../../design-data/services/design-data-tools.service.js';
 import { DesignScreenshotToolsService } from '../../design-export/services/design-screenshot-tools.service.js';
@@ -58,6 +59,7 @@ import {
   localHoldSeconds,
   resourceMetadataUrl,
   SIGN_IN_MESSAGE,
+  replacedResult,
   waitingResult,
 } from '../lib/local-session.js';
 import type { CheckApproval } from '../lib/mcp-server.js';
@@ -84,7 +86,9 @@ import { RunnersService } from '../../runners/services/runners.service.js';
 import { guardRepoFolders } from '../../github/lib/repo-folder-guard.js';
 import { RepoMountsService } from '../../github/services/repo-mounts.service.js';
 import { GithubToolsService } from '../../github/services/github-tools.service.js';
-import { PluginCallsService } from '../../plugins/services/plugin-calls.service.js';
+import { CHANGE_PLUGIN_RULES } from '../../plugins/lib/plugin-rule-tool.js';
+import { type PluginCaller, PluginCallsService } from '../../plugins/services/plugin-calls.service.js';
+import { PluginRuleToolsService } from '../../plugins/services/plugin-rule-tools.service.js';
 import { InstructionToolsService } from '../../instructions/services/instruction-tools.service.js';
 import { MemoryToolsService } from '../../memory/services/memory-tools.service.js';
 import { machineTokenRefusal } from '../../machines/lib/anthropic-tokens.js';
@@ -287,6 +291,8 @@ export class McpController {
     private readonly webTools: WebToolsService,
     // The built-in lookups (contracts/lookups.md, "MCP tools").
     private readonly lookups: LookupsService,
+    // change_plugin_rules (contracts/plugins.md, "Asked for in a chat").
+    private readonly pluginRuleTools: PluginRuleToolsService,
     @InjectEnv() private readonly env: Env,
     keyring: Keyring,
   ) {
@@ -376,19 +382,28 @@ export class McpController {
     const era = clientEra(req, body);
     // generate_image over a file that's there follows the stricter of its own rule and write_file's (contracts/model-routing.md, "Images").
     const imageRules: CallRules = async (tool, args, rules) => (tool === 'generate_image' ? this.imageOverwriteRule(() => this.files(actor, agent, team, run), args, rules) : null);
+    // design_delete_nodes on a whole artboard asks a person, every time (contracts/design.md, "Agents: the design tools"). `designOpen` is set below, before any tool runs.
+    const artboardRules: CallRules = (tool, args) => artboardDeleteRule(designOpen, agentLabel({ name: agent.name, device: actor.connection?.device ?? null }), tool, args);
+    // A call that gives a routine more than people gave it asks a person, every time (contracts/routines.md, "A routine's own rules"). `routines` and `answered` are set below, before any tool runs.
+    const routineRules: CallRules = (tool, args) => routines.rule(tool, args);
+    // A change of what agents may do with an app account asks when they get more by it (contracts/plugins.md, "Asked for in a chat"). `pluginRules` is set below, before any tool runs.
+    const accountRules: CallRules = async (tool, args, rules) => pluginRules?.rule(tool, args, rules) ?? null;
     const local =
       !run && usesTools(body)
-        ? await this.localFor(actor, agent, era, meta, hangUp.signal, composeCallRules(helperCaller ? this.helperTools.callRules(helperCaller) : null, imageRules))
+        ? await this.localFor(actor, agent, era, meta, hangUp.signal, composeCallRules(helperCaller ? this.helperTools.callRules(helperCaller) : null, imageRules, artboardRules, routineRules), (args, by) =>
+            answered.set(args, by),
+          )
         : null;
     // A local session's wait_for_helpers holds as check_approval does: the shorter of 540 seconds and its client's tool timeout less 10.
     const waitSeconds = localHoldSeconds(actor.connection ? actor.connection.agent.id : null, !actor.connection, WAIT_HOLD_SECONDS);
-    // Calls of this request its person allowed on their cards, by their arguments: a plan helper's start needs its person's own yes.
+    // Calls of this request its person allowed on their cards, by their arguments: a plan helper's start needs its person's own yes,
+    // so does an account's looser rule, and a routine's raise goes as far as its card said.
     const answered = new WeakMap<object, { by: string; approvalId: string }>();
     const helpers: HelperToolset | undefined = helperCaller
       ? ((await this.helperTools.for(helperCaller, { holdSeconds: waitSeconds, signal: hangUp.signal, answeredFor: (args) => answered.get(args) ?? null })) ?? undefined)
       : undefined;
     // A run's per-call rules: its gate's, and generate_image's design step's (it adds to a design as design_add_asset would).
-    const runRules = run && usesTools(body) ? this.runCallRules(helpers && helperCaller ? this.helperTools.callRules(helperCaller) : null, plan, run, imageRules) : null;
+    const runRules = run && usesTools(body) ? this.runCallRules(helpers && helperCaller ? this.helperTools.callRules(helperCaller) : null, plan, run, composeCallRules(imageRules, artboardRules, routineRules, accountRules)) : null;
     const gate = run && runRules ? await this.gateFor(await run(), hangUp.signal, runRules, (_tool, args, by) => answered.set(args, by)) : (local?.gate ?? undefined);
     // Decision cards, for runs that work for their person in a conversation: never a fix run, nor one kept to one folder.
     const asks = run && usesTools(body) ? ((record: Run) => record.kind !== 'fix' && !record.writeScope)(await run()) : false;
@@ -414,6 +429,21 @@ export class McpController {
       const membership = await this.access.membership(actor, actor.apiKey!.workspaceId);
       return workspaceLinks(this.env.WEB_URL, membership.workspace.slug);
     });
+    // The routine tools: a run a routine started can't create or change routines; a task run keeps to its team.
+    const routines = this.routineTools.for(
+      actor,
+      run,
+      async () => {
+        const scope = await team();
+        return scope ? { id: scope.id, name: scope.name } : null;
+      },
+      links,
+      { id: agent.id, name: agent.name },
+      (args) => answered.get(args) ?? null,
+    );
+    // A routine a run made or changed says so in the run, with its name for whoever may see it (contracts/agent-runs.md, "Events").
+    const runId = actor.run?.id;
+    if (runId) routines.onDone = (notice) => this.runCache.actionDone(runId, notice);
     // remember and recall (contracts/memory.md, "MCP tools"): listed while memory is on for the server and the workspace.
     // Read only for a request that lists or calls them, so another tool's call costs no query (as the skill tools do).
     const memoryOn = usesTools(body) && listsOrCalls(body, MEMORY_TOOL_NAMES) ? await this.memoryTools.listed(key.workspaceId) : false;
@@ -446,6 +476,39 @@ export class McpController {
     // generate_image (contracts/model-routing.md, "Images"): listed while the workspace can use an image model.
     // Read only for a request that lists or calls it, so another tool's call costs nothing more.
     const imagesOn = usesTools(body) && listsOrCalls(body, IMAGE_TOOL_NAMES) ? await this.imageTools.listed(key.workspaceId, run ? (await run()).model : null).catch(() => false) : false;
+    // Who calls the plugin tools: the run, or a key's or a connection's person.
+    const pluginCaller: PluginCaller = {
+      actor,
+      workspaceId: actor.apiKey!.workspaceId,
+      agent: { id: agent.id, name: agent.name },
+      run,
+      // A run's rule, or a local session's person's; with neither (a key listing tools), allowed.
+      toolRule: async () =>
+        run ? ruleForTool('run_plugin_api', await this.runCache.rulesFor(await run()), false) : local ? ruleForTool('run_plugin_api', local.rules, false) : 'allowed',
+      // In Ask before changes and Accept edits, drafts and organizing ask too, as every change did before Auto.
+      strict: async () => this.runCache.isStrict(actor.apiKey!.workspaceId, run ? (await run()).mode : (actor.connection?.mode ?? DEFAULT_RUN_MODE)),
+      // A run that plans first keeps its plugin reads, but its writes wait for its plan (contracts/agent-runs.md, "Plan first").
+      planning: async () => (run ? (await run()).planStatus === 'planning' : false),
+      // A run in Ask asks before every write, whatever the account's rules allow (contracts/agent-runs.md, "Ask").
+      askChanges: async () => (run ? (await run()).permissionMode === 'ask' : false),
+      held: run
+        ? async () => {
+            const record = await run();
+            return { id: record.id, workspaceId: record.workspaceId, startedBy: record.startedBy, agentName: record.agent.name, harness: record.agent.harness };
+          }
+        : null,
+      // A connection's or a key's write that asks gets a card too (contracts/agents-anywhere.md, "Rules").
+      local: local?.session ?? null,
+      signal: hangUp.signal,
+      links,
+    };
+    // change_plugin_rules, for a run its person started in a chat (contracts/plugins.md, "Asked for in a chat").
+    // Who sent its message is read only for a request that lists or calls it, so another tool's call costs no query.
+    const pluginRules =
+      run && listsOrCalls(body, [CHANGE_PLUGIN_RULES]) && (await this.pluginRuleTools.offered(await run()))
+        ? this.pluginRuleTools.for({ ...pluginCaller, run }, (args) => answered.get(args) ?? null)
+        : undefined;
+    if (runId && pluginRules) pluginRules.onDone = (notice) => this.runCache.actionDone(runId, notice);
     const build: BuildServer = () => createMcpServer(
       () => this.files(actor, agent, team, run, links, plan),
       () => this.tasks(actor, agent, team, links, once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run)))),
@@ -461,17 +524,7 @@ export class McpController {
           },
           links,
         ),
-      // A run a routine started can't create or change routines; a task run keeps to its team.
-      () =>
-        this.routineTools.for(
-          actor,
-          run,
-          async () => {
-            const scope = await team();
-            return scope ? { id: scope.id, name: scope.name } : null;
-          },
-          links,
-        ),
+      () => routines,
       posts,
       // The comment tools resolve paths and comments as the files tools do: a task run reaches its team only.
       () =>
@@ -513,32 +566,7 @@ export class McpController {
       () => this.documentTools.for({ files: () => this.files(actor, agent, team, run) }),
       // The plugin tools (contracts/plugins.md, "Agent tools"): accounts the run's person can use, run through
       // Otterflo; run_plugin_api applies the run's rule for it with each account's own rules.
-      () =>
-        this.pluginCalls.toolsetFor({
-          actor,
-          workspaceId: actor.apiKey!.workspaceId,
-          agent: { id: agent.id, name: agent.name },
-          run,
-          // A run's rule, or a local session's person's; with neither (a key listing tools), allowed.
-          toolRule: async () =>
-            run ? ruleForTool('run_plugin_api', await this.runCache.rulesFor(await run()), false) : local ? ruleForTool('run_plugin_api', local.rules, false) : 'allowed',
-          // In Ask before changes and Accept edits, drafts and organizing ask too, as every change did before Auto.
-          strict: async () => this.runCache.isStrict(actor.apiKey!.workspaceId, run ? (await run()).mode : (actor.connection?.mode ?? DEFAULT_RUN_MODE)),
-          // A run that plans first keeps its plugin reads, but its writes wait for its plan (contracts/agent-runs.md, "Plan first").
-          planning: async () => (run ? (await run()).planStatus === 'planning' : false),
-          // A run in Ask asks before every write, whatever the account's rules allow (contracts/agent-runs.md, "Ask").
-          askChanges: async () => (run ? (await run()).permissionMode === 'ask' : false),
-          held: run
-            ? async () => {
-                const record = await run();
-                return { id: record.id, workspaceId: record.workspaceId, startedBy: record.startedBy, agentName: record.agent.name, harness: record.agent.harness };
-              }
-            : null,
-          // A connection's or a key's write that asks gets a card too (contracts/agents-anywhere.md, "Rules").
-          local: local?.session ?? null,
-          signal: hangUp.signal,
-          links,
-        }),
+      () => this.pluginCalls.toolsetFor(pluginCaller),
       // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").
       () => this.instructionTools.for({ actor, agent, run, team, signal: hangUp.signal }),
       // The GitHub tools, for every caller: a task run reaches its team's repos only.
@@ -563,6 +591,8 @@ export class McpController {
               actor,
               run,
               github: { actor, workspaceId: actor.apiKey!.workspaceId, agent: { id: agent.id, name: agent.name }, device: null, run, team },
+              // A question's place is a file the run can open.
+              storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
             })
         : undefined,
       memoryOn ? () => this.memoryTools.for({ actor, agent, run, team }) : undefined,
@@ -620,6 +650,7 @@ export class McpController {
         : undefined,
       // The built-in lookups: each listed one a tool of its own, charged to the run or the person.
       lookupsListed ? { toolset: lookupsListed.toolset, listed: lookupsListed.listed, instructions: lookupsListed.instructions } : undefined,
+      pluginRules,
     );
     res.on('close', () => {
       // The agent hung up before the answer: a call held for an approval stops waiting.
@@ -645,8 +676,10 @@ export class McpController {
     era: 'legacy' | 'modern',
     meta: ReturnType<typeof clientMetaOf>,
     signal: AbortSignal,
-    /** The helper tools' per-call rules, when the session gets them. */
+    /** The per-call rules: the helper tools', when the session gets them, an image's and a routine's. */
     callRules?: CallRules,
+    /** Hears which card let a call through, at once or by check_approval, with the call's own arguments. */
+    onAnswered: (args: Record<string, unknown>, answered: { by: string; approvalId: string }) => void = () => undefined,
   ): Promise<{ gate: LocalToolGate; checkApproval: CheckApproval; session: LocalSession; rules: Record<string, ToolRuleValue> }> {
     const workspaceId = actor.apiKey!.workspaceId;
     const connection = actor.connection ?? null;
@@ -659,7 +692,8 @@ export class McpController {
       agent: { id: agent.id, name: agent.name, device: connection?.device ?? null },
       holdSeconds: localHoldSeconds(connection ? connection.agent.id : null, !connection, this.approvals.timeoutSeconds),
     };
-    const rules = await this.runCache.rulesForPerson(workspaceId, actor.userId, connection?.mode ?? DEFAULT_RUN_MODE);
+    const rulesNow = () => this.runCache.rulesForPerson(workspaceId, actor.userId, connection?.mode ?? DEFAULT_RUN_MODE);
+    const rules = await rulesNow();
     // The card's page names the workspace by its address: read only for a client that opens links.
     const slug =
       era === 'modern' && meta.url
@@ -669,6 +703,7 @@ export class McpController {
     const gate = new LocalToolGate({
       session,
       rules,
+      rulesNow,
       approvals: this.approvals,
       signal,
       era,
@@ -678,6 +713,7 @@ export class McpController {
       // delete_chat's card names its chat and who else loses it (contracts/product-api.md, "Pin, archive and delete").
       describe: async (tool, args) => (tool === 'delete_chat' ? this.chatTools.deleteCard(actor, agentLabel(session.agent), args.chatId) : null),
       ...(callRules ? { callRules } : {}),
+      onAnswered,
     });
     const checkApproval: CheckApproval = async (approvalId, runCall, ctx) => {
       const card = await this.approvals.localCard(session, approvalId);
@@ -689,8 +725,12 @@ export class McpController {
         if (outcome.status === 'denied') return deniedResult(card.tool, outcome.message);
         if (outcome.status === 'waiting') return waitingResult({ approvalId, person: session.personName, tool: card.tool, expiresAt: outcome.expiresAt });
         if (outcome.status === 'gone') return { isError: true, content: [{ type: 'text', text: 'The wait was ended before anyone answered.' }] };
+        if (outcome.status === 'replaced') return replacedResult(outcome.by);
         return { isError: true, content: [{ type: 'text', text: `Nobody answered the card in time, so ${card.tool} did not run.` }] };
       }
+      // Before the card's answer is used up, so it still counts if the tool is turned on again.
+      const off = await gate.offByNow(card.tool);
+      if (off) return off;
       if (card.notKept) {
         // Too large to keep for check_approval (MAX_KEPT_CALL_BYTES): it runs as itself, called again.
         return { isError: true, content: [{ type: 'text', text: `That ${card.tool} call was too large for Otterflo to keep, so check_approval can't run it. Call ${card.tool} again as it was: the person's answer to a new card lets it through.` }] };
@@ -700,8 +740,12 @@ export class McpController {
       }
       const outcome = await this.approvals.holdLocal({ session, approvalId, expiresAt: card.expiresAt, signal, progress: progressFor(ctx, session.personName) });
       switch (outcome.status) {
-        case 'allowed':
+        case 'allowed': {
+          const offSince = await gate.offByNow(card.tool);
+          if (offSince) return offSince;
+          onAnswered(card.args, { by: actor.userId, approvalId });
           return (await runCall(card.tool, card.args)) as CallToolResult;
+        }
         case 'used':
           return { isError: true, content: [{ type: 'text', text: `That approval's ${card.tool} ran already: a card lets one call through.` }] };
         case 'denied':
@@ -758,9 +802,11 @@ export class McpController {
   ): Promise<ToolGate> {
     // A run that plans first lists the tools it gets once its plan is approved, and the gate refuses the ones that change things meanwhile (contracts/agent-runs.md, "Plan first").
     const planning = run.planStatus === 'planning';
+    const rulesNow = () => this.runCache.rulesFor(planning ? ({ ...run, planStatus: 'approved' } as Run) : run);
     return new RunToolGate({
       run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name, harness: run.agent.harness },
-      rules: await this.runCache.rulesFor(planning ? ({ ...run, planStatus: 'approved' } as Run) : run),
+      rules: await rulesNow(),
+      rulesNow,
       planning,
       // Ask: every change asks, on any server's tool, by readOnlyHint (contracts/agent-runs.md, "Ask").
       asks: run.permissionMode === 'ask',
@@ -781,7 +827,7 @@ export class McpController {
    * without asking unless it is Off, in a chat that isn't shared (contracts/agent-swarms.md,
    * "Approvals", "Asking the person", "A lead that stays").
    */
-  private runCallRules(helperRules: CallRules | null, plan: () => Promise<string | null>, run: () => Promise<Run>, imageRules?: CallRules): CallRules {
+  private runCallRules(helperRules: CallRules | null, plan: () => Promise<string | null>, run: () => Promise<Run>, toolRules?: CallRules): CallRules {
     return async (tool, args, rules): Promise<CallRule | null> => {
       if (tool === 'ask_to_merge') return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
       // Updating a pull request's branch by rebase rewrites it: the stricter of its own rule and git_force_push's
@@ -800,12 +846,15 @@ export class McpController {
           return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
         }
       }
-      const helper = (helperRules ? await helperRules(tool, args, rules) : null) ?? (imageRules ? await imageRules(tool, args, rules) : null);
-      if (helper?.refusal) return helper;
+      const helper = (helperRules ? await helperRules(tool, args, rules) : null) ?? (toolRules ? await toolRules(tool, args, rules) : null);
+      // A whole artboard's delete asks with its own card, and shows no one anything.
+      if (helper?.refusal || deletesArtboard(tool, args)) return helper;
       const own = await this.ownAccountWrite(await run(), tool, args);
       if (!own) return helper;
-      // It asks, whatever its rule (Off still holds), with a card that says why; a helper start keeps its own card's parts.
-      return { ...helper, alwaysAsk: true, card: helper?.card ? { ...helper.card, details: own.details } : own };
+      // It asks, whatever its rule (Off still holds), with a card that says why; a helper start keeps its own card's parts,
+      // and a routine's raise its words, before why.
+      const details = helper?.card?.card?.kind === 'routine' ? `${helper.card.details} ${own.details}` : own.details;
+      return { ...helper, alwaysAsk: true, card: helper?.card ? { ...helper.card, details } : own };
     };
   }
 

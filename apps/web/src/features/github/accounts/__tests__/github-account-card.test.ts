@@ -62,12 +62,13 @@ describe("the GitHub card", () => {
     const html = card(account({ connection }));
     expect(html).toContain(">GitHub</h2>");
     expect(html).toContain(DESCRIPTION);
-    expect(html).toMatch(/data-slot="badge"[^>]*bg-success\/10[^>]*>[\s\S]*?Connected<\/span>/);
+    expect(html).toMatch(/data-slot="badge" data-variant="success"[^>]*>[\s\S]*?Connected<\/span>/);
     expect(html).toContain(">alexmorgan<");
     expect(html).toContain("Connected Dec 17");
     // The avatar falls back to the name's initials.
     expect(html).toContain(">AM<");
-    expect(html).toContain('data-slot="otter-mark"');
+    // Every agent, so the plain face and not Otterflo's own.
+    expect(html).toContain('data-slot="color-icon" data-name="agent"');
     expect(html).toContain("Agents keep working through the workspace&#x27;s GitHub App.");
     expect(buttons(html)).toEqual(["Disconnect"]);
     expect(html).not.toContain("Needs attention");
@@ -96,7 +97,7 @@ describe("the GitHub card", () => {
 
   it("needs reconnecting: the amber chip, why, and Connect again", () => {
     const html = card(account({ connection: { ...connection, status: "needs_reconnect", statusReason: "refresh_failed" } }));
-    expect(html).toMatch(/data-slot="badge"[^>]*bg-warning\/10[^>]*>[\s\S]*?Needs attention<\/span>/);
+    expect(html).toMatch(/data-slot="badge" data-variant="warning"[^>]*>[\s\S]*?Needs attention<\/span>/);
     expect(html).toContain("Your GitHub sign-in ended. Connect again to act as yourself.");
     expect(html).toContain(">alexmorgan<");
     expect(buttons(html)).toEqual(["Connect again"]);

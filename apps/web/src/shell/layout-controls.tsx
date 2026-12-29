@@ -10,17 +10,14 @@ import {
 import { Kbd, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
-import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
+import { ariaKeyShortcut, formatShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useLayoutState, type LayoutPreset, type PanelControl, type PanelPlace } from "./layout-store";
 
 /*
- * The layout's buttons (W78), now that there is no title bar (2026-12-08): each panel's show and
- * hide button sits at the top of the activity bar for the side panel (always in the same place),
- * and in a pane's own header for the others (the chat's and the file panel's in the chat header
- * and the tab bar; the session's in the chat header on Chats), and the layout menu is the Layout
- * submenu of the workspace menu (the footer row). A panel's part of the icon is filled
- * while it's showing.
+ * The layout's buttons: the side panel's show and hide button, at the same place whether it is open
+ * or closed, and the layouts, a submenu of the workspace menu. A panel's part of the icon is
+ * filled while it's showing.
  */
 
 /** A window of three columns, with one filled while its panel shows (16px, on a 20 grid). */
@@ -45,7 +42,7 @@ function LayoutGlyph() {
   );
 }
 
-/** A preset's panes as a small diagram: the side panel narrow, chat and file even. */
+/** A preset's panes as a small diagram: the side panel narrow, chat and page even. */
 function PanesDiagram({ panes }: { panes: LayoutPreset["panes"] }) {
   const weights = panes.map((pane) => (pane === "side" ? 1 : 2));
   const total = weights.reduce((sum, weight) => sum + weight, 0);
@@ -64,7 +61,7 @@ function PanesDiagram({ panes }: { panes: LayoutPreset["panes"] }) {
             height="15.5"
             rx="1"
             fill="currentColor"
-            opacity={pane === "file" ? 0.35 : pane === "chat" ? 0.65 : 0.2}
+            opacity={pane === "page" ? 0.35 : pane === "chat" ? 0.65 : 0.2}
           />
         );
         x += width;
@@ -91,7 +88,7 @@ export function PanelToggle({ control, className }: { control: PanelControl; cla
             variant="ghost"
             size="icon"
             aria-label={label}
-            aria-keyshortcuts={control.shortcut ? formatShortcut(control.shortcut, platform) : undefined}
+            aria-keyshortcuts={control.shortcut ? ariaKeyShortcut(control.shortcut, platform) : undefined}
             onClick={control.toggle}
             className={cn("text-muted-foreground hover:text-foreground", className)}
           />
@@ -107,16 +104,15 @@ export function PanelToggle({ control, className }: { control: PanelControl; cla
   );
 }
 
-/** The panel the open page registered under `id` (`session:` matches the Chats page's session, whichever run). */
+/** The panel registered under `id` (`session:` matches the open chat's steps, whichever run). */
 export function usePanelControl(id: string): PanelControl | null {
   const { panels } = useLayoutState();
   return panels.find((panel) => panel.id === id || (id.endsWith(":") && panel.id.startsWith(id))) ?? null;
 }
 
 /**
- * The layout menu (W79) as a submenu, for the workspace menu: the layouts the open page
- * offers (Chat and file, File only, Chat only, Swap sides), showing the side panel (⌘B), and
- * Reset layout. Nothing while the page offers none (no file open).
+ * The layouts as a submenu, for the workspace menu: the chat and the page, one of them alone, the
+ * sides swapped, the side panel (⌘B), and Reset layout. Nothing while there is none to pick.
  */
 export function LayoutSubmenu() {
   const { presets, sidePanel } = useLayoutState();
@@ -142,7 +138,7 @@ export function LayoutSubmenu() {
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={sidePanel.toggle}>
-              <PanesDiagram panes={["side", "chat", "file"]} />
+              <PanesDiagram panes={["side", "chat", "page"]} />
               <span className="flex-1">Show the side panel</span>
               {sidePanel.open ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} className="text-foreground" /> : null}
               {sidePanel.shortcut ? <DropdownMenuShortcut>{formatShortcut(sidePanel.shortcut, platform)}</DropdownMenuShortcut> : null}

@@ -75,4 +75,26 @@ describe("task file updates", () => {
       vi.useRealTimers();
     }
   });
+
+  it("refresh them after a folder change that takes tasks along, a folder that is brought back too", async () => {
+    vi.useFakeTimers();
+    try {
+      const { session, listeners } = fakeSession();
+      const queryClient = new QueryClient();
+      const list = taskKeys.list(WORKSPACE, {});
+      const stop = subscribeTaskFiles(session, queryClient, WORKSPACE);
+      const refreshes = async (kind: string) => {
+        queryClient.setQueryData(list, []);
+        for (const listener of listeners) listener({ path: "/Marketing/Launch", nodeKind: "folder", kind });
+        await vi.advanceTimersByTimeAsync(400);
+        return queryClient.getQueryState(list)?.isInvalidated;
+      };
+      for (const kind of ["rename", "move", "delete", "restore"]) expect(await refreshes(kind), kind).toBe(true);
+      // A new folder is empty.
+      expect(await refreshes("create")).toBe(false);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -1,10 +1,13 @@
+import { composing } from "@otterflo/ui/lib/composing";
 import { isEditableTarget, matchesShortcut, type ShortcutPlatform } from "@otterflo/ui/lib/shortcuts";
-import type { ApprovalDecision } from "./run-types";
+import { canAllow, goesOut, offersAlwaysAllow } from "./approval-text";
+import type { Approval, ApprovalDecision } from "./run-types";
 
 /*
  * Keys in the chat panel (docs/design.md, "Keyboard shortcuts on buttons"):
  * - The composer: ↵ sends, ⇧↵ adds a line, ⌘U uploads files from the computer. While the @ list
  *   is open, ↑ ↓ move, ↵ or ⇥ add the file, Esc closes the list. With words in it, ⌘↵ sends too.
+ *   Esc in an empty box takes away what the next message is about.
  * - An approval card answers ⌘↵ (Allow once), ⌥⌘↵ (Always allow) and ⌘⌫ (Deny) while focus is
  *   inside it (the card is a shortcut scope). The person usually has the composer focused when
  *   a card arrives, so the panel passes those keys on to the card that waits for them, but only
@@ -14,8 +17,8 @@ import type { ApprovalDecision } from "./run-types";
  *   takes no Allow key.
  * - A card for something that goes out through an app (an email, a post) takes keys only inside
  *   it: nobody gets that back, so the person's eyes and focus have to be on it.
- * - Stop (⌘.) is the Stop button's own shortcut, scoped to the page: the whole files workbench
- *   (editor and chat), or the Chats page.
+ * - Stop (⌘.) works from anywhere on the page while the chat is on screen: with the focus in the
+ *   chat the Stop button's own shortcut takes it, elsewhere ./beside/keys.ts hears it.
  */
 
 type KeyEventLike = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & {
@@ -23,9 +26,6 @@ type KeyEventLike = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" |
   repeat?: boolean;
   keyCode?: number;
 };
-
-/** The key is an input method's own (Japanese, Chinese…). Safari says so only by its key code, for the one that ends a word. */
-const composing = (event: KeyEventLike): boolean => event.isComposing === true || event.keyCode === 229;
 
 export const APPROVAL_SHORTCUTS: Readonly<Record<ApprovalDecision, string>> = {
   allow_once: "mod+enter",
@@ -95,6 +95,38 @@ export function approvalKeyDecision(event: KeyEventLike, context: ApprovalKeyCon
   return null;
 }
 
+/** A key pressed in a chat while a card waits for this person: which card, and what else the key could have been for. */
+export interface ChatKeyContext {
+  approval: Approval;
+  /** The card's run: one in Ask offers no Always allow. */
+  run: { permissionMode?: string | null } | null;
+  target: Element;
+  /** The chat's own element. */
+  chat: Element;
+  platform: ShortcutPlatform;
+  /** Whether the composer holds a message, or one is on its way from it, and until when. */
+  writing: { now: boolean; until: number };
+  standing: CardsStanding;
+}
+
+/** The answer a key pressed anywhere in the chat gives the card that waits, if any. */
+export function chatKeyDecision(event: KeyEventLike & { timeStamp: number }, { approval, run, target, chat, platform, writing, standing }: ChatKeyContext): ApprovalDecision | null {
+  if (!mayAnswerCard(target, chat)) return null;
+  return approvalKeyDecision(event, {
+    inApprovalCard: target.closest("[data-approval-card]") !== null,
+    fieldText: isEditableTarget(target) ? ((target as HTMLInputElement | HTMLTextAreaElement).value ?? "") : null,
+    platform,
+    // An input the API cut short can't be allowed: the person hasn't seen all of it.
+    allowable: canAllow(approval),
+    // Nor always allowed where the card doesn't offer it: a run in Ask, a card that asks every time.
+    alwaysAllow: offersAlwaysAllow(approval, run),
+    writing: writing.now,
+    waitedMs: event.timeStamp - Math.max(standing.since, writing.until),
+    // An email or a post goes out for good, and its edits live in its card: only the card answers it.
+    ownKeysOnly: goesOut(approval),
+  });
+}
+
 /** `queue`: ⌥↵ sends it as a follow-up while an agent works (./run-messages.ts). `upload`: ⌘U opens the file picker. */
 export type ComposerKeyAction = "send" | "queue" | "upload" | "mention-next" | "mention-previous" | "mention-pick" | "mention-close";
 
@@ -120,4 +152,25 @@ export function composerKeyAction(
   if (enter) return "send";
   if (context.running && event.key === "Enter" && event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) return "queue";
   return null;
+}
+
+/** Esc takes away what the next message is about, but only from an empty box: with words in it the key is left alone. */
+export function clearsAbout(event: KeyEventLike, { about, empty }: { about: boolean; empty: boolean }): boolean {
+  if (!about || !empty || composing(event) || event.repeat) return false;
+  return event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+}
+
+/**
+ * What a key pressed in the message box does, or null to leave it alone. `from`: its text field, one
+ * of its buttons, or a menu of its, which React passes on though it is drawn elsewhere on the page.
+ */
+export function boxKeyAction(
+  event: KeyEventLike,
+  { from, about, empty, ...field }: { from: "field" | "button" | "menu"; mentionOpen: boolean; running: boolean; platform: ShortcutPlatform; hasText: boolean; about: boolean; empty: boolean },
+): ComposerKeyAction | "clear-about" | null {
+  if (from === "menu") return null;
+  const action = composerKeyAction(event, field);
+  // From a button only ⌘↵ sends: Enter is that button's own.
+  if (from === "button") return action === "send" && (event.metaKey || event.ctrlKey) ? "send" : null;
+  return action ?? (clearsAbout(event, { about, empty }) ? "clear-about" : null);
 }

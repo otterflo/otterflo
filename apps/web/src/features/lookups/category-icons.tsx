@@ -1,9 +1,9 @@
 import type { CSSProperties, ReactNode } from "react";
 import { cn } from "@otterflo/ui/lib/utils";
+import { pageInk } from "@/lib/page-ink";
 
 /*
- * Each lookup category's own two-tone icon on its own tint (Paper P9 to P12, "Category box"):
- * drawn on the 24 grid with a light fill and a darker line of one hue. An inactive category is
+ * Each lookup category's own two-tone icon on its own tint: drawn on the 24 grid with a light fill and a darker line of one hue. An inactive category is
  * drawn in grays. A category the screens don't know yet gets a plain one.
  */
 
@@ -28,11 +28,16 @@ const TONES: Record<string, Tone> = {
   government: { tint: "#FDECEF", fill: "#F8CCD5", ink: "#BE123C" },
 };
 
-const OFF: Tone = { tint: "var(--subtle)", fill: "#D9DCE3", ink: "#6B7280" };
+const OFF: Tone = { tint: "var(--subtle)", fill: "var(--meter-track)", ink: "var(--line-number)" };
 const PLAIN: Tone = TONES.news!;
 
+/** A category's colors. In dark its line is lighter, on a fill and a tile that are washes of it. */
 export function categoryTone(id: string, off = false): Tone {
-  return off ? OFF : (TONES[id] ?? PLAIN);
+  if (off) return OFF;
+  const { tint, fill, ink } = TONES[id] ?? PLAIN;
+  const line = pageInk(ink);
+  const wash = (light: string, share: number) => `light-dark(${light}, color-mix(in srgb, ${line} ${share}%, transparent))`;
+  return { tint: wash(tint, 16), fill: wash(fill, 32), ink: line };
 }
 
 type Draw = (tone: Tone, stroke: number) => ReactNode;
@@ -128,29 +133,12 @@ export function CategoryIcon({ category, off = false, size = 26, strokeWidth = 1
   );
 }
 
-const TILE = {
-  /** P12's compact card. */
-  sm: { box: 32, radius: 8, icon: 20 },
-  /** P9's card. */
-  md: { box: 40, radius: 10, icon: 26 },
-  /** P10's header. */
-  lg: { box: 48, radius: 12, icon: 30 },
-} as const;
-
-/** The icon on its tint: 32 (Discover), 40 (P9) or 48 (P10). Dark themes tint with the icon's own line. */
-export function CategoryTile({ category, off = false, size = "md", className }: { category: string; off?: boolean; size?: keyof typeof TILE; className?: string }) {
-  const tone = categoryTone(category, off);
-  const tile = TILE[size];
-  const style = { width: tile.box, height: tile.box, borderRadius: tile.radius, "--tile": tone.tint, "--tile-ink": tone.ink } as CSSProperties;
+/** The icon on its tint, as round as an app's logo of the same size. */
+export function CategoryTile({ category, off = false, size = 34, className }: { category: string; off?: boolean; size?: number; className?: string }) {
+  const style: CSSProperties = { width: size, height: size, borderRadius: size / 4, backgroundColor: categoryTone(category, off).tint };
   return (
-    <span
-      aria-hidden
-      data-slot="category-tile"
-      data-category={category}
-      className={cn("inline-flex shrink-0 items-center justify-center bg-(--tile) dark:bg-[color-mix(in_srgb,var(--tile-ink)_22%,transparent)]", className)}
-      style={style}
-    >
-      <CategoryIcon category={category} off={off} size={tile.icon} strokeWidth={size === "lg" ? 1.6 : 1.7} />
+    <span aria-hidden data-slot="category-tile" data-category={category} className={cn("inline-flex shrink-0 items-center justify-center", className)} style={style}>
+      <CategoryIcon category={category} off={off} size={Math.round(size * 0.64)} strokeWidth={size > 40 ? 1.6 : 1.7} />
     </span>
   );
 }

@@ -25,13 +25,19 @@ export class ApiError extends Error {
   readonly code: string;
   /** The parsed response body, when there was one. */
   readonly body: unknown;
+  /**
+   * Whether the message is the service's own. When only a status came, mostly from the proxy in front
+   * of a service that is away for a moment, the message is a general one of ours.
+   */
+  readonly spoken: boolean;
 
-  constructor(service: ServiceName, status: number, code: string, message: string, body?: unknown) {
+  constructor(service: ServiceName, status: number, code: string, message: string, body?: unknown, spoken = true) {
     super(message);
     this.service = service;
     this.status = status;
     this.code = code;
     this.body = body;
+    this.spoken = spoken;
   }
 }
 
@@ -50,8 +56,16 @@ export async function errorFromResponse(service: ServiceName, response: Response
   }
   const detail = errorDetail(body);
   const code = detail?.code ?? CODE_BY_STATUS[response.status] ?? (response.status >= 500 ? "server_error" : "error");
-  const message = detail?.message ?? `${response.status} ${response.statusText || "error"}`.trim();
-  return new ApiError(service, response.status, code, message, body);
+  const said = detail?.message;
+  return new ApiError(service, response.status, code, said || withoutWords(service, response.status), body, Boolean(said));
+}
+
+/** For an answer that is only a status: what a person can do about it, never "502 Bad Gateway". */
+function withoutWords(service: ServiceName, status: number): string {
+  if (status >= 500) return `${service === "api" ? "Otterflo" : "File storage"} can't be reached right now. Try again in a moment.`;
+  if (status === 429) return "That was a lot at once. Try again in a moment.";
+  if (status === 413) return "That's too large.";
+  return "That didn't work. Try again.";
 }
 
 export function networkError(service: ServiceName, cause: unknown): ApiError {

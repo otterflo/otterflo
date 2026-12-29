@@ -5,10 +5,14 @@ import {
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogMedia,
   AlertDialogTitle,
 } from "@otterflo/ui/components/alert-dialog";
-import { OtterMark } from "@otterflo/ui/components/otter-mark";
-import { Cancel01Icon, File01Icon, HugeiconsIcon, LaptopProgrammingIcon, RefreshIcon, Unlink03Icon } from "@otterflo/ui/lib/icons";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
+import { OtterAppIcon } from "@otterflo/ui/components/otter-app-icon";
+import { Cancel01Icon, HugeiconsIcon, RefreshIcon, Unlink03Icon } from "@otterflo/ui/lib/icons";
+import { FileIcon } from "@/features/files/file-icon";
 import { desktopBridge, desktopMacRuns, type DesktopDrive } from "./bridge";
 import { ClaudeCodeMark } from "./claude-code-actions";
 import { Done, FinderFolder } from "./folder-glyphs";
@@ -32,19 +36,19 @@ export function StopSyncingDialog({ drive, onCancel, onStop }: { drive: DesktopD
   const runsHere = macRuns.data?.on ?? false;
   return (
     <AlertDialog open={drive !== null} onOpenChange={(open) => (open ? undefined : onCancel())}>
-      <AlertDialogContent className="gap-0 p-0 data-[size=default]:sm:max-w-[460px]">
-        <div className="flex items-center gap-2.5 px-5 pt-[18px] pb-1.5">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
-            <HugeiconsIcon icon={Unlink03Icon} strokeWidth={1.75} aria-hidden className="size-4" />
-          </span>
-          <AlertDialogTitle className="text-md tracking-normal">Stop syncing {drive?.displayPath}?</AlertDialogTitle>
-        </div>
-        <div className="flex flex-col gap-3.5 px-5 pt-3 pb-[18px]">
-          <div aria-hidden className="flex items-center justify-center gap-3.5 rounded-lg border border-border bg-sidebar px-4 py-3.5">
+      <AlertDialogContent className="data-[size=default]:sm:max-w-[460px]">
+        <AlertDialogHeader className="items-center">
+          <AlertDialogMedia>
+            <HugeiconsIcon icon={Unlink03Icon} strokeWidth={1.5} />
+          </AlertDialogMedia>
+          <AlertDialogTitle className="wrap-anywhere">Stop syncing {drive?.displayPath}?</AlertDialogTitle>
+        </AlertDialogHeader>
+        <div className="flex flex-col gap-3.5">
+          <div aria-hidden className="flex items-center justify-center gap-3.5 rounded-lg border border-line-raised bg-muted px-4 py-3.5">
             <div className="flex flex-col items-center gap-1.5">
               <FinderFolder size={40} />
-              <span className="text-[11px] leading-[14px]">{drive?.displayPath}</span>
-              <span className="text-[11px] leading-[14px] font-medium text-success">stays here</span>
+              <span className="text-2xs">{drive?.displayPath}</span>
+              <span className="text-2xs font-medium text-success">stays here</span>
             </div>
             <div className="flex items-center gap-1 pb-7">
               <CutLine />
@@ -54,11 +58,9 @@ export function StopSyncingDialog({ drive, onCancel, onStop }: { drive: DesktopD
               <CutLine />
             </div>
             <div className="flex flex-col items-center gap-1.5">
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-[11px] border border-border bg-background">
-                <OtterMark size={20} />
-              </span>
-              <span className="text-[11px] leading-[14px] font-medium">Otterflo</span>
-              <span className="text-[11px] leading-[14px] text-muted-foreground">unchanged</span>
+              <OtterAppIcon size={40} />
+              <span className="text-2xs font-medium">Otterflo</span>
+              <span className="text-2xs text-muted-foreground">unchanged</span>
             </div>
           </div>
           <ul className="flex flex-col gap-2.5">
@@ -71,17 +73,17 @@ export function StopSyncingDialog({ drive, onCancel, onStop }: { drive: DesktopD
               </Fact>
             ) : null}
             {runsHere ? (
-              <Fact icon={<HugeiconsIcon icon={LaptopProgrammingIcon} strokeWidth={1.75} className="size-[18px] text-agent" />} title="Run my tasks on this computer turns off">
+              <Fact icon={<ColorIcon name="computer" size={18} />} title="Run my tasks on this computer turns off">
                 A run going here ends.
               </Fact>
             ) : null}
-            <Fact icon={<HugeiconsIcon icon={File01Icon} strokeWidth={1.75} className="size-[18px] text-muted-foreground" />} title="The generated CLAUDE.md and AGENTS.md go">
+            <Fact icon={<FileIcon name="CLAUDE.md" className="size-[18px]" />} title="The generated CLAUDE.md and AGENTS.md go">
               Your own copies stay as they are
             </Fact>
           </ul>
         </div>
-        <AlertDialogFooter className="mx-0 mb-0 bg-transparent">
-          <span className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
+        <AlertDialogFooter>
+          <span className="mr-auto flex items-center gap-1.5 text-xs text-muted-foreground">
             <HugeiconsIcon icon={RefreshIcon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0" />
             Using it again picks up where it stopped.
           </span>
@@ -99,7 +101,7 @@ export function StopSyncingDialog({ drive, onCancel, onStop }: { drive: DesktopD
 function CutLine() {
   return (
     <svg width="44" height="8" viewBox="0 0 44 8" className="shrink-0">
-      <path d="M2 4H42" className="stroke-border-focus" strokeWidth={1.5} strokeLinecap="round" strokeDasharray="2 4" />
+      <path d="M2 4H42" className="stroke-line-number" strokeWidth={1.5} strokeLinecap="round" strokeDasharray="2 4" />
     </svg>
   );
 }

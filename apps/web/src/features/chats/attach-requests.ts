@@ -1,28 +1,47 @@
 /*
- * Files asked into the chat composer from elsewhere (a file tab's "Add to chat"): the composer on
- * screen takes them as chips. A request waits until a composer takes it, so one made while the
- * chat column was hidden lands once the column shows.
+ * Files asked into a message box from elsewhere: "Add to chat" on a file's tab, "Ask about this file".
+ * The chat panel's box takes them as chips when it is on screen, for the chat beside the file is what the
+ * person means; else the only box there is (Home's, a team folder's). While there is none a request
+ * waits, so one made while the chat was hidden lands once it shows.
  */
 
-let pending: string[] = [];
-const listeners = new Set<() => void>();
+/** A message box on screen. */
+export interface AttachBox {
+  /** The chat panel's own, which comes before any other. */
+  inPanel: boolean;
+  attach: (nodeId: string) => void;
+}
 
-/** Asks the composer on screen to attach the file `nodeId`. */
+let pending: string[] = [];
+const boxes = new Set<AttachBox>();
+
+/** The files asked for so far, oldest first, to the box they are for; once. */
+function deliver(): void {
+  const shown = [...boxes];
+  const box = shown.find((each) => each.inPanel) ?? shown.at(-1);
+  if (!box || pending.length === 0) return;
+  const asked = pending;
+  pending = [];
+  for (const nodeId of asked) box.attach(nodeId);
+}
+
+/** Asks for the file `nodeId` in the message box. */
 export function requestAttach(nodeId: string): void {
   pending = [...pending, nodeId];
-  for (const listener of listeners) listener();
+  deliver();
 }
 
-/** The files asked for since the last take, oldest first; they are the caller's now. */
-export function takeAttachRequests(): string[] {
-  const taken = pending;
-  pending = [];
-  return taken;
-}
-
-export function subscribeAttachRequests(listener: () => void): () => void {
-  listeners.add(listener);
+/** A box came on screen: it takes what waits, once those that came with it are here too. Answers how to leave. */
+export function takesAttachRequests(box: AttachBox): () => void {
+  boxes.add(box);
+  queueMicrotask(deliver);
   return () => {
-    listeners.delete(listener);
+    boxes.delete(box);
   };
+}
+
+/** For tests. */
+export function resetAttachRequests(): void {
+  pending = [];
+  boxes.clear();
 }

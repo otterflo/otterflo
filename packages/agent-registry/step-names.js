@@ -167,6 +167,7 @@ const OTTERFLO_TOOLS = {
   describe_plugin_api: 'apps',
   run_plugin_api: 'app',
   get_plugin_result: 'app',
+  change_plugin_rules: 'app_rules',
   // Subagents a lead starts: named as Claude Code's Task is.
   start_helpers: 'agents',
   // The web through the web service (contracts/web-tools.md): named as Claude Code's WebSearch and WebFetch are.
@@ -363,7 +364,7 @@ function taskKeyOf(f) {
 
 const STATUS_WORDS = {
   backlog: 'Backlog',
-  todo: 'Todo',
+  todo: 'To do',
   in_progress: 'In progress',
   in_review: 'In review',
   done: 'Done',
@@ -629,9 +630,18 @@ const NAMES = {
     many: (n) => `Generated ${plural(n, 'image', 'images')}`,
   },
   design_layers: {
-    live: (f) => [`${{ design_delete_nodes: 'Deleting', design_duplicate_nodes: 'Duplicating', design_move_nodes: 'Moving', design_rename_nodes: 'Renaming' }[f.tool.lower] ?? 'Changing'} layers`],
-    done: (f) => [`${{ design_delete_nodes: 'Deleted', design_duplicate_nodes: 'Duplicated', design_move_nodes: 'Moved', design_rename_nodes: 'Renamed' }[f.tool.lower] ?? 'Changed'} layers`],
-    many: (n) => `Changed layers ${times(n)}`,
+    live: (f) => [
+      deletesArtboard(f) ? 'Deleting an artboard' : `${{ design_delete_nodes: 'Deleting', design_duplicate_nodes: 'Duplicating', design_move_nodes: 'Moving', design_rename_nodes: 'Renaming' }[f.tool.lower] ?? 'Changing'} layers`,
+    ],
+    done: (f) => [
+      deletesArtboard(f) ? 'Deleted an artboard' : `${{ design_delete_nodes: 'Deleted', design_duplicate_nodes: 'Duplicated', design_move_nodes: 'Moved', design_rename_nodes: 'Renamed' }[f.tool.lower] ?? 'Changed'} layers`,
+    ],
+    many: (n, steps) => {
+      const boards = steps.filter(deletesArtboard).length;
+      const deleted = `deleted ${boards === 1 ? 'an artboard' : `${boards} artboards`}`;
+      if (boards === n) return upperFirst(deleted);
+      return `Changed layers ${times(n - boards)}${boards ? `, ${deleted}` : ''}`;
+    },
   },
   design_data: {
     live: (f) => [f.tool.lower === 'design_unbind' ? 'Unlinking data' : 'Linking data'],
@@ -856,6 +866,12 @@ const NAMES = {
       return apps.size === 1 ? `Used ${[...apps][0]} ${times(n)}` : `Used apps ${times(n)}`;
     },
   },
+  // Never the account's name: not everyone who reads the chat may know it.
+  app_rules: {
+    live: () => ['Changing what agents may do'],
+    done: () => ['Changed what agents may do'],
+    many: (n) => `Changed what agents may do ${times(n)}`,
+  },
 };
 
 /** The folders describe_folder and workspace_map looked at; the whole workspace ("Map the workspace", `/`) is none. */
@@ -892,6 +908,9 @@ const toVersion = (f) => {
   const version = num(f.input.version) ?? /to version (\d+)/i.exec(f.title)?.[1];
   return version ? [` to version ${version}`] : [];
 };
+
+/** Whether the step deletes a whole artboard: its own id is among the layers' (eight characters, a layer's has six). */
+const deletesArtboard = (f) => f.tool.lower === 'design_delete_nodes' && Array.isArray(f.input.oids) && f.input.oids.some((oid) => /^[a-z0-9]{8}$/.test(String(oid)));
 
 const onArtboard = (verb, f) => {
   const board = str(f.input.artboard);

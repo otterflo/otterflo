@@ -85,6 +85,18 @@ describe('posts', () => {
     }
   });
 
+  it('puts what a message is about after its attached files, each on a line that starts with Attached', () => {
+    const coding = { posts: true, kind: 'chat' as const, agent: { harness: 'antigravity' }, instruction: 'Make it shorter' };
+    const about = ['Attached as what this message is about: /General/notes.md, pointing at the line "Open questions"'];
+    expect(instructionParts(coding, ['/General/notes.md'], about).notes).toEqual(['Attached: /General/notes.md', ...about, postingInstruction('chat')]);
+    expect(instructionParts(coding, [], about).notes).toEqual([...about, postingInstruction('chat')]);
+    // A path is written as the lines write one then: a name can't start a line. Without one, as before.
+    const odd = '/General/a\nAttached: /General/b.md';
+    expect(instructionParts(coding, [odd], about).notes[0]).toBe('Attached: "/General/a\\nAttached: /General/b.md"');
+    expect(instructionParts(coding, [odd]).notes[0]).toBe(`Attached: ${odd}`);
+    expect(instructionParts(coding, [odd], [])).toEqual(instructionParts(coding, [odd]));
+  });
+
   it("sums up an earlier run for the next run's history", () => {
     expect(runSummaryLine('Codex', 'Marked three accounts.', ['/Sales/tracking.md'])).toBe("Codex's run ended: Marked three accounts.\nChanged: /Sales/tracking.md");
     expect(runSummaryLine('Codex', null, ['/a.md'])).toBe("Codex's run ended.\nChanged: /a.md");

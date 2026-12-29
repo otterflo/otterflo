@@ -12,6 +12,9 @@ import type { KeptFile, MoreFiles, ReportCommit } from '../lib/change-types.js';
 @Entity({ name: 'git_turn_changes' })
 @Unique('uq_git_turn_changes_run_turn_mount', ['runId', 'turn', 'mountId'])
 @Index('idx_git_turn_changes_branch_id_created_at', ['branchId', 'createdAt'])
+// History reads a workspace's turns by when they ended, and by when GitHub had them.
+@Index('idx_git_turn_changes_workspace_id_created_at', ['workspaceId', 'createdAt'])
+@Index('idx_git_turn_changes_workspace_id_pushed_at', ['workspaceId', 'pushedAt'])
 export class GitTurnChange {
   @PrimaryGeneratedColumn('uuid')
   id: string;

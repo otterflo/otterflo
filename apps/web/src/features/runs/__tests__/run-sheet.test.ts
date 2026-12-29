@@ -1,10 +1,8 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { applyRunEvents, emptyRunState, withRun } from "@/features/chats/run-state";
 import { parseRunEvent, type Run, type RunEvent } from "@/features/chats/run-types";
 import { workingWord } from "@/features/chats/working-words";
-import { RunSheetReviewFooter, runSheetModel } from "../run-sheet";
+import { runSheetModel } from "../run-sheet";
 import { AD_PATH, ALEX, card, entry, run } from "./helpers";
 
 const NOW = Date.parse("2026-12-03T10:00:00.000Z");
@@ -54,18 +52,5 @@ describe("the run sheet", () => {
       ["run.finished", { status: "finished", summary: sentence, usage, changedFiles: [], conflicts: [] }],
     ]);
     expect(model(ended)).toMatchObject({ outcome: "unfixed", line: "Couldn't fix it", reason: sentence });
-  });
-
-  it("offers Keep all and Rewind all for the files that wait, else where to go", () => {
-    const footer = (files: Array<{ name: string }>) =>
-      renderToStaticMarkup(createElement(RunSheetReviewFooter, { files, onKeepAll: () => {}, onRewindAll: () => {}, links: createElement("a", { href: "#" }, "Open the file") }));
-    const two = footer([{ name: "emails.md" }, { name: "subject lines.md" }]);
-    expect(two).toContain("2 files wait for you");
-    expect(two).toContain("Keep all");
-    expect(two).toContain("Rewind all");
-    expect(footer([{ name: "Instagram feed ad 4:5.html" }])).toContain("Instagram feed ad 4:5.html waits for you");
-    const none = footer([]);
-    expect(none).toContain("Open the file");
-    expect(none).not.toContain("Keep");
   });
 });

@@ -1,66 +1,34 @@
 import { describe, expect, it } from "vitest";
 import {
-  accountFacts,
-  actionOutcome,
-  actionPlace,
-  addableEntries,
   canOpen,
   cantSeeLine,
   connectAction,
-  disconnectLine,
   editedInputs,
   editLabel,
   editReach,
   folderLine,
-  groupCount,
   goingOut,
   hasEdits,
   notNowKey,
-  pluginSections,
   reconnectBlock,
-  rowSubtitle,
-  rowTitle,
-  ruleHint,
-  ruleLabel,
-  ruleSummary,
   sameText,
   sendLabel,
-  statusNote,
   stillIn,
   teamList,
   titleFor,
-  usedByLine,
   withoutAddress,
   withText,
 } from "../format";
 import { readPluginApproval } from "../approval";
-import { ACTIONS, ALEX_MAIL, CATALOG, EMAIL_CARD, FORWARD_CARD, GITHUB, HELLO_ACCOUNT, HELLO_MAIL, NOTION, ME, PLUGINS, POST_CARD, POSTGRES, REPLY_CARD } from "./fixtures";
+import { ALEX_MAIL, CATALOG, EMAIL_CARD, FORWARD_CARD, HELLO_ACCOUNT, HELLO_MAIL, ME, POST_CARD, REPLY_CARD } from "./fixtures";
 
-describe("W120's groups", () => {
-  it("lists the groups in the contract's order, each with its rows, then its Connect chips", () => {
-    const sections = pluginSections(PLUGINS, CATALOG, "owner");
-    expect(sections.map((section) => section.title)).toEqual(["Email", "Dev and chat", "Social", "Ads", "Commerce", "Files and data", "More"]);
-    const email = sections[0]!;
-    expect(email.rows.map((row) => row.name)).toEqual(["Alex's Email", "Acme support inbox"]);
-    // IMAP is connected already: only what isn't yet gets a chip.
-    expect(email.chips).toEqual([]);
-    expect(sections[1]!.chips.map((chip) => chip.provider)).toEqual(["sample-chat"]);
-    const files = sections.find((section) => section.group === "files_and_data")!;
-    expect(files.rows.map((row) => row.provider)).toEqual(["notion", "postgres"]);
-    expect(files.chips).toEqual([]);
-  });
-
-  it("says Ads' spend changes always ask, and offers a provider that only takes a pasted key its own chip", () => {
-    const sections = pluginSections(PLUGINS, CATALOG, "owner");
-    expect(sections.find((section) => section.group === "ads")).toMatchObject({ rows: [], note: "Spend changes always ask" });
-    expect(sections.find((section) => section.group === "commerce")?.chips.map((entry) => entry.provider)).toEqual(["sample-app"]);
+describe("what connecting an app opens", () => {
+  it("is a sign-in, or a form for an app that only takes a pasted key", () => {
     expect(connectAction(CATALOG.entries.find((entry) => entry.provider === "sample-app")!, "member")).toBe("api_key");
     expect(connectAction(CATALOG.entries.find((entry) => entry.provider === "notion")!, "member")).toBe("oauth");
-    expect(groupCount(0)).toBe("None yet");
-    expect(groupCount(2)).toBe("2 connected");
   });
 
-  it("gives members no GitHub or Postgres chip: owners and admins add the workspace's", () => {
+  it("gives members no GitHub or Postgres: owners and admins add the workspace's", () => {
     const github = CATALOG.entries.find((entry) => entry.provider === "github")!;
     const postgres = CATALOG.entries.find((entry) => entry.provider === "postgres")!;
     const imap = CATALOG.entries.find((entry) => entry.provider === "imap")!;
@@ -70,62 +38,11 @@ describe("W120's groups", () => {
     expect(connectAction({ ...postgres, connected: 0 }, "owner")).toBe("postgres");
     expect(connectAction(imap, "member")).toBe("imap");
     expect(connectAction({ ...imap, available: false, reason: "not_linked" }, "owner")).toBeNull();
-    expect(addableEntries(CATALOG, "member").flatMap((group) => group.entries.map((item) => item.provider))).toEqual([
-      "imap",
-      "sample-chat",
-      "sample-social",
-      "sample-ads",
-      "sample-app",
-      "notion",
-      "sample-more",
-    ]);
   });
 
-  it("puts a provider the table doesn't name in More", () => {
-    const odd = { ...NOTION, id: "acc-odd", group: "cloud" as never, provider: "something-new", providerName: "Something New", name: "acme.example" };
-    const more = pluginSections([odd], undefined, "owner").find((section) => section.group === "more");
-    expect(more?.rows.map((row) => row.id)).toEqual(["acc-odd"]);
-  });
 });
 
-describe("W120's rows", () => {
-  it("titles and subtitles each kind as the board does", () => {
-    // An account goes by its own name, its handle under it.
-    expect(rowTitle(ALEX_MAIL)).toBe("Alex's Email");
-    expect(rowSubtitle(ALEX_MAIL)).toBe("Email (IMAP) · alex@acme.example · only runs for Alex");
-    expect(rowSubtitle(HELLO_MAIL)).toBe("Email (IMAP) · hello@acme.example · Support and Sales can use it");
-    expect(rowSubtitle(NOTION)).toBe("Notion workspace · Acme · Marketing can use it");
-    // A row from a server without names: the handle is the name, said once.
-    expect(rowSubtitle({ ...ALEX_MAIL, name: "alex@acme.example", handle: undefined })).toBe("Email (IMAP) · only runs for Alex");
-    expect(rowSubtitle(GITHUB)).toBe("GitHub · 4 repos, 3 in Files");
-    // The list doesn't ask GitHub how many repos the App sees (contracts/plugins.md, "The plugin list").
-    expect(rowSubtitle({ ...GITHUB, detail: { repos: null, mounted: 3 } })).toBe("GitHub · 3 repos in Files");
-    expect(rowTitle(POSTGRES)).toBe("prod database");
-    expect(rowSubtitle(POSTGRES)).toBe("Postgres · Read-only · in Customer data · through Alex’s Mac");
-    expect(rowSubtitle({ ...POSTGRES, rules: null })).toBe("Postgres · in Customer data · through Alex’s Mac");
-    expect(rowSubtitle({ ...HELLO_MAIL, usedBy: [] })).toBe("Email (IMAP) · hello@acme.example · Nobody can use it yet");
-  });
-
-  it("sums the rules up: reads, then the headline change; Read-only when nothing can change", () => {
-    expect(ruleSummary(HELLO_MAIL.rules)).toBe("Reads run · sending asks");
-    expect(ruleSummary({ reads: "allowed", changes: { ability: "send", label: "sending", rule: "needs_approval" }, readOnly: false })).toBe("Reads run · sending needs approval");
-    expect(ruleSummary(GITHUB.rules)).toBe("Reads run · pushing asks");
-    expect(ruleSummary(POSTGRES.rules)).toBe("Read-only");
-    expect(ruleSummary({ reads: "ask", changes: { ability: "post", label: "posting", rule: "allowed" }, readOnly: false })).toBe("Reads ask · posting runs");
-    expect(ruleSummary({ reads: "allowed", changes: { ability: "send", label: "sending", rule: "off" }, readOnly: false })).toBe("Reads run · sending off");
-    expect(ruleSummary(null)).toBe("");
-    expect(ruleLabel("allowed")).toBe("Runs");
-    expect(ruleLabel("ask")).toBe("Asks first");
-    expect(ruleLabel("off")).toBe("Off");
-  });
-
-  it("says when a row isn't working, in place of its rules", () => {
-    expect(statusNote({ kind: "account", status: "needs_reconnect" })).toEqual({ text: "Needs reconnecting", tone: "warning" });
-    expect(statusNote({ kind: "database", status: "unreachable" })).toEqual({ text: "Can't reach it", tone: "warning" });
-    expect(statusNote({ kind: "database", status: "warning" })).toEqual({ text: "Ready, with a warning", tone: "warning" });
-    expect(statusNote({ kind: "account", status: "connected" })).toBeNull();
-  });
-
+describe("accounts and who uses them", () => {
   it("lets an account be reconnected only while its provider has a sign-in in the catalog", () => {
     const account = { provider: "notion", providerName: "Notion" };
     // Before the catalog loads, nothing is held back.
@@ -151,45 +68,17 @@ describe("W120's rows", () => {
     expect(teamList(["Support", "Sales", "Finance"])).toBe("Support, Sales and Finance");
     expect(teamList(["Support", "Sales", "Finance", "Legal", "Ops"])).toBe("Support, Sales and 3 more");
     expect(teamList(["Sales", "Sales"])).toBe("Sales");
-    expect(usedByLine(null)).toBe("Nobody can use it yet");
     expect(folderLine({ folder: null })).toBe("Every folder");
     expect(folderLine({ folder: "/Sales/Leads" })).toBe("Only the Leads folder");
   });
 });
 
-describe("W122, an account", () => {
-  it("says what runs, what asks, who uses it and when it was last used", () => {
-    const facts = accountFacts(HELLO_ACCOUNT, ME.id, new Date("2026-11-28T12:00:00Z"));
-    expect(facts.map((fact) => fact.text)).toEqual(["Reads run on their own", "Sending asks a person", "2 teams use it", "Last used 4 min ago"]);
-    const own = accountFacts({ ...HELLO_ACCOUNT, owner: { kind: "person", userId: ME.id, name: ME.name }, lastUsedAt: null }, ME.id);
-    expect(own.map((fact) => fact.text)).toEqual(["Reads run on their own", "Sending asks a person", "Only runs for you", "Not used yet"]);
-  });
-
-  it("names the teams that can't see it, and how many routines pause", () => {
+describe("an account", () => {
+  it("names the teams that can't see it", () => {
     expect(cantSeeLine(HELLO_ACCOUNT.cantSee)).toBe("Marketing and Development can’t see it.");
     expect(cantSeeLine(null)).toBeNull();
-    expect(disconnectLine(HELLO_ACCOUNT)).toBe("Agents stop using it now. 2 routines that need it will pause.");
-    expect(disconnectLine({ routinesUsing: [HELLO_ACCOUNT.routinesUsing[0]!] })).toBe("Agents stop using it now. 1 routine that needs it will pause.");
-    expect(disconnectLine({ routinesUsing: [] })).toBe("Agents stop using it now.");
   });
 
-  it("puts each action's outcome and place in words", () => {
-    expect(actionOutcome(ACTIONS[0]!, ME.id)).toEqual({ text: "Sam Taylor said yes", tone: "success" });
-    expect(actionOutcome(ACTIONS[1]!, ME.id)).toEqual({ text: "Ran", tone: "muted" });
-    expect(actionOutcome({ outcome: "waiting", decidedBy: null, waitingFor: { userId: ME.id, name: ME.name } }, ME.id).text).toBe("Waiting for you");
-    expect(actionOutcome({ outcome: "waiting", decidedBy: null, waitingFor: { userId: "u-dana", name: "Dana Brooks" } }, ME.id).text).toBe("Waiting for Dana");
-    expect(actionOutcome({ outcome: "denied", decidedBy: { userId: "u-dana", name: "Dana Brooks" }, waitingFor: null }, ME.id)).toEqual({
-      text: "Dana Brooks said no",
-      tone: "destructive",
-    });
-    // An Off rule refused it: nothing reached the account.
-    expect(actionOutcome({ outcome: "refused", decidedBy: null, waitingFor: null }, ME.id)).toEqual({ text: "Off · didn’t run", tone: "muted" });
-    expect(actionPlace(ACTIONS[0]!)).toBe("Claude Code for Sam · task SUP-41");
-    expect(actionPlace(ACTIONS[1]!)).toBe("Routine · Sort the support inbox");
-    expect(actionPlace({ ...ACTIONS[0]!, person: { userId: "u-dana", name: "Dana Brooks" }, where: { kind: "folder", path: "/Sales/Leads" } })).toBe(
-      "Claude Code for Dana · Sales › Leads",
-    );
-  });
 });
 
 describe("W125, a write card", () => {
@@ -363,13 +252,5 @@ describe("W125, a write card", () => {
     expect(editedInputs({ ...EMAIL_CARD, items: 1, inputs: [copied] }, [{ removed: ["sam@acme.example"] }])).toEqual([{ ...copied, cc: undefined }]);
     expect(editedInputs(POST_CARD, [{ text: "New" }])).toEqual([{ ...POST_CARD.inputs![0], text: "New" }]);
     expect(hasEdits(POST_CARD, [{ text: "New" }])).toBe(true);
-  });
-});
-
-describe("the four rules (contracts/plugins.md, \"Rules\")", () => {
-  it("names each, and says what it does in each mode", () => {
-    expect(["allowed", "needs_approval", "ask", "off"].map((rule) => ruleLabel(rule as never))).toEqual(["Runs", "Needs approval", "Asks first", "Off"]);
-    expect(ruleHint("needs_approval")).toBe("Asks before each use, except in Auto mode");
-    expect(ruleHint("ask")).toBe("Asks before each use, even in Auto mode");
   });
 });

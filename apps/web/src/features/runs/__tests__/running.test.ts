@@ -88,13 +88,13 @@ describe("a row of the Running list", () => {
     stream.emit("run.started", { run: run() });
     stream.emit("step.started", { stepId: "s1", tool: { name: "read_file", server: "otterflo" }, title: "Read the Acme brand kit" });
     expect(rows()[0]).toMatchObject({ status: "running", step: "Reading the Acme brand kit", waiting: null });
-    expect(runningSummary(rows())).toEqual({ running: 1, waiting: 0, toReview: 0 });
+    expect(runningSummary(rows())).toEqual({ running: 1, waiting: 0 });
 
     stream.emit("step.finished", { stepId: "s1", status: "ok", summary: "6 colors" });
     stream.emit("step.started", { stepId: "s2", tool: { name: "write_file", server: "otterflo" }, title: "Save Instagram feed ad 4:5.html" });
     stream.emit("approval.requested", { approval: card() });
     expect(rows()[0]).toMatchObject({ status: "waiting_approval", waiting: { kind: "approval", label: "Save Instagram feed ad 4:5.html" } });
-    expect(runningSummary(rows(), 2)).toEqual({ running: 1, waiting: 1, toReview: 2 });
+    expect(runningSummary(rows())).toEqual({ running: 1, waiting: 1 });
 
     stream.emit("approval.resolved", { approvalId: "ap-1", status: "allowed", decision: "allow_once", by: ALEX });
     expect(rows()[0]).toMatchObject({ status: "running", waiting: null });
@@ -102,7 +102,7 @@ describe("a row of the Running list", () => {
     stream.emit("run.finished", { status: "finished", summary: "Recolored 110 layers.", usage: { inputTokens: 10, outputTokens: 5, costCents: 3 }, changedFiles: [AD_PATH], conflicts: [] });
     // It left the list at once, before the next read.
     expect(rows()).toEqual([]);
-    expect(runningSummary(rows())).toEqual({ running: 0, waiting: 0, toReview: 0 });
+    expect(runningSummary(rows())).toEqual({ running: 0, waiting: 0 });
     release();
   });
 
@@ -141,8 +141,8 @@ describe("the Running list's words", () => {
     expect(placeLabel({ kind: "cloud", name: "Otterflo cloud" })).toBe("Otterflo cloud");
     expect(placeLabel({ kind: "mac", name: "Alex's MacBook Pro" })).toBe("Alex's MacBook Pro");
     expect(placeLabel({ kind: "server", name: "Acme build server" })).toBe("Acme build server");
-    expect(summaryLine({ running: 2, toReview: 5 })).toBe("2 running · 5 to review");
-    expect(summaryLine({ running: 0, toReview: 0 })).toBe("Nothing running");
+    expect(summaryLine({ running: 2 })).toBe("2 running");
+    expect(summaryLine({ running: 0 })).toBe("Nothing running");
   });
 
   it("names a fixed file as people say it", () => {

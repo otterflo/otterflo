@@ -342,7 +342,10 @@ export class GithubToolsService {
     const result =
       asPerson ??
       (await this.calling(mount, () => merges.merge(link, mount.repo, number, { sha: headSha, message: `Merged by Otterflo for ${displayName(actor)}.` }, { userId: actor.userId })));
-    if (result.merged) return { merged: true, pull: { ...before, state: 'merged', blocked: null } };
+    if (result.merged) {
+      await this.conversationBranches.pullMerged(mountId, number, headSha);
+      return { merged: true, pull: { ...before, state: 'merged', blocked: null } };
+    }
     // GitHub said no: read it again for why, else its own words.
     const after = await this.readPull(actor, mountId, number).then((read) => this.view(mount.repo, read.pull, read.checks, headSha, base)).catch(() => before);
     return { merged: false, pull: { ...after, blocked: after.blocked ?? `GitHub didn't merge it: ${result.message.replace(/^GitHub answered \d+: /, '')}` } };

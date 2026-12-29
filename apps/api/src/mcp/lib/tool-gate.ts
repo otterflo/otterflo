@@ -98,6 +98,8 @@ export class RunToolGate implements ToolGate {
        * and is still planning, the rules it gets once its plan is approved: see `planning`.
        */
       rules: Record<string, ToolRuleValue>;
+      /** Those rules read again, once a card was answered: a tool turned off while it waited stays off. */
+      rulesNow?: () => Promise<Record<string, ToolRuleValue>>;
       /**
        * The run plans first and its plan isn't approved yet (contracts/agent-runs.md, "Plan first"): every
        * tool that changes something (planLocks) stays listed, as it will run once the plan is approved, but
@@ -150,8 +152,8 @@ export class RunToolGate implements ToolGate {
       call && token !== undefined
         ? (elapsed: number) => call.mcpReq.notify({ method: 'notifications/progress', params: { progressToken: token, progress: elapsed, message: 'Waiting for an approval' } })
         : undefined;
-    const onAnswered = this.options.onAnswered;
-    return this.options.approvals.hold({
+    const { onAnswered, rulesNow } = this.options;
+    const held = await this.options.approvals.hold({
       run: this.options.run,
       tool,
       args,
@@ -160,6 +162,8 @@ export class RunToolGate implements ToolGate {
       ...(special?.card ? { card: special.card } : {}),
       ...(onAnswered ? { onAllowed: (answered: { by: string; approvalId: string }) => onAnswered(tool, args, answered) } : {}),
     });
+    // Off holds over a yes to a card from before it.
+    return held === null && rulesNow && offUnder(await rulesNow(), tool) ? offResult(tool) : held;
   }
 }
 

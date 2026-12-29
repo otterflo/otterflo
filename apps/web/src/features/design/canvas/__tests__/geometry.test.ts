@@ -7,12 +7,16 @@ import {
   MAX_ZOOM,
   MIN_ZOOM,
   nextArtboardPlace,
+  placeForCopy,
   nextZoomStep,
   previousZoomStep,
   rectFromPoints,
+  rectToScreen,
   revealRect,
   toCanvas,
   toScreen,
+  viewIn,
+  viewBetween,
   wheelView,
   zoomAt,
 } from "../geometry";
@@ -33,6 +37,21 @@ describe("canvas coordinates", () => {
     expect(next.zoom).toBe(2);
     expect(toCanvas(next, anchor).x).toBeCloseTo(before.x);
     expect(toCanvas(next, anchor).y).toBeCloseTo(before.y);
+  });
+
+  it("goes from one view to another with what is in the middle moving straight there", () => {
+    const size = { width: 700, height: 700 };
+    const middle = { x: 350, y: 350 };
+    const from = { x: 0, y: 0, zoom: 1 };
+    const to = { x: -1000, y: 0, zoom: 4 };
+    expect(viewBetween(from, to, 0, size)).toEqual(from);
+    const end = viewBetween(from, to, 1, size);
+    expect(end.zoom).toBeCloseTo(4);
+    expect(end.x).toBeCloseTo(-1000);
+    expect(end.y).toBeCloseTo(0);
+    const half = viewBetween(from, to, 0.5, size);
+    expect(half.zoom).toBeCloseTo(2);
+    expect(toCanvas(half, middle).x).toBeCloseTo((toCanvas(from, middle).x + toCanvas(to, middle).x) / 2);
   });
 
   it("keeps the zoom between its limits", () => {
@@ -104,8 +123,41 @@ describe("fitting artboards", () => {
     expect(nextArtboardPlace([])).toEqual({ x: 0, y: 0 });
   });
 
+  it("puts a copy at the first place to its right where it lies over nothing", () => {
+    const at = (x: number, y = 0) => ({ x, y, width: 360, height: 720 });
+    expect(placeForCopy(at(0), [])).toEqual({ x: 480, y: 0 });
+    // Four in a row, 80 apart: past the last one.
+    expect(placeForCopy(at(0), [at(1320), at(440), at(880)])).toEqual({ x: 1800, y: 0 });
+    // A hole left by a deleted one is used, one that is too narrow isn't.
+    expect(placeForCopy(at(0), [at(960), at(1440)])).toEqual({ x: 480, y: 0 });
+    expect(placeForCopy(at(0), [at(860)])).toEqual({ x: 1340, y: 0 });
+    // What stands in another row, or before it, is in nobody's way.
+    expect(placeForCopy(at(480), [at(960, 900), at(0)])).toEqual({ x: 960, y: 0 });
+  });
+
   it("makes a rectangle from two points, whichever way it was dragged", () => {
     expect(rectFromPoints({ x: 50, y: 40 }, { x: 10, y: 80 })).toEqual({ x: 10, y: 40, width: 40, height: 40 });
+  });
+});
+
+describe("the part of the canvas nothing lies over", () => {
+  const view = { x: 40, y: 60, zoom: 1 };
+  /** A canvas 700 wide with the layers over its left 216. */
+  const space = { left: 216, width: 484, height: 700 };
+
+  it("is where a layer is brought into sight", () => {
+    // Under the layers now, though it is on the canvas.
+    const layer = { x: 0, y: 100, width: 80, height: 40 };
+    const next = viewIn(space, view, (from, room) => revealRect(from, layer, room));
+    const on = rectToScreen(next, layer);
+    expect(on.x + on.width / 2).toBe(216 + 484 / 2);
+    expect(next.zoom).toBe(1);
+  });
+
+  it("moves nothing that shows there already, and has no part of its own without a panel at the left", () => {
+    const layer = { x: 300, y: 100, width: 80, height: 40 };
+    expect(viewIn(space, view, (from, room) => revealRect(from, layer, room))).toBe(view);
+    expect(viewIn({ left: 0, width: 428, height: 700 }, view, (from, room) => ({ ...from, x: room.width }))).toEqual({ ...view, x: 428 });
   });
 });
 

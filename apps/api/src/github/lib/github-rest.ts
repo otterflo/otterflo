@@ -26,7 +26,7 @@ import {
   type RepoInfo,
   statusFromGithub,
 } from './github-provider.js';
-import { clockUtc, FIXED_MS, FRESH_MS, RateLimits, RestCache } from './rest-cache.js';
+import { clockUtc, FIXED_MS, FRESH_MS, RateLimits, RestCache, SPARE_CALLS_FLOOR } from './rest-cache.js';
 
 /** Repository permissions an installation token asks for: only what its call needs. */
 export type TokenPermissions = Partial<
@@ -139,6 +139,14 @@ export function githubMessage(status: number, text: string): string {
   }
   return `GitHub answered ${status}.`;
 }
+
+/** A 2xx answer's JSON, else ProviderError with GitHub's words. */
+function jsonOf<T>(answer: RestAnswer): T {
+  if (answer.status < 200 || answer.status >= 300) throw new ProviderError(answer.status, githubMessage(answer.status, answer.text));
+  return (answer.text ? JSON.parse(answer.text) : null) as T;
+}
+
+const limitUsedUp = (repo: string, until: number) => new ProviderError(429, `GitHub's rate limit for ${repo} is used up until ${clockUtc(until)}. Try again then.`);
 
 /**
  * The REST calls and reads of a provider that reaches GitHub's REST API, through `send`. GET reads
@@ -287,18 +295,24 @@ export abstract class GithubRest implements GithubReads {
   // --- merging (contracts/agent-swarms.md, "Asking the person": ask_to_merge) --------------------
 
   /** One pull request with its `mergeable_state` and size, read fresh: a merge card decides on it. */
-  async pull(link: GithubLink, repo: string, number: number): Promise<PullState> {
-    const pull = await this.rest<
+  async pull(link: GithubLink, repo: string, number: number, options: { spare?: boolean } = {}): Promise<PullState> {
+    const held = options.spare ? this.limits.heldUntil(link.installationId, SPARE_CALLS_FLOOR) : null;
+    if (held) throw limitUsedUp(repo, held);
+    const answer = await this.send(link, { method: 'GET', path: `/repos/${repo}/pulls/${number}`, permissions: { pull_requests: 'read' }, repo, timeoutMs: 15_000 });
+    this.limits.note(link.installationId, answer.status, answer.headers);
+    if (options.spare && RateLimits.refused(answer.status, answer.headers)) throw limitUsedUp(repo, this.limits.heldUntil(link.installationId) ?? Date.now() + 60_000);
+    const pull = jsonOf<
       Parameters<typeof pullFromGithub>[0] & {
         mergeable_state?: string | null;
         additions?: number;
         deletions?: number;
         changed_files?: number;
+        updated_at?: string | null;
         user?: { login?: string } | null;
         head: { repo?: { full_name?: string } | null };
         base: { repo?: { full_name?: string } | null };
       }
-    >(link, { method: 'GET', path: `/repos/${repo}/pulls/${number}`, permissions: { pull_requests: 'read' }, repo });
+    >(answer);
     return {
       ...pullFromGithub(pull),
       mergeableState: pull.mergeable_state ?? null,
@@ -308,6 +322,7 @@ export abstract class GithubRest implements GithubReads {
       additions: pull.additions ?? null,
       deletions: pull.deletions ?? null,
       changedFiles: pull.changed_files ?? null,
+      updatedAt: pull.updated_at ?? null,
     };
   }
 
@@ -369,13 +384,15 @@ export abstract class GithubRest implements GithubReads {
     return found.slice(0, max);
   }
 
-  async listPulls(link: GithubLink, repo: string, state: 'open' | 'closed' | 'all', max: number): Promise<PullDetails[]> {
+  async listPulls(link: GithubLink, repo: string, state: 'open' | 'closed' | 'all', max: number, options: { now?: boolean } = {}): Promise<PullDetails[]> {
     const answer = await this.get<Array<Parameters<typeof pullDetailsFromGithub>[0]>>(
       link,
       repo,
       { pull_requests: 'read' },
       `/repos/${repo}/pulls?state=${state}&sort=created&direction=desc&per_page=${Math.min(Math.max(max, 1), 100)}`,
       FRESH_MS,
+      GITHUB_JSON,
+      options.now,
     );
     return answer.slice(0, max).map(pullDetailsFromGithub);
   }
@@ -441,44 +458,46 @@ export abstract class GithubRest implements GithubReads {
 
   /** One call: a 2xx answer's JSON, else ProviderError with GitHub's words. */
   protected async rest<T>(link: GithubLink, request: RestRequest): Promise<T> {
-    const answer = await this.send(link, { timeoutMs: 15_000, ...request });
-    if (answer.status < 200 || answer.status >= 300) throw new ProviderError(answer.status, githubMessage(answer.status, answer.text));
-    return (answer.text ? JSON.parse(answer.text) : null) as T;
+    return jsonOf<T>(await this.send(link, { timeoutMs: 15_000, ...request }));
   }
 
   /**
    * A GET for a read, kept with its ETag (contracts/github.md, "Where reads come from"): a kept
    * answer is used for `keepMs`, then asked again with `If-None-Match` (GitHub's 304 doesn't count
    * against its rate limit). While the installation's rate limit is used up, or GitHub is out of
-   * reach, a kept answer is used however old it is.
+   * reach, a kept answer is used however old it is. With `now`, GitHub is asked whatever is kept, and
+   * one it can't be asked about is an error.
    */
-  protected async get<T>(link: GithubLink, repo: string, permissions: TokenPermissions, path: string, keepMs: number, accept = GITHUB_JSON): Promise<T> {
+  protected async get<T>(link: GithubLink, repo: string, permissions: TokenPermissions, path: string, keepMs: number, accept = GITHUB_JSON, now = false): Promise<T> {
     const key = `${link.installationId} ${accept} ${path}`;
     const parse = (body: string): T => (accept === GITHUB_JSON ? (JSON.parse(body) as T) : (body as T));
-    const fresh = this.cache.fresh(key);
+    const fresh = now ? undefined : this.cache.fresh(key);
     if (fresh) return parse(fresh.body);
     const kept = this.cache.get(key);
+    /** What stands in when GitHub can't be asked. */
+    const old = now ? undefined : kept;
     const held = this.limits.heldUntil(link.installationId);
     if (held) {
-      if (kept) return parse(kept.body);
-      throw new ProviderError(429, `GitHub's rate limit for ${repo} is used up until ${clockUtc(held)}. Try again then.`);
+      if (old) return parse(old.body);
+      throw limitUsedUp(repo, held);
     }
     let res: RestAnswer;
     try {
       res = await this.send(link, { method: 'GET', path, permissions, repo, accept, ...(kept?.etag ? { ifNoneMatch: kept.etag } : {}), timeoutMs: 15_000 });
     } catch (error) {
-      if (kept && (!(error instanceof ProviderError) || error.transient)) return parse(kept.body);
+      if (old && (!(error instanceof ProviderError) || error.transient)) return parse(old.body);
       if (error instanceof ProviderError) throw error;
       throw new ProviderError(0, `GitHub can't be reached (${error instanceof Error ? error.message : String(error)}).`);
     }
     this.limits.note(link.installationId, res.status, res.headers);
-    if (res.status === 304 && kept) return parse(this.cache.renew(key, keepMs)!.body);
+    // Its place may have been taken while GitHub answered: what was kept still holds.
+    if (res.status === 304 && kept) return parse((this.cache.renew(key, keepMs) ?? kept).body);
     if (res.status >= 200 && res.status < 300) return parse(this.cache.set(key, res.headers.get('etag'), res.text, keepMs).body);
     if (RateLimits.refused(res.status, res.headers)) {
-      if (kept) return parse(kept.body);
-      throw new ProviderError(429, `GitHub's rate limit for ${repo} is used up until ${clockUtc(this.limits.heldUntil(link.installationId) ?? Date.now() + 60_000)}. Try again then.`);
+      if (old) return parse(old.body);
+      throw limitUsedUp(repo, this.limits.heldUntil(link.installationId) ?? Date.now() + 60_000);
     }
-    if (res.status >= 500 && kept) return parse(kept.body);
+    if (res.status >= 500 && old) return parse(old.body);
     throw new ProviderError(res.status, githubMessage(res.status, res.text));
   }
 

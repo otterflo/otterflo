@@ -100,6 +100,44 @@ export class PersonRefDto {
   name: string;
 }
 
+export class RunFileChangeDto {
+  @ApiProperty({ format: 'uuid' })
+  nodeId: string;
+
+  @ApiProperty({
+    example: '/General/plan.md',
+    description: "The path the run changed, as `changedFiles` has it; for a file whose team folder has another name since, or that came from a folder the caller can't open, where it is now.",
+  })
+  path: string;
+
+  @ApiProperty({ example: 4, description: "The run's last version of the file." })
+  version: number;
+
+  @ApiProperty({ example: 2, description: "The version before the run's first save of it; 0 when the run made the file." })
+  baseVersion: number;
+
+  @ApiProperty({ type: Number, nullable: true, example: 12, description: "Lines added from `baseVersion` to `version`. Null when the file isn't text or is too large to compare." })
+  added: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 3 })
+  removed: number | null;
+}
+
+/** What a run changed, file by file, once it was counted. */
+export class RunFileChangesDto {
+  @ApiProperty({ type: [RunFileChangeDto], description: 'Each file once, at most 200, never empty.' })
+  files: RunFileChangeDto[];
+
+  @ApiProperty({ type: Number, nullable: true, example: 12, description: 'Lines added in these files together. Null when none of them was counted.' })
+  added: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 3 })
+  removed: number | null;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  countedAt: string;
+}
+
 export class RunDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
@@ -181,6 +219,15 @@ export class RunDto {
 
   @ApiProperty({ type: String, isArray: true, example: ['/General/plan.md'] })
   changedFiles: string[];
+
+  @ApiPropertyOptional({
+    type: RunFileChangesDto,
+    nullable: true,
+    description:
+      'On `GET /v1/runs/:runId` only: what the run changed, file by file, counted a moment after it ends. For a chat\'s run, the files in team folders the caller can open now, and ' +
+      'numbers for those alone. Null until it is counted, for older runs, and when there is no file to list.',
+  })
+  fileChanges?: RunFileChangesDto | null;
 
   @ApiProperty({
     type: String,

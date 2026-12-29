@@ -55,6 +55,8 @@ export interface RunView {
   changedFiles: string[];
   conflicts: string[];
   stoppedBy: string | null;
+  /** The same person, by their id. Null too when it wasn't a person. */
+  stoppedById: string | null;
   ended: boolean;
   lastSeq: number;
   /**
@@ -83,6 +85,7 @@ export const emptyRunView: RunView = {
   changedFiles: [],
   conflicts: [],
   stoppedBy: null,
+  stoppedById: null,
   ended: false,
   lastSeq: 0,
   place: null,
@@ -135,6 +138,9 @@ function rank(status: RunStatus | null): number {
 
 /** `waiting_helpers`: a lead whose turn ended while the agents it started work. The tasks' run statuses predate it. */
 export const WAITING_HELPERS = "waiting_helpers" as RunStatus;
+
+/** Whether a run still goes: its turn hasn't come, the agent works, or it waits for someone. */
+export const isGoing = (status: RunStatus | null): boolean => rank(status) < 2;
 
 /**
  * The status further along: what a run's events say, or what the API has stored, if that is
@@ -284,10 +290,11 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
       return { ...next, approvals, status: rank(next.status) === 2 ? next.status : workingStatus(approvals) };
     }
     case "run.stopped": {
-      const by = data.by && typeof data.by === "object" ? text((data.by as Data).name) : null;
+      const by = data.by && typeof data.by === "object" ? (data.by as Data) : null;
       return {
         ...next,
-        stoppedBy: by ?? next.stoppedBy,
+        stoppedBy: text(by?.name) ?? next.stoppedBy,
+        stoppedById: text(by?.userId) || next.stoppedById,
         approvals: cancelPending(next.approvals),
         status: rank(next.status) === 2 ? next.status : "stopped",
       };
@@ -329,14 +336,15 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
  * `onEnd` runs once when the run ends (to refresh the task).
  */
 export function useRunEvents(runId: string | null | undefined, onEnd?: () => void): RunView {
-  const [view, setView] = useState<RunView>(emptyRunView);
+  // Kept with the run it is of: the next run never shows a moment of the last one's events.
+  const [followed, setFollowed] = useState<{ runId: string | null | undefined; view: RunView }>({ runId, view: emptyRunView });
   const endRef = useRef(onEnd);
   useEffect(() => {
     endRef.current = onEnd;
   });
 
   useEffect(() => {
-    setView(emptyRunView);
+    setFollowed({ runId, view: emptyRunView });
     if (!runId || typeof EventSource === "undefined") return;
     let current = emptyRunView;
     let closed = false;
@@ -353,7 +361,7 @@ export function useRunEvents(runId: string | null | undefined, onEnd?: () => voi
         if (next === current) return;
         const ended = !current.ended && next.ended;
         current = next;
-        setView(next);
+        setFollowed({ runId, view: next });
         if (ended) {
           closed = true;
           source.close();
@@ -374,5 +382,5 @@ export function useRunEvents(runId: string | null | undefined, onEnd?: () => voi
     };
   }, [runId]);
 
-  return view;
+  return followed.runId === runId ? followed.view : emptyRunView;
 }

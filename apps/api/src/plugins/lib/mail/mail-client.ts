@@ -79,6 +79,8 @@ export class MailError extends Error {
     message: string,
     /** No answer came back once the server had all it needed, so nobody can tell whether it was done. */
     readonly mayBeDone = false,
+    /** The server turns sign-ins away for now: too many were tried. */
+    readonly busy = false,
   ) {
     super(message);
     this.name = 'MailError';

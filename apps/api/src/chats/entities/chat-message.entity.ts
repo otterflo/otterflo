@@ -12,6 +12,7 @@ import {
 import { User } from '../../users/entities/user.entity.js';
 import type { Effort } from '../../runs/lib/effort.js';
 import type { PermissionMode } from '../../runs/lib/run-types.js';
+import type { StoredAbout } from '../lib/message-about.js';
 import { Chat } from './chat.entity.js';
 
 export const MESSAGE_ROLES = ['user', 'assistant', 'tool'] as const;
@@ -56,6 +57,8 @@ export interface MessageSentWith {
   agent: { id: string; model?: { provider: string; id: string }; where?: string; myFiles?: boolean; effort?: Effort; planFirst?: boolean; permissionMode?: PermissionMode } | null;
   /** The workspace API key it came with; null when its sender was signed in. */
   apiKey: { id: string; name: string } | null;
+  /** When it was sent, once the agent has it: its place in the chat is when that was (`created_at`). */
+  at?: string;
 }
 
 /** A report's agent, its run and how that run ended (contracts/product-api.md, "Chats"). */
@@ -87,6 +90,12 @@ export interface MessageAttachment {
    * as "<Person>'s files".
    */
   myFile?: { name: string; size: number | null; mediaType: string | null };
+  /**
+   * The file the message is about, which its sender didn't attach (contracts/product-api.md, "What
+   * a message is about"): added here so all that reads attachments has it too. A reader who can't
+   * open it isn't told there was one.
+   */
+  about?: true;
 }
 
 /** The agent that wrote a message, as in change events: `{ id: "claude-code", name: "Claude Code" }`. */
@@ -116,6 +125,21 @@ export class ChatMessage {
 
   @Column({ type: 'jsonb', default: () => "'[]'" })
   attachments: MessageAttachment[];
+
+  /**
+   * What a person's message is about (contracts/product-api.md, "What a message is about"): the
+   * thing they had in view or pointed at, with what tells who sees it. Null when it doesn't say, and
+   * on every agent's message.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  about: StoredAbout | null;
+
+  /**
+   * Whether a person sent it for the people in the chat, with no agent answering (`answer: false`;
+   * contracts/product-api.md, "A message for people only"). Null on every other message.
+   */
+  @Column({ type: 'boolean', nullable: true })
+  forPeople: boolean | null;
 
   /** The author's display name when the message was written. */
   @Column({ type: 'text' })

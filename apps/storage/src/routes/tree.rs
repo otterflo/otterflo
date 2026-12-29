@@ -42,7 +42,7 @@ impl TreeQuery {
 }
 
 /// The whole visible tree, or what changed since a cursor. Nodes deleted since the cursor, or
-/// moved into a share root the token can't list, are in `removed`.
+/// moved to where the token can't list them, are in `removed`.
 ///
 /// A cursor ahead of the journal (from another database, say) can't be replayed: the reply is
 /// then the full tree (`full: true`), as if `since` were absent.
@@ -117,6 +117,10 @@ pub async fn tree(
                 nodes.push(row.node.to_node(row.path));
             }
         }
+        // What moved out of a root the token lists and into an item is still there, at another
+        // path. Clients drop what is in `removed` last, so it can't be in both.
+        let listed: HashSet<Uuid> = nodes.iter().map(|node| node.id).collect();
+        removed.retain(|id| !listed.contains(id));
     }
     tx.commit().await?;
     // Parents before children, so clients can apply the list in order.

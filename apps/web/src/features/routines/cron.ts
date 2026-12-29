@@ -1,11 +1,11 @@
 /*
- * Schedules (contracts/routines.md, "Schedule"; W49's schedule editor): five-field cron in an IANA
- * time zone. The editor's presets (Every day, Weekdays, Weekly, Every few hours) write cron and
- * read it back; anything else stays as Cron. The API reads schedules with cron-parser; this
- * reads the same five fields (numbers, `*`, ranges, steps, lists, month and day names) to check
- * them as the person types, say them in words and list the next times. The API's check is the
- * one that counts.
+ * Schedules (contracts/routines.md, "Schedule"): five-field cron in an IANA time zone. The editor's
+ * presets (Every day, Weekdays, Weekly, Every few hours) write cron and read it back; anything else
+ * stays as Cron. The API reads schedules with cron-parser; this reads the same five fields (numbers,
+ * `*`, ranges, steps, lists, month and day names) to check them as the person types, say them in
+ * words and list the next times. The API's check is the one that counts.
  */
+import { zoneName } from "@/lib/time";
 
 export const MIN_GAP_MINUTES = 5;
 
@@ -270,6 +270,15 @@ export function timeZones(): string[] {
   return ["UTC", ...supported.filter((zone) => zone !== "UTC")];
 }
 
+/** The time zones that some words find: those whose city starts with them, then every other that has them. */
+export function findZones(zones: readonly string[], words: string): string[] {
+  const wanted = words.trim().toLowerCase();
+  if (!wanted) return [...zones];
+  const found = zones.filter((zone) => zone.toLowerCase().replace(/_/g, " ").includes(wanted));
+  const isFirst = (zone: string) => zoneCity(zone).toLowerCase().startsWith(wanted);
+  return [...found.filter(isFirst), ...found.filter((zone) => !isFirst(zone))];
+}
+
 // The editor's presets -----------------------------------------------------------------------
 
 export type RepeatKind = "daily" | "weekdays" | "weekly" | "hours" | "cron";
@@ -324,9 +333,9 @@ function parseTime(time: string): { hour: number; minute: number } | null {
   return hour < 24 && minute < 60 ? { hour, minute } : null;
 }
 
-/** "08:00" → "8:00". */
+/** "8:38 AM": a clock time as every list and page says one. */
 export function clock(hour: number, minute: number): string {
-  return `${hour}:${String(minute).padStart(2, "0")}`;
+  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
 }
 
 /** Days as cron writes them: runs of three or more as ranges ("1-5"), the rest listed. */
@@ -410,59 +419,91 @@ function listWords(words: readonly string[]): string {
   return `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
+/** "1st", "2nd", "15th". */
+function ordinal(day: number): string {
+  const suffix = day % 100 > 10 && day % 100 < 14 ? "th" : (["th", "st", "nd", "rd"][day % 10] ?? "th");
+  return `${day}${suffix}`;
+}
+
+/** On which days: "Daily", "Every weekday", "Mondays", "Mon, Wed and Fri", "The 1st of the month". */
+function daysWords({ dayOfMonth, dayOfMonthAny, dayOfWeek, dayOfWeekAny }: CronFields): string | null {
+  if (!dayOfMonthAny) return dayOfWeekAny && dayOfMonth.length <= 3 ? `The ${listWords(dayOfMonth.map(ordinal))} of the month` : null;
+  if (dayOfWeekAny || dayOfWeek.length === 7) return "Daily";
+  if (sameSet(dayOfWeek, WEEKDAYS)) return "Every weekday";
+  if (sameSet(dayOfWeek, [0, 6])) return "Weekends";
+  const days = WEEK.filter((entry) => dayOfWeek.includes(entry.day));
+  return days.length === 1 ? `${days[0]!.long}s` : listWords(days.map((entry) => entry.short));
+}
+
+/** At what times of a day: "8:38 AM", "9:00 AM and 5:00 PM", "every 2 hours", "hourly from 9:00 AM to 5:00 PM". */
+function timesWords(minuteField: string, hourField: string, { minute, hour }: CronFields): string | null {
+  const step = (field: string, of: number) => {
+    const every = /^\*\/(\d+)$/.exec(field);
+    return every && of % Number(every[1]) === 0 ? Number(every[1]) : null;
+  };
+  const minutes = step(minuteField, 60);
+  if (minutes) return hourField === "*" ? `every ${minutes} minutes` : null;
+  if (!/^\d+$/.test(minuteField)) return null;
+  const past = minute[0] ? ` at :${String(minute[0]).padStart(2, "0")}` : "";
+  const hours = hourField === "*" ? 1 : step(hourField, 24);
+  if (hours) return hours === 1 ? `every hour${past}` : `every ${hours} hours${past}`;
+  if (/^\d+-\d+$/.test(hourField) && hour.length > 2) return `hourly from ${clock(hour[0]!, minute[0]!)} to ${clock(hour.at(-1)!, minute[0]!)}`;
+  return hour.length <= 3 ? listWords(hour.map((each) => clock(each, minute[0]!))) : null;
+}
+
 /**
- * A schedule in words, without its time zone: "Weekdays at 8:00", "Every day at 9:30",
- * "Mondays at 9:00", "Mon, Wed and Fri at 9:00", "Every 2 hours", "Every hour at :15". Null
- * for a schedule the presets don't cover.
+ * A schedule in words, without its time zone: "Mondays, 8:38 AM", "Daily, 7:00 AM", "Every weekday,
+ * 8:00 AM", "Every 2 hours". Null for one that takes more than a few words.
  */
 export function describeCron(cron: string): string | null {
-  const draft = scheduleDraft(cron, "UTC");
-  const time = parseTime(draft.time) ?? { hour: 0, minute: 0 };
-  const at = clock(time.hour, time.minute);
-  switch (draft.repeat) {
-    case "daily":
-      return `Every day at ${at}`;
-    case "weekdays":
-      return `Weekdays at ${at}`;
-    case "weekly": {
-      const days = WEEK.filter((entry) => draft.days.includes(entry.day));
-      if (days.length === 1) return `${days[0]!.long}s at ${at}`;
-      if (sameSet(draft.days, [0, 6])) return `Weekends at ${at}`;
-      return `${listWords(days.map((entry) => entry.short))} at ${at}`;
-    }
-    case "hours": {
-      const past = time.minute ? ` at :${String(time.minute).padStart(2, "0")}` : "";
-      return draft.everyHours <= 1 ? `Every hour${past}` : `Every ${draft.everyHours} hours${past}`;
-    }
-    case "cron":
-      return null;
-  }
+  const check = checkCron(cron);
+  if (!check.ok) return null;
+  const [minute, hour, , month] = check.cron.split(" ") as [string, string, string, string, string];
+  const days = month === "*" ? daysWords(check.fields) : null;
+  const times = days && timesWords(minute, hour, check.fields);
+  if (!days || !times) return null;
+  return days === "Daily" && times.startsWith("every") ? times.charAt(0).toUpperCase() + times.slice(1) : `${days}, ${times}`;
 }
 
-/** A schedule in words with its place: "Weekdays at 8:00, London"; a cron the presets don't cover stays cron. */
+/** Zones whose everyday name says which one it is: the others go by their city. */
+const NAMED_ZONES = new Set(["Eastern", "Central", "Mountain", "Pacific", "Alaska", "UTC"]);
+
+/** "Eastern", "London", "UTC": a schedule's time zone, as people there say it. */
+export function zoneWords(timeZone: string): string {
+  const name = isTimeZone(timeZone) ? zoneName(timeZone) : "";
+  return NAMED_ZONES.has(name) ? name : zoneCity(timeZone);
+}
+
+/** "Every 2 hours" reads the same in every zone; "Mondays, every hour" doesn't. */
+const ANY_ZONE = /^Every (hour|\d+ )/;
+
+/** A schedule in words with its time zone: "Mondays, 8:38 AM Eastern". One that takes more than a few words stays cron. */
 export function describeSchedule(cron: string, timeZone: string): string {
   const words = describeCron(cron);
-  const city = zoneCity(timeZone);
-  if (!words) return `${cron} (${city})`;
-  // Hourly schedules read the same in every zone.
-  return words.startsWith("Every hour") || /^Every \d+ hours/.test(words) ? words : `${words}, ${city}`;
+  if (!words) return `${cron} (${zoneWords(timeZone)})`;
+  return ANY_ZONE.test(words) ? words : `${words} ${zoneWords(timeZone)}`;
 }
 
-/** Shorter, for the list's Triggers column: "Weekdays 8:00, London". */
-export function shortSchedule(cron: string, timeZone: string): string {
-  return describeSchedule(cron, timeZone).replace(/ at (\d)/, " $1");
+/** For a list: the time zone only when it isn't the reader's. */
+export function shortSchedule(cron: string, timeZone: string, reader: string = localTimeZone()): string {
+  const words = describeCron(cron);
+  return words && (timeZone === reader || zoneWords(timeZone) === zoneWords(reader)) ? words : describeSchedule(cron, timeZone);
 }
 
 /**
- * The next times as the editor's footer lists them, in the schedule's time zone: the first with
- * its time ("Tue 24, 8:00"), the rest by day, with a time when it differs ("Wed 25").
+ * The next times as the editor lists them, in the schedule's time zone, each without what the one before
+ * it said: "Tue 24, 8:00 AM", "Wed 25"; "Tue 24, 8:00 AM", "10:00 AM"; and "Jan 4" once it is another month.
  */
-export function nextLabels(times: readonly Date[], timeZone: string): string[] {
-  const first = times[0] ? zonedParts(times[0], timeZone) : null;
-  return times.map((at, index) => {
-    const p = zonedParts(at, timeZone);
-    const day = `${WEEK.find((entry) => entry.day === p.weekday)?.short ?? ""} ${p.day}`;
-    const sameTime = first && p.hour === first.hour && p.minute === first.minute;
-    return index === 0 || !sameTime ? `${day}, ${clock(p.hour, p.minute)}` : day;
+export function nextLabels(times: readonly Date[], timeZone: string, now: Date = new Date()): string[] {
+  const month = zonedParts(now, timeZone).month;
+  const parts = times.map((at) => zonedParts(at, timeZone));
+  return parts.map((p, index) => {
+    const before = parts[index - 1];
+    const name = p.month === month ? DAYS[p.weekday]! : MONTHS[p.month - 1]!;
+    const day = `${name[0]!.toUpperCase()}${name.slice(1)} ${p.day}`;
+    const time = clock(p.hour, p.minute);
+    if (!before) return `${day}, ${time}`;
+    if (p.month === before.month && p.day === before.day) return time;
+    return p.hour === before.hour && p.minute === before.minute ? day : `${day}, ${time}`;
   });
 }

@@ -176,10 +176,18 @@ export class ShareRootsService {
 
   /** A chat's own files' root, when it has files (contracts/product-api.md, "Pasting and dropping files into a message"). */
   async chatFiles(chatId: string | null | undefined): Promise<ChatFilesRoot | null> {
-    if (!chatId || !isUuid(chatId)) return null;
-    const rows: Array<{ files_root_id: string | null }> = await this.dataSource.query(`SELECT "files_root_id" FROM "chats" WHERE "id" = $1`, [chatId]);
-    const rootId = rows[0]?.files_root_id;
-    return rootId ? { rootId, name: chatFilesRootName(chatId) } : null;
+    return chatId ? ((await this.chatFilesOf([chatId])).get(chatId) ?? null) : null;
+  }
+
+  /** The same for several chats, by chat: those that have files. */
+  async chatFilesOf(chatIds: readonly string[]): Promise<Map<string, ChatFilesRoot>> {
+    const ids = [...new Set(chatIds)].filter(isUuid);
+    if (!ids.length) return new Map();
+    const rows: Array<{ id: string; files_root_id: string }> = await this.dataSource.query(
+      `SELECT "id", "files_root_id" FROM "chats" WHERE "id" = ANY($1::uuid[]) AND "files_root_id" IS NOT NULL`,
+      [ids],
+    );
+    return new Map(rows.map((row) => [row.id, { rootId: row.files_root_id, name: chatFilesRootName(row.id) }]));
   }
 
   /**

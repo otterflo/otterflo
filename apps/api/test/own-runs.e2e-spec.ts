@@ -324,6 +324,56 @@ describe("what a person's own run did, with files others shared with them (e2e)"
     expect(await read(sam)).toEqual(['hidden', 'hidden', 'hidden']);
   });
 
+  it('goes on to their next run in a chat nobody else reads, and counts as used by it too', async () => {
+    const pies = await shared(casey, 'pies.md', alex);
+    /** What the next run in a chat is told was said before. That run has "Use my files" off, and answers. */
+    const next = async (chatId: string) => {
+      const runId = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'And tomorrow?', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
+      const { history } = await contextOf(runId);
+      await emit(runId, 'run.started');
+      await says(runId, 'More of it.');
+      await finish(runId, { summary: 'More of it.' });
+      return { runId, told: (history as Json[]).map((message) => message.content) };
+    };
+    // An agent that says all it writes, and one that posts, whose summary goes on as well.
+    for (const posts of [false, true]) {
+      await dana.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ agentPosts: posts }).expect(200);
+      const first = async (readers: Person[]) => {
+        const chatId = await newChat(alex, readers);
+        const runId = await asks(alex, chatId, 'What is on today?');
+        await reads(runId, '/Shared with you/pies.md');
+        if (posts) await emit(runId, 'post.created', { text: 'The walrus pie.', attachments: [], source: 'post' });
+        else await says(runId, 'The walrus pie.');
+        await finish(runId, { summary: 'Found the pie.', changedFiles: ['/General/week.md'] });
+        return chatId;
+      };
+      const chatId = await first([]);
+      const own = await next(chatId);
+      const told = ['What is on today?', 'The walrus pie.', ...(posts ? [expect.stringContaining('Found the pie.')] : [])];
+      expect(own.told).toEqual(told);
+      // It may say it again, so whoever reads the chat from now on doesn't read what it said, either.
+      await alex.agent.put(`/v1/chats/${chatId}/members`).send({ people: [{ userId: sam.userId, access: 'view' }] }).expect(200);
+      expect(await answers(alex, chatId, own.runId)).toEqual(['More of it.']);
+      expect(await answers(sam, chatId, own.runId)).toEqual([{ hidden: expect.arrayContaining(["Alex Morgan's files", "Casey Reed's files"]) }]);
+      expect((await run(sam, own.runId)).summary).toBeNull();
+      // Where Sam reads along it is left out, as before, and what comes next is his to read.
+      expect((await next(chatId)).told).toEqual(['What is on today?', 'And tomorrow?']);
+      const others = await first([sam]);
+      const later = await next(others);
+      expect(later.told).toEqual(['What is on today?']);
+      expect(await answers(sam, others, later.runId)).toEqual(['More of it.']);
+    }
+    // Also once Casey took the file back.
+    await dana.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ agentPosts: null }).expect(200);
+    const chatId = await newChat(alex);
+    const before = await asks(alex, chatId, 'What is on today?');
+    await command(before, 'ls');
+    await says(before, 'The walrus pie.');
+    await finish(before);
+    await casey.agent.delete(`/v1/workspaces/${ws}/shares?nodeId=${pies.nodeId}`).expect(200);
+    expect((await next(chatId)).told).toEqual(['What is on today?', 'The walrus pie.']);
+  });
+
   it("finds a file's chats by what their own agent posted", async () => {
     await dana.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ agentPosts: true }).expect(200);
     const menu = await shared(casey, 'drinks.md', alex);

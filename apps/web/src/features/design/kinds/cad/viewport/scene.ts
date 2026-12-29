@@ -83,7 +83,7 @@ export class CadScene {
   private animations = new Set<(now: number) => boolean>();
   private listeners = new Set<() => void>();
   private viewListeners = new Set<(preset: ViewPreset | null) => void>();
-  private palette = { edge: new THREE.Color("#20242c"), select: new THREE.Color("#1559e8"), grid: new THREE.Color("#e5e6eb"), gridMajor: new THREE.Color("#c9ccd4") };
+  private palette = { edge: new THREE.Color("#20242c"), select: new THREE.Color("#1249c0"), grid: new THREE.Color("#e5e6eb"), gridMajor: new THREE.Color("#c9ccd4") };
   private display: DisplayMode = "shaded-edges";
   private section: Section = null;
   private selected = new Set<string>();
@@ -184,7 +184,7 @@ export class CadScene {
   setPalette(palette: ScenePalette): void {
     this.palette = {
       edge: cssColor(palette.edge, "#20242c"),
-      select: cssColor(palette.select, "#1559e8"),
+      select: cssColor(palette.select, "#1249c0"),
       grid: cssColor(palette.grid, "#e5e6eb"),
       gridMajor: cssColor(palette.gridMajor, "#c9ccd4"),
     };

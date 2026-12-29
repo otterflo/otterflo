@@ -1,13 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { TaskActivity } from "../task-activity";
 import type { ActivityItem } from "../types";
 
 /*
- * A task's activity sits under its description, Linear-style, on the task page and in a task file
- * in Files: "Activity", then what happened oldest first, then the comment box at its end.
+ * A task's activity sits under its description, on the task page and in a task file in Files:
+ * "Activity", then what happened with the newest first, then the line to write a comment in.
  */
 
 const ALEX = { userId: "u-alex", name: "Alex Morgan", agent: null };
@@ -28,47 +28,42 @@ const ITEMS: ActivityItem[] = [
   comment("c-2", ALEX, "Yes, after the review.", "2026-12-06T11:00:00.000Z"),
 ];
 
-const activity = (items: ActivityItem[]) =>
+const activity = (items: ActivityItem[] | undefined, more: Partial<ComponentProps<typeof TaskActivity>> = {}) =>
   renderToStaticMarkup(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(TaskActivity, {
-        items,
-        loading: false,
-        taskId: "MKT-12",
-        workspaceId: "ws-acme",
-        me: ALEX.userId,
-        live: null,
-        liveRunId: null,
-        now: NOW,
-        scroller: { current: null },
-      }),
-    ),
+    createElement(QueryClientProvider, { client: new QueryClient() }, createElement(TaskActivity, { items, taskId: "MKT-12", workspaceId: "ws-acme", me: ALEX.userId, reviewer: null, now: NOW, ...more })),
   );
 
-/** Where each piece first shows in the markup, in the order given. */
-const positions = (html: string, pieces: string[]) => pieces.map((piece) => html.indexOf(piece));
+/** That each piece shows, in the order given. */
+function inOrder(html: string, pieces: string[]) {
+  const positions = pieces.map((piece) => html.indexOf(piece));
+  expect(positions.every((position) => position >= 0), pieces.filter((_, index) => positions[index]! < 0).join(", ")).toBe(true);
+  expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+}
 
 describe("the activity under a task's description", () => {
-  it("reads as a section: Activity, then what happened oldest first, then the comment box", () => {
+  it("reads as a section: Activity, then what happened with the newest first, then the line for a comment", () => {
     const html = activity(ITEMS);
-    expect(html).toMatch(/^<section aria-label="Activity"/);
-    const order = positions(html, [
-      ">Activity</h2>",
-      "created the task",
-      "Can we ship this on Friday?",
-      "moved it to In progress",
-      "Yes, after the review.",
-      'aria-label="Write a comment"',
-    ]);
-    expect(order.every((position) => position >= 0)).toBe(true);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    const [, id] = html.match(/^<section aria-labelledby="([^"]+)"/)!;
+    expect(html).toContain(`<h2 id="${id}"`);
+    inOrder(html, [">Activity</h2>", "Yes, after the review.", "moved it to In progress", "Can we ship this on Friday?", "added it", 'aria-label="Write a comment"']);
   });
 
-  it("keeps the comment box when nothing happened yet", () => {
-    const order = positions(activity([]), ["Nothing yet.", 'aria-label="Write a comment"']);
-    expect(order.every((position) => position >= 0)).toBe(true);
-    expect(order[0]).toBeLessThan(order[1]!);
+  it("keeps the line for a comment when nothing happened yet, while it loads and when it can't be read", () => {
+    inOrder(activity([]), ["Nothing yet.", 'aria-label="Write a comment"']);
+    const loading = activity(undefined, { loading: true });
+    inOrder(loading, ['aria-label="Loading the activity"', 'aria-label="Write a comment"']);
+    expect(loading).not.toContain("Nothing yet.");
+    const failed = activity(undefined, { failed: true, onTryAgain: () => undefined });
+    inOrder(failed, ["Can&#x27;t show the activity", "Try again", 'aria-label="Write a comment"']);
+    expect(failed).not.toContain("Nothing yet.");
+  });
+
+  it("shows the newest of a long one, and offers the rest", () => {
+    const many = Array.from({ length: 42 }, (_, index) => comment(`c-${index}`, SAM, `Comment number ${index}.`, new Date(Date.parse("2026-12-05T09:00:00.000Z") + index * 60_000).toISOString()));
+    const html = activity(many);
+    expect(html).toContain("Comment number 41.");
+    expect(html).toContain("Comment number 12.");
+    expect(html).not.toContain("Comment number 11.");
+    expect(html).toContain("Show 12 earlier");
   });
 });

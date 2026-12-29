@@ -52,6 +52,11 @@ export function addApplied(mark: Watermark, seqs: number[], maxRanges = MAX_RANG
   return settle({ seq: mark.seq, done: [...mark.done, ...valid.map((seq): [number, number] => [seq, seq])] }, maxRanges);
 }
 
+/** Whether this event is applied. */
+export function isApplied(mark: Watermark, seq: number): boolean {
+  return (mark.seq !== null && seq <= mark.seq) || mark.done.some(([first, last]) => first <= seq && seq <= last);
+}
+
 /**
  * A backfill read the tree at `cursor`: once it has indexed every file, every event up to the
  * cursor is in the index. `start` sets the mark only when there is none yet (the backfill

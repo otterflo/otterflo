@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   changedBit,
-  confirmedLine,
-  factCount,
   forgetAllText,
   isMemoryComment,
   isMemoryFilePath,
@@ -16,15 +14,13 @@ import {
   pastRange,
   placeLabel,
   readMetadata,
-  recentRows,
-  rowPerson,
   shortDate,
   sinceLabel,
   sourceChip,
   trimFact,
   wasLine,
 } from "../model";
-import type { Memory, MemoryPart, RecentMemory } from "../types";
+import type { Memory, MemoryPart } from "../types";
 
 const NOW = new Date("2026-12-08T15:00:00.000Z");
 
@@ -112,11 +108,6 @@ describe("places", () => {
     expect(partTarget(part())).toEqual({ scope: "team", teamId: "t-fern", projectId: undefined });
     expect(partTarget(part({ scope: "project", project: { id: "p1", name: "Spring launch" } }))).toEqual({ scope: "project", teamId: "t-fern", projectId: "p1" });
   });
-
-  it("counts a part's facts", () => {
-    expect(factCount(part({ pastCount: 2 }))).toEqual({ current: 1, past: 2 });
-    expect(factCount(null)).toEqual({ current: 0, past: 0 });
-  });
 });
 
 describe("sources", () => {
@@ -140,21 +131,6 @@ describe("sources", () => {
 
   it("hides where a hidden memory came from", () => {
     expect(sourceChip({ type: "run", id: "r", title: "Gmail", open: true }, { hidden: true, addedBy: null })).toEqual({ label: "Hidden step", icon: "hidden" });
-  });
-});
-
-describe("who said yes", () => {
-  it("names who confirmed it, else says Otterflo saved it", () => {
-    expect(confirmedLine(memory())).toBe("Saved by Otterflo");
-    expect(confirmedLine(memory({ confirmedBy: [{ userId: "u", name: "Alex Morgan" }] }))).toBe("Confirmed by Alex");
-    expect(confirmedLine(memory({ confirmedBy: [{ userId: "u", name: "Alex Morgan" }, { userId: "s", name: "Sam Taylor" }] }))).toBe("Confirmed by Alex and 1 more");
-    expect(confirmedLine(memory({ addedBy: { userId: "d", name: "Dana Brooks", agent: null } }))).toBe("Added by Dana");
-  });
-
-  it("shows the person who confirmed it, or added it by hand, never Otterflo", () => {
-    expect(rowPerson(memory())).toBeNull();
-    expect(rowPerson(memory({ confirmedBy: [{ userId: "s", name: "Sam Taylor" }] }))).toEqual({ userId: "s", name: "Sam Taylor" });
-    expect(rowPerson(memory({ addedBy: { userId: "d", name: "Dana Brooks", agent: null } }))?.name).toBe("Dana Brooks");
   });
 });
 
@@ -188,20 +164,6 @@ describe("the chat line", () => {
     expect(wasLine("Captions use sentence case.", "Captions use Title Case.")).toBe("was “Captions use Title Case”");
     expect(wasLine("Anything", null)).toBeNull();
     expect(trimFact(" Launch day is Dec 29. ")).toBe("Launch day is Dec 29");
-  });
-});
-
-describe("Recently remembered", () => {
-  it("shows the newest 5 and counts the rest", () => {
-    const items: RecentMemory[] = Array.from({ length: 7 }, (_, index) => ({
-      memory: memory({ id: `m_${index}` }),
-      savedAt: new Date(NOW.getTime() - index * 3_600_000).toISOString(),
-      where: { chatId: null, taskId: null, runId: null },
-      action: "saved",
-    }));
-    const { shown, more } = recentRows([...items].reverse());
-    expect(shown.map((item) => item.memory.id)).toEqual(["m_0", "m_1", "m_2", "m_3", "m_4"]);
-    expect(more).toBe(2);
   });
 });
 

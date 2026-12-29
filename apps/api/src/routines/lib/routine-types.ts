@@ -10,6 +10,8 @@ export type RoutineState = (typeof ROUTINE_STATES)[number];
 
 export const PAUSED_REASONS = ['manual', 'failures', 'owner_left', 'lost_access', 'taken_over', 'plugin_disconnected', 'combined'] as const;
 export type PausedReason = (typeof PAUSED_REASONS)[number];
+/** What Otterflo pauses one for by itself; the other reasons are a person's. */
+export const OWN_PAUSES: readonly PausedReason[] = ['failures', 'owner_left', 'lost_access', 'plugin_disconnected'];
 
 /**
  * What a `routine_paused` Inbox item can say (`routine_notices.reason`): every reason to pause but
@@ -54,6 +56,8 @@ export const LIMITS = {
   scheduleMinutes: 5,
   /** Firings kept per routine. */
   firingsKept: 500,
+  /** Changes kept per routine (contracts/routines.md, "Changes"). */
+  versionsKept: 200,
   /** A webhook's body, and what of it is stored and given to the agent. */
   hookBodyBytes: 256 * 1024,
   hookStoredBytes: 64 * 1024,
@@ -219,6 +223,8 @@ export interface RoutineBudget {
 export interface FiringChange {
   /** Dedupes a change delivered twice. Not shown. */
   key?: string;
+  /** The share root of the team folder it was in: the routine may have moved since. Not shown. */
+  rootId?: string;
   kind: EventKind;
   path: string;
   taskId?: string;
@@ -227,6 +233,11 @@ export interface FiringChange {
   to?: string | null;
   by: string | null;
   at: string;
+}
+
+/** A change as the agent and the routine's readers get it. */
+export function shownChange({ key: _key, rootId: _rootId, ...change }: FiringChange): Omit<FiringChange, 'key' | 'rootId'> {
+  return change;
 }
 
 export interface FiringPayload {

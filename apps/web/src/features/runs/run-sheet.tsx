@@ -20,7 +20,7 @@ import type { OpenItem } from "@/shell/open-item";
 import { OpenLink } from "@/shell/open-link";
 import { useOpenItem } from "@/shell/use-open-item";
 import { runningQuery, type ActiveRunEntry, type ActiveRunKind } from "./api";
-import { KeepAllButtons, RunKindIcon } from "./run-bits";
+import { RunKindIcon } from "./run-bits";
 import { closeRunSheet, useRunSheet, type RunSheetTarget } from "./run-sheet-store";
 import {
   costLabel,
@@ -33,15 +33,12 @@ import {
   type RunOutcome,
   type RunningRow,
 } from "./running";
-import type { ReviewFile } from "./to-review";
-import { useReviewActions, useToReview } from "./use-review";
 
 /*
  * The run sheet: any one run by its id, docked at the right, from wherever it was opened. While
  * the run works: its steps and what it wrote as the chat draws them (features/chats/run-view.tsx),
  * the line saying what it does now, how long it has run, what it cost, and Stop. Once it ended:
- * how, and what it changed, with Keep all and Rewind all for the files that wait for the person,
- * or a link to the file or the chat or task it ran in.
+ * how, what it changed, and a link to the file or the chat or task it ran in.
  */
 
 /** What the sheet shows about a run, before its body. Plain data, so each state is tested and drawn on its own. */
@@ -150,31 +147,6 @@ function OutcomeLine({ model }: { model: RunSheetModel }) {
   );
 }
 
-/** The footer once the run ended: Keep all and Rewind all for its files that wait, else where to go. */
-export function RunSheetReviewFooter({
-  files,
-  onKeepAll,
-  onRewindAll,
-  links,
-}: {
-  files: readonly Pick<ReviewFile, "name">[];
-  onKeepAll: () => void;
-  onRewindAll: () => void;
-  links?: ReactNode;
-}) {
-  if (files.length === 0) return <>{links ?? <span />}</>;
-  return (
-    <>
-      <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-        {files.length === 1 ? `${files[0]!.name} waits for you` : `${files.length} files wait for you`}
-      </span>
-      <span className="flex shrink-0 items-center gap-1.5">
-        <KeepAllButtons count={files.length} onKeepAll={onKeepAll} onRewindAll={onRewindAll} size="default" shortcuts />
-      </span>
-    </>
-  );
-}
-
 /** Stop, with ⌘. as in a chat. */
 export function StopRunButton({ stopping, onStop }: { stopping: boolean; onStop: () => void }) {
   return (
@@ -208,9 +180,6 @@ function RunSheetContent({ target }: { target: RunSheetTarget }) {
   const active = isRunActive(state) || (!state.run && state.status === null);
   const now = useNow(1_000, active);
   const model = runSheetModel({ target, state, entry, viewerId: me.user.id, now, chatTitle: chat.data?.title ?? null });
-  const review = useToReview();
-  const actions = useReviewActions();
-  const files = review.ofRun(target.runId);
   const [denyingId, setDenyingId] = useState<string | null>(null);
 
   const openPath = (path: string) => {
@@ -270,12 +239,7 @@ function RunSheetContent({ target }: { target: RunSheetTarget }) {
               {canStop ? <StopRunButton stopping={state.stopping} onStop={stop} /> : null}
             </>
           ) : (
-            <RunSheetReviewFooter
-              files={files}
-              onKeepAll={() => actions.keepAll(files)}
-              onRewindAll={() => void actions.rewindAll(files)}
-              links={links}
-            />
+            links
           )
         }
       />

@@ -6,8 +6,10 @@ import { Field, FieldError, FieldLabel } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { toast } from "@otterflo/ui/components/sonner";
+import { cn } from "@otterflo/ui/lib/utils";
 import { authClient, authErrorMessage } from "@/lib/auth/auth-client";
-import { AuthCard, AuthLayout } from "./auth-layout";
+import { AuthCard } from "./auth-layout";
+import { GuestFrame, SHEET_BUTTON, SHEET_FIELD } from "./guest-frame";
 import { MIN_PASSWORD } from "./sign-in";
 
 async function call<T>(promise: Promise<{ data: T; error: null } | { data: null; error: { code?: string; message?: string } }>) {
@@ -37,7 +39,7 @@ export function ForgotPasswordPage() {
   }
 
   return (
-    <AuthLayout
+    <GuestFrame
       title="Reset your password"
       footer={
         <Link to="/sign-in" search={{}} className="font-medium text-link hover:underline">
@@ -59,6 +61,7 @@ export function ForgotPasswordPage() {
                   <FieldLabel htmlFor="email">Email</FieldLabel>
                   <Input
                     id="email"
+                    className={SHEET_FIELD}
                     type="email"
                     autoComplete="email"
                     autoFocus
@@ -68,7 +71,7 @@ export function ForgotPasswordPage() {
                   />
                   <FieldError>{error}</FieldError>
                 </Field>
-                <Button type="submit" size="lg" shortcut="mod+enter" className="mt-1 w-full" loading={request.isPending}>
+                <Button type="submit" size="page" shortcut="mod+enter" className={SHEET_BUTTON} loading={request.isPending}>
                   Email me a link
                 </Button>
               </>
@@ -76,7 +79,7 @@ export function ForgotPasswordPage() {
           </AuthCard>
         </form>
       </ShortcutScope>
-    </AuthLayout>
+    </GuestFrame>
   );
 }
 
@@ -108,7 +111,7 @@ export function ResetPasswordPage() {
   }
 
   return (
-    <AuthLayout title="Choose a new password">
+    <GuestFrame title="Choose a new password">
       <ShortcutScope page className="w-full">
         <form noValidate onSubmit={submit}>
           <AuthCard>
@@ -125,6 +128,7 @@ export function ResetPasswordPage() {
                   <FieldLabel htmlFor="password">New password</FieldLabel>
                   <Input
                     id="password"
+                    className={SHEET_FIELD}
                     type="password"
                     autoComplete="new-password"
                     autoFocus
@@ -134,7 +138,7 @@ export function ResetPasswordPage() {
                   />
                   {error ? <FieldError>{error}</FieldError> : <p className="text-xs text-muted-foreground">At least {MIN_PASSWORD} characters</p>}
                 </Field>
-                <Button type="submit" size="lg" shortcut="mod+enter" className="mt-1 w-full" loading={reset.isPending}>
+                <Button type="submit" size="page" shortcut="mod+enter" className={SHEET_BUTTON} loading={reset.isPending}>
                   Set password
                 </Button>
               </>
@@ -142,6 +146,6 @@ export function ResetPasswordPage() {
           </AuthCard>
         </form>
       </ShortcutScope>
-    </AuthLayout>
+    </GuestFrame>
   );
 }

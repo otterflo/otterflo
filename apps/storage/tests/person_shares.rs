@@ -437,6 +437,156 @@ async fn an_item_moved_out_or_deleted_reaches_nothing() {
     assert!(paths(&app.get("/v1/tree", &token).await.json()).is_empty());
 }
 
+/// Dana sees a team folder and, through a share, a folder of Sam's own. What Sam moves from the
+/// one into the other is still there for her, so the changes list it where it is now and don't
+/// say that it's gone: a computer that was off would drop its files.
+#[tokio::test]
+async fn what_moves_from_a_team_folder_into_an_item_is_not_gone() {
+    let w = world().await;
+    let app = &w.app;
+    let mut spec = app.spec();
+    spec.roots = [(w.mine, ALL), (w.team, ALL)]
+        .map(|(root, may)| {
+            (
+                root.to_string(),
+                may.iter().map(|a| a.to_string()).collect(),
+            )
+        })
+        .into();
+    let owner = app.signer.mint(&spec).unwrap();
+    let launch = id(&app.folder(&owner, w.team, "Launch").await["id"]);
+    let mut made = Vec::new();
+    for name in ["budget.md", "old.md", "plan.md"] {
+        let file = app
+            .upload(&owner, launch, name, Some("text/markdown"), b"words\n")
+            .await;
+        made.push(id(&file["node"]["id"]));
+    }
+    let secret = app
+        .upload(&owner, w.team, "secret.md", None, b"Sam's only\n")
+        .await;
+    let secret = id(&secret["node"]["id"]);
+    let token = dana(
+        app,
+        &[(w.team, ALL)],
+        vec![item(w.pitch, w.mine, VIEW, "Pitch")],
+    );
+    let before = app.get("/v1/tree", &token).await.json();
+    let since = format!("/v1/tree?since={}", before["cursor"].as_str().unwrap());
+
+    // Deleted before the move, and one of the two brought back after it.
+    let delete = async |node: Uuid| {
+        let gone = app
+            .send(
+                Method::DELETE,
+                &format!("/v1/nodes/{node}"),
+                Some(&owner),
+                None,
+                "",
+            )
+            .await;
+        assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text());
+    };
+    let [budget, old, plan] = made[..] else {
+        unreachable!()
+    };
+    delete(old).await;
+    delete(plan).await;
+    for (node, to) in [(launch, w.pitch), (secret, w.mine)] {
+        let ticket = app.ticket(node, w.team, to, w.mine);
+        let moved = app.move_node(&owner, node, to, Some(&ticket)).await;
+        assert_eq!(moved.status, StatusCode::OK, "{}", moved.text());
+    }
+    let back = app
+        .send(
+            Method::POST,
+            &format!("/v1/nodes/{plan}/undelete"),
+            Some(&owner),
+            None,
+            "",
+        )
+        .await;
+    assert_eq!(back.status, StatusCode::CREATED, "{}", back.text());
+
+    let changes = app.get(&since, &token).await.json();
+    assert_eq!(
+        paths(&changes),
+        [
+            "/Shared with you/Pitch/Launch",
+            "/Shared with you/Pitch/Launch/budget.md",
+            "/Shared with you/Pitch/Launch/plan.md",
+        ]
+    );
+    let removed: Vec<Uuid> = changes["removed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(id)
+        .collect();
+    for (node, gone) in [
+        (launch, false),
+        (budget, false),
+        (plan, false),
+        (old, true),
+        (secret, true),
+    ] {
+        assert_eq!(removed.contains(&node), gone, "{changes:#}");
+    }
+}
+
+/// A move inside one root changes only the folder that moved. For who has just the shared folder
+/// it goes into, all of it is new, so the changes list what is in it too.
+#[tokio::test]
+async fn a_folder_moved_into_an_item_brings_what_is_in_it() {
+    let w = world().await;
+    let app = &w.app;
+    let launch = id(&app.folder(&w.owner, w.mine, "Launch").await["id"]);
+    let plans = id(&app.folder(&w.owner, launch, "Plans").await["id"]);
+    let mut made = Vec::new();
+    for name in ["old.md", "plan.md"] {
+        let file = app
+            .upload(&w.owner, plans, name, Some("text/markdown"), b"words\n")
+            .await;
+        made.push(id(&file["node"]["id"]));
+    }
+    let old = made[0];
+    let gone = app
+        .send(
+            Method::DELETE,
+            &format!("/v1/nodes/{old}"),
+            Some(&w.owner),
+            None,
+            "",
+        )
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.text());
+    let token = dana(app, &[], vec![item(w.pitch, w.mine, VIEW, "Pitch")]);
+    let before = app.get("/v1/tree", &token).await.json();
+    let since = format!("/v1/tree?since={}", before["cursor"].as_str().unwrap());
+
+    let moved = app.move_node(&w.owner, launch, w.pitch, None).await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.text());
+    let changes = app.get(&since, &token).await.json();
+    assert_eq!(
+        paths(&changes),
+        [
+            "/Shared with you/Pitch/Launch",
+            "/Shared with you/Pitch/Launch/Plans",
+            "/Shared with you/Pitch/Launch/Plans/plan.md",
+        ]
+    );
+    // What was deleted before Dana had the folder isn't named.
+    assert_eq!(changes["removed"], json!([]));
+
+    // Nothing more once she has it.
+    let since = format!("/v1/tree?since={}", changes["cursor"].as_str().unwrap());
+    let quiet = app.get(&since, &token).await.json();
+    assert_eq!(
+        (&quiet["nodes"], &quiet["removed"]),
+        (&json!([]), &json!([]))
+    );
+}
+
 #[tokio::test]
 async fn an_item_is_bound_to_its_root_and_claims_are_read_strictly() {
     let w = world().await;

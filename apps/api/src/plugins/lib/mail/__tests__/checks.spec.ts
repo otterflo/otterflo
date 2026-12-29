@@ -213,6 +213,13 @@ describe('mailErrorOf', () => {
     expect(mailErrorOf(new Error('Unexpected response'), 'imap', login)).toMatchObject({ code: 'failed', message: "imap.acme.example couldn't finish the call." });
   });
 
+  it('leaves it to the call to say whether it may have been done, and tells a busy server from one out of reach', () => {
+    for (const code of ['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'EDNS', 'ETIMEDOUT', 'ECONNRESET']) {
+      expect(mailErrorOf(error('Connection closed unexpectedly', { code }), 'smtp', login), code).toMatchObject({ code: 'unreachable', mayBeDone: false, busy: false });
+    }
+    expect(mailErrorOf(error('Too many failed logins, try again later', { code: 'EAUTH' }), 'smtp', login)).toMatchObject({ code: 'unreachable', mayBeDone: false, busy: true });
+  });
+
   it('passes a MailError through', () => {
     const mine = new MailError('bad_input', 'No.');
     expect(mailErrorOf(mine, 'imap', login)).toBe(mine);

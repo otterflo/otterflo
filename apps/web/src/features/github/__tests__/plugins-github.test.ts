@@ -41,12 +41,12 @@ function render(status: GithubStatus | null, options: { manage?: boolean; seed?:
   );
 }
 
-describe("GitHub on Plugins, not connected (W113a)", () => {
+describe("GitHub on Plugins, not connected", () => {
   it("offers Install on GitHub to an owner, with what the app can and never does", () => {
     const html = render({ configured: true, provider: "direct", actsAs: "app", installation: null });
     expect(html).toContain("Not connected");
-    expect(html).toContain("Put Acme&#x27;s repos in Files. Agents work on them in branches and pull requests.");
-    expect(html).toMatch(/<button[^>]*>Install on GitHub/);
+    expect(html).toContain("Put Acme’s repos in Files. Agents work on them in branches and pull requests.");
+    expect(html).toMatch(/<button[^>]*>(?:<[^>]+>)*Install on GitHub/);
     for (const step of ["Install the app", "Pick repos to share", "Put each one in a folder"]) expect(html).toContain(step);
     expect(html).toContain("Push to its own otterflo/… branches");
     // The push rule: pushes to its own branch go without asking; rewriting one asks.
@@ -61,24 +61,17 @@ describe("GitHub on Plugins, not connected (W113a)", () => {
     expect(html).not.toContain("Install on GitHub");
   });
 
-  it("says when GitHub isn't set up on this server (W134's dashed card)", () => {
+  it("says when GitHub isn't set up on this server", () => {
     const html = render(null);
     expect(html).toContain("GitHub isn’t set up on this server");
     expect(html).not.toContain("Install on GitHub");
   });
 });
 
-describe("GitHub on Plugins, connected (W113b)", () => {
-  it("shows the installation, the four facts and the repos while they load", () => {
+describe("GitHub on Plugins, connected", () => {
+  it("shows no repos before they are read", () => {
     const html = render(connected);
-    expect(html).toContain("Connected");
-    expect(html).toContain("The Otterflo app on github.com/acme · installed by Alex Morgan on Nov 26");
-    expect(html).toContain("Manage on GitHub");
-    for (const fact of ["Every change gets its own branch", "You review at the pull request", "Pull requests link to their task", "Access follows the folder"]) {
-      expect(html).toContain(fact);
-    }
-    expect(html).not.toContain("Pushing asks a person first");
-    expect(html).toContain("Repository");
+    expect(html).toContain("Loading the repos");
     expect(html).not.toContain("acme/web");
   });
 
@@ -90,13 +83,26 @@ describe("GitHub on Plugins, connected (W113b)", () => {
       },
     });
     expect(html).toContain("acme/web");
-    expect(html).toContain("TypeScript · main");
-    expect(html).toContain("2 open");
+    expect(html).toContain("TypeScript");
+    expect(html).toContain("2 open pull requests");
+    expect(html).toContain("Development");
+    expect(html).not.toContain("Development / web");
     expect(html).toContain("acme/mobile");
-    expect(html).toContain("Not in the workspace yet");
+    // A repo has the same icon here as in Files, in Files or not.
+    expect(html.match(/data-name="repo"/g)).toHaveLength(2);
     expect(html).toMatch(/aria-label="Add acme\/mobile to Files"/);
-    expect(html).toContain("2 repos shared with Otterflo · 1 in Files");
-    expect(html).toContain("Share more repos from GitHub");
+    expect(html).toContain("2 shared with Otterflo, 1 in Files");
+    expect(html).toContain("Share more from GitHub");
+  });
+
+  it("says where a repo is when its folder has another name", () => {
+    const html = render(connected, {
+      seed: (client) => {
+        client.setQueryData(githubKeys.repositories("ws_1"), repositories);
+        client.setQueryData(githubKeys.mounts("ws_1"), [{ ...mounts[0]!, path: "/Development/site", name: "site" }]);
+      },
+    });
+    expect(html).toContain("Development / site");
   });
 
   it("says when the app sees no repos", () => {
@@ -106,7 +112,7 @@ describe("GitHub on Plugins, connected (W113b)", () => {
         client.setQueryData(githubKeys.mounts("ws_1"), []);
       },
     });
-    expect(html).toContain("The app can&#x27;t see any repos yet. Share some from GitHub.");
+    expect(html).toContain("The app can’t see any repos yet. Share some from GitHub.");
   });
 
   it("shows a member the repos in Files only, with no Add to Files", () => {
@@ -114,11 +120,6 @@ describe("GitHub on Plugins, connected (W113b)", () => {
     expect(html).toContain("acme/web");
     expect(html).not.toContain("acme/mobile");
     expect(html).not.toContain("Add to Files");
-    expect(html).not.toContain("More for GitHub");
-  });
-
-  it("says when GitHub suspended the app", () => {
-    expect(render({ ...connected, installation: { ...installation, suspended: true } })).toContain("Suspended on GitHub");
   });
 });
 
@@ -152,7 +153,7 @@ describe("repo rows and links", () => {
     });
     expect(html).toContain("acme/api");
     expect(html).toContain("Not shared with the app on GitHub");
-    expect(html).toContain("2 repos shared with Otterflo · 2 in Files");
+    expect(html).toContain("2 shared with Otterflo, 2 in Files");
   });
 
   it("points Manage at the installation's page", () => {

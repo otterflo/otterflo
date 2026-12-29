@@ -81,6 +81,32 @@ export function manyRows(count: number) {
   };
 }
 
+/** Eight columns, most of them numbers. */
+export const CAMPAIGN_RECORDS = {
+  source: { plugin: "Ads", account: "Acme", url: "https://ads.acme.example/campaigns" },
+  kind: "campaign",
+  title: "Campaigns this month",
+  columns: ["Campaign", "Spend", "Clicks", "CTR", "CPC", "Signups", "Cost per signup", "Status"],
+  rows: [
+    { cells: ["Holiday search", "$1,240", "3,102", "4.1%", "$0.40", "86", "$14.42", "Active"], tones: [null, null, null, null, null, null, null, "success"], url: "https://ads.acme.example/campaigns/1" },
+    { cells: ["Brand search", "$310", "1,911", "11.8%", "$0.16", "64", "$4.84", "Active"], tones: [null, null, null, null, null, null, null, "success"], url: "https://ads.acme.example/campaigns/2" },
+    { cells: ["Studio retargeting", "$845", "702", "0.6%", "$1.20", "3", "$281.67", "Budget spent"], tones: [null, null, null, null, null, null, "warning", "destructive"], url: "https://ads.acme.example/campaigns/3" },
+  ],
+};
+
+/** Long cells, a word nobody can break well, another script, a line break in a name, and empty cells. */
+export const TICKET_RECORDS = {
+  source: { plugin: "Help desk", account: "a-shared-inbox-with-a-very-long-address-that-has-no-space@support.acme.example" },
+  kind: "ticket",
+  title: "Tickets about exports",
+  columns: ["ID", "Customer", "What they wrote", "Assignee"],
+  rows: [
+    { cells: ["4471", "Acme Labs", "The export of our boards stops after about two minutes, and what arrives has only the first three of eleven boards in it. We tried it twice from two computers and in another browser, with the same result each time.", "Quinn Foster"] },
+    { cells: ["4468", "استوديو أكمي", "التصدير لا يحتوي على الملاحظات", ""] },
+    { cells: ["4460", "Acme\nStudio", "Where can I find https://files.acme.example/exports/2026/12/a-very-long-file-name-without-a-single-space-in-it.zip?", "Drew Ellis"], body: "They mean the link in the email from **December 18**." },
+  ],
+};
+
 /** Blocks that aren't records: they show as the code they are. */
 export const INVALID_BLOCKS = {
   notJson: '```record\n{"source":{"plugin":"Mail"},"title":"Cut off mid-way\n```',

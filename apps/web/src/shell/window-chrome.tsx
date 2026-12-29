@@ -1,18 +1,20 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 import { cn } from "@otterflo/ui/lib/utils";
 import { isDesktop } from "@/features/desktop/bridge";
 import { ShellSlotsContext } from "./slots";
+import { useKeepFocus } from "./keep-focus";
 import { PanelToggle } from "./layout-controls";
 import type { PanelControl } from "./layout-store";
 
 /*
  * The window around the app, now that there is no title bar (2026-12-08): the top row of each
- * pane is the window's top. In the Otterflo app those rows move the window: the side panel's
- * header, the chat header, the file panel's tab bar and the pages' top rows are drag regions
- * (`data-tauri-drag-region="deep"`: their empty space and text drag, their buttons and tabs still
- * click, and a double-click zooms). On the Mac the traffic lights sit over the top of the activity
- * bar and run past its 60 px edge, so the header beside them leaves room. On Windows and Linux the
- * window's own buttons go at the right end of the rightmost pane's top row (`WindowControlsSlot`).
+ * pane is the window's top. In the Otterflo app those rows move the window: the left menu's first
+ * row, the side panel's header, the chat header, the file panel's tab bar and the pages' top rows
+ * are drag regions (`data-tauri-drag-region="deep"`: their empty space and text drag, their buttons
+ * and tabs still click, and a double-click zooms). On the Mac the traffic lights stand in the left
+ * menu's first row, which has no logo there, and end just before its edge, so the header beside
+ * them leaves a little room. On Windows and Linux the window's own buttons go at the right end of
+ * the rightmost pane's top row (`WindowControlsSlot`).
  */
 
 /** Where the app runs: a browser tab, the Mac app (traffic lights at the top left), or the app on Windows or Linux. */
@@ -56,23 +58,23 @@ export function hasTrafficLights(): boolean {
 
 /**
  * The Mac's traffic lights (apps/desktop/src-tauri/src/windows.rs): three 12 px buttons 8 apart,
- * 14 px from the window's left edge, centered on the 40 px top row. They end 66 px in; a header
+ * 14 px from the window's left edge, their middle 24 px under its top. They end 66 px in; a header
  * keeps 12 px clear of them, so its text starts 78 px in.
  */
-export const TRAFFIC_LIGHTS = { left: 14, end: 66, clear: 78, centerY: 20 } as const;
+export const TRAFFIC_LIGHTS = { left: 14, end: 66, clear: 78, centerY: 24 } as const;
 
-/** The activity bar's width (./activity-bar.tsx). */
-export const ACTIVITY_BAR_WIDTH = 60;
+/** The left menu's width, its line included (./left-menu.tsx). */
+export const LEFT_MENU_WIDTH = 70;
 
-/** How far into a pane, at the activity bar's edge, the traffic lights reach with their 12 px gap. */
-export const TRAFFIC_LIGHTS_INSET = TRAFFIC_LIGHTS.clear - ACTIVITY_BAR_WIDTH;
+/** How far into a pane, at the left menu's edge, the traffic lights reach with their 12 px gap. */
+export const TRAFFIC_LIGHTS_INSET = TRAFFIC_LIGHTS.clear - LEFT_MENU_WIDTH;
 
 /** Props that make an element a drag region in the Otterflo app; nothing in a browser. */
 export function windowDragRegion(): { "data-tauri-drag-region"?: "deep" } {
   return windowChrome() === "browser" ? {} : { "data-tauri-drag-region": "deep" };
 }
 
-/** Whether a pane touches the window's left edge (right after the activity bar) and its right edge. */
+/** Whether a pane touches the window's left edge (right after the left menu) and its right edge. */
 export interface PaneEdges {
   left: boolean;
   right: boolean;
@@ -103,7 +105,7 @@ export function PaneSide({ side, children }: { side: "left" | "right" | "both"; 
 }
 
 /**
- * Where the side panel's button sits, from the left bar's edge, with the panel open (before its
+ * Where the side panel's button sits, from the left menu's edge, with the panel open (before its
  * title) or closed (at the start of the pane's top row), so it never moves (the founder, 2026-12-13):
  * just clear of the Mac's traffic lights, else 8 px in.
  */
@@ -117,18 +119,39 @@ export function useLeadingInset(): number {
   return edges.left && hasTrafficLights() ? TRAFFIC_LIGHTS_INSET : 0;
 }
 
-/** The side panel's show and hide control, for its header and the pane beside the left bar. */
-export const SidePanelControlContext = createContext<PanelControl | null>(null);
+/** The side panel's show and hide control, for its header and the pane beside the left menu. */
+export const SidePanelControlContext = createContext<SidePanelControl | null>(null);
+
+export interface SidePanelControl extends PanelControl {
+  /** For the page the panel lies over: the panel's own button lies on the place of the page's. */
+  covered?: boolean;
+}
+
+/**
+ * The side panel's button, in the panel's own header or in the page's top row. It looks as if it never moved, and the keyboard
+ * stays on it too: pressed again, it brings back what it hid.
+ */
+export function SidePanelToggle({ control, className }: { control: PanelControl; className?: string }) {
+  const around = useRef<HTMLSpanElement>(null);
+  useKeepFocus("the side panel's button", around);
+  return (
+    <span ref={around} className="contents">
+      <PanelToggle control={control} className={cn("size-7 shrink-0", className)} />
+    </span>
+  );
+}
 
 /**
  * The side panel's reopen button while the panel is closed, at the start of the top row of the pane
- * at the window's left edge (the founder, 2026-12-13): the left bar's own top row never changes, so
- * its activities never move. An open panel has the button before its own title (SidePanelHeader).
+ * at the window's left edge: the left menu's own top row never changes, so
+ * its sections never move. An open panel has the button before its own title (SidePanelHeader).
  */
 export function LeadingPanelToggle({ className }: { className?: string }) {
   const control = useContext(SidePanelControlContext);
   if (!useLeadingToggle() || !control) return null;
-  return <PanelToggle control={control} className={cn("size-7 shrink-0", className)} />;
+  // Only its place, so the row stays as it is: a second button there could be reached and not be seen.
+  if (control.covered) return <span className={cn("size-7 shrink-0", className)} />;
+  return <SidePanelToggle control={control} className={className} />;
 }
 
 /** Whether this pane's top row holds the closed side panel's reopen button. */
@@ -148,36 +171,55 @@ export function useLeadingPadding(own: number): number {
   return toggle ? panelToggleInset() : Math.max(own, lights);
 }
 
+/** What every page's top row has for the chat beside it. */
+export interface PageToolsPlace {
+  /** A button that brings a chat, or × for the page (features/chats/beside/page-tools.tsx). */
+  tools: ReactNode;
+  /** The page's top row says that it is there, and with the answer that it has gone: a page without one gets a row from the frame. */
+  onRow: () => () => void;
+}
+
+/** Null outside a page. */
+export const PageToolsContext = createContext<PageToolsPlace | null>(null);
+
 /**
- * The window's own buttons (minimize, maximize, close) at the right end of the rightmost pane's top
- * row, in the Otterflo app on Windows and Linux. The app fills `windowControls` in the shell's
- * slots (./registry.ts) once it draws its own; until then the system's title bar has them and
- * this renders nothing.
+ * The right end of a pane's top row: a page's part of the chat beside it, then the window's own
+ * buttons (minimize, maximize, close) at the window's right edge, in the Otterflo app on Windows and
+ * Linux. The app fills `windowControls` in the shell's slots (./registry.ts) once it draws its own;
+ * until then the system's title bar has them and nothing is drawn for them.
  */
 export function WindowControlsSlot() {
   const edges = usePaneEdges();
+  const page = useContext(PageToolsContext);
   const Controls = useContext(ShellSlotsContext)?.windowControls;
-  if (!edges.right || !Controls || windowChrome() !== "desktop") return null;
-  return <Controls />;
+  useLayoutEffect(() => page?.onRow(), [page]);
+  return (
+    <>
+      {page?.tools}
+      {edges.right && Controls && windowChrome() === "desktop" ? <Controls /> : null}
+    </>
+  );
 }
 
 /**
- * The top row of a page that has no header of its own (Home, the Guide, a teamspace): nothing in
- * a browser, where the page starts at the top; a 40 px drag region in the Otterflo app, holding
- * the window's buttons at the right on Windows and Linux.
+ * The top row of a page that has no header of its own (Home, the Guide, a teamspace): the side
+ * panel's reopen button, and at its right end the page's part of the chat beside it and the
+ * window's own buttons on Windows and Linux. It moves the window in the Otterflo app. In a browser
+ * the page starts at the top while there is nothing to put in it.
  */
 export function WindowDragRow({ className }: { className?: string }) {
-  // In a browser the row is only there for the side panel's reopen button.
   const toggle = useLeadingToggle();
+  const page = useContext(PageToolsContext);
   const paddingLeft = useLeadingPadding(10);
-  if (windowChrome() === "browser" && !toggle) return null;
+  if (windowChrome() === "browser" && !toggle && !page) return null;
   return (
     <div
       {...windowDragRegion()}
-      className={cn("flex h-10 shrink-0 items-center justify-between bg-background pr-1.5 select-none", className)}
+      className={cn("flex h-12 shrink-0 items-center gap-2 bg-background pr-2.5 select-none", className)}
       style={{ paddingLeft }}
     >
       <LeadingPanelToggle />
+      <span className="flex-1" />
       <WindowControlsSlot />
     </div>
   );

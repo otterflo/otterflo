@@ -1,4 +1,4 @@
-import { AgentSparkleIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { AgentAvatar } from "@otterflo/ui/components/agent-avatar";
 import { cn } from "@otterflo/ui/lib/utils";
 import { DesignIcon } from "@/features/files/file-icon";
 import type { DesignApi, InspectorSection } from "../extensions";
@@ -9,12 +9,12 @@ import { selectedLayer } from "./selected";
 /*
  * The inspector (W105, W106): the selected layer's name and kind, then each section that applies
  * to it, the canvas's own and the plug-ins', by order. While an agent sets the layer, a line says
- * so, with the agent mark in blue and the name in the text color.
+ * so, with the agent's mark and its name.
  */
 export function Inspector({ api, sections, agent, floating = false }: {
   api: DesignApi;
   sections: readonly InspectorSection[];
-  agent: string | null;
+  agent: { id: string; name: string } | null;
   floating?: boolean;
 }) {
   const selected = selectedLayer(api);
@@ -37,7 +37,7 @@ export function Inspector({ api, sections, agent, floating = false }: {
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
         {selected ? (
           <>
-            <LayerIcon node={selected.node} className="size-4 shrink-0 text-primary dark:text-link" />
+            <LayerIcon node={selected.node} className="size-4 shrink-0 text-muted-foreground" />
             <span className="truncate text-sm font-semibold text-foreground">
               {selected.oids.length > 1 ? `${selected.oids.length} layers` : selected.node.label}
             </span>
@@ -55,8 +55,8 @@ export function Inspector({ api, sections, agent, floating = false }: {
       </div>
       {agent ? (
         <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border px-3 text-xs text-foreground">
-          <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-agent" />
-          <span className="truncate">{agent} is setting this</span>
+          <AgentAvatar agent={agent} size={16} />
+          <span className="truncate">{agent.name} is setting this</span>
         </div>
       ) : null}
       {shown.map((section) => (

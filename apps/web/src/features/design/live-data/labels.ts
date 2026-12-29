@@ -3,6 +3,7 @@
  * what each shape calls its fields.
  */
 import type { Binding } from "@otterflo/design";
+import { clockTime as timeOfDay } from "@/lib/time";
 
 export type Refresh = Binding["refresh"];
 export type Shape = Binding["shape"];
@@ -41,13 +42,8 @@ export function needsLabel(shape: Shape): boolean {
   return shape === "bars" || shape === "line";
 }
 
-/** "9:00", "14:05": the local time, as the bar and the inspector show it. */
-export function clockTime(iso: string | null | undefined): string | null {
-  if (!iso) return null;
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
-  return `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
+/** "9:00 AM", "2:05 PM": the local time, as the bar and the inspector show it. */
+export const clockTime = (iso: string | null | undefined): string | null => timeOfDay(iso) || null;
 
 export function plural(count: number, one: string, many: string): string {
   return `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;

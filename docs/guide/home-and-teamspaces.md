@@ -2,46 +2,66 @@
 
 ## Home
 
-Home is where your workspace opens. It has no header: it starts with a greeting, such as "Good morning, Alex", and a line about what needs you.
+Home is where your workspace opens while no file and no chat is open. It's one page: a greeting, such as "Good morning, Alex", the message box, the files you most likely want next, and what changed since you were here last. On your first day in a workspace, and while there is nothing in it yet, it welcomes you with a few first things to ask for ([Your first day](getting-started.md#your-first-day)).
 
-### The ask box
+### The message box
 
-Type what you want done and press **Enter** (**Shift+Enter** starts a new line). Otterflo starts a new chat with your words as its first message, using the agent and model you last picked. The chat opens in the middle of Home, so you stay where you are: a file you open from it shows in the panel beside it. The chat is listed in Chats too, like any other.
+Type what you want done and press **Enter** (**Shift+Enter** starts a new line). Otterflo starts a new chat with your words as its first message. The chat opens in the middle of Home, so you stay where you are: a file you open from it shows in the panel beside it. The chat is listed in Chats too, like any other.
 
-- **Where it works:** the chip under the box. **All of Acme** lets the agent work anywhere you can. Pick a team folder instead, and the chat works in that team folder.
-- **+** attaches files from your computer. Each attachment shows its name and file type icon. Choose **×** to remove it from the message. Files upload to your Private folder.
-- **Suggestions:** three ideas from your recent work, such as "Summarize the week for Hearth & Co." or "Turn Sam's comments into to-dos". Picking one puts it in the box and picks its team folder. Nothing runs until you send it.
-- **Or start a:** **Doc**, **Design**, **Task** or **Folder** makes a new one in your Private folder (a task goes to the task composer), and **Upload** adds files there.
+It's [the same box as in a chat](files-and-chats.md#the-message-box), with everything you can pick there, and what it shows is what your message uses:
 
-**+ New** at the top of the side panel opens Home with the ask box ready to type in.
+- **Where it works:** the folder beside the plus. **All folders** lets the agent work anywhere you can. Pick a team folder or a project instead, and the chat works in that one.
+- **How it works:** the mode, the model and its effort. The model is the one you last picked; the mode starts on Auto.
+- **+** adds files from your computer or the workspace. Each shows as a chip over your words, with **×** to take it off. Files from your computer stay with the chat.
 
-### Waiting on you
+What you've typed waits here until you send it, also when you look at something else first.
 
-Up to three things from the Inbox that need you, newest first, each with its own buttons:
+**+ New** at the top of the side panel has **Chat**, which brings you here with the message box ready to type in. It also makes a page, a design or a folder in your Private folder, uploads files there, and starts a task.
 
-| What | Buttons |
-|---|---|
-| An agent asks before doing something | **Approve** (once), or **Look first** to open the chat or task it's in. An email, a post or another change in an app has only **Look first**: what would go out shows there |
-| An agent changed files for you | **Review** opens the changes to keep or rewind |
-| Someone asks to open a chat of yours | **Open** |
-| A suggested change to the Guide | **Add** or **Not now** |
+### Jump back in
 
-The number beside the heading counts everything waiting, and **See all** opens the Inbox.
+Four files you most likely want next, the one touched last first: what you worked on, what someone commented on, what an agent changed for you, and what was shared with you. Each is a small picture of the file with its name under it. Point at one to see which folder it's in and why it's there, such as "You edited 2h ago" or "Claude Code changed it while you were away".
 
-### Your Team Folders
+A design or a skill is one thing here, whatever files it's made of. Deleted files, hidden ones (their names start with a dot) and what Otterflo [remembers](memory.md) never show.
 
-One card for each team folder you can open (General only when it's your only one), busiest first. Each shows its current project, the one that changed last, and a plain line about how it stands: "Waiting on your OK", "4 updates today", "6 comments from Sam", "Last change 2h ago". A card opens the team folder's page.
+### Changed since your last visit
 
-### Jump back in and Since you were here
+What people and agents changed since you were here last, the newest first, with files and repositories in one list. The heading says since when: "Changed since Friday". On your first visit it's the last 7 days.
 
-**Jump back in** shows the documents you most likely want next by their title (a page's first heading), with what they are and why they're there. **Since you were here** lists what people and agents changed since your last visit. Both show things by what they are: a skill by its title ("Launch email", with its wand), a project by its name, a design by its own, and what Otterflo remembers as "Fernway memory". Memory is never offered as a document to pick up again: the Guide shows it. Hidden files and folders, whose names start with a dot, never show on Home.
+- **Who did it** is at the left: a person's picture, the otter for Otterflo, or the agent's own mark. Moving dots in its place mean an agent is still working on it.
+- **What changed** goes by its own title: a page by its first heading, a task by its title, a design by its name, and work in a repository by its pull request's title or its newest commit. Under it are the file's or the repository's name and who it was: "Otterflo, for you", "Riley Moore", "You".
+- **What happened** is at the right: the lines added and removed, such as **+64** and **−21**, or **Added**, **Changed**, **Renamed**, **Moved**, **Restored**, **Deleted**, **Merged** or **Comment**. **Waiting for you** means an agent needs your answer. Then come the team folder and the time.
+
+Several edits of one file in a row by the same person are one row. So is what was done to many files in one go: "7 files in Launch". A folder has a row too when it was renamed, moved or deleted.
+
+Click a row to open what changed. An agent's work in a repository opens your chat with it. When it was someone else's chat, the row opens the pull request, or else the repository's folder. ⌘-click opens a row or a card in a new browser tab.
+
+You see changes to what you can open, and nothing else. Someone's private chat is never named here, and neither is its branch.
+
+**Show more** adds ten rows. [History](history.md) has everything before that.
+
+### Working now
+
+Turn on **More detail** in your workspace's menu, and Home also lists the agents at work, for as long as there are any: what each one is about, what it does right now, its branch, its team folder and how long it has worked. Yours come first. One that needs your answer says **Waiting for you**. Click a row to open its chat or its task.
 
 ## A team folder's page
 
-Click a team folder's card on Home, or its name in the side panel, to open its page. It opens as a tab in Home, beside your chat, with your other tabs; a message you send in that chat has the team folder attached, until you remove its chip.
+Choose **Open team page** in a team folder's **···** menu in the side panel to open its page. It opens like a file, with your chat beside it. A message you send in that chat is about the team folder, until you take it out of **About** in the message box.
 
-- **At the top:** the team folder's name, how many members, projects and plugins it has, and its people.
-- **The ask box:** "What should Sales get done?" Chats you start here work in the team folder and open beside its page, and the line beside the chip says which plugins its agents can use. The suggestions come from the team folder's own work, and **Or start in Sales** makes things in its folder.
-- **Connect yours:** when the team folder has each person use their own account of a plugin, such as Gmail, and you haven't connected yours, a note asks you to. **Connect Gmail** connects your own account; only you see what agents read with it. **Not now** hides the note on this device for a week.
-- **Plugins:** only this team folder's agents can use these. Each card says how the team uses it: **Shared** (one account for everyone, with who connected it) or **Each person** (everyone connects their own, with your own status and how many have connected). Owners and admins add a plugin with **Add a plugin** and change or remove one from its **···** menu.
-- **Projects:** the folders in the team folder's Projects folder, each with its tasks and how many are done. **New project** makes one.
+- **At the top:** the team folder's icon and name, and its people. Click the icon to pick another one. Owners and admins add people with the plus beside the faces. In General, which everyone is in, it leads to the page where you invite people.
+- **A line to ask in:** "What should Sales get done?" It's there while no chat is open beside the page. What you ask starts a new chat that works in the team folder, and the ideas under it come from the team folder's own work. With a chat beside the page, ask there.
+- **Its apps:** a row for each app that has something of the team folder: Tasks, Designs, Code, Routines and Plugins. It says what is open there or what is newest, and **1 waits for you** when something needs you. Click a row to open that app with the team folder's things. Code opens its one repository, or all open changes when it has several.
+- **Projects:** the folders in the team folder's Projects folder, each with how many tasks are left. Finished ones come last. **New project** makes one.
+- **Changed since your last visit:** what people and agents changed in this team folder, as on [Home](#changed-since-your-last-visit). **History** has everything before that, and so does the time at the top.
+
+**···** at the top makes a page, a design, a task or a folder in the team folder, and uploads files to it. If you can only read the team folder, it isn't there.
+
+A team folder you aren't in has no page for you: "This page isn't here anymore".
+
+### Its plugins
+
+Click the **Plugins** row, or **Plugins** at the end of the open folder in the side panel. Owners and admins also find it as **Plugins for this folder** in **···**. Only this team folder's agents can use these plugins.
+
+- Each one says how the team uses it: **Shared** (one account for everyone, with who connected it) or **Each person’s own** (everyone connects theirs; the row shows yours and how many have connected).
+- When everyone uses their own account of a plugin, such as Gmail, and you haven't connected yours, the Plugins row says **Connect your Gmail**. Open it and choose **Connect Gmail**. Only you see what agents read with it. **Not now** hides that on this device for a week.
+- Owners and admins add a plugin with **Add a plugin**, and change or remove one from its **···** menu.

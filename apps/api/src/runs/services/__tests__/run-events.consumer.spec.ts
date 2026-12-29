@@ -299,6 +299,21 @@ describe('run events of a chat run', () => {
     expect(stored).toHaveLength(1);
   });
 
+  it("records the looks at data sources a run was told of with a message's thing, as a step's are", async () => {
+    // contracts/agent-runs.md, "What a message is about".
+    const { client, stored, roots } = chatClient();
+    const { handle } = consumerWith();
+    const sourceId = '5e6f7a8b-1111-4222-8333-944455556666';
+    const look = { sourceId, audienceId: null, levelsId: 'b'.repeat(32) };
+    const key = `${sourceId}:default:${look.levelsId}`;
+    await handle(client, entry('1-1', 'recall.used', { roots: [root], sources: [key, 'nope'], chats: [] }));
+    expect(stored).toEqual([{ type: 'recall.used', data: { roots: [root], sourceUses: [look], chats: [] } }]);
+    expect(roots).toEqual([[runId, 1, 'step', 'recall', [root], [key], [], []]]);
+    // A look alone counts too.
+    await handle(client, entry('1-2', 'recall.used', { roots: [], sources: [key], chats: [] }));
+    expect(roots[1]).toEqual([runId, 2, 'step', 'recall', [], [key], [], []]);
+  });
+
   it("records the folders a step uses from the runner's input, which it never stores", async () => {
     const { client, stored, roots } = chatClient();
     const { handle, shareRoots } = consumerWith();

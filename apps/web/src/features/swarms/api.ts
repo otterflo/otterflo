@@ -27,33 +27,6 @@ const NO_AGENTS: LeadHelpers = { swarm: null, helpers: [] };
  */
 const missing = (error: unknown) => isApiError(error) && (error.status === 404 || error.status === 403 || (error.status === 503 && error.code === "unavailable"));
 
-export interface ReviewAllResult {
-  files: Array<{ path: string; nodeId: string | null; runId: string | null; decision: string; result: "kept" | "rewound" | "conflict" | "not_found" }>;
-  tasks: Array<{ id: string; status: string }>;
-}
-
-const RESULTS = ["kept", "rewound", "conflict", "not_found"] as const;
-
-function parseReviewAll(value: unknown): ReviewAllResult {
-  const data = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-  const files = Array.isArray(data.files)
-    ? data.files.flatMap((item): ReviewAllResult["files"] => {
-        const file = item && typeof item === "object" ? (item as Record<string, unknown>) : null;
-        const path = typeof file?.path === "string" ? file.path : null;
-        const result = RESULTS.find((each) => each === file?.result);
-        if (!file || !path || !result) return [];
-        return [{ path, nodeId: typeof file.nodeId === "string" ? file.nodeId : null, runId: typeof file.runId === "string" ? file.runId : null, decision: String(file.decision ?? ""), result }];
-      })
-    : [];
-  const tasks = Array.isArray(data.tasks)
-    ? data.tasks.flatMap((item) => {
-        const task = item && typeof item === "object" ? (item as Record<string, unknown>) : null;
-        return task && typeof task.id === "string" ? [{ id: task.id, status: typeof task.status === "string" ? task.status : "" }] : [];
-      })
-    : [];
-  return { files, tasks };
-}
-
 export const swarmsApi = {
   /** `GET /v1/runs/:runId/helpers`: the agents a run started, in start order. */
   runHelpers: async (runId: string): Promise<LeadHelpers> => {
@@ -73,11 +46,6 @@ export const swarmsApi = {
   stopSwarm: async (swarmId: string): Promise<{ helpersStopping: number }> => {
     const answer = await api.request<{ helpersStopping?: unknown } | undefined>("POST", `/v1/swarms/${enc(swarmId)}/stop`);
     return { helpersStopping: typeof answer?.helpersStopping === "number" ? answer.helpersStopping : 0 };
-  },
-  /** Keep all or Rewind all: every file a lead and its agents changed. `409` while any of them is going. */
-  reviewAll: async (target: { runId: string } | { swarmId: string }, decision: "keep" | "rewind"): Promise<ReviewAllResult> => {
-    const path = "runId" in target ? `/v1/runs/${enc(target.runId)}/review-all` : `/v1/swarms/${enc(target.swarmId)}/review-all`;
-    return parseReviewAll(await api.request<unknown>("POST", path, { decision }));
   },
   /** `GET /v1/workspaces/:id/in-flight`, or null on a server without it. */
   inFlight: async (workspaceId: string): Promise<InFlightRaw | null> => {
@@ -187,19 +155,6 @@ export function useLeadAgents(runId: string | null | undefined, options: { enabl
     [listed.data, listed.dataUpdatedAt, options.live],
   );
   return { rows, swarm: listed.data?.swarm ?? null, loaded: !options.enabled || listed.isFetched };
-}
-
-/** Keep all or Rewind all, then everything that shows files, reviews and tasks reads again. */
-export function useReviewAll(workspaceId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ target, decision }: { target: { runId: string } | { swarmId: string }; decision: "keep" | "rewind" }) => swarmsApi.reviewAll(target, decision),
-    onSettled: (_answer, _error, { target }) => {
-      if ("runId" in target) void queryClient.invalidateQueries({ queryKey: swarmKeys.helpers(target.runId) });
-      void queryClient.invalidateQueries({ queryKey: taskKeys.all(workspaceId) });
-      void queryClient.invalidateQueries({ queryKey: swarmKeys.inFlight(workspaceId) });
-    },
-  });
 }
 
 /** Stops a lead with the agents it started, or a swarm's agents alone. */

@@ -17,7 +17,10 @@ export const ACTIVITIES: Record<string, { label: string; path: string | null }> 
   chats: { label: "Chats", path: "/chats" },
   design: { label: "Designs", path: "/design" },
   tasks: { label: "Tasks", path: "/tasks" },
+  code: { label: "Code", path: "/code" },
+  apps: { label: "Apps", path: "/apps" },
   routines: { label: "Routines", path: "/routines" },
+  history: { label: "History", path: "/history" },
   plugins: { label: "Plugins", path: "/plugins" },
   sources: { label: "Plugins", path: "/plugins" },
   // Someone's settings are their own: a follow doesn't go there.

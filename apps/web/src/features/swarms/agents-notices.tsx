@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at, idFromSlug } from "@/lib/links";
+import { at } from "@/lib/links";
+import { useChatInView } from "@/features/chats/beside/use-chat-beside";
 import { desktopNotify, onDesktopChange } from "@/features/desktop/bridge";
+import type { InboxSearch } from "@/features/inbox/search";
 import { inboxApprovalsQuery } from "@/features/inbox/use-inbox";
 import { notifiesSystem } from "@/features/runs/run-end";
 import { AgentsNoticePlanner, readNoticeId, type AgentsNotice, type Viewing } from "./notify";
@@ -19,15 +21,17 @@ import { AgentsNoticePlanner, readNoticeId, type AgentsNotice, type Viewing } fr
 export function AgentsNotices() {
   const { me, workspace } = useActiveWorkspace();
   const navigate = useNavigate();
-  const params = useParams({ strict: false }) as { chat?: string; taskId?: string };
+  const { taskId = null } = useParams({ strict: false }) as { taskId?: string };
+  const { item = null } = useSearch({ strict: false }) as InboxSearch;
+  const chatId = useChatInView();
   const pending = useQuery({ ...inboxApprovalsQuery(workspace.id, "pending"), refetchInterval: 15_000 });
   const planner = useMemo(() => new AgentsNoticePlanner(workspace.id), [workspace.id]);
   const seeded = useRef<AgentsNoticePlanner | null>(null);
   const [tick, setTick] = useState(0);
 
   // Where the person looks now, read when the plan runs (a window in the background looks at nothing).
-  const route = useRef({ chatId: null as string | null, taskId: null as string | null });
-  route.current = { chatId: idFromSlug(params.chat), taskId: params.taskId ?? null };
+  const route = useRef({ chatId, taskId, item });
+  route.current = { chatId, taskId, item };
   const viewing = (): Viewing => (typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus() ? route.current : null);
 
   const open = useRef((tree: string) => void navigate({ ...at.inbox(), search: { lead: tree } }));

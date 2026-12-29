@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { brandCss, type BindingResult, type DesignManifest, designDisplayName, fillBindings, parseArtboard } from '@otterflo/design';
-import type { Actor } from '../../auth/lib/actor.js';
-import { isSignedIn } from '../../auth/lib/looser.js';
+import { type Actor, isSignedIn } from '../../auth/lib/actor.js';
 import { isPrivateRootId } from '../../chats/lib/chat-files.js';
 import { AppError, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { DesignError, type DesignFiles, type DesignListing, type DesignRef, insideDesign, type LoadedArtboard } from '../../design/lib/design-files.js';

@@ -4,7 +4,8 @@ import { getNode, nodeAtPath, type TreeState } from "@/lib/tree/tree-state";
 import type { ItemRef } from "@/features/chats/item-cards/item-links";
 import { designOf } from "@/features/files/open-node";
 import { isSkillNode } from "@/features/files/display-name";
-import { changesTabId, pullTabId, type PullPageTab } from "@/features/files/page-tabs";
+import type { ChangeTab } from "@/features/code/address";
+import { tableTabId } from "@/features/sources/table-tab";
 
 /*
  * Where an item opens (contracts/web-addresses.md, "Where things open"): in the activity the
@@ -13,14 +14,15 @@ import { changesTabId, pullTabId, type PullPageTab } from "@/features/files/page
  *
  * - Files shows any file: a task's file (the task page in Files), a design (its editor beside the
  *   tree), a file inside a design (that design), any other file; a folder or a project's folder
- *   in its tree; a chat in its chat column, beside what it shows; a database's table. A skill (a
- *   folder holding SKILL.md) opens as the skill in a tab, its page beside the chat, as a design opens
- *   its editor (contracts/skills.md, "The skill page"). A turn's changes and a pull request are
- *   Files' own too: tabs beside the chat, wherever they are opened from.
- * - Tasks shows tasks and projects. Design shows designs.
- * - Anywhere else (Chats, Search, the Inbox, Routines, Plugins, Settings) an item opens in its own
+ *   in its tree; a database's table. A skill (a folder holding SKILL.md) opens as the skill in a
+ *   tab, as a design opens its editor (contracts/skills.md, "The skill page").
+ * - Tasks shows tasks and projects. Design shows designs. Code shows code changes, from everywhere.
+ * - Chats shows what a chat names beside that chat, when Files would show it in a tab.
+ * - Anywhere else (Search, the Inbox, Routines, Plugins, Settings) an item opens in its own
  *   activity: a task or a project in Tasks, a design in Design, a file or a folder in Files, a
- *   chat in Chats, a routine in Routines, a database or an app account in Plugins.
+ *   routine in Routines, a database or an app account in Plugins.
+ * - A chat opens beside the page the person is on, wherever that is (features/chats/beside), and an
+ *   item a chat names takes that chat along to its page.
  *
  * Every place that opens something asks here (./use-open-item.ts does the opening), with the
  * activity the tab shows (`CurrentActivityContext`). Deep links don't: an address opens in the
@@ -36,6 +38,9 @@ export const CurrentActivityContext = createContext<ActivityId>(null);
 export function useCurrentActivity(): ActivityId {
   return useContext(CurrentActivityContext);
 }
+
+/** The chat what is drawn here stands beside, on Chats (features/files/editor/opened-item.tsx): what it links to opens beside that chat too. */
+export const BesideChatContext = createContext<string | null>(null);
 
 /** Something to open, as the place that shows it knows it. */
 export type OpenItem =
@@ -55,40 +60,56 @@ export type OpenItem =
   | { kind: "account"; account: { id: string; handle?: string | null } }
   /** A database's table, which Files shows. */
   | { kind: "table"; source: NamedRef; tableId: string }
-  /** A turn's changes in one repo (contracts/git-changes.md, G1's panel): a tab in Home, beside the chat. */
-  | { kind: "changes"; runId: string; turn: number; mountId: string }
+  /** The Guide, or one team folder's part of it. */
+  | { kind: "guide"; teamId: string | null }
   /**
-   * A mounted repo's pull request (contracts/pull-request-review.md): a tab in Home, beside the chat,
-   * at its own address; `tab` and `path` open its Files tab at a file. `repo` only makes the address read well.
+   * What a chat or a task did in a mounted repo, for a place that knows no open pull request of it: its
+   * page in Code, which leads on to the pull request when there is one (features/code/change-item.ts).
    */
-  | { kind: "pull"; mountId: string; number: number; tab?: PullPageTab; path?: string; repo?: string | null };
+  | ({ kind: "change"; from: { chatId: string } | { taskId: string } } & InCode)
+  /** A mounted repo's pull request (contracts/pull-request-review.md): its page in Code. */
+  | ({ kind: "pull"; number: number } & InCode);
+
+/** Where in Code: the repo, whose name only makes the address read well, and the code at a file or as one turn left it. */
+interface InCode {
+  mountId: string;
+  repo?: string | null;
+  tab?: ChangeTab;
+  path?: string;
+  /** `<run>:<turn>` (features/code/review-reads.ts). */
+  turn?: string;
+}
 
 /** The activities items open in. */
-export type OpenActivity = "files" | "tasks" | "design" | "chats" | "routines" | "plugins";
+export type OpenActivity = "files" | "tasks" | "design" | "code" | "chats" | "routines" | "plugins";
 
 export type Opening =
   /**
    * Go to the item's page. `file`: the node Files opens in a tab there (a file, a design, a task's
-   * file); `chat`: the chat Files shows beside it (`?chat=`); `reveal`: a folder Files shows in its
-   * tree on arrival; `link`: what a link to it points at, when not `to`; `search`: the page's own
-   * query (a project's Tasks tab, `?tab=tasks`).
+   * file); `chat`: the chat beside it (`?chat=`); `reveal`: a folder Files shows in its tree on
+   * arrival; `link`: what a link to it points at, when not `to`; `search`: the page's own query (a
+   * project's Tasks tab, `?tab=tasks`), where undefined takes one off the page that is open.
    */
-  | { how: "go"; activity: OpenActivity; to: Target; file?: string; chat?: string; reveal?: string; link?: Target; search?: Record<string, string> }
-  /** Files shows the chat in its chat column, beside whatever it shows: the page stays. */
-  | { how: "beside"; activity: "files"; chat: string }
+  | { how: "go"; activity: OpenActivity; to: Target; file?: string; chat?: string; reveal?: string; link?: Target; search?: Record<string, string | undefined> }
+  /** The chat shows beside the page, which stays; `activity` is where a link to it leads. */
+  | { how: "beside"; activity: "files" | "chats"; chat: string; link: Target }
+  /** Chats shows it beside the chat, which stays: `file` is its tab's id in Files, `link` its own page. */
+  | { how: "atChat"; activity: "chats"; chat: string; file: string; link: Target }
   /** Files shows the folder in its tree, its folders opened and it selected: the page stays. */
   | { how: "reveal"; activity: "files"; folder: string; link: Target };
 
 export interface OpenContext {
   /** The workspace's tree: whether a node is a design, a folder or a file. */
   tree: TreeState;
-  /** The chat the item was named in: Files opens files beside it. */
+  /** The chat the item was named in: its page opens with that chat beside it. */
   chat?: string | null;
 }
 
 /** Where `item` opens for someone in `from`: there when it can show it, else in its own activity. */
 export function openingOf(from: ActivityId, item: OpenItem, context: OpenContext): Opening {
-  const here = from === "files" ? inFiles(item, context) : from === "tasks" ? inTasks(item) : from === "design" ? inDesign(item, context) : null;
+  if (item.kind === "chat") return { how: "beside", activity: from === "files" ? "files" : "chats", chat: item.chat.id, link: at.chat(item.chat) };
+  const here =
+    from === "files" ? inFiles(item, context) : from === "tasks" ? inTasks(item, context) : from === "design" ? inDesign(item, context) : from === "chats" ? atChat(item, context) : null;
   return here ?? ownOpening(item, context);
 }
 
@@ -98,7 +119,7 @@ export function ownOpening(item: OpenItem, context: OpenContext): Opening {
   switch (item.kind) {
     case "task":
     case "project":
-      return inTasks(item)!;
+      return inTasks(item, context)!;
     case "design":
       return inDesign(item, context)!;
     case "node":
@@ -110,20 +131,23 @@ export function ownOpening(item: OpenItem, context: OpenContext): Opening {
     case "chat":
       return { how: "go", activity: "chats", to: at.chat(item.chat) };
     case "routine":
-      return { how: "go", activity: "routines", to: at.routine(item.routine) };
+      return { how: "go", activity: "routines", to: at.routine(item.routine), ...withChat(chat) };
     case "database":
-      return { how: "go", activity: "plugins", to: at.database(item.source) };
+      return { how: "go", activity: "plugins", to: at.database(item.source), ...withChat(chat) };
     case "account":
-      return { how: "go", activity: "plugins", to: at.pluginAccount(item.account) };
+      return { how: "go", activity: "plugins", to: at.pluginAccount(item.account), ...withChat(chat) };
     case "table":
       return { how: "go", activity: "files", to: at.table(item.source, item.tableId), ...withChat(chat) };
-    case "changes":
+    case "change":
+      return codeOpening(item, at.branch({ id: item.mountId, repo: item.repo }, item.from, item.tab), chat);
+    case "guide":
+      return { how: "go", activity: "files", to: at.guide(), search: { team: item.teamId ?? undefined }, ...withChat(chat) };
     case "pull":
-      return gitOpening(item, chat);
+      return codeOpening(item, at.pull({ id: item.mountId, repo: item.repo }, item.number, item.tab), chat);
   }
 }
 
-/** Files: every file as itself, folders in the tree, chats beside, tables. Null for what it can't show. */
+/** Files: every file as itself, folders in the tree, tables. Null for what it can't show. */
 function inFiles(item: OpenItem, context: OpenContext): Opening | null {
   const chat = context.chat ?? undefined;
   switch (item.kind) {
@@ -142,16 +166,30 @@ function inFiles(item: OpenItem, context: OpenContext): Opening | null {
       if (isFolder(item.node, context.tree)) return { how: "reveal", activity: "files", folder: item.node.id, link: at.file(item.node) };
       return inAFilesTab(item.node, chat);
     }
-    case "chat":
-      return { how: "beside", activity: "files", chat: item.chat.id };
     case "table":
       return { how: "go", activity: "files", to: at.table(item.source, item.tableId), ...withChat(chat) };
-    case "changes":
-    case "pull":
-      return gitOpening(item, chat);
     default:
       return null;
   }
+}
+
+/**
+ * Chats: what a chat names, beside that chat, when Files would show it in a tab. Null for the rest:
+ * a task, a project, a routine, a plugin, a code change and a folder have pages of their own.
+ */
+function atChat(item: OpenItem, context: OpenContext): Opening | null {
+  const { chat } = context;
+  if (!chat || item.kind === "task" || item.kind === "project") return null;
+  const own = inFiles(item, context);
+  if (own?.how !== "go") return null;
+  const file = item.kind === "table" ? tableTabId(item.source.id, item.tableId) : own.file;
+  return file ? { how: "atChat", activity: "chats", chat, file, link: designLink(item, context) ?? own.to } : null;
+}
+
+/** A design's own page, for a link to it; null for anything else. */
+function designLink(item: OpenItem, context: OpenContext): Target | null {
+  const design = inDesign(item, context);
+  return design?.how === "go" ? design.to : null;
 }
 
 /** A project's Tasks tab, in Tasks, wherever the person is (First Light, a project's card in a chat: View tasks). */
@@ -160,39 +198,32 @@ export function projectTasksOpening(project: NamedRef): Extract<Opening, { how: 
 }
 
 /** Tasks: tasks and projects. */
-function inTasks(item: OpenItem): Opening | null {
-  if (item.kind === "task") return { how: "go", activity: "tasks", to: at.task({ id: item.id, title: item.title }) };
-  if (item.kind === "project") return { how: "go", activity: "tasks", to: at.project(item.project) };
+function inTasks(item: OpenItem, { chat }: OpenContext): Opening | null {
+  if (item.kind === "task") return { how: "go", activity: "tasks", to: at.task({ id: item.id, title: item.title }), ...withChat(chat) };
+  if (item.kind === "project") return { how: "go", activity: "tasks", to: at.project(item.project), ...withChat(chat) };
   return null;
 }
 
 /** Design: a design, full width; a file inside one opens its design. */
 function inDesign(item: OpenItem, context: OpenContext): Opening | null {
-  if (item.kind === "design") return { how: "go", activity: "design", to: at.design(item.design) };
+  if (item.kind === "design") return { how: "go", activity: "design", to: at.design(item.design), ...withChat(context.chat) };
   if (item.kind !== "node") return null;
   const design = designOf(context.tree, item.node.id);
-  return design ? { how: "go", activity: "design", to: at.design(design) } : null;
+  return design ? { how: "go", activity: "design", to: at.design(design), ...withChat(context.chat) } : null;
 }
 
-const withChat = (chat: string | undefined): { chat?: string } => (chat ? { chat } : {});
+const withChat = (chat: string | null | undefined): { chat?: string } => (chat ? { chat } : {});
 
-/**
- * A turn's changes or a pull request, in a tab in Files beside the chat. A turn's changes have no
- * address of their own (Home's, as a repo's file at a branch); a pull request has its page's.
- */
-function gitOpening(item: Extract<OpenItem, { kind: "changes" | "pull" }>, chat: string | undefined): Opening {
-  if (item.kind === "changes") return { how: "go", activity: "files", to: at.home(), file: changesTabId(item.runId, item.turn, item.mountId), ...withChat(chat) };
-  return {
-    how: "go",
-    activity: "files",
-    to: at.pull({ id: item.mountId, repo: item.repo }, item.number, item.tab),
-    file: pullTabId(item.mountId, item.number),
-    ...(item.path ? { search: { path: item.path } } : {}),
-    ...withChat(chat),
-  };
-}
+/** A change's page in Code. */
+const codeOpening = ({ path, turn }: InCode, to: Target, chat: string | undefined): Opening => ({
+  how: "go",
+  activity: "code",
+  to,
+  ...(path || turn ? { search: { ...(path ? { path } : {}), ...(turn ? { turn } : {}) } } : {}),
+  ...withChat(chat),
+});
 
-/** A skill's folder: the skill, in a tab in Files beside the chat, as a design opens its editor. Null for anything else. */
+/** A skill's folder: the skill, in a tab in Files, as a design opens its editor. Null for anything else. */
 function skillOpening(node: FileRef, tree: TreeState, chat: string | undefined): Opening | null {
   const found = getNode(tree, node.id);
   if (!found || !isSkillNode(found, tree)) return null;
@@ -216,19 +247,21 @@ export function needsLookup(from: ActivityId, item: OpenItem): boolean {
 }
 
 /** `?chat=` on a path, after the page's own query when it has one. */
-function pathWithChat(path: string, chat: string | undefined, search: Record<string, string> = {}): string {
-  const query = new URLSearchParams({ ...search, ...(chat ? { chat } : {}) }).toString();
+function pathWithChat(path: string, chat: string | undefined, search: Record<string, string | undefined> = {}): string {
+  const query = new URLSearchParams(Object.entries({ ...search, chat }).flatMap(([key, value]) => (value ? [[key, value]] : []))).toString();
   return query ? `${path}?${query}` : path;
 }
 
 /**
- * What a link to an opening points at (a new tab, the status bar): its page, the chat beside it;
- * a chat beside Files' page is Files with that chat; a folder its own file address.
+ * What a link to an opening points at (a new tab, the status bar): its page, the chat beside it; a
+ * chat its own page, in Files the chat there; a folder its own file address.
  */
 export function openingHref(workspaceSlug: string, opening: Opening): string {
   switch (opening.how) {
     case "beside":
-      return pathWithChat(pathIn(workspaceSlug, at.home()), opening.chat);
+      return opening.activity === "files" ? pathWithChat(pathIn(workspaceSlug, at.home()), opening.chat) : pathIn(workspaceSlug, opening.link);
+    case "atChat":
+      return pathWithChat(pathIn(workspaceSlug, opening.link), opening.chat);
     case "reveal":
       return pathIn(workspaceSlug, opening.link);
     case "go":

@@ -70,7 +70,7 @@ describe("the board's group of runs (\"One view of them\")", () => {
 
   it("opened: each run with its task, place, state and pull request; working or waiting ones can be picked", () => {
     const html = render(createElement(RunGroupCard, { ...props, defaultOpen: true }), seeded);
-    for (const text of ["ENG-12", "Add CSV export to orders", "on Alex&#x27;s MacBook Pro", "in Otterflo cloud", "Needs you", "Done", "#491"]) {
+    for (const text of ["ENG-12", "Add CSV export to orders", "on Alex&#x27;s MacBook Pro", "in Otterflo cloud", "Waiting for you", "Done", "#491"]) {
       expect(html).toContain(text);
     }
     // The working run says its otter word, and "Working" to screen readers.

@@ -9,7 +9,8 @@ export const PING_MS = 25_000;
 export const RETRY_MS = 5_000;
 
 export interface MeStreamEvent {
-  id: number;
+  /** Null for an event that has no number (`MeEventsHub.tell`). */
+  id: number | null;
   type: string;
   data: Record<string, unknown>;
 }
@@ -23,7 +24,7 @@ export interface MeStreamOptions {
   lastId: () => Promise<number>;
   /** The events that say "rebuild", for a reconnect that missed some: one `agent-files` per workspace. */
   missed: () => Promise<Array<Omit<MeStreamEvent, 'id'>>>;
-  /** The events this stream carries; every one without it. A browser's (`?only=github`) carries `github.*` alone. */
+  /** The events this stream carries (stream-kinds.ts); every one without it. */
   only?: (type: string) => boolean;
   pingMs?: number;
 }

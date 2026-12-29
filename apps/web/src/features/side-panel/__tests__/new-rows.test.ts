@@ -13,24 +13,24 @@ import { NewRow } from "../activity-side-panel";
 
 /*
  * "+ New …" rows (2026-12-08): the first pinned rows of every side panel, one component in the
- * primary color with a plus, each opening its activity's own flow.
+ * action blue with a plus, each opening its activity's own flow.
  */
 
 describe("the + New row", () => {
-  it("is the plus and the name in the primary color, unselected, and opens on a click", () => {
+  it("is the plus and the name in the action blue, unselected, and opens on a click", () => {
     const out = renderToStaticMarkup(createElement(NewRow, { label: "New task", onOpen: () => {} }));
     expect(out).toContain("data-new-row");
     expect(out).toContain("New task");
-    expect(out).toContain("text-primary");
+    expect(out).toContain("text-action");
     expect(out).toContain("<svg");
-    expect(out).toContain('aria-selected="false"');
+    expect(out).not.toContain("aria-current");
   });
 
-  it("shows selected, in the selected color, where it is the page (Home's + New, a new chat)", () => {
+  it("shows selected, in the selected color, where it is the page (a new chat)", () => {
     const out = renderToStaticMarkup(createElement(NewRow, { label: "New chat", selected: true, onOpen: () => {} }));
-    expect(out).toContain('aria-selected="true"');
     expect(out).toContain('aria-current="page"');
-    expect(out).not.toContain(" text-primary ");
+    expect(out).toContain(" bg-selected-row ");
+    expect(out).not.toContain(" text-action ");
   });
 });
 
@@ -42,7 +42,8 @@ describe("each + New row opens its flow", () => {
   });
 
   it("Tasks: + New task opens the composer in the teamspace and project in view", () => {
-    expect(newTaskDefaults({ view: "my-tasks" }, {})).toEqual({});
+    // On My tasks it is the person's own, or it would be gone from the page at once.
+    expect(newTaskDefaults({ view: "my-tasks" }, {})).toEqual({ mine: true });
     expect(newTaskDefaults({ view: "team", teamId: "mkt" }, {})).toEqual({ teamId: "mkt" });
     expect(newTaskDefaults({ view: "project", projectId: "p1" }, { project: { id: "p1", teamId: "mkt" } })).toEqual({ teamId: "mkt", projectId: "p1" });
     expect(newTaskDefaults({ view: "task", taskId: "MKT-3" }, { task: { teamId: "mkt", projectId: null } })).toEqual({ teamId: "mkt" });

@@ -2,6 +2,7 @@
 // `/desktop/sign-in?challenge=&state=&device=`, and the one place the page sends the browser back
 // to, `otterflo://signed-in`. Framework-free.
 import { isApiError } from "@/lib/http/errors";
+import { failureText } from "@/lib/http/failure-text";
 
 /** What the app asked for: its PKCE challenge, its `state`, and the Mac's name. */
 export interface DesktopSignInRequest {
@@ -109,5 +110,5 @@ export function grantFailure(error: unknown): { kind: "expired" } | { kind: "sig
   if (isApiError(error, "conflict") || isApiError(error, "invalid")) return { kind: "expired" };
   if (isApiError(error, "unauthorized")) return { kind: "signed-out" };
   if (isApiError(error, "rate_limited")) return { kind: "error", message: "Too many tries. Wait a moment, then press Continue again." };
-  return { kind: "error", message: error instanceof Error && error.message ? error.message : "Something went wrong. Try again." };
+  return { kind: "error", message: failureText(error, "Something went wrong. Try again.") };
 }

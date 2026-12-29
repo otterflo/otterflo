@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { AgentTile } from "@otterflo/ui/components/agent-tile";
+import { AgentAvatar } from "@otterflo/ui/components/agent-avatar";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,9 +26,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Field, FieldError, FieldLabel } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
 import { Add01Icon, Copy01Icon, Delete02Icon, HugeiconsIcon, Key01Icon } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
+import { CUT, showCutText } from "@otterflo/ui/lib/cut-text";
 import { env } from "@/env";
 import { ConnectAgentBox } from "@/features/agent-connections/connect-agent-box";
 import { ConnectedAgentsSection } from "@/features/agent-connections/connected-agents-section";
@@ -46,7 +46,7 @@ import {
 import { keyPreview } from "./connect-commands";
 import { lastSeenLabel } from "./format";
 import { canManageWorkspace } from "./permissions";
-import { EmptyBox, LoadError, PersonAvatar, RowMenuButton, SettingsPage, SettingsSection, SkeletonRows } from "./settings-page";
+import { EmptyBox, LoadError, NarrowLine, PersonAvatar, RowMenuButton, SettingsPage, SettingsSection, SettingsTable, SkeletonRows } from "./settings-page";
 
 function copy(text: string, what: string) {
   void navigator.clipboard
@@ -77,8 +77,8 @@ export function ApiKeysPage() {
     <SettingsPage
       title="API keys and agents"
       action={
-        <Button shortcut="mod+enter" onClick={() => setCreating(true)}>
-          <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
+        <Button size="page" shortcut="mod+enter" onClick={() => setCreating(true)}>
+          <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" />
           Create key
         </Button>
       }
@@ -91,11 +91,11 @@ export function ApiKeysPage() {
 
       <SettingsSection title="Keys" count={keys.data?.length} aside="For scripts and CI: send one as Authorization: Bearer ofk_…">
         {keys.isPending ? (
-          <SkeletonRows rows={3} height="h-9" />
+          <SkeletonRows rows={3} height="h-11" />
         ) : keys.isError ? (
           <LoadError error={keys.error} onRetry={() => void keys.refetch()} />
         ) : keys.data.length === 0 ? (
-          <EmptyBox icon={Key01Icon}>No keys yet.</EmptyBox>
+          <EmptyBox>No keys yet.</EmptyBox>
         ) : (
           <KeysTable keys={keys.data} me={me.user} onRevoke={setRevoking} />
         )}
@@ -133,15 +133,15 @@ function KeysTable({
   // "Used by" needs the API's lastUsedBy; until it sends one, the column stays out.
   const showUsedBy = keys.some((key) => key.lastUsedBy !== undefined);
   return (
-    <Table className="table-fixed">
+    <SettingsTable>
       <TableHeader>
         <TableRow className="hover:bg-transparent">
-          <TableHead className="w-[232px] pl-2 font-normal">Name</TableHead>
-          <TableHead className="w-[148px] px-0 font-normal">Key</TableHead>
-          {showUsedBy ? <TableHead className="w-[164px] px-0 font-normal">Used by</TableHead> : null}
-          <TableHead className="px-0 font-normal">Created by</TableHead>
-          <TableHead className="w-28 px-0 font-normal">Last used</TableHead>
-          <TableHead className="w-10 px-0">
+          <TableHead className="w-[28%] @max-[760px]/page:w-auto">Name</TableHead>
+          <TableHead className="w-37 @max-[760px]/page:hidden">Key</TableHead>
+          {showUsedBy ? <TableHead className="@max-[760px]/page:hidden">Used by</TableHead> : null}
+          <TableHead className="@max-[760px]/page:hidden">Created by</TableHead>
+          <TableHead className="w-27 @max-[620px]/page:hidden">Last used</TableHead>
+          <TableHead className="w-13">
             <span className="sr-only">Actions</span>
           </TableHead>
         </TableRow>
@@ -149,30 +149,47 @@ function KeysTable({
       <TableBody>
         {keys.map((key) => {
           const creator = key.createdBy ?? { userId: me.id, name: me.name || me.email };
+          const usedBy = key.lastUsedBy?.name ?? (key.lastUsedAt ? "Other client" : "Not used yet");
+          const lastUsed = lastSeenLabel(key.lastUsedAt);
           return (
             <TableRow key={key.id} className="hover:bg-transparent">
-              <TableCell className="truncate pr-3 pl-2 font-medium">{key.name}</TableCell>
-              <TableCell className="truncate px-0 pr-3">{keyPreview(key.start)}</TableCell>
+              <TableCell className="h-11 py-1" onPointerEnter={showCutText}>
+                <span className="flex min-w-0 flex-col">
+                  <span {...CUT} className="truncate font-medium">
+                    {key.name}
+                  </span>
+                  <NarrowLine under={760}>
+                    {keyPreview(key.start)} · {creator.name}
+                    {showUsedBy ? ` · ${usedBy}` : null}
+                    {key.lastUsedAt ? <span className="hidden @max-[620px]/page:inline"> · {lastUsed}</span> : null}
+                  </NarrowLine>
+                </span>
+              </TableCell>
+              <TableCell className="h-11 truncate @max-[760px]/page:hidden">{keyPreview(key.start)}</TableCell>
               {showUsedBy ? (
-                <TableCell className="px-0 pr-3">
+                <TableCell className="h-11 @max-[760px]/page:hidden" onPointerEnter={showCutText}>
                   {key.lastUsedBy ? (
                     <span className="flex min-w-0 items-center gap-2">
-                      <AgentTile size="sm" />
-                      <span className="truncate">{key.lastUsedBy.name}</span>
+                      <AgentAvatar agent={key.lastUsedBy} />
+                      <span {...CUT} className="truncate">
+                        {usedBy}
+                      </span>
                     </span>
                   ) : (
-                    <span className="text-muted-foreground">{key.lastUsedAt ? "Other client" : "Not used yet"}</span>
+                    <span className="text-muted-foreground">{usedBy}</span>
                   )}
                 </TableCell>
               ) : null}
-              <TableCell className="px-0 pr-3">
+              <TableCell className="h-11 @max-[760px]/page:hidden" onPointerEnter={showCutText}>
                 <span className="flex min-w-0 items-center gap-2">
                   <PersonAvatar name={creator.name} size={20} />
-                  <span className="truncate">{creator.name}</span>
+                  <span {...CUT} className="truncate">
+                    {creator.name}
+                  </span>
                 </span>
               </TableCell>
-              <TableCell className="px-0 text-xs text-muted-foreground">{lastSeenLabel(key.lastUsedAt)}</TableCell>
-              <TableCell className="px-0 text-center">
+              <TableCell className="h-11 text-xs text-muted-foreground @max-[620px]/page:hidden">{lastUsed}</TableCell>
+              <TableCell className="h-11 text-right">
                 <DropdownMenu>
                   <DropdownMenuTrigger render={<RowMenuButton label={`More for ${key.name}`} />} />
                   <DropdownMenuContent align="end" className="w-44">
@@ -187,7 +204,7 @@ function KeysTable({
           );
         })}
       </TableBody>
-    </Table>
+    </SettingsTable>
   );
 }
 
@@ -234,7 +251,8 @@ function CreateKeyDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
+    // The key is there once: a click beside the window doesn't take it away.
+    <Dialog open={open} disablePointerDismissal={created !== null} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
       <DialogContent className="sm:max-w-[480px]">
         {created ? (
           <>
@@ -242,7 +260,7 @@ function CreateKeyDialog({
               <DialogTitle>Copy your key</DialogTitle>
               <DialogDescription>Shown once. Scripts send it as Authorization: Bearer, to the API or to this workspace's MCP address.</DialogDescription>
             </DialogHeader>
-            <div className="flex items-start gap-2 rounded-md border border-border bg-muted py-2 pr-2 pl-3">
+            <div className="flex items-start gap-2 rounded-lg border border-line-raised bg-muted py-2 pr-2 pl-3.5">
               <code className="min-w-0 flex-1 py-0.5 text-xs leading-[18px] break-all text-foreground">
                 {created.key}
               </code>

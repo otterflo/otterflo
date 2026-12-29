@@ -1,236 +1,139 @@
-import { Link } from "@tanstack/react-router";
-import { ItemIcon } from "@/features/icons";
-import { Fragment, useCallback, useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useMemo, useState, type RefObject } from "react";
+import type { PartIcon } from "@otterflo/ui/components/icon-slot";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { TaskList, TaskListGroupHeader, TaskListRow, type TaskListRowProject } from "@otterflo/ui/components/task-list";
-import { ProjectIcon } from "./work-icons";
+import { TaskGroup } from "@otterflo/ui/components/task-list";
+import { Alert02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
-import { at } from "@/lib/links";
-import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { SelectionBar } from "./batch-bar";
-import { RunGroupStrip } from "./run-groups";
-import { selectableIds, selectionKey, useTaskSelection } from "./selection";
-import { FOLDED_STATUSES, groupByStatus, isOverdue, LIST_STATUSES, needsFixing, taskKey, unplacedTasks } from "./board";
-import { firstName, formatDay, todayIso } from "./format";
-import { NeedsFixingGroupHeader, ProblemListRow } from "./needs-fixing";
-import { TaskTeamSquare, useNow, useTaskTeams } from "./task-bits";
-import { assigneeOf, changedFilesLabel, inReview, reviewerOf, runWaiting } from "./task-display";
-import type { Approval, Project, TaskSummary } from "./types";
+import { FOLDED_STATUSES, groupByStatus, LIST_STATUSES, taskKey, unplacedTasks } from "./board";
+import { countText } from "./counts";
+import { useEscape } from "./page-keys";
+import type { PointedTask } from "./pointing";
+import { useSeveral } from "./several";
+import type { TaskLook } from "./task-look";
+import { TaskRow } from "./task-row";
+import type { TaskSummary } from "./types";
 
-/**
- * The list view (W14): groups by status in order of attention, responsive rows with aligned properties.
- * Done and Canceled start folded. Files that never read as a task come first, under "Needs
- * fixing" (W72b); a broken task keeps its row in its last good group, with the chip.
- */
-export function ListView({
-  tasks,
-  projects,
-  loading,
-  onAdd,
-  lane = "folder",
-  scopeName,
-}: {
+/** Tasks under one heading. */
+export interface TaskGroupOf {
+  key: string;
+  /** Its mark, its name and its "+" are the status's own. */
+  status?: TaskStatus;
+  title?: string;
+  mark?: PartIcon;
   tasks: readonly TaskSummary[];
-  projects: ReadonlyMap<string, Project>;
-  loading?: boolean;
-  onAdd?: (status: TaskStatus) => void;
-  /** Show the project's mark, the team's mark for unassigned tasks across teams, or neither inside the project. */
-  lane?: "folder" | "team" | "none";
-  /** Where agents started here work: the team's or project's name. The workspace's by default. */
-  scopeName?: string;
-}) {
-  const { workspace } = useActiveWorkspace();
-  const groups = useMemo(() => groupByStatus(tasks), [tasks]);
-  const unplaced = useMemo(() => unplacedTasks(tasks), [tasks]);
-  const [folded, setFolded] = useState<ReadonlySet<TaskStatus>>(FOLDED_STATUSES);
-  const now = useNow();
-  const visibleGroups = LIST_STATUSES.filter((status) => (groups.get(status)?.length ?? 0) > 0);
-
-  // Several tasks at once ("Running several at once"): the rows each open group shows, in order.
-  const shownIds = useMemo(
-    () => new Map(LIST_STATUSES.map((status) => [status, folded.has(status) ? [] : selectableIds(groups.get(status) ?? [])] as const)),
-    [groups, folded],
-  );
-  const order = useMemo(() => LIST_STATUSES.flatMap((status) => shownIds.get(status) ?? []), [shownIds]);
-  const groupOf = useCallback((id: string) => [...shownIds.values()].find((ids) => ids.includes(id)) ?? [], [shownIds]);
-  const selection = useTaskSelection(order, groupOf);
-  const titles = useMemo(() => new Map(tasks.flatMap((task) => (task.id ? [[task.id, task.title] as const] : []))), [tasks]);
-  const [picking, setPicking] = useState(false);
-  const rowProps = (task: TaskSummary) =>
-    task.id
-      ? {
-          selected: selection.isSelected(task.id),
-          onClick: (event: MouseEvent) => selection.onTaskClick(event, task.id!),
-          onKeyDown: (event: KeyboardEvent) => selection.onTaskKeyDown(event, task.id!),
-        }
-      : {};
-
-  if (loading) {
-    return (
-      <div className="flex flex-col gap-2 px-4 pt-3" aria-busy="true" aria-label="Loading tasks">
-        {Array.from({ length: 6 }, (_, index) => (
-          <Skeleton key={index} className="h-6 w-full" />
-        ))}
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className="flex flex-col"
-      onKeyDown={(event) => {
-        // Escape from anywhere in the list clears what is selected; with the picker open it closes the picker alone.
-        if (picking || event.defaultPrevented || selection.ids.length === 0 || selectionKey(event) !== "clear") return;
-        event.preventDefault();
-        selection.clear();
-      }}
-    >
-      <RunGroupStrip workspaceId={workspace.id} workspaceName={workspace.name} className="px-4 pt-3 pb-3" />
-      <TaskList aria-label="Tasks">
-        {unplaced.length > 0 ? (
-          <>
-            <NeedsFixingGroupHeader count={unplaced.length} />
-            {unplaced.map((task) => (
-              <ListRow key={taskKey(task)} task={task} projects={projects} lane={lane} now={now} />
-            ))}
-          </>
-        ) : null}
-        {visibleGroups.map((status) => {
-          const rows = groups.get(status) ?? [];
-          const isFolded = folded.has(status);
-          return (
-            <Fragment key={status}>
-              <TaskListGroupHeader
-                status={status}
-                count={rows.length}
-                onAdd={onAdd ? () => onAdd(status) : undefined}
-                expanded={!isFolded}
-                onToggle={() => {
-                  setFolded((current) => {
-                    const next = new Set(current);
-                    if (next.has(status)) next.delete(status);
-                    else next.add(status);
-                    return next;
-                  });
-                }}
-              />
-              {isFolded ? null : rows.map((task) => <ListRow key={taskKey(task)} task={task} projects={projects} lane={lane} now={now} {...rowProps(task)} />)}
-            </Fragment>
-          );
-        })}
-      </TaskList>
-      {selection.ids.length > 0 ? (
-        <div className="pointer-events-none sticky bottom-4 flex justify-center px-3 pt-3">
-          <SelectionBar
-            className="pointer-events-auto"
-            workspaceId={workspace.id}
-            taskIds={selection.ids}
-            titles={titles}
-            scopeName={scopeName ?? workspace.name}
-            open={picking}
-            onOpenChange={setPicking}
-            onClear={() => {
-              setPicking(false);
-              selection.clear();
-            }}
-          />
-        </div>
-      ) : null}
-    </div>
-  );
+  /** Folded until someone opens it. */
+  folded?: boolean;
 }
 
-/** One task row, linking to the task. Exported for My tasks, which groups its own way. */
-export function ListRow({
-  task,
-  projects,
-  lane,
-  now,
-  waiting,
-  you,
-  selected = false,
-  onClick,
-  onKeyDown,
+/** Tasks by status, in order of attention, with what can't be read first. A status with none has no heading. */
+export function statusGroups(tasks: readonly TaskSummary[], { byDue = false }: { byDue?: boolean } = {}): TaskGroupOf[] {
+  const groups = groupByStatus(tasks, byDue ? "as given" : "board");
+  const broken = unplacedTasks(tasks);
+  return [
+    ...(broken.length > 0
+      ? [{ key: "needs-fixing", title: "Needs fixing", mark: <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="text-destructive" />, tasks: broken }]
+      : []),
+    ...LIST_STATUSES.map((status) => ({
+      key: status,
+      status,
+      tasks: groups.get(status)!,
+      // What is due this week and still in the backlog counts there, so it shows without a click.
+      folded: FOLDED_STATUSES.has(status) && !(byDue && status === "backlog"),
+    })),
+  ].filter((group) => group.tasks.length > 0);
+}
+
+/** Rows a group shows at first, and how many more each time someone asks. A row off the screen isn't drawn, so it can be many. */
+const FIRST = 200;
+
+/** Tasks in rows under headings: by status, or in the groups the page gives. */
+export function ListView({
+  groups,
+  look,
+  loading = false,
+  onAdd,
+  canChange,
+  scopeName,
+  cut,
+  pointed,
+  scroller,
 }: {
-  task: TaskSummary;
-  projects: ReadonlyMap<string, Project>;
-  lane: "folder" | "team" | "none";
-  now: Date;
-  /** The person's pending approval on this task's run (My tasks). */
-  waiting?: Approval | null;
-  /** The person viewing, for "Ready for your review" (My tasks). */
-  you?: string;
-  /** Picked to run with others ("Running several at once"). */
-  selected?: boolean;
-  onClick?: (event: MouseEvent) => void;
-  onKeyDown?: (event: KeyboardEvent) => void;
+  groups: readonly TaskGroupOf[];
+  look: TaskLook;
+  loading?: boolean;
+  /** Left out for someone who may add none here. */
+  onAdd?: (status: TaskStatus) => void;
+  canChange: (task: TaskSummary) => boolean;
+  scopeName?: string;
+  /** The list of tasks was cut: these numbers have more behind them. */
+  cut?: { done: boolean; open: boolean };
+  pointed: PointedTask;
+  scroller: RefObject<HTMLDivElement | null>;
 }) {
-  const { byId } = useTaskTeams();
-  const changes = changedFilesLabel(task);
-  const project = task.projectId ? projects.get(task.projectId) : undefined;
-  const team = task.teamId ? byId.get(task.teamId) : undefined;
+  const [turned, setTurned] = useState<ReadonlySet<string>>(new Set());
+  const [more, setMore] = useState<Readonly<Record<string, number>>>({});
+  const isOpen = (group: TaskGroupOf) => Boolean(group.folded) === turned.has(group.key);
+  const shown = useMemo(() => groups.map((group) => (isOpen(group) ? group.tasks.slice(0, FIRST + (more[group.key] ?? 0)) : [])), [groups, turned, more]);
+  const several = useSeveral(shown, canChange, scopeName);
+  useEscape(scroller, [several.clear, pointed.clear]);
 
-  let place: TaskListRowProject | null = null;
-  if (lane !== "none" && project) {
-    place = {
-      name: project.name,
-      teamColor: team?.color ?? "indigo",
-      icon: <ProjectIcon project={project} size="xs" />,
-    };
-  } else if (lane === "team" && team) {
-    place = { name: team.name, teamColor: team.color, icon: <TaskTeamSquare team={team} size={14} /> };
-  }
-
-  const reviewer = reviewerOf(task);
-  const review = inReview(task)
-    ? {
-        label: [
-          you && task.assignee?.type === "user" && task.assignee.id === you ? "Ready for your review" : `${reviewer ?? "Ready"} to review`,
-          changes,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      }
-    : null;
-
-  const running = task.running
-    ? {
-        agentName: task.running.agentName,
-        startedFor: firstName(task.running.startedFor),
-        ...(waiting ? { waiting: true, label: `Waiting for you · ${waiting.title}` } : runWaiting(task) ? { waiting: true } : {}),
-      }
-    : null;
-
-  // A task that needs fixing (W72b), or a file that never read as one: the chip, and a link that still opens it.
-  if (needsFixing(task) || !task.id || !task.status) {
-    const lanePlace = place ? (
-      <>
-        {place.icon}
-        <span className="truncate text-xs text-muted-foreground">{place.name}</span>
-      </>
-    ) : null;
-    return <ProblemListRow task={task} now={now} place={lanePlace} />;
-  }
-
-  const today = todayIso(now);
   return (
-    <TaskListRow
-      render={<Link {...at.task({ id: task.id!, title: task.title })} />}
-      selected={selected}
-      onClick={onClick}
-      onKeyDown={onKeyDown}
-      title={task.title}
-      icon={task.icon ? <ItemIcon icon={task.icon} size="xs" fallback={null} /> : undefined}
-      taskId={task.id!}
-      status={task.status!}
-      priority={task.priority ?? undefined}
-      due={formatDay(task.due, now)}
-      overdue={isOverdue(task, today)}
-      labels={task.labels}
-      project={place}
-      assignee={assigneeOf(task)}
-      running={running}
-      review={review}
-    />
+    <>
+      <div ref={scroller} data-slot="tasks-list" className="@container/page min-h-0 flex-1 overflow-y-auto px-6 pt-1 pb-6" aria-busy={loading || undefined}>
+        {loading ? (
+          <div aria-label="Loading tasks" className="flex flex-col gap-3 px-1 pt-2">
+            {Array.from({ length: 6 }, (_, index) => (
+              <Skeleton key={index} className="h-10 w-full rounded-lg" />
+            ))}
+          </div>
+        ) : null}
+        {groups.map((group, at) => {
+          const { key, status, tasks } = group;
+          const rows = shown[at]!;
+          const open = isOpen(group);
+          return (
+            <TaskGroup
+              key={key}
+              status={status}
+              title={group.title}
+              mark={group.mark}
+              count={countText(tasks.length, status === "done" || status === "canceled" ? cut?.done : status ? cut?.open : false)}
+              open={open}
+              onToggle={() =>
+                setTurned((now) => {
+                  const next = new Set(now);
+                  if (!next.delete(key)) next.add(key);
+                  return next;
+                })
+              }
+              onAdd={status && onAdd ? () => onAdd(status) : undefined}
+            >
+              {rows.map((task) => (
+                <TaskRow
+                  key={taskKey(task)}
+                  task={task}
+                  look={look}
+                  selected={Boolean(task.id && several.isSelected(task.id))}
+                  pointed={pointed.key === taskKey(task)}
+                  onAsk={pointed.ask}
+                  onClick={several.onClick}
+                  onKeyDown={several.onKeyDown}
+                />
+              ))}
+              {open && tasks.length > rows.length ? (
+                <button
+                  type="button"
+                  onClick={() => setMore((now) => ({ ...now, [key]: (now[key] ?? 0) + FIRST }))}
+                  className="mt-1 h-8 rounded-md px-1.5 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground"
+                >
+                  {(tasks.length - rows.length).toLocaleString("en-US")} more
+                </button>
+              ) : null}
+            </TaskGroup>
+          );
+        })}
+      </div>
+      {several.bar}
+    </>
   );
 }

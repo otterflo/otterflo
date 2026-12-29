@@ -3,10 +3,14 @@ import type { DiffAnchor, FileViewed } from '@otterflo/diff';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { AppError, conflict, invalid, notFound } from '../../common/lib/errors.js';
+import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
+import { checkAsk, conflictsAsk } from '../../github/lib/ask-texts.js';
 import { type GithubAction, type GithubActor, withAttribution } from '../../github/lib/github-actor.js';
 import { ProviderError } from '../../github/lib/github-provider.js';
-import { ConversationAskService, type AskResult } from '../../github/services/conversation-ask.service.js';
+import { type AskInput, type AskResult, ConversationAskService } from '../../github/services/conversation-ask.service.js';
+import { GithubBranchesService } from '../../github/services/github-branches.service.js';
 import { RedisService } from '../../redis/services/redis.service.js';
+import type { FileWords } from '../lib/file-words.js';
 import { githubPulls } from '../lib/github-pulls.js';
 import {
   DISABLE_AUTO_MERGE,
@@ -18,20 +22,20 @@ import {
   UPDATE_PULL_REQUEST_BRANCH,
 } from '../lib/graphql-operations.js';
 import { allowedMethods, checkFailed, METHOD_WORDS } from '../lib/merge-box.js';
-import { anchorInDiff, diffFiles } from '../lib/patches.js';
+import { anchorInDiff, blobOf, diffFiles } from '../lib/patches.js';
 import type { PullPart } from '../lib/pull-parts.js';
 import type { MergeBox, MergeMethod, PullComment, PullPage, Reviewer, ReviewDraft, ReviewThread } from '../lib/pull-types.js';
 import { anchorFields, MAX_DRAFTS, reviewComment, validAnchor } from '../lib/review-drafts.js';
 import { PULL_ACTORS, PULL_VIEWS, type PullActors, type PullViews } from '../lib/seams.js';
 import { PullEventsService } from './pull-events.service.js';
 import { PullGithubService, type RefusalContext } from './pull-github.service.js';
-import { sha256, PullRecordsService } from './pull-records.service.js';
-import { blobOf, PullReadsService, type PullView } from './pull-reads.service.js';
+import { type LinkedConversation, PullRecordsService, sha256 } from './pull-records.service.js';
+import { PullReadsService, type PullView } from './pull-reads.service.js';
 
 /** A full commit id, as GitHub writes it. */
 const SHA = /^[0-9a-f]{40}$/;
 
-/** How long the last Rewrite with AI's text is remembered, so saving it says "Rewritten with AI". */
+/** How long the last Rewrite with AI is remembered, so saving its text says "Rewritten with AI" and keeps what it said of each file. */
 const REWRITE_KEEP_SECONDS = 60 * 60;
 
 export const rewriteKey = (userId: string, mountId: string, number: number) => `otterflo:github:pull-rewrite:${userId}:${mountId}:${number}`;
@@ -45,17 +49,22 @@ export const rewriteKey = (userId: string, mountId: string, number: number) => `
 @Injectable()
 export class PullWritesService {
   private readonly logger = new Logger(PullWritesService.name);
+  private readonly sealer: Sealer;
 
   constructor(
     private readonly github: PullGithubService,
     private readonly reads: PullReadsService,
     private readonly records: PullRecordsService,
     private readonly events: PullEventsService,
+    private readonly branches: GithubBranchesService,
     private readonly ask: ConversationAskService,
     private readonly redis: RedisService,
     @Inject(PULL_ACTORS) private readonly actors: PullActors,
     @Inject(PULL_VIEWS) private readonly views: PullViews,
-  ) {}
+    keyring: Keyring,
+  ) {
+    this.sealer = keyring.sealer('secret-value');
+  }
 
   // --- comments and threads ------------------------------------------------------------------------
 
@@ -261,18 +270,34 @@ export class PullWritesService {
     if (patch.title !== undefined || patch.body !== undefined) as = await this.actorFor(actor, view, 'edit', input.prefer);
     if (patch.state !== undefined) as = await this.actorFor(actor, view, 'close', input.prefer);
     await this.github.call(view.ctx, as!, githubPulls.update(view.ctx.mount.repo, number, patch), this.refusing(actor, view, patch.state !== undefined ? 'close' : 'edit'));
+    let files: FileWords[] = [];
     if (patch.body !== undefined) {
-      const rewritten = await this.redis.client.get(rewriteKey(actor.userId, mountId, number)).catch(() => null);
-      await this.records.setBodyBy({ mountId, number, source: rewritten && rewritten === sha256(patch.body) ? 'ai' : 'person', userId: actor.userId, runId: null, body: patch.body });
+      const rewritten = await this.rewrittenAs(actor.userId, mountId, number, patch.body);
+      files = rewritten ?? [];
+      await this.records.setBodyBy({ mountId, number, source: rewritten ? 'ai' : 'person', userId: actor.userId, runId: null, body: patch.body, files });
     }
     if (patch.state === 'closed') await this.records.dropDrafts(mountId, number);
-    await this.changed(view, ['header', 'timeline', 'merge']);
+    await this.changed(view, files.length ? ['header', 'files', 'timeline', 'merge'] : ['header', 'timeline', 'merge']);
     return this.reads.page(actor, mountId, number);
   }
 
-  /** Remembers a rewrite's text (its hash) for an hour, so saving it records `ai`. */
-  async rememberRewrite(userId: string, mountId: string, number: number, body: string): Promise<void> {
-    await this.redis.client.set(rewriteKey(userId, mountId, number), sha256(body), 'EX', REWRITE_KEEP_SECONDS).catch(() => undefined);
+  /** Remembers a rewrite for an hour, for when its text is saved: the text's hash, and what it said of each file. */
+  async rememberRewrite(userId: string, mountId: string, number: number, body: string, files: FileWords[]): Promise<void> {
+    const key = rewriteKey(userId, mountId, number);
+    const value = files.length ? `${sha256(body)} ${this.sealer.seal(JSON.stringify(files), key)}` : sha256(body);
+    await this.redis.client.set(key, value, 'EX', REWRITE_KEEP_SECONDS).catch(() => undefined);
+  }
+
+  /** What the person's last rewrite said of each file, when `body` is its text; else null. */
+  private async rewrittenAs(userId: string, mountId: string, number: number, body: string): Promise<FileWords[] | null> {
+    const key = rewriteKey(userId, mountId, number);
+    const [hash, sealed] = (await this.redis.client.get(key).catch(() => null))?.split(' ') ?? [];
+    if (hash !== sha256(body)) return null;
+    try {
+      return sealed ? (JSON.parse(this.sealer.openText(sealed, key)) as FileWords[]) : [];
+    } catch {
+      return [];
+    }
   }
 
   // --- merging -------------------------------------------------------------------------------------
@@ -301,6 +326,7 @@ export class PullWritesService {
       }
       throw error;
     }
+    await this.branches.pullMerged(mountId, number, input.sha);
     await this.records.dropDrafts(mountId, number);
     await this.changed(view, ['header', 'timeline', 'merge', 'reviews']);
     return { merged: true, sha: answer.sha };
@@ -366,15 +392,15 @@ export class PullWritesService {
     if (!conversation) throw new AppError('no_conversation', 'No Otterflo conversation is linked to this pull request, so there is no one to ask.', 409);
     if (view.pull.isCrossRepository) throw new AppError('fork', "This pull request comes from a fork, so Otterflo can't push to it.", 409);
     if (view.pull.state !== 'OPEN') throw invalid('This pull request is closed.');
-    const person = { userId: actor.userId, name: displayName(actor) };
+    // With an API key the ask is the key's: its run starts as one of a message sent with it.
+    const person = { userId: actor.userId, name: displayName(actor), apiKey: actor.apiKey };
     const { repo } = view.ctx.mount;
     const branch = view.pull.headRefName;
     const base = view.pull.baseRefName;
     if (input.kind === 'conflicts') {
       const page = await this.reads.page(actor, mountId, number);
       const files = page.merge.conflicts?.files ?? [];
-      const text = `Merge ${base} into ${branch}, fix the conflicts${files.length ? ` in ${files.join(', ')}` : ''}, and push.`;
-      return this.ask.ask({ branchId: conversation.branchId, person, kind: 'pull_conflicts', text, data: { repo, pullRequest: number, branch, baseBranch: base, conflicts: page.merge.conflicts, baseCommits: page.merge.baseCommits } });
+      return this.asked(conversation, { branchId: conversation.branchId, person, kind: 'pull_conflicts', text: conflictsAsk(base, branch, files), data: { repo, pullRequest: number, branch, baseBranch: base, conflicts: page.merge.conflicts, baseCommits: page.merge.baseCommits } });
     }
     const name = input.check?.trim();
     if (!name) throw invalid('Name the failed check to fix.');
@@ -385,14 +411,20 @@ export class PullWritesService {
       const read = await this.reads.checkLog(actor, mountId, number, check.id).catch(() => null);
       if (read) log = { tail: read.lines.join('\n'), truncated: read.truncated };
     }
-    return this.ask.ask({
+    return this.asked(conversation, {
       branchId: conversation.branchId,
       person,
       kind: 'check_failed',
-      text: `Fix the failing check "${name}" on #${number} and push.`,
+      text: checkAsk(name, number),
       data: { repo, pullRequest: number, branch, check: { name: check.name, conclusion: check.conclusion, url: check.url, summary: check.summary }, ...(log ? { log } : {}) },
       fixesCheck: { mountId, repo, branch, pullRequest: number, headSha: view.pull.headRefOid, check: { name: check.name, conclusion: check.conclusion ?? 'failure', url: check.url } },
     });
+  }
+
+  /** Asks in the conversation. An owner or admin may ask in one they can't open: the answer doesn't say which. */
+  private async asked(conversation: LinkedConversation, input: AskInput): Promise<AskResult> {
+    const { runId, delivered, ...where } = await this.ask.ask(input);
+    return { runId, delivered, ...(conversation.readable ? where : {}) };
   }
 
   // --- helpers -------------------------------------------------------------------------------------

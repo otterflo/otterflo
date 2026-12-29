@@ -1,46 +1,50 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useMemo, useState, type ReactNode } from "react";
-import { Button } from "@otterflo/ui/components/button";
-import { Input } from "@otterflo/ui/components/input";
-import { ShortcutScope } from "@otterflo/ui/components/kbd";
-import { RunStatusIcon } from "@otterflo/ui/components/run-row";
+import { useId, useMemo, useState, type ReactNode } from "react";
+import { buttonVariants } from "@otterflo/ui/components/button";
+import { Card } from "@otterflo/ui/components/card";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { FactList } from "@otterflo/ui/components/fact-list";
+import { ListRow } from "@otterflo/ui/components/list-row";
+import { ThingHead } from "@otterflo/ui/components/page-body";
+import { HeaderButton } from "@otterflo/ui/components/page-header";
+import { SectionTitle } from "@otterflo/ui/components/page-title";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import {
-  AlertCircleIcon,
-  ArrowRight01Icon,
-  BubbleChatIcon,
-  CheckmarkCircle02Icon,
-  HugeiconsIcon,
-  PencilEdit02Icon,
-  Shield01Icon,
-  Task01Icon,
-} from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
-import type { RunStatus } from "@otterflo/ui/lib/tasks";
+import { Tag, type TagTone } from "@otterflo/ui/components/tag";
+import { Alert02Icon, Delete02Icon, HugeiconsIcon, PencilEdit02Icon } from "@otterflo/ui/lib/icons";
 import { env } from "@/env";
-import { AgentLogo, agentDisplayName } from "@/lib/agents";
-import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at, idFromSlug, namedParam } from "@/lib/links";
-import { useRunnersAt } from "./routes";
-import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import type { Run } from "@/features/chats/run-types";
+import { firstName } from "@/features/chats/format";
 import { useNow } from "@/features/chats/use-now";
+import { MissingPage } from "@/features/empty/missing-page";
+import { healthLine } from "@/features/run-locations/words";
 import { dayLabel } from "@/features/settings/format";
 import { canManageWorkspace } from "@/features/settings/permissions";
 import { LoadError } from "@/features/settings/settings-page";
 import { sourcesQuery, type Source } from "@/features/sources/api";
 import { statusLabel } from "@/features/sources/connect";
-import { DatabaseTile, StatusDot } from "@/features/sources/source-bits";
+import { DatabaseTile } from "@/features/sources/source-bits";
+import { LoadingRows } from "@/features/tools/loading-rows";
+import { RenameDialog } from "@/features/tools/rename-dialog";
+import { Strip } from "@/features/tools/strip";
+import { AgentLogo, agentDisplayName } from "@/lib/agents";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, idFromSlug, namedParam } from "@/lib/links";
+import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { useRenameRunner, useRunners, workspaceRunsQuery } from "./api";
 import { RemoveRunnerDialog } from "./remove-runner-dialog";
-import { ProviderChip, ServeChip, useServedAgents } from "./runner-bits";
-import { PresenceDot, RunnerMark } from "./runner-mark";
+import { AgentNames, useServedAgents } from "./runner-bits";
+import { RunnerMark } from "./runner-mark";
+import { ManagersOnly, RunnerScreen } from "./runner-screen";
+import { useRunnersAt } from "./routes";
 import { SetupBlock } from "./setup-block";
-import { agoText, presenceOf, runnerNameProblem, runsSummary, statusWord, tokenPreview } from "./status";
+import { agoText, presenceOf, providerChip, runnerNameProblem, runsSummary, statusWord, tokenPreview, versionText } from "./status";
 import type { Runner } from "./types";
 
+/** How many of its newest runs show. */
+const RUNS_SHOWN = 20;
 
 /** A run went to this runner. */
 const onRunner = (run: Run, runnerId: string) => run.sandbox?.kind === "runner" && run.sandbox.runnerId === runnerId;
@@ -52,9 +56,11 @@ export function runnerSources(runner: Runner, sources: readonly Source[]): Sourc
   return sources.filter((source) => source.runner?.id === runner.id || listed.has(source.id));
 }
 
+const place = (label: string) => ({ icon: <ColorIcon name="computer" size={16} />, label });
+
 /**
- * A runner's page (W101): its state, what its last heartbeat said it serves, its runs, and Remove.
- * One that never connected shows how to start it instead of what it serves.
+ * A runner's page: how it is, what its last heartbeat said it serves, and its runs. One that never connected
+ * shows how to start it instead of what it serves.
  */
 export function RunnerPage() {
   const { workspace } = useActiveWorkspace();
@@ -64,64 +70,48 @@ export function RunnerPage() {
   const runner = runners.find((item) => item.id === runnerId) ?? null;
   const runnersAt = useRunnersAt();
   useCanonicalAddress(runner ? runnersAt.runner(runner) : null, runner ? params.runner === namedParam(runner) : true);
+  const here = place("Runner");
 
   if (!canManageWorkspace(workspace.role)) {
     return (
-      <Column>
-        <p className="flex items-center gap-2 rounded-xl border border-border px-4 py-3 text-sm text-muted-foreground">
-          <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0" />
-          Only owners and admins see runners.
-        </p>
-      </Column>
+      <RunnerScreen here={here}>
+        <ManagersOnly>Only owners and admins see runners.</ManagersOnly>
+      </RunnerScreen>
     );
   }
   if (query.isPending) {
     return (
-      <Column>
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-20 w-full" />
-        <Skeleton className="h-48 w-full" />
-      </Column>
+      <RunnerScreen here={here}>
+        <div role="status" aria-label="Loading the runner" className="flex items-center gap-4">
+          <Skeleton className="size-14 rounded-xl" />
+          <span className="flex flex-col gap-2.5">
+            <Skeleton className="h-6 w-56" />
+            <Skeleton className="h-3 w-40" />
+          </span>
+        </div>
+        <LoadingRows label="Loading its runs" className="pt-14" />
+      </RunnerScreen>
     );
   }
   if (query.isError) {
     return (
-      <Column>
+      <RunnerScreen here={here}>
         <LoadError error={query.error} onRetry={() => void query.refetch()} />
-      </Column>
+      </RunnerScreen>
     );
   }
-  if (!runner) {
+  if (!runner)
     return (
-      <Column>
-        <Breadcrumb />
-        <p className="rounded-xl border border-border px-4 py-3 text-sm text-muted-foreground">
-          This runner isn’t in {workspace.name} any more. It may have been removed.
-        </p>
-      </Column>
+      <MissingPage
+        action={
+          <Link {...runnersAt.list()} className={buttonVariants({ size: "page" })}>
+            All runners
+          </Link>
+        }
+      />
     );
-  }
-  return <RunnerDetails runner={runner} workspaceId={workspace.id} />;
-}
-
-function Column({ children }: { children: ReactNode }) {
-  return (
-    <ShortcutScope page className="flex flex-1 flex-col items-center px-6 pt-8 pb-16">
-      <div className="flex w-full max-w-[896px] min-w-0 flex-col gap-5">{children}</div>
-    </ShortcutScope>
-  );
-}
-
-function Breadcrumb() {
-  const runnersAt = useRunnersAt();
-  return (
-    <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-sm text-muted-foreground">
-      <Link {...runnersAt.list()} className="rounded-sm outline-none hover:text-foreground focus-visible:text-foreground">
-        Runners
-      </Link>
-      <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3" />
-    </nav>
-  );
+  // Another runner is another page: nothing of the last one stays open on it.
+  return <RunnerDetails key={runner.id} runner={runner} workspaceId={workspace.id} />;
 }
 
 function RunnerDetails({ runner, workspaceId }: { runner: Runner; workspaceId: string }) {
@@ -131,84 +121,90 @@ function RunnerDetails({ runner, workspaceId }: { runner: Runner; workspaceId: s
   const presence = presenceOf(runner);
   const runs = useQuery({ ...workspaceRunsQuery(workspaceId), refetchInterval: 15_000, retry: false });
   const sources = useQuery({ ...sourcesQuery(workspaceId), retry: false });
+  const rename = useRenameRunner(workspaceId);
   const mine = useMemo(() => (runs.data ?? []).filter((run) => onRunner(run, runner.id)), [runs.data, runner.id]);
   const active = mine.filter((run) => isActive(run.status));
   const served = useMemo(() => runnerSources(runner, sources.data ?? []), [runner, sources.data]);
-  const [removing, setRemoving] = useState(false);
+  const [open, setOpen] = useState<"rename" | "remove" | null>(null);
 
   return (
-    <Column>
-      <header className="flex flex-col gap-1.5">
-        <Breadcrumb />
-        <NameRow runner={runner} workspaceId={workspaceId} />
-      </header>
-
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-        <Stat label="Status">
-          <span className={cn("flex items-center gap-1.5", presence === "online" && "text-success")}>
-            <PresenceDot presence={presence} />
-            {statusWord(presence)}
-          </span>
-        </Stat>
-        <Stat label="Last seen">{runner.lastSeenAt ? agoText(runner.lastSeenAt, now) : "Never"}</Stat>
-        <Stat label="Version">{runner.version ?? "None yet"}</Stat>
-        <Stat label="Token">{tokenPreview(runner.tokenStart)}</Stat>
-        <Stat label="Added">
-          {runner.createdBy ? `${runner.createdBy.name.split(" ")[0]} · ` : ""}
-          {dayLabel(runner.createdAt, now)}
-        </Stat>
-      </div>
+    <RunnerScreen
+      here={place(runner.name)}
+      menu={
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<HeaderButton label="More" />} />
+          <DropdownMenuContent align="end" className="min-w-44">
+            <DropdownMenuItem onClick={() => setOpen("rename")}>
+              <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.5} aria-hidden />
+              Rename
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onClick={() => setOpen("remove")}>
+              <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} aria-hidden />
+              Remove
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      }
+    >
+      <ThingHead
+        picture={<RunnerMark presence={presence} size="lg" />}
+        name={runner.name}
+        tags={<Tag tone={presence === "online" ? "green" : "gray"}>{statusWord(presence)}</Tag>}
+      >
+        {runner.lastSeenAt ? <span>Last seen {agoText(runner.lastSeenAt, now)}</span> : null}
+        {runner.version ? <span>{versionText(runner.version)}</span> : null}
+        <span>
+          Added {runner.createdBy ? `by ${firstName(runner.createdBy.name)}, ` : ""}
+          {dayLabel(runner.createdAt, now).replace(/^(Today|Yesterday)$/, (day) => day.toLowerCase())}
+        </span>
+        <span>Token {tokenPreview(runner.tokenStart)}</span>
+      </ThingHead>
+      {runner.needsUpdate ? (
+        <Strip icon={Alert02Icon} tone="red" className="mt-5">
+          It gets no work until it is updated. On that machine, run <code className="font-mono text-[12.5px]">sudo otterflo-runner update</code>.
+        </Strip>
+      ) : null}
 
       {presence === "never" ? (
-        <Card title="Set it up" aside="its token was shown once, when it was added">
-          <div className="flex flex-col gap-2.5 p-3.5">
-            <SetupBlock apiUrl={env.apiUrl} token={null} />
-            <p className="text-xs text-muted-foreground">
-              Use the token you copied when you added it. Lost it? Remove this runner and add it again: a token is never shown twice.
-            </p>
-          </div>
-        </Card>
+        <Section title="Set it up" note="Its token was shown once, when it was added">
+          <SetupBlock apiUrl={env.apiUrl} token={null} />
+          <p className="pt-2.5 text-xs text-muted-foreground">
+            Use the token you copied when you added it. Lost it? Remove this runner and add it again: a token is never shown twice.
+          </p>
+        </Section>
       ) : (
-        <Serves runner={runner} workspaceId={workspaceId} sources={served} />
+        <Serves runner={runner} workspaceId={workspaceId} sources={served} loading={sources.isPending} />
       )}
 
-      <Card
-        title="Runs"
-        aside={
-          runs.data ? runsSummary(mine, now) : undefined
-        }
-      >
+      <Section title="Runs" note={runs.data && mine.length ? runsSummary(mine, now) : undefined}>
         {runs.isPending ? (
-          <div className="flex flex-col gap-2 p-3.5">
-            <Skeleton className="h-6 w-full" />
-            <Skeleton className="h-6 w-full" />
-          </div>
+          <LoadingRows label="Loading its runs" count={3} />
         ) : runs.isError ? (
-          <p className="px-3.5 py-3 text-sm text-muted-foreground">Couldn’t load its runs.</p>
+          <LoadError error={runs.error} onRetry={() => void runs.refetch()} />
         ) : mine.length === 0 ? (
-          <p className="px-3.5 py-3 text-sm text-muted-foreground">No runs yet. Pick {runner.name} in the “where” picker of a chat, a task or a routine.</p>
+          <p className="text-sm text-muted-foreground">No runs yet. Pick {runner.name} for where a chat, a task or a routine runs.</p>
         ) : (
-          <ul className="flex flex-col">
-            {mine.slice(0, 20).map((run) => (
-              <RunLine key={run.id} run={run} workspaceId={workspaceId} now={now} />
+          <div role="list" aria-label="Runs">
+            {mine.slice(0, RUNS_SHOWN).map((run) => (
+              <RunRow key={run.id} run={run} workspaceId={workspaceId} now={now} />
             ))}
-          </ul>
+          </div>
         )}
-      </Card>
+      </Section>
 
-      <section className="flex items-center gap-4 rounded-xl border border-destructive/30 bg-destructive/4 px-3.5 py-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 className="text-sm font-semibold">Remove this runner</h2>
-          <p className="text-xs text-muted-foreground">Its token stops at once, its runs end, and its databases are unreachable until you move them.</p>
-        </div>
-        <Button variant="destructive" onClick={() => setRemoving(true)}>
-          Remove…
-        </Button>
-      </section>
-
+      <RenameDialog
+        open={open === "rename"}
+        onClose={() => setOpen(null)}
+        title="Rename this runner"
+        name={runner.name}
+        maxLength={60}
+        problem={(name) => runnerNameProblem(name)}
+        onRename={(name) => rename.mutateAsync({ runnerId: runner.id, name })}
+      />
       <RemoveRunnerDialog
-        open={removing}
-        onOpenChange={setRemoving}
+        open={open === "remove"}
+        onOpenChange={(next) => setOpen(next ? "remove" : null)}
         runner={runner}
         workspaceId={workspaceId}
         activeRuns={active}
@@ -218,239 +214,119 @@ function RunnerDetails({ runner, workspaceId }: { runner: Runner; workspaceId: s
           void navigate(runnersAt.list());
         }}
       />
-    </Column>
+    </RunnerScreen>
   );
 }
 
-/** The runner's name as the page title, with Rename: an inline field, ↵ saves and Esc puts it back. */
-function NameRow({ runner, workspaceId }: { runner: Runner; workspaceId: string }) {
-  const rename = useRenameRunner(workspaceId);
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const presence = presenceOf(runner);
-
-  async function save() {
-    if (draft === null) return;
-    const next = draft.trim();
-    if (next === runner.name) {
-      setDraft(null);
-      return;
-    }
-    const problem = runnerNameProblem(next);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    try {
-      await rename.mutateAsync({ runnerId: runner.id, name: next });
-      setDraft(null);
-      setError(null);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn't rename it. Try again.");
-    }
-  }
-
+function Section({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
+  const id = useId();
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-center gap-3">
-        <RunnerMark name={runner.name} presence={presence} size="lg" className="size-11 rounded-xl" />
-        {draft === null ? (
-          <>
-            <h1 className="min-w-0 truncate text-xl font-semibold tracking-[-0.01em]">{runner.name}</h1>
-            <Button variant="ghost" size="sm" onClick={() => setDraft(runner.name)}>
-              <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
-              Rename
-            </Button>
-          </>
-        ) : (
-          <Input
-            autoFocus
-            aria-label="Runner name"
-            value={draft}
-            maxLength={60}
-            aria-invalid={error ? true : undefined}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              setError(null);
-            }}
-            onBlur={() => void save()}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                void save();
-              } else if (event.key === "Escape") {
-                event.stopPropagation();
-                setDraft(null);
-                setError(null);
-              }
-            }}
-            className="h-9 max-w-sm text-lg font-semibold"
-          />
-        )}
-      </div>
-      {error ? <p className="pl-14 text-xs text-destructive">{error}</p> : null}
-    </div>
-  );
-}
-
-function Stat({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-border px-3.5 py-2.5">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <span className="truncate text-sm font-semibold">{children}</span>
-    </div>
-  );
-}
-
-function Card({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
-  return (
-    <section aria-label={title} className="flex flex-col rounded-xl border border-border">
-      <div className="flex h-10 items-center justify-between gap-3 border-b border-border px-3.5">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        {aside ? <span className="truncate text-xs text-muted-foreground">{aside}</span> : null}
-      </div>
+    <section aria-labelledby={id} className="flex min-w-0 flex-col pt-7">
+      <SectionTitle id={id} note={note} className="mb-1.5">
+        {title}
+      </SectionTitle>
       {children}
     </section>
   );
 }
 
-function ServeRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex min-h-11 items-center gap-3 border-b border-border px-3.5 py-2 last:border-b-0">
-      <span className="w-32 shrink-0 text-sm text-muted-foreground">{label}</span>
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{children}</div>
-    </div>
-  );
-}
-
-function Serves({ runner, workspaceId, sources }: { runner: Runner; workspaceId: string; sources: readonly Source[] }) {
+function Serves({ runner, workspaceId, sources, loading }: { runner: Runner; workspaceId: string; sources: readonly Source[]; /** The databases are still read. */ loading: boolean }) {
   const agents = useServedAgents(workspaceId, runner.serves.agents);
+  const health = healthLine(runner.health);
   return (
-    <Card title="What it serves" aside="from its last heartbeat">
-      <ServeRow label="Agents">
-        {agents.length ? (
-          agents.map((agent) => (
-            <ServeChip key={agent.id} icon={<AgentLogo agent={agent} size={16} />} className="h-7 px-2 text-sm">
-              {agentDisplayName(agent, { list: true })}
-            </ServeChip>
-          ))
-        ) : (
-          <span className="text-sm text-muted-foreground">No agent images on this machine yet</span>
-        )}
-      </ServeRow>
-      <ServeRow label="Model keys">
-        {runner.serves.models.map((provider) => (
-          <ProviderChip key={provider} provider={provider} />
-        ))}
-        <span className="text-xs text-muted-foreground">
-          {runner.serves.models.length ? "set on the machine, never sent to Otterflo" : "None yet: add keys on the machine"}
-        </span>
-      </ServeRow>
-      <ServeRow label="Sandboxes">
-        {runner.serves.sandbox ? (
-          <span className="flex items-center gap-1.5 text-sm font-medium">
-            <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} aria-hidden className="size-4 text-success" />
-            Docker is running
-          </span>
-        ) : (
-          <span className="flex items-center gap-1.5 text-sm font-medium text-destructive">
-            <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} aria-hidden className="size-4" />
-            Docker isn’t answering, so runs can’t start there
-          </span>
-        )}
-      </ServeRow>
-      <ServeRow label="Databases">
-        {sources.length === 0 ? (
-          <span className="text-sm text-muted-foreground">None. Connect Postgres from this runner in Plugins.</span>
-        ) : (
-          <ul className="flex w-full flex-col gap-1.5">
-            {sources.map((source) => (
-              <li key={source.id} className="flex min-w-0 items-center gap-2">
-                <DatabaseTile size={20} />
-                <span className="truncate text-sm font-medium">{source.name}</span>
-                <span className="truncate text-xs text-muted-foreground">
-                  {source.folder.name} / {source.name}
-                </span>
-                <span className="ml-auto flex shrink-0 items-center gap-3">
-                  {source.runner && source.runner.id !== runner.id ? (
-                    <span className="text-xs text-muted-foreground">moved to {source.runner.name}</span>
-                  ) : (
-                    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <StatusDot status={source.status} />
-                      {source.status === "ready" || source.status === "warning" ? "Reachable" : statusLabel(source.status)}
-                    </span>
-                  )}
-                  <Link {...at.database(source)} className="text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
-                    Move
-                  </Link>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </ServeRow>
-    </Card>
+    <Section title="What it serves" note="From its last heartbeat">
+      <Card className="px-5 py-4">
+        <FactList
+          rows={[
+            { label: "Agents", value: agents.length ? <AgentNames agents={agents} /> : "No agent images on this machine yet" },
+            {
+              label: "Model keys",
+              value: runner.serves.models.length ? `${runner.serves.models.map(providerChip).join(", ")}. They stay on the machine.` : "None yet. Add them on the machine.",
+            },
+            {
+              label: "Sandboxes",
+              value: !runner.serves.sandbox ? (
+                <span className="text-destructive">Docker isn’t answering, so runs can’t start there</span>
+              ) : health && !health.ok ? (
+                <span className="text-destructive">{health.text}</span>
+              ) : (
+                "Docker is running"
+              ),
+            },
+            {
+              label: "Databases",
+              value: sources.length ? (
+                <ul className="flex flex-col gap-1.5">
+                  {sources.map((source) => (
+                    <ServedDatabase key={source.id} source={source} runner={runner} />
+                  ))}
+                </ul>
+              ) : loading ? (
+                <Skeleton className="h-3 w-40" />
+              ) : (
+                "None. Connect one from Plugins and pick this runner."
+              ),
+            },
+          ]}
+        />
+      </Card>
+    </Section>
   );
 }
 
-/** One run on the runner: its state, agent, where it lives (a task or a chat), who and when. */
-function RunLine({ run, workspaceId, now }: { run: Run; workspaceId: string; now: Date }) {
-  const agents = useServedAgents(workspaceId, [run.agent.id]);
-  const agent = agents[0];
-  const status = run.status as RunStatus;
-  const target = run.taskId ? at.task({ id: run.taskId }) : run.chatId ? at.chat({ id: run.chatId }) : null;
-  const statusText: Record<string, string> = {
-    queued: "Waiting",
-    running: "Running",
-    waiting_approval: "Asking",
-    finished: "Done",
-    failed: "Failed",
-    stopped: "Stopped",
-  };
-  // Beside the halftone sea: blue while it works, amber while it asks the person.
-  const tone =
-    status === "failed"
-      ? "text-destructive"
-      : status === "finished"
-        ? "text-success"
-        : status === "waiting_approval"
-          ? "text-warning"
-          : status === "running"
-            ? "text-tint-foreground"
-            : "text-muted-foreground";
-  const body = (
-    <>
-      <span className="flex w-4 shrink-0 justify-center">
-        <RunStatusIcon status={status} />
-      </span>
-      <AgentLogo agent={agent ?? { id: run.agent.id }} size={16} />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm">
-          {agentDisplayName(run.agent)} for {run.startedBy.name.split(" ")[0]}
-        </span>
-        {status === "failed" && run.error ? <span className="truncate text-xs text-muted-foreground">{run.error}</span> : null}
-      </span>
-      <span className="flex h-[22px] shrink-0 items-center gap-1 rounded-sm border border-border px-1.5 text-xs">
-        <HugeiconsIcon icon={run.taskId ? Task01Icon : BubbleChatIcon} strokeWidth={1.75} aria-hidden className="size-3 text-muted-foreground" />
-        {run.taskId ?? "Chat"}
-      </span>
-      <span className="w-40 shrink-0 truncate text-right text-xs text-muted-foreground">
-        {run.routineId ? "Routine" : run.startedBy.name.split(" ")[0]} · {agoText(run.startedAt ?? run.createdAt, now)}
-      </span>
-      <span className={cn("w-16 shrink-0 text-right text-xs font-medium", tone)}>{statusText[status] ?? status}</span>
-    </>
-  );
-  const className = "flex min-h-11 items-center gap-2.5 border-b border-border px-3.5 py-2 last:border-b-0";
+const LINK = "rounded-sm outline-none hover:underline focus-visible:underline";
+
+function ServedDatabase({ source, runner }: { source: Source; runner: Runner }) {
+  const moved = source.runner && source.runner.id !== runner.id ? source.runner.name : null;
+  const reached = source.status === "ready" || source.status === "warning";
   return (
-    <li>
-      {target ? (
-        <Link {...target} className={cn(className, "outline-none transition-colors hover:bg-accent/50 focus-visible:bg-accent")}>
-          {body}
-        </Link>
-      ) : (
-        <div className={className}>{body}</div>
-      )}
+    <li className="flex min-w-0 flex-wrap items-center gap-x-2">
+      <DatabaseTile size={16} />
+      <Link {...at.database(source)} className={LINK}>
+        {source.name}
+      </Link>
+      <span className={reached || moved ? "text-muted-foreground" : "text-destructive"}>{moved ? `Moved to ${moved}` : reached ? "Reachable" : statusLabel(source.status)}</span>
+      <Link {...at.database(source)} search={{ tab: "access" }} aria-label={`Move ${source.name}`} className={`${LINK} text-link`}>
+        Move
+      </Link>
     </li>
   );
 }
 
+/** How a run stands, when it isn't simply done or at work. */
+export function runTag(run: Pick<Run, "status" | "startedBy">, viewerId: string): { tone: TagTone; text: string } | null {
+  switch (run.status) {
+    case "queued":
+      return { tone: "gray", text: "Waiting to start" };
+    case "waiting_approval":
+      return run.startedBy.userId === viewerId ? { tone: "amber", text: "Waiting for you" } : { tone: "gray", text: `Waiting for ${firstName(run.startedBy.name)}` };
+    case "failed":
+      return { tone: "red", text: "Didn’t work" };
+    case "stopped":
+      return { tone: "gray", text: "Stopped" };
+    default:
+      return null;
+  }
+}
+
+/** One run on it: its agent and whose access it works with, where it is, and when. */
+function RunRow({ run, workspaceId, now }: { run: Run; workspaceId: string; now: Date }) {
+  const { me } = useActiveWorkspace();
+  const agent = useServedAgents(workspaceId, [run.agent.id])[0];
+  const target = run.taskId ? at.task({ id: run.taskId }) : run.chatId ? at.chat({ id: run.chatId }) : null;
+  const tag = runTag(run, me.user.id);
+  return (
+    <div role="listitem">
+      <ListRow
+        picture={<AgentLogo agent={agent ?? { id: run.agent.id }} size={22} />}
+        working={run.status === "running" ? `${agentDisplayName(run.agent)} is working` : false}
+        title={`${agentDisplayName(run.agent)} for ${firstName(run.startedBy.name)}`}
+        icon={<ColorIcon name={run.routineId ? "routines" : run.taskId ? "tasks" : "chats"} size={14} />}
+        note={[run.taskId ?? "Chat", run.routineId ? "Routine" : null, run.status === "running" ? "Working" : run.status === "failed" ? run.error : null]}
+        tags={tag ? <Tag tone={tag.tone}>{tag.text}</Tag> : null}
+        time={agoText(run.startedAt ?? run.createdAt, now)}
+        render={target ? <Link {...target} /> : undefined}
+      />
+    </div>
+  );
+}

@@ -1,7 +1,7 @@
 import type { TurnUndo, UndoMode } from "./types";
 
 /*
- * What G1 and G2 say about Undo this turn (contracts/git-changes.md, "States and words").
+ * What is said about Undo this turn (contracts/git-changes.md, "States and words").
  */
 
 const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 7) : "");

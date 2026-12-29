@@ -14,6 +14,7 @@ import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
 import { GITHUB_PROVIDER, type GithubProvider, type PullInfo } from '../lib/github-provider.js';
 import { checksState, watchView } from '../lib/watch.js';
 import { GithubInstallationsService, linkOf } from './github-installations.service.js';
+import { mergeShaOf } from './merge-states.service.js';
 import type { PullOpenerService } from './pull-opener.service.js';
 import { RepoMountsService } from './repo-mounts.service.js';
 import { RepoReadsService } from './repo-reads.service.js';
@@ -142,6 +143,7 @@ export class GithubBranchesService {
         prDraft: pull.draft,
         headSha: pull.headSha,
         mergedAt: null,
+        mergeStateSha: mergeShaOf(pull.number),
         ...(options.opened ? { watch: true, watchStoppedReason: null, watchIdleWakes: 0, watchNote: null } : {}),
       },
     );
@@ -152,6 +154,22 @@ export class GithubBranchesService {
   async linkOpenedByTool(mountId: string, branch: string, pull: Pick<PullInfo, 'number' | 'url' | 'title' | 'draft' | 'headSha'>, opened: boolean): Promise<void> {
     const row = await this.branches.findOne({ where: { mountId, branch }, select: { id: true } });
     if (row) await this.linkPull(row, pull, { opened });
+  }
+
+  /**
+   * Otterflo merged a pull request: its branch says so at once, as it does of one Otterflo opened.
+   * GitHub's webhook, which tells the rest, comes seconds later, or never on a server it can't
+   * reach. Never throws: it is merged all the same.
+   */
+  async pullMerged(mountId: string, number: number, headSha: string): Promise<void> {
+    try {
+      const row = await this.branches.findOne({ where: { mountId, prNumber: number, prState: 'open' }, select: { id: true } });
+      if (!row) return;
+      await this.branches.update({ id: row.id, prState: 'open' }, { prState: 'merged', headSha, mergedAt: () => 'now()' });
+      await this.updatedById(row.id);
+    } catch (error) {
+      this.logger.warn(`#${number} was merged, and its branch doesn't say so yet: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   // --- a chat's branches -----------------------------------------------------------------------

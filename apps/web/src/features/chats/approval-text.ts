@@ -1,9 +1,10 @@
-import type { Approval } from "./run-types";
+import { isArtboardId } from "@otterflo/design";
+import { shownWhole } from "@/features/plugins/card-calls";
+import { startAlwaysAsks } from "@/features/swarms/start-rules";
 import { baseName, timeLeft, untilTime } from "./format";
 import { hiddenNames } from "./hidden-text";
 import { planLabel, planOutcome } from "./plan";
-import { shownWhole } from "@/features/plugins/card-calls";
-import { startAlwaysAsks } from "@/features/swarms/start-rules";
+import type { Approval } from "./run-types";
 
 /*
  * What an approval card shows about the call it holds: the request itself in a mono box (a
@@ -46,14 +47,21 @@ export function canAllow(approval: Pick<Approval, "inputTruncated"> & { plugin?:
   return whole && (approval as { hidden?: unknown }).hidden !== true;
 }
 
+/** An agent's call that lets agents do more with an app account, for everyone who can use it. */
+const CHANGE_RULES = "change_plugin_rules";
+
 /**
- * Cards that ask every time: a secret in a chat (`use_secret`, contracts/secrets.md, "Chats"), and
+ * Cards that ask every time: a secret in a chat (`use_secret`, contracts/secrets.md, "Chats"),
  * a write to an app account (`run_plugin_api`: its rules change only in the account's rules,
- * contracts/plugins.md).
+ * contracts/plugins.md), and a change of those rules.
  * They offer Allow once and Deny, never Always allow.
  */
 // save_shared: a run that read its person's own account asks before saving its changes where others read them, for that run only.
-const ASK_EVERY_TIME = new Set(["use_secret", "run_plugin_api", "save_shared"]);
+const ASK_EVERY_TIME = new Set(["use_secret", "run_plugin_api", "save_shared", CHANGE_RULES]);
+
+/** A design tool's call that deletes a whole artboard: its id among the layers' (contracts/design.md, "Agents: the design tools"). */
+const deletesArtboard = (tool: string, input: Record<string, unknown> | undefined): boolean =>
+  toolName(tool) === "design_delete_nodes" && Array.isArray(input?.oids) && input.oids.some(isArtboardId);
 
 /**
  * A run in Ask (contracts/agent-runs.md, "Ask"): every change asks, for the whole run. Its cards
@@ -64,11 +72,15 @@ export function isAskRun(run: { permissionMode?: string | null } | null | undefi
 }
 
 export function offersAlwaysAllow(
-  approval: Pick<Approval, "tool"> & Partial<Pick<Approval, "input" | "start" | "estimate">>,
+  approval: Pick<Approval, "tool"> & Partial<Pick<Approval, "input" | "start" | "estimate" | "routine">>,
   /** The card's run, when the screen has it: a run in Ask offers Allow once and Deny only. */
   run?: { permissionMode?: string | null } | null,
 ): boolean {
   if (isAskRun(run)) return false;
+  // More for a routine, or a whole artboard gone: a yes is for this one.
+  if (approval.routine || deletesArtboard(approval.tool, approval.input)) return false;
+  // A push that rewrites the branch is asked about each time, whatever was answered before.
+  if (toolName(approval.tool) === "git_push" && approval.input?.forced === true) return false;
   // A start of agents that carries the private-context or plan line asks every time too (features/swarms).
   return !ASK_EVERY_TIME.has(toolName(approval.tool)) && !startAlwaysAsks(approval);
 }
@@ -91,13 +103,23 @@ const OWN_APP = /^It uses \S+ on \S+, one of your .+'s MCP servers\./;
 const OWN_APP_READ = / Always allow covers everything that only reads in \S+, here\.$/;
 
 /**
- * A yes sends, posts or changes something in an app, a workspace's or the person's own, and nobody
- * gets that back. Only keys inside the card answer it (./keys.ts), no click does right after it
- * came (./card-clicks.ts), and Home offers no yes, since it doesn't show what goes out.
+ * Otterflo's own card for what agents may do with an app account (contracts/plugins.md, "Asked for in a chat"): `details` has
+ * a line for each rule, as it is and as it would be (`RuleChanges` in ./approval-input.tsx). A tool of another server or app
+ * that is called the same is a card like any other.
+ */
+export function changesRules(approval: Pick<Approval, "tool"> & Partial<Pick<Approval, "details">>): boolean {
+  return [CHANGE_RULES, `otterflo:${CHANGE_RULES}`].includes(approval.tool) && !OWN_APP.test(approval.details ?? "");
+}
+
+/**
+ * A yes sends, posts or changes something in an app, a workspace's or the person's own, or lets every
+ * agent do so from now on, and nobody gets that back. Only keys inside the card answer it (./keys.ts),
+ * no click does right after it came (./card-clicks.ts), and Home offers no yes, since it doesn't show
+ * what goes out.
  */
 export function goesOut(approval: Pick<Approval, "tool"> & Partial<Pick<Approval, "plugin" | "details">>): boolean {
   const details = approval.details ?? "";
-  return writesToAnApp(approval) || (OWN_APP.test(details) && !OWN_APP_READ.test(details));
+  return writesToAnApp(approval) || changesRules(approval) || (OWN_APP.test(details) && !OWN_APP_READ.test(details));
 }
 
 /**
@@ -112,16 +134,6 @@ export function waitLine(approval: Pick<Approval, "tool" | "expiresAt" | "plugin
   if (writesToAnApp(approval) && !approval.plugin?.tooBig) return `Waits until ${untilTime(approval.expiresAt, new Date(now))}`;
   const minutes = Math.ceil(left.ms / 60_000);
   return `${agentName} waits ${minutes === 1 ? "1 more minute" : `${minutes} more minutes`}, then carries on without it`;
-}
-
-/**
- * Someone still hears why the person says no. A run's agent does while it holds the call; once its
- * write to an app account waits by itself, a reason would be kept and read by nobody, and the chat
- * is the place to say it. An agent on someone's own computer asks for the answer again
- * (`check_approval`), and hears it then too.
- */
-export function hearsWhy(approval: Partial<Pick<Approval, "plugin" | "agent">>): boolean {
-  return !approval.plugin?.waiting || Boolean(approval.agent);
 }
 
 /** The tool's rule key without a server prefix: `otterflo:write_file` → `write_file`. */
@@ -191,6 +203,38 @@ export function approvalPlace(approval: Pick<Approval, "tool" | "input"> & Parti
 }
 
 /**
+ * What a yes does, in the server's own sentence: "It runs on Alex’s Mac, in the run's folder, as you."
+ * Null when it only says the title again ("Otterflo wants to use Web fetch.").
+ */
+export function approvalNote(approval: Pick<Approval, "tool" | "title" | "input" | "details"> & Partial<Pick<Approval, "plugin">>): string | null {
+  const said = approval.details.trim();
+  if (!said) {
+    const place = approvalPlace(approval);
+    return place ? `${place.charAt(0).toUpperCase()}${place.slice(1)}` : null;
+  }
+  return said.endsWith(` wants to use ${approval.title.trim()}.`) ? null : said;
+}
+
+/** One rule a card would change: "Post and reply", from "Ask first" to "Always allow". */
+export interface RuleChange {
+  label: string;
+  from: string;
+  to: string;
+}
+
+/** What a card of `changesRules` says, line by line: the rules, then for whom they hold. */
+export function ruleChanges(details: string): { rules: RuleChange[]; rest: string[] } {
+  const rules: RuleChange[] = [];
+  const rest: string[] = [];
+  for (const line of details.split("\n").map((text) => text.trim()).filter(Boolean)) {
+    const [, label, from, to] = /^(.+): (.+?) → (.+)$/.exec(line) ?? [];
+    if (label && from && to) rules.push({ label, from, to });
+    else rest.push(line);
+  }
+  return { rules, rest };
+}
+
+/**
  * What a list names an approval by: its question, a plan's first line ("Plan: …"), or for a card
  * hidden from the reader the folders and data sources it used.
  */
@@ -211,7 +255,7 @@ export function approvalQuestion(title: string): string {
 
 /** How an answered approval ended, from the viewer's side: "You allowed once", "Expired", "Plan approved". */
 export function approvalOutcome(
-  approval: Pick<Approval, "status" | "decision" | "message" | "plan">,
+  approval: Pick<Approval, "status" | "decision" | "message" | "plan" | "plugin">,
   by: { userId: string; name: string } | null | undefined,
   viewerId: string,
 ): string {
@@ -228,7 +272,7 @@ export function approvalOutcome(
     case "expired":
       return "Nobody answered in time";
     case "canceled":
-      return "The run ended first";
+      return approval.plugin?.replacedBy ? "A newer one took its place" : "The run ended first";
     default:
       return "";
   }

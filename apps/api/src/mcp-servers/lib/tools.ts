@@ -3,8 +3,9 @@
 // connection changes what is kept. Framework-free.
 import { createHash } from 'node:crypto';
 import { looserRule } from '../../auth/lib/looser.js';
-import { applyPolicy, type ToolPolicy } from '../../plugin-policy/lib/policy.js';
+import { applyPolicy, policyOf, type PolicyTools, type ToolPolicy } from '../../plugin-policy/lib/policy.js';
 import { isPluginRule, type PluginRule } from '../../plugins/lib/abilities.js';
+import { type RuleChange, ruleMoved, type RuleThen } from '../../plugins/lib/rule-log.js';
 import { checkTool } from './poisoning.js';
 
 export const TOOL_STATES = ['active', 'pending_new', 'pending_changed', 'suspicious'] as const;
@@ -148,6 +149,26 @@ type Ruled = Parameters<typeof toolRule>[0];
 /** Whether a change lets agents do more with a tool: by the rule a call meets, and by the rule waiting behind a review. */
 export const looserTool = (before: Ruled, after: Ruled): boolean =>
   looserRule(toolRule(before), toolRule(after)) || looserRule(toolRule({ ...before, state: 'active' }), toolRule({ ...after, state: 'active' }));
+
+type NamedTool = Ruled & Pick<KeptTool, 'name' | 'title'>;
+
+/**
+ * What changed for agents in a plugin's tools (contracts/plugins.md, "What changed"), in the tools'
+ * order, under the workspace's locks and floors before and after. A tool that waits for a review is
+ * Off whatever they say. One that came or went is no change of a rule.
+ */
+export function toolRuleChanges(before: readonly NamedTool[], after: readonly NamedTool[], policy: { before: PolicyTools; after: PolicyTools }): RuleChange[] {
+  const then = (tool: NamedTool, tools: PolicyTools): RuleThen => {
+    const own = toolRule(tool);
+    return { own, held: ruleUnder({ state: tool.state, rule: own }, policyOf(tools, tool.name)) };
+  };
+  const had = new Map(before.map((tool) => [tool.name, tool]));
+  return after.flatMap((tool) => {
+    const was = had.get(tool.name);
+    const moved = was ? ruleMoved(then(was, policy.before), then(tool, policy.after)) : null;
+    return moved ? [{ ability: null, api: tool.name, label: tool.title || tool.name, ...moved }] : [];
+  });
+}
 
 /** Whether a tool is held for a review: new, changed or suspicious. */
 export const awaitsReview = (state: ToolState): boolean => state !== 'active';

@@ -1,9 +1,10 @@
 /*
- * The Skills page (P17; contracts/skills-catalog.md): the skills the person can open ("Added") and
+ * The Skills page (contracts/skills-catalog.md): the skills the person can open ("Added") and
  * Otterflo's verified skills not added yet, by category, with search. Verified: Otterflo wrote and
  * checked it, and the copy is unchanged; Custom: the workspace's own (made here, imported, or a
  * verified copy someone edited). Plain functions over the two lists, for the tests.
  */
+import { authorName, listed } from "./model";
 import type { CatalogSkill, Skill, SkillCategory } from "./types";
 
 /** The categories, in the page's order, with the words it shows. */
@@ -23,7 +24,7 @@ export const SKILL_CATEGORIES: ReadonlyArray<{ id: SkillCategory; title: string 
 /** A selected category: one of the list, `all`, or `other` (added skills that have none). */
 export type SkillCategoryFilter = SkillCategory | "all" | "other";
 
-/** The short word on a card ("Finance", not "Finance/Accounting"). */
+/** The short word in a row ("Finance", not "Finance/Accounting"). */
 const SHORT: Partial<Record<SkillCategory, string>> = { support: "Support", finance: "Finance", data: "Data" };
 
 export function isSkillCategory(value: unknown): value is SkillCategory {
@@ -100,7 +101,7 @@ export function categoryRows(skills: readonly Pick<Skill, "catalog">[], ready: r
   return rows;
 }
 
-/** Where an added skill lives, as its card says it: "Everyone", "Fernway", "Fernway › Launch", "Only you". */
+/** Where an added skill lives, as its row says it: "Everyone", "Fernway", "Fernway › Launch", "Only you". */
 export function placeWords(skill: Pick<Skill, "scope" | "team" | "project">): string {
   if (skill.scope === "workspace") return "Everyone";
   if (skill.scope === "personal") return "Only you";
@@ -108,31 +109,34 @@ export function placeWords(skill: Pick<Skill, "scope" | "team" | "project">): st
   return skill.team?.name ?? "A team folder";
 }
 
-/** "Sales · by Sam Taylor", "Support · from Otterflo", "by Alex Morgan", "from GitHub". */
-export function byLine(skill: Pick<Skill, "catalog" | "source">): string {
-  const category = categoryWord(skill.catalog?.category);
-  const from = skill.source.importedFrom?.kind;
-  const who =
-    skillKind(skill) === "verified"
-      ? "from Otterflo"
-      : skill.source.kind === "import" && from === "github"
-        ? "from GitHub"
-        : skill.source.by
-          ? `by ${skill.source.by.agent ? `${skill.source.by.agent.name} for ${skill.source.by.name}` : skill.source.by.name}`
-          : "by a former member";
-  return category ? `${category} · ${who}` : who;
+/**
+ * Where an added skill comes from: "Made by Sam Taylor", "Made by Otterflo for Dana", "Uploaded by you",
+ * "From acme-example/skills". A verified copy someone edited says what it is based on. One that is still
+ * Otterflo's says nothing here: its tag does.
+ */
+export function madeLine(skill: Pick<Skill, "title" | "catalog" | "source">, me: string): string | null {
+  if (skill.catalog?.verified) return null;
+  if (skill.catalog) return skill.catalog.title === skill.title ? "Based on a verified skill" : `Based on ${skill.catalog.title}`;
+  const { kind, by, importedFrom } = skill.source;
+  if (kind === "import" && importedFrom?.kind !== "upload") return `From ${importedFrom?.repo ?? "GitHub"}`;
+  const who = !by ? "a former member" : !by.agent && by.userId === me ? "you" : authorName(by, Boolean(by.agent));
+  return `${kind === "import" ? "Uploaded" : "Made"} by ${who}`;
 }
 
-/** "14 uses this week", "1 use this week", "not used yet"; an older server without the week's count: "Used 12 times". */
-export function usesLine(skill: Pick<Skill, "weekUses" | "usedTimes">): string {
-  if (skill.weekUses === undefined) return skill.usedTimes === 0 ? "not used yet" : `Used ${skill.usedTimes.toLocaleString("en-US")} ${skill.usedTimes === 1 ? "time" : "times"}`;
-  if (skill.weekUses > 0) return `${skill.weekUses.toLocaleString("en-US")} ${skill.weekUses === 1 ? "use" : "uses"} this week`;
-  return skill.usedTimes === 0 ? "not used yet" : "not used this week";
+/** How much it was used, for the end of its row: "14 this week", "None this week", "Not used yet"; from a server without the week's count, "12 uses". */
+export function weekLine(skill: Pick<Skill, "weekUses" | "usedTimes">): string {
+  if (!skill.usedTimes && !skill.weekUses) return "Not used yet";
+  if (skill.weekUses === undefined) return `${skill.usedTimes.toLocaleString("en-US")} ${skill.usedTimes === 1 ? "use" : "uses"}`;
+  return skill.weekUses === 0 ? "None this week" : `${skill.weekUses.toLocaleString("en-US")} this week`;
 }
 
-/** What a verified skill works with: "Built-in Lookups", "HubSpot", or the first two named. */
-export function worksWithLine(ids: readonly string[], names: ReadonlyMap<string, string>): string | null {
-  const named = ids.map((id) => (id === "lookups" ? "Built-in Lookups" : (names.get(id) ?? id.replace(/(^|-)([a-z])/g, (_, dash: string, letter: string) => `${dash ? " " : ""}${letter.toUpperCase()}`))));
-  if (named.length === 0) return null;
-  return named.length > 2 ? `${named.slice(0, 2).join(", ")} +${named.length - 2}` : named.join(", ");
+/** What a verified skill works with, by name: the apps, and Built-in Lookups under the id `lookups`. */
+export function worksWith(ids: readonly string[], names: ReadonlyMap<string, string>): Array<{ id: string; name: string }> {
+  const fromId = (id: string) => id.replace(/(^|-)([a-z])/g, (_, dash: string, letter: string) => `${dash ? " " : ""}${letter.toUpperCase()}`);
+  return ids.map((id) => ({ id, name: id === "lookups" ? "Built-in Lookups" : (names.get(id) ?? fromId(id)) }));
+}
+
+/** "Works with HubSpot, Slack and Built-in Lookups". */
+export function worksWithLine(things: ReadonlyArray<{ name: string }>): string | null {
+  return things.length ? `Works with ${listed(things.map(({ name }) => name))}` : null;
 }

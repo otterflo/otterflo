@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StorageNode } from "@/lib/storage/types";
 import { emptyTree, loadTree } from "@/lib/tree/tree-state";
-import { newItemFolder, openFoldersIn } from "../collapse-folders";
+import { newItemFolder, openFoldersIn, sectionOf } from "../collapse-folders";
 
 const author = { id: "u1", name: "Alex Morgan", agent: null } as unknown as StorageNode["updatedBy"];
 const folder = (id: string, parentId: string | null, name: string, path: string): StorageNode => ({
@@ -44,6 +44,16 @@ describe("Collapse all folders", () => {
 
   it("in Private, closes only Private's folders", () => {
     expect(openFoldersIn(state, ["marketing", "drop", "ideas", PRIVATE, "sales"], "private")).toEqual(["ideas", PRIVATE]);
+  });
+});
+
+describe("the section a file is listed in", () => {
+  it("is Team Folders or Private by its root, and Shared with you for one whose root the person can't see", () => {
+    expect(sectionOf(state, "brief")).toBe("teamspaces");
+    expect(sectionOf(state, "sales")).toBe("teamspaces");
+    expect(sectionOf(state, "ideas")).toBe("private");
+    const shared = loadTree(emptyTree, { full: true, cursor: "1", removed: [], nodes: [folder("plan", "0193c0de-0000-8000-8000-000000000002", "Plan", "/Sam Taylor/Plan")] });
+    expect(sectionOf(shared, "plan")).toBe("shared");
   });
 });
 

@@ -4,8 +4,8 @@ import type { BrandKit, DesignManifest, DesignOp, ParsedArtboard } from "@otterf
 /*
  * The seam between the design canvas and the pieces that plug into it (contracts/design.md).
  * The canvas (design-view and canvas/, inspector/, layers/, activity/) owns this file and may add
- * to it, but never breaks it. Each folder that plugs in (brand-kit/, export/, present/,
- * live-data/, comments/, …) has a register.ts that calls registerDesignExtension. The design
+ * to it, but never breaks it. Each folder that plugs in (brand-kit/, export/, live-data/,
+ * comments/, …) has a register.ts that calls registerDesignExtension. The design
  * view loads them all with import.meta.glob("./*\/register.ts", { eager: true }), so no file is
  * shared between them.
  */
@@ -68,6 +68,8 @@ export type DesignApi = {
   /** The right panel showing: "inspector", or a RightPanel's id. */
   rightPanel: string;
   setRightPanel(id: string): void;
+  /** Whether a panel at the side leaves enough of the canvas to work on beside it. */
+  panelFits: boolean;
   /** True when the person can't write to the design. */
   readOnly: boolean;
   /** Brings an artboard, or one of its layers, into view on the canvas (it doesn't select it). */
@@ -88,23 +90,22 @@ export type InspectorSection = {
 /** Drawn over one artboard, in that artboard's pixels (the canvas scales it). Comment pins, live layer badges, brand warnings. */
 export type ArtboardOverlay = { id: string; order: number; Component: FC<{ api: DesignApi; artboard: string }> };
 
-/** A floating bar at the bottom of the canvas, such as the live layers bar. Render null to hide. The Keep and Rewind bar goes first. */
+/** A floating bar at the bottom of the canvas, such as the live layers bar. Render null to hide. */
 export type BottomBar = { id: string; order: number; Component: FC<{ api: DesignApi }> };
 
 /** A panel that takes the inspector's place while it is open, such as Comments. */
 export type RightPanel = { id: string; title: string; Component: FC<{ api: DesignApi }> };
 
-/** A control at the right end of the toolbar, such as Present and Export. */
-export type ToolbarAction = { id: string; order: number; Component: FC<{ api: DesignApi }> };
-
 /**
- * What a click on the canvas does while a tool is active, for tools a plug-in owns (the comment tool).
- * `oid` is the layer under the pointer (null on the artboard itself), and `x`/`y` are relative to
+ * A place on an artboard: the layer under the pointer (null on the artboard itself), and `x`/`y` from
  * that layer's top-left corner, or the artboard's when `oid` is null.
  */
+export type CanvasPlace = { artboard: string; oid: string | null; x: number; y: number };
+
+/** What a click on the canvas does while a tool is active, for tools a plug-in owns (the comment tool). */
 export type CanvasClick = {
   tool: DesignTool;
-  onClick(api: DesignApi, hit: { artboard: string; oid: string | null; x: number; y: number }): void;
+  onClick(api: DesignApi, place: CanvasPlace): void;
 };
 
 /**
@@ -125,7 +126,6 @@ export type DesignExtension = {
   overlays?: ArtboardOverlay[];
   bottomBars?: BottomBar[];
   rightPanels?: RightPanel[];
-  toolbarActions?: ToolbarAction[];
   canvasClicks?: CanvasClick[];
 };
 
@@ -152,7 +152,6 @@ export function designExtensions() {
     overlays: byOrder(latest(registered.flatMap((e) => e.overlays ?? []), id)),
     bottomBars: byOrder(latest(registered.flatMap((e) => e.bottomBars ?? []), id)),
     rightPanels: latest(registered.flatMap((e) => e.rightPanels ?? []), id),
-    toolbarActions: byOrder(latest(registered.flatMap((e) => e.toolbarActions ?? []), id)),
     canvasClicks: latest(registered.flatMap((e) => e.canvasClicks ?? []), (click) => click.tool),
   };
 }

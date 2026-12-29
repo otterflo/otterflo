@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsDefined, IsIn, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, ValidateIf, ValidateNested } from 'class-validator';
 import { Trim } from '../../common/dto/common.dto.js';
 import { PersonRefDto } from '../../runs/dto/runs.dto.js';
 import { RUN_STATUSES } from '../../runs/lib/run-types.js';
@@ -53,6 +53,7 @@ export class RoutineLaneInputDto {
   name: string;
 
   @ApiProperty({ type: RoutineLaneFolderInputDto })
+  @IsDefined()
   @ValidateNested()
   @Type(() => RoutineLaneFolderInputDto)
   folder: RoutineLaneFolderInputDto;
@@ -140,6 +141,7 @@ export class CombineRoutinesDto {
   name?: string;
 
   @ApiProperty({ type: CombineFolderInputDto, description: 'Where the routine lives: who sees it.' })
+  @IsDefined()
   @ValidateNested()
   @Type(() => CombineFolderInputDto)
   folder: CombineFolderInputDto;

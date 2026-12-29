@@ -53,7 +53,7 @@ describe('writes where others read, once a run used its person’s own account',
   });
 
   it('leaves reads, the person’s own cards and changes that carry nothing alone', () => {
-    for (const tool of ['read_file', 'list_files', 'search', 'recall', 'run_plugin_api', 'get_plugin_result', 'ask_person', 'close_card', 'resolve_comment', 'update_chat', 'stop_helper', 'watch_pull_request', 'use_skill', 'delete_skill', 'delete_chat']) {
+    for (const tool of ['read_file', 'list_files', 'search', 'recall', 'run_plugin_api', 'get_plugin_result', 'change_plugin_rules', 'ask_person', 'close_card', 'resolve_comment', 'update_chat', 'stop_helper', 'watch_pull_request', 'use_skill', 'delete_skill', 'delete_chat']) {
       expect(sharedWriteOf(tool, { path: '/Sales/x.md' }, taskRun), tool).toBeNull();
     }
   });

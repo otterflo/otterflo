@@ -18,6 +18,8 @@ import { TasksService } from '../../tasks/services/tasks.service.js';
 import { User } from '../../users/entities/user.entity.js';
 import { RoutineFiring } from '../entities/routine-firing.entity.js';
 import { Routine } from '../entities/routine.entity.js';
+import { OF_THE_FOLDER } from '../lib/fired-in.js';
+import { lockRoutine } from '../lib/routine-lock.js';
 import {
   ROUTINE_AGENT_ID,
   FAILURES_TO_PAUSE,
@@ -32,14 +34,17 @@ import {
   type NoticeReason,
   type SkipReason,
 } from '../lib/routine-types.js';
+import { BY_OTTERFLO, recordVersion } from '../lib/routine-versions.js';
 import { routineInstruction, type FiringContext, firingContext, firingSummary, renderTemplate, taskTitle, whatFiredIt } from '../lib/trigger-text.js';
+import { CHAT_BUSY, CHAT_WAIT_MS, waitsUntil } from '../lib/waiting-starts.js';
 import { isAtOrInside } from '../../github/lib/mount-paths.js';
 import { RoutineFoldersService, type FolderRef } from './routine-folders.service.js';
 import { RoutineNoticesService } from './routine-notices.service.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { RoutineListeningService } from './routine-listening.service.js';
 import { RoutineLaneRunsService } from './routine-lane-runs.service.js';
-import { actorFor, RoutinesService, lockRoutine } from './routines.service.js';
+import { RoutinePluginsService } from './routine-plugins.service.js';
+import { actorFor, RoutinesService } from './routines.service.js';
 
 /** A firing to record: what fired, and when. */
 export interface NewFiring {
@@ -73,6 +78,8 @@ interface Outcome {
   reason?: SkipReason | null;
   error?: string | null;
   runId?: string | null;
+  /** Skipped for now: until when it is tried again. */
+  retryUntil?: Date | null;
 }
 
 /** The routine's chat was deleted between the check and its lock. */
@@ -85,6 +92,13 @@ class Skip extends Error {
     message = '',
   ) {
     super(message);
+  }
+}
+
+/** Someone else's run is going in the routine's chat: the start waits for it (contracts/routines.md, "A start that waits for its chat"). */
+class ChatBusy extends Skip {
+  constructor() {
+    super('still_running', CHAT_BUSY);
   }
 }
 
@@ -110,6 +124,7 @@ export class RoutineFiringService implements OnModuleInit {
     private readonly streams: RunStreamsService,
     private readonly listening: RoutineListeningService,
     private readonly laneRuns: RoutineLaneRunsService,
+    private readonly plugins: RoutinePluginsService,
   ) {}
 
   onModuleInit(): void {
@@ -195,35 +210,72 @@ export class RoutineFiringService implements OnModuleInit {
    * its advisory lock, so the daily limit and "still running" hold however many come at once.
    * The run is made, saved and queued before the lock goes.
    */
-  async start(firingId: string): Promise<RoutineFiring | null> {
+  start(firingId: string, now: Date = new Date()): Promise<RoutineFiring | null> {
+    return this.inTurn(firingId, async (tx, routine, firing) => {
+      if (firing.status === 'starting') await this.settle(tx, routine, firing, await this.tryStart(tx, routine, firing, now));
+    });
+  }
+
+  /**
+   * Tries a start that waits for its routine's chat again, from its skipped row as it is: of several
+   * servers the first one starts it, and nothing is lost when that one stops in the middle. Over
+   * once its hour passed, its routine was paused, or a newer start went ahead.
+   */
+  startWaiting(firingId: string, now: Date = new Date()): Promise<RoutineFiring | null> {
+    return this.inTurn(firingId, async (tx, routine, firing) => {
+      if (firing.status !== 'skipped' || !firing.retryUntil) return;
+      const made = await this.runOf(firing);
+      if (made) await this.settle(tx, routine, firing, { status: 'started', runId: made });
+      else if (waitsUntil(firing, routine, now) && !(await this.overtaken(firing))) await this.settle(tx, routine, firing, await this.tryStart(tx, routine, firing, now));
+      else await tx.update(RoutineFiring, { id: firing.id }, { retryUntil: null });
+    });
+  }
+
+  /** Does something with a firing in its routine's turn, and answers the firing as it is after. */
+  private async inTurn(firingId: string, start: (tx: EntityManager, routine: Routine, firing: RoutineFiring) => Promise<void>): Promise<RoutineFiring | null> {
     const started = await this.dataSource.transaction(async (tx) => {
       const pending = await tx.findOneBy(RoutineFiring, { id: firingId });
       if (!pending) return null;
       await lockRoutine(tx, pending.routineId);
       const firing = await tx.findOneBy(RoutineFiring, { id: firingId });
       const routine = await tx.findOneBy(Routine, { id: pending.routineId });
-      if (!firing || !routine || firing.status !== 'starting') return firing;
-      let outcome: Outcome;
-      try {
-        const runId = await this.startRun(tx, routine, firing);
-        outcome = { status: 'started', runId };
-      } catch (error) {
-        outcome = await this.outcomeOf(error, firing.id);
-      }
-      await tx.update(
-        RoutineFiring,
-        { id: firing.id, status: 'starting' },
-        { status: outcome.status, reason: outcome.reason ?? null, error: outcome.error ?? null, runId: outcome.runId ?? null },
-      );
-      if (outcome.status === 'failed_to_start') await this.countFailure(tx, routine.id, outcome.error ?? null);
-      // A routine with a keeper and no lanes: its run is the keeper's result (contracts/routines.md, "Keeper").
-      if (outcome.runId) await this.laneRuns.recordKept(tx, routine, firing, outcome.runId);
+      if (!firing || !routine) return firing;
+      await start(tx, routine, firing);
       return tx.findOneBy(RoutineFiring, { id: firing.id });
     });
     // A firing with lanes recorded them; as many as fit start now (contracts/routines.md, "A firing with lanes").
     if (started?.status !== 'started' || started.runId) return started;
     await this.startLanes(started.routineId);
     return this.dataSource.manager.findOneBy(RoutineFiring, { id: firingId });
+  }
+
+  private async tryStart(tx: EntityManager, routine: Routine, firing: RoutineFiring, now: Date): Promise<Outcome> {
+    try {
+      return { status: 'started', runId: await this.startRun(tx, routine, firing) };
+    } catch (error) {
+      return this.outcomeOf(error, firing, now);
+    }
+  }
+
+  /** Saves what became of a firing. The caller holds the routine's lock. */
+  private async settle(tx: EntityManager, routine: Routine, firing: RoutineFiring, outcome: Outcome): Promise<void> {
+    await tx.update(
+      RoutineFiring,
+      { id: firing.id, status: firing.status },
+      { status: outcome.status, reason: outcome.reason ?? null, error: outcome.error ?? null, runId: outcome.runId ?? null, retryUntil: outcome.retryUntil ?? null },
+    );
+    if (outcome.status === 'failed_to_start') await this.countFailure(tx, routine.id, outcome.error ?? null);
+    // A routine with a keeper and no lanes: its run is the keeper's result (contracts/routines.md, "Keeper").
+    if (outcome.runId) await this.laneRuns.recordKept(tx, routine, firing, outcome.runId);
+    // Only the newest start waits, and none is due any more once one went ahead. (A GitHub trigger's
+    // follow-up is on its pull request's task: it does nothing the one that waits would.)
+    if (outcome.retryUntil || (outcome.status === 'started' && firing.triggerKind !== 'github')) {
+      await tx.query(
+        `UPDATE "routine_firings" SET "retry_until" = NULL WHERE "routine_id" = $1 AND "retry_until" IS NOT NULL AND ($2 OR "id" <> (
+           SELECT "id" FROM "routine_firings" WHERE "routine_id" = $1 AND "retry_until" IS NOT NULL ORDER BY "created_at" DESC, "id" DESC LIMIT 1))`,
+        [routine.id, outcome.status === 'started'],
+      );
+    }
   }
 
   /** Starts a routine's queued lanes while it has free slots; each one that fails to start counts toward the three failures. */
@@ -237,16 +289,41 @@ export class RoutineFiringService implements OnModuleInit {
   }
 
   /** A failed start: skipped for a reason, or failed with the API's words. */
-  private async outcomeOf(error: unknown, firingId: string): Promise<Outcome> {
-    if (error instanceof Skip) return { status: 'skipped', reason: error.reason, error: error.message || null };
+  private async outcomeOf(error: unknown, firing: RoutineFiring, now: Date): Promise<Outcome> {
+    if (error instanceof Skip) {
+      const retryUntil = error instanceof ChatBusy ? (firing.retryUntil ?? new Date(now.getTime() + CHAT_WAIT_MS)) : null;
+      return { status: 'skipped', reason: error.reason, error: error.message || null, retryUntil };
+    }
     if (error instanceof AppError && error.code === 'budget_spent') return { status: 'skipped', reason: 'budget_spent', error: error.message };
     // A suspended workspace's firings are skipped, never failures: the routine isn't turned off for them.
     if (error instanceof AppError && error.code === 'workspace_suspended') return { status: 'skipped', reason: 'suspended', error: error.message };
     // A run that was made but couldn't be queued failed already; the firing names it.
-    const rows: Array<{ id: string }> = await this.dataSource.query(`SELECT "id" FROM "runs" WHERE "firing_id" = $1 AND "parent_run_id" IS NULL LIMIT 1`, [firingId]);
-    if (error instanceof AppError) return { status: 'failed_to_start', error: error.message, runId: rows[0]?.id ?? null };
-    this.logger.error(`Firing ${firingId} could not start: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
-    return { status: 'failed_to_start', error: 'Something went wrong while starting the run.', runId: rows[0]?.id ?? null };
+    const runId = await this.runOf(firing);
+    if (error instanceof AppError) return { status: 'failed_to_start', error: error.message, runId };
+    this.logger.error(`Firing ${firing.id} could not start: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+    return { status: 'failed_to_start', error: 'Something went wrong while starting the run.', runId };
+  }
+
+  /** The run a firing made, if it did: it is saved before the firing says so. */
+  private async runOf(firing: Pick<RoutineFiring, 'id' | 'routineId' | 'createdAt'>): Promise<string | null> {
+    const rows: Array<{ id: string }> = await this.dataSource.query(
+      `SELECT "id" FROM "runs" WHERE "routine_id" = $1 AND "created_at" >= $2 AND "firing_id" = $3 AND "parent_run_id" IS NULL LIMIT 1`,
+      [firing.routineId, firing.createdAt, firing.id],
+    );
+    return rows[0]?.id ?? null;
+  }
+
+  /**
+   * Whether the routine started another run since a firing came. `settle` ends a wait when that happens,
+   * unless the other start's server stopped right after it saved its run.
+   */
+  private async overtaken(firing: Pick<RoutineFiring, 'routineId' | 'createdAt'>): Promise<boolean> {
+    const rows: unknown[] = await this.dataSource.query(
+      `SELECT 1 FROM "runs" u JOIN "routine_firings" f ON f."id" = u."firing_id"
+       WHERE u."routine_id" = $1 AND u."created_at" >= $2 AND u."parent_run_id" IS NULL AND f."trigger_kind" <> 'github' LIMIT 1`,
+      [firing.routineId, firing.createdAt],
+    );
+    return rows.length > 0;
   }
 
   /** The checks, in order, then the run. Returns the run's id (null for a firing with lanes); throws Skip or the start's error. */
@@ -269,15 +346,18 @@ export class RoutineFiringService implements OnModuleInit {
       throw new Skip('lost_access', `${ownerName} can no longer open ${folder.path}.`);
     }
     // A routine with lanes is one run at a time per lane (RoutineLaneRunsService.fanOut).
-    const busy: unknown[] = routine.lanes.length
-      ? []
-      : await tx.query(
-          `SELECT 1 FROM "runs" WHERE "routine_id" = $1 AND "status" IN ${GOING_RUN_SQL}
-           UNION ALL SELECT 1 FROM "runs" WHERE $2::uuid IS NOT NULL AND "chat_id" = $2 AND "status" IN ${GOING_RUN_SQL}
-           LIMIT 1`,
-          [routine.id, routine.action.kind === 'chat' ? routine.chatId : null],
-        );
-    if (busy.length) throw new Skip('still_running');
+    if (!routine.lanes.length) {
+      // A GitHub trigger's follow-up works on its task, so it needs no free chat.
+      const chatId = routine.action.kind === 'chat' && firing.triggerKind !== 'github' ? routine.chatId : null;
+      const [going]: Array<{ own: boolean; chat: boolean }> = await tx.query(
+        `SELECT EXISTS (SELECT 1 FROM "runs" WHERE "routine_id" = $1 AND "status" IN ${GOING_RUN_SQL}) AS "own",
+                EXISTS (SELECT 1 FROM "runs" WHERE "chat_id" = $2::uuid AND "status" IN ${GOING_RUN_SQL}) AS "chat"`,
+        [routine.id, chatId],
+      );
+      // One that waits already finds a run of its routine only when a GitHub trigger started it: it waits on.
+      if (going!.own && !firing.retryUntil) throw new Skip('still_running');
+      if (going!.own || going!.chat) throw new ChatBusy();
+    }
     // The runs its firings started: the agents they started count toward `maxHelpers` instead.
     const today: Array<{ count: number }> = await tx.query(
       `SELECT count(*)::int AS "count" FROM "runs"
@@ -288,6 +368,8 @@ export class RoutineFiringService implements OnModuleInit {
     const lanes = routine.lanes.length ? routine.lanes.length + (await this.laneRuns.waitingToStart(tx, routine.id)) : 1;
     if ((today[0]?.count ?? 0) + lanes > routine.maxRunsPerDay) throw new Skip('daily_limit');
     if (routine.lanes.length) {
+      // One that waited for its chat can find lanes there now. They work in folders of their own, and what is in this one isn't told there.
+      if (OF_THE_FOLDER.has(firing.triggerKind)) throw new Skip('lost_access', 'It has lanes now, and lanes start on a schedule, a webhook or Run now.');
       // One result per lane; they start once this firing is saved (start, above).
       const { skipped } = await this.laneRuns.fanOut(tx, routine, firing);
       if (skipped) throw new Skip(skipped.reason, skipped.reason === 'still_running' ? '' : skipped.error);
@@ -389,7 +471,7 @@ export class RoutineFiringService implements OnModuleInit {
       const locked = await chatTx.findOne(Chat, { where: { id: chatId }, lock: { mode: 'pessimistic_write' } });
       // Deleted since it was checked (contracts/product-api.md, "Pin, archive and delete").
       if (!locked || locked.deletedAt) throw new ChatGone();
-      if (await this.runs.activeInChat(chatId, chatTx)) throw new Skip('still_running');
+      if (await this.runs.activeInChat(chatId, chatTx)) throw new ChatBusy();
       const saved = await chatTx.save(
         chatTx.create(ChatMessage, {
           chatId,
@@ -485,11 +567,12 @@ export class RoutineFiringService implements OnModuleInit {
     routine: Routine,
     owner: Actor,
     folder: FolderRef,
-    ctx: FiringContext,
+    fired: FiringContext,
     options: { mode: Routine['mode']; budget: Partial<RunBudget>; origin: { routineId: string; firingId: string } },
   ): Promise<string> {
     if (routine.action.kind !== 'task') throw new Error('Not a task action.');
     const action = routine.action;
+    const ctx = await this.toldInTask(routine, folder, fired);
     await this.runs.prepare({
       workspaceId: routine.workspaceId,
       kind: 'task',
@@ -534,20 +617,34 @@ export class RoutineFiringService implements OnModuleInit {
     return run.id;
   }
 
+  /**
+   * What fired it, as the run of its task is told: everyone who opens the folder reads that run. So
+   * nothing of a folder the routine left since it fired, nor of an app account its runs here can't use.
+   */
+  private async toldInTask(routine: Routine, folder: FolderRef, ctx: FiringContext): Promise<FiringContext> {
+    const heard = (ctx.plugin?.events ?? []).map(({ triggerId, event, account }) => ({ id: triggerId, kind: 'plugin' as const, accountId: account.id, event, conditions: [] }));
+    await this.plugins.checkTriggers(routine.workspaceId, routine.ownerId, folder, 'task', heard);
+    if (!ctx.changes) return ctx;
+    const changes = ctx.changes.filter((change) => !change.rootId || change.rootId === folder.rootId);
+    if (!changes.length) throw new Skip('lost_access', 'What changed is in the folder it was in before.');
+    return { ...ctx, changes, total: (ctx.total ?? ctx.changes.length) - (ctx.changes.length - changes.length) };
+  }
+
   // --- pausing and failures --------------------------------------------------------------------
 
   /**
-   * Pauses a routine for a reason other than `manual`, with its Inbox item. A routine
-   * whose owner left is paused for that even when it was paused already.
+   * Pauses a routine for a reason other than `manual`, with its Inbox item and its version. A routine
+   * whose owner left is paused for that even when it was paused already. The caller holds its lock.
    */
   async pause(manager: EntityManager, routine: Pick<Routine, 'id' | 'workspaceId' | 'ownerId'>, reason: Exclude<NoticeReason, 'manual'>, message: string): Promise<boolean> {
-    const rows: Array<{ id: string }> = await manager.query(
+    const rows: Array<{ team_id: string }> = await manager.query(
       `UPDATE "routines" SET "state" = 'paused', "paused_reason" = $2, "paused_at" = now(), "paused_by" = NULL, "updated_at" = now()
        WHERE "id" = $1 AND ("state" = 'active' OR ($2 = 'owner_left' AND "paused_reason" IS DISTINCT FROM 'owner_left'))
-       RETURNING "id"`,
+       RETURNING "team_id"`,
       [routine.id, reason],
-    ).then((result: unknown[]) => (Array.isArray(result[0]) ? (result[0] as Array<{ id: string }>) : (result as Array<{ id: string }>)));
-    if (!rows.length) return false;
+    ).then((result: unknown[]) => (Array.isArray(result[0]) ? (result[0] as Array<{ team_id: string }>) : (result as Array<{ team_id: string }>)));
+    if (!rows[0]) return false;
+    await recordVersion(manager, { routine: { id: routine.id, workspaceId: routine.workspaceId, teamId: rows[0].team_id }, kind: 'paused', reason, by: BY_OTTERFLO });
     // A routine that stops listening may change what the server listens for (plugin triggers).
     this.listening.changed();
     await this.notices.add(

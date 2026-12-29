@@ -58,6 +58,17 @@ describe("moving a card", () => {
     expect(settled.find((t) => t.id === "MKT-1")).not.toHaveProperty("version");
   });
 
+  it("sends the status alone when the drop has no place, and the card goes where the server puts it", async () => {
+    const answer = full(summary("MKT-1", "in_progress", "a7"));
+    const patch = vi.fn().mockResolvedValue(answer);
+    const outcome = await sendMove(patch, { status: "in_progress" }, 2);
+    expect(patch).toHaveBeenCalledWith({ status: "in_progress", baseVersion: 2 });
+    // It keeps its old rank until the answer says the new one.
+    const optimistic = patchTask(before, "MKT-1", { status: "in_progress" });
+    expect(optimistic.find((t) => t.id === "MKT-1")).toMatchObject({ status: "in_progress", rank: "a0" });
+    expect(settleMove(optimistic, before, "MKT-1", outcome).find((t) => t.id === "MKT-1")).toMatchObject({ status: "in_progress", rank: "a7" });
+  });
+
   it("leaves the base version out when it isn't known", async () => {
     const patch = vi.fn().mockResolvedValue(full(summary("MKT-2", "todo", "Zz")));
     await sendMove(patch, { rank: "Zz" }, undefined);

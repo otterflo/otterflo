@@ -329,7 +329,12 @@ describe('designs (e2e)', () => {
       expect(info.artboards.map((a: Json) => a.name)).toEqual(['Instagram, A', 'LinkedIn post', 'Story', 'Story, B', 'Story, B copy']);
       expect(info.artboards.at(-1)).toMatchObject({ x: 4920 });
 
-      expect(json(await call(client, 'design_delete_nodes', { path, artboard: copied.artboard, oids: [copied.artboard] }))).toEqual({ deleted: [copied.artboard], missing: [] });
+      // A whole artboard asks Alex first, though his rules allow the tool (test/artboard-delete.e2e-spec.ts).
+      const held = call(client, 'design_delete_nodes', { path, artboard: copied.artboard, oids: [copied.artboard] });
+      const card = await eventually(async () => ((await alex.agent.get(`/v1/workspaces/${ws}/approvals`).expect(200)).body as Json[])[0]);
+      expect(card.title).toBe('Delete the artboard “Story, B copy” from “Posts”');
+      await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
+      expect(json(await held)).toEqual({ deleted: [copied.artboard], missing: [] });
       expect(json(await call(client, 'design_get_info', { path })).artboards).toHaveLength(4);
       expect(JSON.parse(stored(`${path}/design.json`)!).order).not.toContain(copied.artboard);
       expect(manifestOf(path).files[copied.artboard]).toBeUndefined();

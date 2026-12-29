@@ -6,7 +6,7 @@ import { ApiError } from "@/lib/http/errors";
 import type { GithubAccount } from "../types";
 
 vi.mock("@/lib/api", () => ({ api: { request: vi.fn() } }));
-/** The person's events (stream D's): the handlers each type got. */
+/** The person's events: the handlers each type got. */
 const handlers = new Map<string, () => void>();
 vi.mock("@/lib/live/me-events", () => ({ useMeEvent: (type: string, handler: () => void) => void handlers.set(type, handler) }));
 

@@ -46,6 +46,12 @@ describe('parseTaskFile', () => {
     });
   });
 
+  it('reads the status by its name in the app too, and by the name it had before', () => {
+    for (const written of ['todo', 'To do', 'to-do', 'TO DO', 'Todo']) {
+      expect(parseTaskFile(`---\nid: DEV-1\ntitle: Fix the footer\nstatus: ${written}\n---\n`, 'x.md'), written).toMatchObject({ status: 'todo', error: null });
+    }
+  });
+
   it('is lenient where it can be, and flags what it cannot read', () => {
     const loose = parseTaskFile('---\nstatus: In Progress\npriority: URGENT\nlabels: email, launch\n---\nBody', 'MKT-3 Loose.md');
     expect(loose).toMatchObject({ id: 'MKT-3', title: 'Loose', status: 'in_progress', priority: 'urgent', labels: ['email', 'launch'], error: null });
@@ -54,11 +60,11 @@ describe('parseTaskFile', () => {
     expect(bad).toMatchObject({ id: null, title: 'Notes', status: null, assignee: null, due: null, rank: null, recovered: false });
     expect(bad.unreadable).toEqual(['id', 'status', 'assignee', 'due', 'rank']);
     expect(bad.error).toMatch(/The id "twelve" isn't a task ID\. Write it like MKT-12/);
-    expect(bad.error).toMatch(/The status "doing!" isn't one Otterflo knows\. Pick Backlog, Todo, In progress, In review, Done or Canceled\./);
+    expect(bad.error).toMatch(/The status "doing!" isn't one Otterflo knows\. Pick Backlog, To do, In progress, In review, Done or Canceled\./);
     expect(bad.error).toMatch(/Otterflo can't tell who the assignee "alex" is\. Write user:<id> for a person or agent:<id> for an agent/);
     expect(bad.error).toMatch(/The due date "next week" isn't a date Otterflo can read\. Write it like 2026-12-04\./);
 
-    // Defaults: Todo, no priority.
+    // Defaults: To do, no priority.
     expect(parseTaskFile('---\nid: DEV-1\ntitle: Fix the footer\n---\n', 'x.md')).toMatchObject({ status: 'todo', priority: 'none', error: null });
   });
 
@@ -214,7 +220,7 @@ describe('slips people make by hand, read forgivingly', () => {
     expect(parseTaskFile('---\nid: MKT-12\njust a note\n---\n', NAME)).toMatchObject({ error: null, recovered: true });
 
     expect(parseTaskFile('---\nid: MKT-12\nstatus: doing!\n---\n', NAME).error).toBe(
-      'The status "doing!" isn\'t one Otterflo knows. Pick Backlog, Todo, In progress, In review, Done or Canceled.',
+      'The status "doing!" isn\'t one Otterflo knows. Pick Backlog, To do, In progress, In review, Done or Canceled.',
     );
     expect(parseTaskFile('---\ntitle: Draft\n---\n', 'Notes.md')).toMatchObject({ id: null, unreadable: ['id'], error: 'This task has no id. Add a line such as "id: MKT-12".' });
     expect(parseTaskFile('---\nid: MKT-12\ntitle: [a, b]\n---\n', NAME)).toMatchObject({ title: 'Draft launch emails', unreadable: ['title'] });

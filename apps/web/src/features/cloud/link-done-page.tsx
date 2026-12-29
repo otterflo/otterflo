@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { buttonVariants } from "@otterflo/ui/components/button";
 import { useKbdPlatform } from "@otterflo/ui/components/kbd";
-import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
-import { CloudTile } from "./cloud-bits";
+import { CloudTile, ServerTile } from "./cloud-bits";
 import { announceLinkReturn, linkDonePage } from "./hand-off";
 
 /**
@@ -31,25 +30,23 @@ export function LinkDoneView({ page }: { page: ReturnType<typeof linkDonePage> }
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-background p-6 text-center">
       <div className="flex items-center gap-2">
-        <CloudTile size={48} className="size-11" />
+        <CloudTile size={48} />
         <Dashes />
         {page.kind === "failed" ? (
           <span className="flex size-[22px] shrink-0 items-center justify-center rounded-full border-[1.5px] border-destructive bg-background">
-            <svg aria-hidden width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--color-destructive)" strokeWidth="3" strokeLinecap="round">
+            <svg aria-hidden width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--destructive)" strokeWidth="3" strokeLinecap="round">
               <path d="M18 6L6 18M6 6L18 18" />
             </svg>
           </span>
         ) : (
           <span className="flex size-[22px] shrink-0 items-center justify-center rounded-full bg-success">
-            <svg aria-hidden width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+            <svg aria-hidden width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--background)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
               <path d="M5 12.5L10 17L19 7" />
             </svg>
           </span>
         )}
         <Dashes />
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-[11px] border border-border bg-background">
-          <OtterMark size={20} title="Otterflo" />
-        </span>
+        <ServerTile />
       </div>
       <div className="flex flex-col items-center gap-1">
         <h1 className="text-md font-semibold text-foreground">{page.title}</h1>
@@ -57,7 +54,7 @@ export function LinkDoneView({ page }: { page: ReturnType<typeof linkDonePage> }
       </div>
       <div className="flex items-center gap-2">
         {/* `/settings/…` without a workspace opens it in the last one (lib/links.ts). */}
-        <a href="/settings/otterflo-cloud" className={cn(buttonVariants({ variant: "outline" }), "h-8 rounded-sm px-3")}>
+        <a href="/settings/otterflo-cloud" className={cn(buttonVariants({ variant: "outline" }))}>
           Back to Otterflo
         </a>
         <span className="flex h-5 items-center rounded-[4px] bg-muted px-1.5 text-2xs font-medium text-muted-foreground">{formatShortcut("mod+w", platform)} closes it</span>
@@ -68,7 +65,7 @@ export function LinkDoneView({ page }: { page: ReturnType<typeof linkDonePage> }
 
 function Dashes() {
   return (
-    <svg aria-hidden width="24" height="8" viewBox="0 0 24 8" className="shrink-0" fill="none" stroke="var(--color-border-focus)" strokeWidth="1.5" strokeLinecap="round" strokeDasharray="2 4">
+    <svg aria-hidden width="24" height="8" viewBox="0 0 24 8" className="shrink-0" fill="none" stroke="var(--line-number)" strokeWidth="1.5" strokeLinecap="round" strokeDasharray="2 4">
       <path d="M2 4H22" />
     </svg>
   );

@@ -4,6 +4,7 @@
  */
 import type { ModelProvider } from "@/features/settings/api";
 import type { Budget, ModelPrice, ModelUsage } from "./api";
+import { clockTime } from "@/lib/time";
 import { formatCents, parseDollars } from "./money";
 
 /** The most a monthly budget may be: $1,000,000 (contracts/spend.md). */
@@ -70,10 +71,9 @@ export function capChange(role: CapRole, cents: number, defaultMaxCostCents: num
   return { [role]: cents === defaultCaps(defaultMaxCostCents)[role] ? null : cents };
 }
 
-const TIME = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
 const DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
-/** "Saved · Dana Brooks, 10:42" (today) or "Saved · Dana Brooks, Nov 3": the budget changed last. */
+/** "Saved · Dana Brooks, 10:42 AM" (today) or "Saved · Dana Brooks, Nov 3": the budget changed last. */
 export function savedLabel(budgets: readonly Pick<Budget, "updatedAt" | "updatedBy">[], now: Date = new Date()): string | null {
   let latest: { at: Date; name: string | null } | null = null;
   for (const budget of budgets) {
@@ -83,7 +83,7 @@ export function savedLabel(budgets: readonly Pick<Budget, "updatedAt" | "updated
     if (!latest || at > latest.at) latest = { at, name: budget.updatedBy?.name ?? null };
   }
   if (!latest) return null;
-  const when = latest.at.toDateString() === now.toDateString() ? TIME.format(latest.at) : DAY.format(latest.at);
+  const when = latest.at.toDateString() === now.toDateString() ? clockTime(latest.at.toISOString()) : DAY.format(latest.at);
   return latest.name ? `Saved · ${latest.name}, ${when}` : `Saved · ${when}`;
 }
 

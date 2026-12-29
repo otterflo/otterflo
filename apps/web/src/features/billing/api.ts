@@ -6,6 +6,7 @@
  */
 import { infiniteQueryOptions, queryOptions, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { saveAtOnce } from "@/features/settings/api";
 import { nextLedgerCursor } from "./format";
 import type {
   BuyablePlanId,
@@ -112,7 +113,22 @@ function useBillingChange<TInput>(workspaceId: string, mutationFn: (input: TInpu
 export const useSetPlan = (workspaceId: string) =>
   useBillingChange(workspaceId, ({ plan, interval }: { plan: BuyablePlanId; interval: Interval | null }) => billingApi.setPlan(workspaceId, plan, interval));
 
-export const useSetAutoTopUp = (workspaceId: string) => useBillingChange(workspaceId, (on: boolean) => billingApi.setAutoTopUp(workspaceId, on));
+/** The switch moves at once, and back when it is refused. */
+export function useSetAutoTopUp(workspaceId: string) {
+  const queryClient = useQueryClient();
+  const queryKey = billingKeys.billing(workspaceId);
+  return useMutation(
+    saveAtOnce(queryClient, {
+      queryKey,
+      change: (view: WorkspaceBilling, on: boolean) => ({ ...view, credit: { ...view.credit, autoTopUp: { on, offReason: null } } }),
+      save: (on) => billingApi.setAutoTopUp(workspaceId, on),
+      onSaved: (next) => {
+        queryClient.setQueryData(queryKey, next);
+        invalidateBilling(queryClient, workspaceId);
+      },
+    }),
+  );
+}
 
 export function useTopUp(workspaceId: string) {
   const queryClient = useQueryClient();

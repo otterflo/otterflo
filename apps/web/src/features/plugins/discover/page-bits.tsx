@@ -1,122 +1,71 @@
 import { Link } from "@tanstack/react-router";
-import { Fragment, type ReactNode } from "react";
-import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { ArrowRight01Icon, HugeiconsIcon, Search01Icon } from "@otterflo/ui/lib/icons";
+import { useState, type ReactNode } from "react";
+import { buttonVariants } from "@otterflo/ui/components/button";
+import { FoldRow } from "@otterflo/ui/components/fold-row";
+import { Input } from "@otterflo/ui/components/input";
+import { Alert02Icon, HugeiconsIcon, InformationCircleIcon, Search01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { at, type Target } from "@/lib/links";
-import { PageHeader } from "@/features/tasks/task-bits";
+import { composing } from "@/lib/composing";
+import { at } from "@/lib/links";
+import { MissingPage } from "@/features/empty/missing-page";
 
-/*
- * The pieces the Plugins section's browse pages share (P12 to P17): the breadcrumb, the full-width
- * body, the All / Connected (or Added) tabs, the search box, section titles, card grids and their
- * loading cards. The Plugins page (Discover, renamed 2026-12-19), an app's page and Skills use them.
- */
+/* The pieces the pages about plugins share. */
 
-export const sectionTitle = "text-[15px] leading-[22px] font-semibold text-foreground";
-export const cardGrid = "grid min-w-0 grid-cols-1 gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3";
-
-/**
- * The Plugins section's breadcrumb: "Plugins" on the Plugins page itself, else Plugins › the page
- * (› an app, › Skills). Each crumb before the last opens its page.
- */
-export function PluginsCrumbs({ trail = [] }: { trail?: ReadonlyArray<{ label: string; target?: Target }> }) {
-  const crumbs: Array<{ label: string; target?: Target }> = [{ label: "Plugins", target: at.plugins() }, ...trail];
+/** An app, an account or a plugin that isn't there. Search doesn't have them, so it leads to the ones that are. */
+export function MissingPlugin() {
   return (
-    <PageHeader>
-      {crumbs.map((crumb, index) => {
-        const last = index === crumbs.length - 1;
-        return (
-          <Fragment key={`${index}:${crumb.label}`}>
-            {index > 0 ? <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" /> : null}
-            {last || !crumb.target ? (
-              <span className="truncate text-sm text-foreground" aria-current={last ? "page" : undefined}>
-                {crumb.label}
-              </span>
-            ) : (
-              <Link {...crumb.target} search={{}} className="shrink-0 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
-                {crumb.label}
-              </Link>
-            )}
-          </Fragment>
-        );
-      })}
-    </PageHeader>
+    <MissingPage
+      action={
+        <Link {...at.plugins()} search={{}} className={buttonVariants({ size: "page" })}>
+          Go to Plugins
+        </Link>
+      }
+    />
   );
 }
 
-/** A browse page: full width, 32px sides, the header and its rows 20px apart (P12 to P17). */
-export function DiscoverBody({ children }: { children: ReactNode }) {
+/** A line at the end of a page that opens the rest there is to know: "Details", "Who can use it". */
+export function Fold({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
-    <div className="@container min-h-0 flex-1 overflow-y-auto">
-      <div className="flex w-full min-w-0 flex-col gap-5 px-4 pt-6 pb-12 @lg:px-8">{children}</div>
+    <div className="flex min-w-0 flex-col">
+      <FoldRow label={label} open={open} onToggle={() => setOpen(!open)} className="-mx-2 self-start pr-3" />
+      {open ? <div className="flex min-w-0 flex-col gap-2 pt-1.5 pb-5">{children}</div> : null}
     </div>
   );
 }
 
-/** The page's title, its line, and its button at the right (P12, P16, P17). */
-export function BrowseHeader({ title, description, action }: { title: string; description: ReactNode; action?: ReactNode }) {
+/** What stands in the way now, under a page's head: red where it is broken, and at its right the one thing that helps. */
+export function Notice({ broken = false, action, children }: { broken?: boolean; action?: ReactNode; children: ReactNode }) {
   return (
-    <header className="flex items-end gap-4">
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <h1 className="text-[26px] leading-8 font-semibold tracking-[-0.02em] text-foreground">{title}</h1>
-        <p className="text-sm text-muted-foreground">{description}</p>
-      </div>
-      {action ? <span className="shrink-0 self-center">{action}</span> : null}
-    </header>
+    <div className="mt-5 flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl border border-line-raised py-2.5 pr-3 pl-4">
+      <HugeiconsIcon icon={broken ? Alert02Icon : InformationCircleIcon} strokeWidth={1.75} aria-hidden className={cn("size-4 shrink-0", broken ? "text-destructive" : "text-muted-foreground")} />
+      <p className="min-w-0 flex-[1_1_240px] text-sm wrap-anywhere">{children}</p>
+      {action}
+    </div>
   );
 }
 
-/** A tab under the header: its name, and its count in gray; the selected one is underlined in blue, never bolder. */
-export function TabLink({ label, count, selected, onSelect }: { label: string; count: number | null; selected: boolean; onSelect: () => void }) {
+/** Looks through what the page lists. Escape empties it. */
+export function FindField({ label, placeholder, value, onChange }: { label: string; placeholder: string; value: string; onChange: (next: string) => void }) {
   return (
-    <button
-      type="button"
-      aria-current={selected ? "page" : undefined}
-      onClick={onSelect}
-      className={cn("flex items-center gap-1.5 self-stretch border-b-2 outline-none focus-visible:text-foreground", selected ? "border-primary" : "border-transparent")}
-    >
-      <span className={cn("text-sm font-medium", selected ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>{label}</span>
-      {count === null ? null : <span className="text-xs text-muted-foreground tabular-nums">{count.toLocaleString("en-US")}</span>}
-    </button>
-  );
-}
-
-/** The tabs' row: the tabs, then the search box at the right, over one line. */
-export function TabsRow({ children }: { children: ReactNode }) {
-  return <div className="flex h-10 shrink-0 items-center gap-5 border-b border-border">{children}</div>;
-}
-
-export function SearchField({ label, placeholder, value, onChange }: { label: string; placeholder: string; value: string; onChange: (next: string) => void }) {
-  return (
-    <>
-      <span className="flex-1" />
-      <label className="flex h-7 w-[260px] min-w-0 shrink items-center gap-1.5 rounded-md border border-border px-2 focus-within:border-border-focus">
-        <HugeiconsIcon icon={Search01Icon} strokeWidth={1.8} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <input
-          type="search"
-          aria-label={label}
-          placeholder={placeholder}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
-        />
-      </label>
-    </>
-  );
-}
-
-export function CardSkeletons({ count, compact = false }: { count: number; compact?: boolean }) {
-  return (
-    <div aria-busy="true" className={cardGrid}>
-      {Array.from({ length: count }, (_, index) => (
-        <div key={index} className={cn("flex items-center gap-2.5 rounded-[10px] border border-border p-3.5", compact ? "h-14" : "h-[92px]")}>
-          <Skeleton className="size-8 rounded-md" />
-          <div className="flex flex-1 flex-col gap-2">
-            <Skeleton className="h-3 w-1/2" />
-            <Skeleton className="h-3 w-1/3" />
-          </div>
-        </div>
-      ))}
+    <div className="relative max-w-80 min-w-40 flex-1">
+      <HugeiconsIcon icon={Search01Icon} strokeWidth={1.5} aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        type="search"
+        aria-label={label}
+        placeholder={placeholder}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !value || composing(event.nativeEvent)) return;
+          // For the field only: Escape can also stop an agent.
+          event.preventDefault();
+          event.stopPropagation();
+          onChange("");
+        }}
+        className="pl-8"
+      />
     </div>
   );
 }

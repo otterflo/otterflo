@@ -1,0 +1,250 @@
+/*
+ * A change on the page (page-change.ts says what it is, page-change-view.tsx draws it, page.css has the
+ * page itself). What went lies on red and what came on green, 8px wider than the text at both sides so
+ * that no word moves, with a sign in the page's margin. In a line that stayed the words are on chips.
+ */
+
+.otterflo-page .page-change [data-change] {
+  --ground: var(--diff-added);
+  --ink: var(--tag-green-foreground);
+  --sign: "+";
+  --said: "Added";
+}
+
+.otterflo-page .page-change [data-change="removed"] {
+  --ground: var(--diff-removed);
+  --ink: var(--tag-red-foreground);
+  --sign: "\2212";
+  --said: "Removed";
+}
+
+.otterflo-page .page-change :where(p, h1, h2, h3, h4, h5, h6, li, hr, blockquote, .page-callout, .react-renderer)[data-change] {
+  position: relative;
+  border-radius: 6px;
+  background: var(--ground);
+  box-shadow:
+    -8px 0 0 var(--ground),
+    8px 0 0 var(--ground);
+  scroll-margin: 48px 0;
+}
+
+/* The sign, in the page's margin however deep in a list its block is. `--inset` is on the block (change-marks.ts). */
+.otterflo-page .page-change :where(p, h1, h2, h3, h4, h5, h6, li, hr, blockquote, .page-callout, .react-renderer)[data-change]::after {
+  content: var(--sign);
+  content: var(--sign) / var(--said);
+  position: absolute;
+  top: 0;
+  left: calc(-1 * var(--inset, 0px) - 26px);
+  width: 14px;
+  height: auto;
+  background: none;
+  mask: none;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 26px;
+  letter-spacing: 0;
+  text-align: center;
+  text-decoration: none;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* What is between two texts is around the color, not in it. */
+.otterflo-page .page-change p[data-change] {
+  padding: 0;
+  margin: 3px 0;
+}
+
+.otterflo-page .page-change h1[data-change] {
+  padding: 0;
+  margin: 32px 0 6px;
+}
+
+.otterflo-page .page-change h1[data-change]::after {
+  line-height: 40px;
+}
+
+.otterflo-page .page-change h2[data-change] {
+  padding: 0;
+  margin: 22px 0 4px;
+}
+
+.otterflo-page .page-change h2[data-change]::after {
+  line-height: 28px;
+}
+
+.otterflo-page .page-change h3[data-change] {
+  padding: 0;
+  margin: 18px 0 0;
+}
+
+.otterflo-page .page-change :is(h4, h5, h6)[data-change] {
+  padding: 0;
+  margin: 14px 0 0;
+}
+
+/* The new heading right under the old one. */
+.otterflo-page .page-change :is(h1, h2, h3, h4, h5, h6)[data-change="removed"] + :is(h1, h2, h3, h4, h5, h6)[data-change="added"] {
+  margin-top: 3px;
+}
+
+.otterflo-page .page-change > [data-change]:first-child {
+  margin-top: 0;
+}
+
+.otterflo-page .page-change li[data-change] {
+  margin: 3px 0;
+}
+
+/* Beside its first line, which starts 2px down. */
+.otterflo-page .page-change li[data-change]::after {
+  top: 2px;
+}
+
+/* A numbered item's box starts at its words, and the color goes under its number too. */
+.otterflo-page .page-change ol > li[data-change] {
+  isolation: isolate;
+  background: none;
+  box-shadow: none;
+}
+
+.otterflo-page .page-change ol > li[data-change]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 -8px 0 -30px;
+  border-radius: 6px;
+  background: var(--ground);
+}
+
+.otterflo-page .page-change li > p[data-change],
+.otterflo-page .page-change li > p[data-change]:first-child {
+  margin: 0;
+}
+
+.otterflo-page .page-change li > p[data-change] + p[data-change] {
+  margin-top: 3px;
+}
+
+/* A block of its own look is on the color of its change instead. */
+.otterflo-page .page-change .page-callout[data-change] {
+  --callout-fill: var(--ground);
+}
+
+.otterflo-page .page-change [data-change] > .page-code {
+  background: transparent;
+}
+
+.otterflo-page .page-change [data-change] > :is(.page-code, .page-raw) {
+  margin: 4px 0;
+}
+
+.otterflo-page .page-change hr[data-change] {
+  height: 13px;
+  margin: 6px 0;
+  border: 0;
+  overflow: visible;
+  background: linear-gradient(var(--ink), var(--ink)) 0 6px / 100% 1px no-repeat var(--ground);
+}
+
+.otterflo-page .page-change hr[data-change]::after {
+  line-height: 13px;
+}
+
+/* A table's rows and columns: the color is on their cells, and there is no margin in it for a sign. */
+.otterflo-page .page-change [data-change] :is(th, td),
+.otterflo-page .page-change :is(th, td)[data-change] {
+  background: var(--ground);
+}
+
+.otterflo-page .page-change :is([data-change="removed"] :is(th, td), :is(th, td)[data-change="removed"]) {
+  text-decoration: line-through;
+  text-decoration-color: var(--ink);
+}
+
+.otterflo-page .page-change :is(th, td) > p[data-change] {
+  width: fit-content;
+  margin: 4px 0;
+  padding: 0 4px;
+  border-radius: 4px;
+  box-shadow: none;
+  color: var(--ink);
+}
+
+.otterflo-page .page-change :is(th, td) > p[data-change="removed"] {
+  text-decoration: line-through;
+}
+
+.otterflo-page .page-change :is(th, td) > p[data-change]::after {
+  content: none;
+}
+
+/* Words in a line that stayed. */
+.otterflo-page .page-change :is(ins, del) {
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  padding: 2px 3px;
+  background: var(--tag-green);
+  color: var(--tag-green-foreground);
+  text-decoration: none;
+}
+
+.otterflo-page .page-change del {
+  background: var(--tag-red);
+  color: var(--tag-red-foreground);
+  text-decoration: line-through;
+}
+
+.otterflo-page .page-change del + ins {
+  margin-left: 4px;
+}
+
+.otterflo-page .page-change :is(ins, del) :is(a, code, .page-raw-inline, span) {
+  background: none;
+  color: inherit;
+}
+
+.otterflo-page .page-change :is(ins, del) code {
+  padding: 0;
+}
+
+.otterflo-page .page-change :is(ins, del) a {
+  text-decoration-color: currentColor;
+}
+
+/* Lines of code, as wide as the code. */
+.otterflo-page .page-change [data-line] {
+  display: inline-block;
+  min-width: 100%;
+  background: var(--diff-added);
+}
+
+.otterflo-page .page-change [data-line="removed"] {
+  background: var(--diff-removed);
+}
+
+/* In place of what nobody changed. */
+.otterflo-page .page-change [data-fold] {
+  margin: 6px -8px;
+}
+
+.otterflo-page .page-change > .react-renderer:first-child [data-fold] {
+  margin-top: 0;
+}
+
+/* High contrast paints over the colors: what came is underlined there, as what went is struck through. */
+@media (forced-colors: active) {
+  .otterflo-page .page-change [data-change]:not(tr, td, th) {
+    outline: 1px solid;
+  }
+
+  .otterflo-page .page-change :is(ins, [data-line="added"], :is(th, td) > p[data-change="added"]) {
+    text-decoration: underline;
+  }
+
+  .otterflo-page .page-change :is(del, [data-line="removed"]) {
+    text-decoration: line-through;
+  }
+}

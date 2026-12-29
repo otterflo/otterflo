@@ -8,7 +8,7 @@ import { uploadErrorText, type UploadAction } from "./uploads";
  * Uploads the composer's pasted and dropped files into the chat's own files (contracts/
  * product-api.md, "Pasting and dropping files into a message"): its private root, with the chat's
  * files token, never the Files tree. A name taken in the chat gets " 2", " 3"…; each file's
- * progress goes to its chip. No React here; use-chat-uploads.ts holds one per composer.
+ * progress goes to its chip. No React here; draft-uploads.ts holds one for each workspace.
  */
 
 /** The chat's files, as the uploader uses them (chat-files.ts). */

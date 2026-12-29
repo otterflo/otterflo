@@ -1,5 +1,5 @@
 /**
- * Writes this tab is making to the storage service: uploads, saves and rewinds. The status bar
+ * Writes this tab is making to the storage service: uploads, saves and rewinds. The workspace row
  * shows "Syncing 3 files" while they run and "1 file didn't sync" when one fails; the explorer
  * shows the syncing icon on the rows they touch.
  */

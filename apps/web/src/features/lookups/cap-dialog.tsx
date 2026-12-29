@@ -59,7 +59,7 @@ function CapForm({ monthlyCapCents, saving, onSave }: { monthlyCapCents: number 
     <DialogContent className="sm:max-w-[420px]">
       <DialogHeader>
         <DialogTitle>Monthly cap for lookups</DialogTitle>
-        <DialogDescription>At the cap, lookups stop until the 1st and agents say why. Lookups are charged at cost from the workspace balance.</DialogDescription>
+        <DialogDescription>At the cap, lookups stop until the 1st and agents say why. You pay what they cost, from the workspace’s balance.</DialogDescription>
       </DialogHeader>
       <form
         id="lookup-cap-form"
@@ -68,38 +68,35 @@ function CapForm({ monthlyCapCents, saving, onSave }: { monthlyCapCents: number 
           event.preventDefault();
           submit();
         }}
-        className="flex flex-col gap-4"
       >
-        <RadioGroup value={mode} onValueChange={(value) => setMode(value as "cap" | "none")} className="gap-3">
-          <div className="flex flex-col gap-2">
-            <Label className="flex items-center gap-2.5 font-normal">
-              <RadioGroupItem value="cap" />
-              Cap lookups at
-            </Label>
-            <Field data-invalid={error ? true : undefined} className="pl-[26px]">
-              <InputGroup size="lg">
-                <InputGroupAddon>$</InputGroupAddon>
-                <InputGroupInput
-                  aria-label="Monthly cap in dollars"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  autoFocus={mode === "cap"}
-                  disabled={mode !== "cap"}
-                  value={amount}
-                  aria-invalid={error ? true : undefined}
-                  onChange={(event) => {
-                    setAmount(event.target.value);
-                    if (error) setError(null);
-                  }}
-                  className="tabular-nums"
-                />
-                <InputGroupAddon align="end" className="text-xs">
-                  a month
-                </InputGroupAddon>
-              </InputGroup>
-              <FieldError>{error}</FieldError>
-            </Field>
-          </div>
+        <RadioGroup aria-label="Monthly cap" value={mode} onValueChange={(value) => setMode(value as "cap" | "none")} className="gap-3">
+          <Label className="flex items-center gap-2.5 font-normal">
+            <RadioGroupItem value="cap" />
+            Stop at
+          </Label>
+          <Field data-invalid={error ? true : undefined} className="pl-[26px]">
+            <InputGroup size="lg">
+              <InputGroupAddon>$</InputGroupAddon>
+              <InputGroupInput
+                aria-label="Monthly cap in dollars"
+                inputMode="decimal"
+                autoComplete="off"
+                autoFocus={mode === "cap"}
+                disabled={mode !== "cap"}
+                value={amount}
+                aria-invalid={error ? true : undefined}
+                onChange={(event) => {
+                  setAmount(event.target.value);
+                  if (error) setError(null);
+                }}
+                className="tabular-nums"
+              />
+              <InputGroupAddon align="end" className="text-xs">
+                a month
+              </InputGroupAddon>
+            </InputGroup>
+            <FieldError>{error}</FieldError>
+          </Field>
           <Label className="flex items-center gap-2.5 font-normal">
             <RadioGroupItem value="none" />
             No cap

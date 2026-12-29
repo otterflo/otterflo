@@ -123,6 +123,7 @@ function WithActions({ record, text, renderBody, now, openRows, actions }: Recor
               saving,
               makingTasks,
               tasks: state.tasks ?? [],
+              taskLink: actions.taskLink,
             }
           : null
       }

@@ -47,7 +47,15 @@ describe("the canvas's keys on a Mac", () => {
     expect(designKeyAction(key("A", { shiftKey: true }), true)).toEqual({ type: "auto-layout" });
   });
 
-  it("leaves ⌘↵ and ⌘⌫ to the Keep and Rewind bar", () => {
+  it("shows and hides the tools with E", () => {
+    expect(designKeyAction(key("e"), true)).toEqual({ type: "by-hand" });
+    expect(designKeyAction(key("/"), true)).toEqual({ type: "ask" });
+    expect(designKeyAction(key("E"), true)).toEqual({ type: "by-hand" });
+    expect(designKeyAction(key("E", { shiftKey: true }), true)).toBeNull();
+    expect(designKeyAction(key("e", { metaKey: true, shiftKey: true }), true)).toBeNull();
+  });
+
+  it("leaves ⌘↵ and ⌘⌫ alone, which send and answer elsewhere", () => {
     expect(designKeyAction(key("Enter", { metaKey: true }), true)).toBeNull();
     expect(designKeyAction(key("Backspace", { metaKey: true }), true)).toBeNull();
   });

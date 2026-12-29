@@ -3,7 +3,7 @@ import type { StorageClient } from "@/lib/storage/client";
 import { emptyTree, loadTree, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 import { CardPreview } from "@/features/files/home/home-previews";
 import type { HomeCard } from "@/features/files/home/group";
-import { DesignCard } from "../designs/designs-page";
+import { TileSample } from "../designs/dev-wall";
 import type { DesignEntry } from "../designs/list";
 import type { DesignKindRef } from "./design-kind";
 import { KindDesignPreview } from "./kind-preview";
@@ -12,7 +12,7 @@ import { PREVIEW_HEIGHT, PREVIEW_WIDTH } from "./preview-refresh";
 
 /*
  * Development only (`/dev/design-kinds?part=previews`): CAD models' and circuit boards' preview.png
- * on Designs' cards, Files Home's tiles and Search's preview pane, and the mark for one that has
+ * on the wall's tiles, Files Home's tiles and Search's preview pane, and the mark for one that has
  * none yet. The pictures are real PNGs drawn on a canvas here, 640 × 400 on a transparent ground,
  * as the kinds' runtimes draw theirs; storage and the tree are made up.
  */
@@ -268,7 +268,8 @@ export const GALLERY_SOURCE: PictureSource = { storage: GALLERY_STORAGE, workspa
 
 const entryOf = (design: GalleryDesign, minutes: number): DesignEntry => {
   const updatedAt = new Date(Date.now() - minutes * 60_000).toISOString();
-  return { node: { ...GALLERY_TREE.nodes.get(design.id)!, updatedAt }, stem: design.name, folderPath: "/Hardware/Projects/Field sensor v2", updatedAt };
+  const node = { ...GALLERY_TREE.nodes.get(design.id)!, updatedAt };
+  return { node, stem: design.name, folderPath: "/Hardware/Projects/Field sensor v2", updatedAt, updatedBy: node.updatedBy };
 };
 
 const cardOf = (design: GalleryDesign): HomeCard => ({
@@ -293,19 +294,17 @@ function Row({ title, note, children }: { title: string; note: string; children:
   );
 }
 
-/** Designs' cards, Files Home's tiles and Search's pane, with a picture and without. */
+/** The wall's tiles, Files Home's tiles and Search's pane, with a picture and without. */
 export function PreviewSurfaces() {
   const [board, enclosure, bracket, knob, sensor] = DESIGNS as [GalleryDesign, GalleryDesign, GalleryDesign, GalleryDesign, GalleryDesign];
   return (
     <div className="flex max-w-[1100px] flex-col gap-8 rounded-[10px] border border-border bg-background p-6">
       <Row title="Designs" note="preview.png on the gray plate; the kind's mark until a design has one">
-        <ul className="grid grid-cols-4 gap-x-5 gap-y-6">
+        <div className="grid grid-cols-4 gap-x-5 gap-y-6">
           {[board, enclosure, bracket, knob].map((design, index) => (
-            <li key={design.id}>
-              <DesignCard design={entryOf(design, 12 + index * 50)} kind={design.kind} source={GALLERY_SOURCE} />
-            </li>
+            <TileSample key={design.id} design={entryOf(design, 12 + index * 50)} kind={design.kind} source={GALLERY_SOURCE} />
           ))}
-        </ul>
+        </div>
       </Row>
       <Row title="Files Home" note="Jump back in's tiles, 176 high: the picture contained and centered">
         <div className="grid grid-cols-3 gap-4">

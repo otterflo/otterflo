@@ -88,7 +88,7 @@ export function SendRefusalNote({
           </>
         ) : null}
       </span>
-      <Button variant="ghost" size="icon-sm" aria-label="Dismiss" onClick={onDismiss} className="shrink-0">
+      <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={onDismiss} className="shrink-0">
         <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
       </Button>
     </div>

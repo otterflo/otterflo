@@ -1,4 +1,7 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { smallDom } from "@/test/small-dom";
 import {
   ACTIVITY_SECTION_ORDER,
   DEFAULT_SECTION_ORDER,
@@ -11,7 +14,7 @@ import {
   setAllCollapsed,
   setCollapsed,
 } from "../sections";
-import { expandableKeys, visibleLines, type PanelNode } from "../panel-tree";
+import { expandableKeys, linesByTeam, PanelTree, visibleLines, type PanelNode } from "../panel-tree";
 import { groupByTeamspace, projectOfPath } from "../teamspace-groups";
 import { defaultOpenKeys, teamspaceNodes } from "../teamspace-tree";
 
@@ -36,7 +39,7 @@ describe("each activity's section ids in UI settings", () => {
 
   it("saves an activity's order beside the others', and none at all when it is back to the default", () => {
     const design = ACTIVITY_SECTION_ORDER.design!.map((id) => panelSectionId("design", id));
-    const saved = ["chats", "teamspaces", "tasks-teamspaces", "tasks-yours"];
+    const saved = ["chats", "teamspaces", "tasks-teamspaces", "tasks-favorites"];
     const moved = ["design-teamspaces", "design-favorites", "design-shared", "design-private"];
     expect(savedOrder(saved, design, moved)).toEqual([...moved, ...saved]);
     // Back to the default: Design's ids leave the list, the others stay.
@@ -48,8 +51,8 @@ describe("each activity's section ids in UI settings", () => {
 
   it("collapses and opens one activity's sections without touching another's", () => {
     const routines = ACTIVITY_SECTION_ORDER.routines!.map((id) => panelSectionId("routines", id));
-    const collapsed = setCollapsed(["chats", "inbox-from"], "routines-views", true);
-    expect(collapsed).toEqual(["chats", "inbox-from", "routines-views"]);
+    const collapsed = setCollapsed(["chats", "inbox-from"], "routines-on", true);
+    expect(collapsed).toEqual(["chats", "inbox-from", "routines-on"]);
     expect(setAllCollapsed(collapsed, routines, false)).toEqual(["chats", "inbox-from", ...routines]);
     expect(setAllCollapsed([...collapsed, "routines-teamspaces"], routines, true)).toEqual(["chats", "inbox-from"]);
   });
@@ -181,5 +184,32 @@ describe("panel rows", () => {
 
   it("expands every row that has rows inside", () => {
     expect(expandableKeys(nodes)).toEqual(["team:a", "projects:a", "team:b"]);
+  });
+
+  const boxed: PanelNode[] = [
+    { key: "everyone", label: "Everyone's", icon: null },
+    { key: "mine", label: "Mine", icon: null },
+    { key: "team:a", label: "Marketing", icon: null, team: { color: "magenta", icon: "megaphone" }, children: [{ key: "x", label: "X", icon: null }] },
+    { key: "team:b", label: "Sales", icon: null, team: { color: "red", icon: "chart" }, selected: true },
+    { key: "other", label: "Other", icon: null, children: [{ key: "y", label: "Y", icon: null }] },
+  ];
+
+  it("keep a team folder's rows together, and those of no team apart from them", () => {
+    const groups = linesByTeam(visibleLines(boxed, new Set(["team:a", "other"])));
+    expect(groups.map((group) => [group.key, group.team?.icon ?? null, group.lines.length])).toEqual([
+      ["everyone", null, 2],
+      ["team:a", "megaphone", 2],
+      ["team:b", "chart", 1],
+      ["other", null, 2],
+    ]);
+  });
+
+  it("draw each team folder in a box of its color, and a closed one that is selected as one", () => {
+    const tree = smallDom(renderToStaticMarkup(createElement(PanelTree, { nodes: boxed, open: new Set(["team:a"]), onToggle: () => {}, label: "Team Folders" })));
+    const boxes = tree.querySelectorAll("[data-slot=team-box]");
+    expect(boxes.map((box) => box.textContent)).toEqual(["MarketingX", "Sales"]);
+    expect(boxes.map((box) => box.getAttribute("class")!.includes("bg-(--team-selected)"))).toEqual([false, true]);
+    // Tab stops at the row that shows now, and nowhere else.
+    expect(tree.querySelectorAll('[tabindex="0"]').map((row) => [row.textContent, row.getAttribute("aria-current")])).toEqual([["Sales", "page"]]);
   });
 });

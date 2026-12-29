@@ -316,7 +316,7 @@ function PickerBody({
       onError: (error) => {
         if (conflictingRunId(error)) {
           onClose();
-          toast("An agent is already working on this task", { description: "Its card is in the activity." });
+          toast("An agent is already working on this task", { description: "The task's page shows what it does." });
           return;
         }
         const refusal = budgetRefusal(error);
@@ -361,7 +361,7 @@ function PickerBody({
           className="mt-0.5 flex h-7 shrink-0 items-center gap-2 rounded-sm px-1.5 text-left outline-none hover:bg-accent focus-visible:bg-accent"
         >
           <HugeiconsIcon icon={state.showMoreRunners ? ArrowUp01Icon : ArrowDown01Icon} strokeWidth={2} aria-hidden className="size-3.5 text-muted-foreground" />
-          <span className="text-xs font-medium whitespace-nowrap text-foreground/80">
+          <span className="text-xs font-medium whitespace-nowrap text-muted-foreground">
             {state.showMoreRunners ? "Fewer" : `${moreRunners.length} more`}
           </span>
           {state.showMoreRunners ? null : (
@@ -396,7 +396,7 @@ function PickerBody({
                   className={cn(
                     "flex h-[26px] items-center gap-1.5 rounded-md border pr-[9px] pl-1 text-xs outline-none transition-colors",
                     active
-                      ? "border-primary/25 bg-tint font-medium text-tint-foreground focus-visible:border-primary/60"
+                      ? "border-primary bg-primary/8 text-foreground focus-visible:bg-primary/14"
                       : "border-border text-foreground hover:bg-accent focus-visible:border-border-focus focus-visible:bg-accent",
                   )}
                 >
@@ -410,7 +410,7 @@ function PickerBody({
                 type="button"
                 aria-expanded={state.showMoreAssistants}
                 onClick={() => dispatch({ type: "more", group: "assistants" })}
-                className="flex h-[26px] items-center rounded-md border border-dashed border-border-focus/60 px-[9px] text-xs font-medium text-foreground/80 outline-none hover:bg-accent focus-visible:border-border-focus focus-visible:bg-accent"
+                className="flex h-[26px] items-center rounded-md border border-dashed border-border-focus/60 px-[9px] text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:border-border-focus focus-visible:bg-accent"
               >
                 {state.showMoreAssistants ? "Fewer" : `${moreAssistants.length} more`}
               </button>
@@ -481,7 +481,7 @@ function PickerBody({
           </SettingRow>
           <SettingRow label="Plan first">
             <label className="flex min-w-0 flex-1 items-center gap-2.5">
-              <Switch aria-label="Plan first" checked={state.planFirst && !planOff} disabled={planOff} onCheckedChange={(on) => dispatch({ type: "planFirst", on: on === true })} />
+              <Switch size="sm" aria-label="Plan first" checked={state.planFirst && !planOff} disabled={planOff} onCheckedChange={(on) => dispatch({ type: "planFirst", on: on === true })} />
               <span className="truncate text-xs text-muted-foreground">
                 {planOff ? "Runs on Otterflo's runners and remote runners only, for now" : "Changes nothing until you approve its plan"}
               </span>
@@ -582,7 +582,7 @@ function GroupLabel({ title, note }: { title: string; note: string }) {
   return (
     <div className="flex h-7 shrink-0 items-center justify-between px-1.5 pt-1.5">
       <span className="text-xs font-medium text-muted-foreground">{title}</span>
-      <span className="text-xs text-muted-foreground/80">{note}</span>
+      <span className="text-xs text-muted-foreground">{note}</span>
     </div>
   );
 }
@@ -594,7 +594,7 @@ function Divider({ className }: { className?: string }) {
 function SettingRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex h-8 shrink-0 items-center gap-2">
-      <span className="w-[84px] shrink-0 text-sm text-foreground/80">{label}</span>
+      <span className="w-[84px] shrink-0 text-sm text-muted-foreground">{label}</span>
       <div className="flex min-w-0 flex-1">{children}</div>
     </div>
   );
@@ -611,7 +611,7 @@ function AgentOption({ agent, selected, onPick }: { agent: PickerAgent; selected
       className={cn(
         "flex h-[30px] min-w-0 items-center gap-2 rounded-md border px-2 text-left text-sm outline-none transition-colors",
         selected
-          ? "border-primary/25 bg-tint font-medium text-tint-foreground focus-visible:border-primary/60"
+          ? "border-primary bg-primary/8 text-foreground focus-visible:bg-primary/14"
           : "border-border bg-background text-foreground focus-visible:border-border-focus",
         agent.available ? (selected ? "" : "hover:bg-accent focus-visible:bg-accent") : "cursor-not-allowed",
       )}
@@ -619,7 +619,7 @@ function AgentOption({ agent, selected, onPick }: { agent: PickerAgent; selected
       <AgentLogo agent={agent} size={18} className={cn(!agent.available && "opacity-50 grayscale")} />
       <span className={cn("min-w-0 flex-1 truncate", !agent.available && "text-muted-foreground")}>{agent.name}</span>
       {selected ? (
-        <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.25} aria-hidden className="size-3.5 shrink-0 text-tint-foreground" />
+        <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.25} aria-hidden className="size-3.5 shrink-0 text-primary" />
       ) : agent.kind === "builtin" ? (
         <span className="shrink-0 text-xs text-muted-foreground">Built in</span>
       ) : agent.reason ? (

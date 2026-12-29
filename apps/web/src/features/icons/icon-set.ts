@@ -101,9 +101,11 @@ export const ICON_COLORS = {
 export type IconColorKey = keyof typeof ICON_COLORS;
 export const ICON_COLOR_KEYS = Object.keys(ICON_COLORS) as IconColorKey[];
 
-/** The color to draw an icon in: navy is the foreground, so it reads on the dark navy ground too. */
+/** The color to draw an icon in. In dark, navy is the text color, and blue and teal are lighter so that they show on a picked row too. */
 export function iconColorCss(color: IconColorKey): string {
-  return color === "navy" ? "var(--foreground)" : ICON_COLORS[color].hex;
+  if (color === "navy") return "var(--foreground)";
+  const { hex } = ICON_COLORS[color];
+  return color === "blue" || color === "teal" ? `light-dark(${hex}, color-mix(in srgb, ${hex} 65%, white))` : hex;
 }
 
 // Keep the original swatches and stored keys. Adjust only the ink on the small marks.
@@ -111,6 +113,5 @@ const LIGHT_INK: Partial<Record<IconColorKey, string>> = { orange: "#CC5816", am
 
 export function teamIconColor(key: IconColorKey): string {
   const color = iconColorCss(key);
-  if (LIGHT_INK[key]) return `light-dark(${LIGHT_INK[key]}, ${color})`;
-  return key === "blue" || key === "teal" ? `light-dark(${color}, color-mix(in srgb, ${color} 72%, white))` : color;
+  return LIGHT_INK[key] ? `light-dark(${LIGHT_INK[key]}, ${color})` : color;
 }

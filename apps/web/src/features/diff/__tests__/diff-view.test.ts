@@ -3,13 +3,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { DiffFile } from "@otterflo/diff";
 import { BRANCH_FILES, TURN_FILES } from "@/features/github/changes/fixtures";
-import { collapsedText, DiffView, fileBadge, type DiffViewProps } from "../diff-view";
+import { DiffView, fileBadge, type DiffViewProps } from "../diff-view";
 import { DiffStat } from "../diff-stat";
+import { withoutLines } from "../model";
+import { PIECE_ROWS } from "../near";
 
 /*
- * DiffView as markup (the web app's tests run without a DOM): unified and split, hidden lines,
- * collapsed files, "1 of 3", Viewed, annotations and the comment "+". The moves those controls
- * make are pure (../model.ts) and tested there.
+ * Every changed file one after the other, as markup (the web app's tests run without a DOM): one under
+ * the other and side by side, lines nobody changed, files that start closed, "1 of 3", Viewed, what
+ * people wrote on lines. The moves its controls make are pure (../model.ts) and tested there.
  */
 
 // React's markup puts `<!-- -->` between text pieces; the tests read the text as it shows.
@@ -19,47 +21,64 @@ const RATE = TURN_FILES[0]!;
 const SPEC = TURN_FILES[1]!;
 const LOCK = BRANCH_FILES.find((file) => file.path === "pnpm-lock.yaml")!;
 const LOGO = BRANCH_FILES.find((file) => file.path === "public/logo.png")!;
+/** A new file with this many lines. */
+const long = (lines: number, text = "const a = 1;"): DiffFile => ({
+  ...SPEC,
+  path: "big.ts",
+  additions: lines,
+  hunks: [{ ...SPEC.hunks[0]!, newLines: lines, lines: Array.from({ length: lines }, (_, i) => ({ kind: "add" as const, oldLine: null, newLine: i + 1, text, noNewline: false })) }],
+});
 
-describe("unified", () => {
-  it("stacks every file under its header, with both gutters and the marks", () => {
+describe("one under the other", () => {
+  it("draws every file under its name, with a number and a sign before each line", () => {
     const html = render({ files: TURN_FILES });
     for (const file of TURN_FILES) expect(html).toContain(`data-diff-file="${file.path}"`);
-    // The folder dimmed, the name after it.
-    expect(html).toContain('<span class="font-normal text-muted-foreground">src/middleware/</span>rate-limit.ts');
+    // The name first: when there is no room, the folder is cut before it.
+    expect(html.indexOf(">rate-limit.ts</span>")).toBeLessThan(html.indexOf(">src/middleware</span>"));
     expect(rows(html, "add")).toBe(TURN_FILES.reduce((sum, file) => sum + file.additions, 0));
     expect(rows(html, "del")).toBe(TURN_FILES.reduce((sum, file) => sum + file.deletions, 0));
-    expect(html).toContain("−");
     expect(html).toContain("New file");
-    // Gutters and marks never go along with copied text.
-    expect(html).toMatch(/aria-hidden="true" class="w-\[38px\] shrink-0 text-right select-none/);
+    // The number and the sign never go along with copied code.
+    expect(html).toMatch(/class="w-\(--numbers\)[^"]*select-none[^"]*">18<\/span><span class="w-6[^"]*select-none/);
   });
 
-  it("hides the lines between hunks behind Show N more lines, with the next hunk's header", () => {
+  it("keeps the lines between two changes behind a bar, with the function that comes next", () => {
     const html = render({ files: [RATE], loadContext: async () => [] });
-    expect(html).toContain("Show 13 more lines");
-    expect(html).toContain("@@ -38,5 +40,10 @@ export const defaults = {");
-    expect(html).toContain("Show 15 more lines");
+    expect(html).toContain("Show 13 lines");
+    expect(html).toContain("export const defaults = {");
+    expect(html).not.toContain("@@");
+    expect(html).toContain("Show 15 lines");
   });
 
-  it("says how many lines are hidden when they can't be loaded", () => {
+  it("says how many lines are missing when they can't be read", () => {
     const html = render({ files: [RATE] });
-    expect(html).toContain("13 lines hidden");
-    expect(html).not.toContain("Show 13 more lines");
+    expect(html).toContain("13 lines not shown");
+    expect(html).not.toContain("Show 13 lines");
   });
 
-  it("colors code, until the diff is too big to", () => {
-    expect(render({ files: [RATE] })).toContain("text-[#6D35C9]");
-    const huge: DiffFile = {
-      ...SPEC,
-      path: "big.ts",
-      hunks: [{ ...SPEC.hunks[0]!, lines: Array.from({ length: 20_001 }, (_, i) => ({ kind: "add" as const, oldLine: null, newLine: i + 1, text: "const a = 1;", noNewline: false })) }],
-    };
-    const html = render({ files: [huge], expanded: new Set(["big.ts"]) });
-    expect(html).not.toContain("text-[#6D35C9]");
+  it("colors code, but not prose, and not a line that was squeezed into thousands of characters", () => {
+    expect(render({ files: [RATE] })).toContain("text-code-keyword");
+    expect(render({ files: [{ ...long(3), path: "notes.md" }] })).not.toContain("text-code-keyword");
+    const squeezed = render({ files: [long(1, "const a = 1;".repeat(1_000))] });
+    expect(squeezed).not.toContain("text-code-keyword");
+    expect(squeezed).toContain("and 10,000 more characters");
+  });
+
+  it("draws one piece of a long file, and keeps the room of the others", () => {
+    const html = render({ files: [long(1_000)] });
+    expect(rows(html, "add")).toBe(PIECE_ROWS);
+    expect(html.match(/style="height:calc\(200 \* var\(--code-leading\) \+ 400px\)"/g)).toHaveLength(4);
+  });
+
+  it("draws the lines of the first files only, and the names of all", () => {
+    const files = Array.from({ length: 300 }, (_, i) => ({ ...long(10), path: `src/${i}.ts` }));
+    const html = render({ files });
+    expect(html.split("data-diff-file=").length - 1).toBe(300);
+    expect(rows(html, "add")).toBe(60);
   });
 });
 
-describe("split", () => {
+describe("side by side", () => {
   it("draws a row per pair, old on the left and new on the right", () => {
     const html = render({ files: [RATE], layout: "split" });
     expect(rows(html, "pair")).toBeGreaterThan(0);
@@ -74,43 +93,56 @@ describe("split", () => {
 
 function countEmptyLeft(html: string): number {
   // An added line has nothing facing it on the left.
-  return (html.match(/<div aria-hidden="true" class="min-w-0 flex-1 bg-muted\/70"><\/div>/g) ?? []).length;
+  return (html.match(/<div aria-hidden="true" class="min-w-0 flex-1 bg-muted"><\/div>/g) ?? []).length;
 }
 
-describe("collapsed files", () => {
-  it("starts lock files collapsed, with Show diff when the whole file can be loaded", () => {
+describe("files that start closed", () => {
+  it("starts lock files closed, and shows them when the whole file can be read", () => {
     const html = render({ files: [LOCK], loadFile: async (file) => file });
-    expect(html).toContain("Lock file · 1,204 lines changed");
-    expect(html).toContain("Show diff");
+    expect(html).toContain("Lock file, 1,204 lines changed");
+    expect(html).toContain("Show it");
     expect(html).toContain('aria-expanded="false"');
+    expect(render({ files: [LOCK] })).not.toContain("Show it");
   });
 
-  it("says why when the file can't be loaded", () => {
-    expect(collapsedText({ ...LOCK, omitted: "too_large", generated: false }, { canLoadFile: false }).text).toBe("Not shown: too large to show here");
-    expect(collapsedText(LOCK, { canLoadFile: false })).toEqual({ text: "Lock file · 1,204 lines changed · Not shown here", showDiff: false });
-    expect(render({ files: [LOGO] })).toContain("Binary file changed");
+  it("says why there are no lines", () => {
+    const without = (file: Partial<DiffFile>) => withoutLines({ ...RATE, hunks: [], ...file })?.text;
+    expect(withoutLines(RATE)).toBeNull();
+    expect(without({ omitted: "too_large" })).toBe("A big change, 11 lines changed");
+    expect(without({ omitted: "not_kept" })).toBe("Its lines aren't kept anymore");
+    expect(without({ status: "renamed", oldPath: "src/limit.ts" })).toBe("Renamed, and nothing in it changed");
+    expect(without({ status: "added" })).toBe("An empty file");
+    expect(without({ mode: { old: "100644", new: "100755" } })).toBe("Only its permissions changed, from 100644 to 100755");
+    expect(render({ files: [LOGO] })).toContain("This isn&#x27;t text, so there are no lines to show");
   });
 
-  it("badges new, deleted, renamed, binary, lock and generated files", () => {
-    expect(fileBadge(SPEC)?.text).toBe("New file");
-    expect(fileBadge({ ...RATE, status: "deleted" })?.text).toBe("Deleted");
-    expect(fileBadge({ ...RATE, status: "renamed", oldPath: "src/limit.ts" })?.text).toBe("Renamed from src/limit.ts");
-    expect(fileBadge(LOGO)?.text).toBe("Binary");
+  it("says what happened to the file itself", () => {
+    expect(fileBadge(SPEC)).toEqual({ text: "New file", tone: "green" });
+    expect(fileBadge({ ...RATE, status: "deleted" })).toEqual({ text: "Deleted", tone: "red" });
+    expect(fileBadge({ ...RATE, status: "renamed", oldPath: "src/limit.ts" })?.text).toBe("Renamed");
+    expect(render({ files: [{ ...RATE, status: "renamed", oldPath: "src/limit.ts" }] })).toContain("src/limit.ts before");
+    expect(fileBadge(LOGO)?.text).toBe("Not text");
     expect(fileBadge(LOCK)?.text).toBe("Lock file");
-    expect(fileBadge({ ...RATE, generated: true })?.text).toBe("Generated");
+    expect(fileBadge({ ...RATE, generated: true })?.text).toBe("Made by a tool");
     expect(fileBadge(RATE)).toBeNull();
   });
 
-  it("starts a file over 2,000 lines collapsed", () => {
-    const big: DiffFile = { ...SPEC, path: "data.ts", hunks: [{ ...SPEC.hunks[0]!, lines: Array.from({ length: 2_001 }, (_, i) => ({ kind: "add" as const, oldLine: null, newLine: i + 1, text: "x", noNewline: false })) }] };
-    const html = render({ files: [big] });
-    expect(html).toContain("Large diff");
+  it("starts a file over 2,000 lines closed", () => {
+    const html = render({ files: [long(2_001)] });
+    expect(html).toContain("A long file, 2,001 lines changed");
+    // Its lines are here already, so nothing has to be read to show them.
+    expect(html).toContain("Show it");
     expect(rows(html, "add")).toBe(0);
+  });
+
+  it("says when a file has no line end, on the line itself", () => {
+    const file = long(1);
+    expect(render({ files: [{ ...file, hunks: [{ ...file.hunks[0]!, lines: [{ ...file.hunks[0]!.lines[0]!, noNewline: true }] }] }] })).toContain("No line end after this");
   });
 });
 
 describe("1 of 3", () => {
-  it("counts files from the active one, on its header", () => {
+  it("counts files from the one in view, on its header", () => {
     expect(render({ files: TURN_FILES, navigation: true })).toContain("1 of 3");
     const second = render({ files: TURN_FILES, navigation: true, activePath: SPEC.path });
     expect(second).toContain("2 of 3");
@@ -126,14 +158,15 @@ describe("1 of 3", () => {
 });
 
 describe("viewed", () => {
-  it("shows the checkbox, collapses viewed files and opens ones that changed since", () => {
+  it("shows the checkbox, closes viewed files and opens ones that changed since", () => {
     const html = render({
       files: TURN_FILES,
       onToggleViewed: () => undefined,
       viewed: { [SPEC.path]: { viewed: true, stale: false }, "CHANGELOG.md": { viewed: true, stale: true } },
     });
-    expect(html).toContain(`role="checkbox" aria-checked="true" aria-label="Viewed ${SPEC.path}"`);
-    expect(html).toContain(`role="checkbox" aria-checked="false" aria-label="Viewed CHANGELOG.md"`);
+    const checked = (path: string) => new RegExp(`<[^>]*role="checkbox"[^>]*aria-label="Viewed ${path}"[^>]*>`).exec(html)?.[0].includes('aria-checked="true"');
+    expect(checked(SPEC.path)).toBe(true);
+    expect(checked("CHANGELOG.md")).toBe(false);
     expect(html).toContain("Changed since you viewed it");
     // The viewed new file's 21 lines aren't drawn; the stale changelog's are.
     const spec = html.slice(html.indexOf(`data-diff-file="${SPEC.path}"`), html.indexOf('data-diff-file="CHANGELOG.md"'));
@@ -150,8 +183,8 @@ describe("viewed", () => {
   });
 });
 
-describe("annotations and comments", () => {
-  it("draws a block under its line, marks the range, and puts outdated ones at the file's top", () => {
+describe("what people write on lines", () => {
+  it("draws a block under its line, marks the lines, and puts outdated ones at the file's top", () => {
     const html = render({
       files: [RATE],
       annotations: [
@@ -163,29 +196,47 @@ describe("annotations and comments", () => {
     expect(thread).toBeGreaterThan(html.indexOf("res.setHeader"));
     expect(thread).toBeLessThan(html.indexOf("{ error:"));
     expect(html).toContain("Should this round up?");
-    expect(html.match(/shadow-\[inset_2px_0_0_var\(--color-primary\)\]/g)).toHaveLength(2);
+    expect(html.match(/shadow-\[inset_2px_0_0_var\(--primary\)\]/g)).toHaveLength(2);
     expect(html.indexOf("On lines that changed since")).toBeLessThan(html.indexOf('data-annotation="t2"'));
     expect(html.indexOf('data-annotation="t2"')).toBeLessThan(html.indexOf('data-diff-row="add"'));
   });
 
-  it("puts an annotation whose line is hidden after the gap that hides it", () => {
+  it("puts a block whose line is hidden after the bar that hides it", () => {
     const html = render({ files: [RATE], annotations: [{ id: "t3", anchor: { path: RATE.path, side: "RIGHT", line: 30 }, render: () => "Hidden line" }] });
-    const gap = html.indexOf("13 lines hidden");
+    const gap = html.indexOf("13 lines not shown");
     expect(html.indexOf('data-annotation="t3"')).toBeGreaterThan(gap);
     expect(html.indexOf('data-annotation="t3"')).toBeLessThan(html.indexOf("windowMs:"));
   });
 
-  it("offers a comment on each line when onAddComment is given", () => {
-    expect(render({ files: [RATE] })).not.toContain("Comment on line");
-    const html = render({ files: [RATE], onAddComment: () => undefined });
-    expect(html).toContain('aria-label="Comment on line 18"');
-    // A deleted line is commented on its old number.
-    expect(html).toContain('aria-label="Comment on line 20"');
+  it("draws the piece of a long file that someone wrote in, however far away it is", () => {
+    const html = render({ files: [long(1_000)], annotations: [{ id: "far", anchor: { path: "big.ts", side: "RIGHT", line: 900 }, render: () => "Far away" }] });
+    expect(html).toContain("Far away");
+    expect(rows(html, "add")).toBe(2 * PIECE_ROWS);
   });
 
-  it("draws the file actions before Viewed", () => {
-    const html = render({ files: [RATE], fileActions: (file) => createElement("button", { "aria-label": `Comment on ${file.path}` }), onToggleViewed: () => undefined });
-    expect(html.indexOf(`Comment on ${RATE.path}`)).toBeLessThan(html.indexOf(`Viewed ${RATE.path}`));
+  it("offers a comment and a question on each line, with one stop for Tab each", () => {
+    expect(render({ files: [RATE] })).not.toMatch(/Comment on line|Ask about line/);
+    const html = render({ files: [RATE], onAddComment: () => undefined, onAsk: () => undefined });
+    expect(html).toContain('aria-label="Comment on line 18"');
+    // A deleted line goes by its old number.
+    expect(html).toContain('aria-label="Comment on line 20"');
+    expect(html).toContain('aria-label="Ask about line 18"');
+    expect(html.match(/data-line-tool="comment" tabindex="0"/g)).toHaveLength(1);
+    expect(html.match(/data-line-tool="ask" tabindex="0"/g)).toHaveLength(1);
+  });
+
+  it("puts a ring round the lines the message box is about", () => {
+    const html = render({ files: [RATE], pointed: { path: RATE.path, side: "RIGHT", line: 21, startSide: "RIGHT", startLine: 19 } });
+    // Lines 19 to 21, and the old one that stood between them.
+    expect(html.match(/data-pointed=""/g)).toHaveLength(4);
+    // The ring is a shadow, which high contrast takes away.
+    expect(html.match(/data-pointed="" class="[^"]* forced-colors:border-(2|x-2)/g)).toHaveLength(4);
+    expect(render({ files: [RATE], pointed: { path: "other.ts", side: "RIGHT", line: 21 } })).not.toContain("data-pointed");
+  });
+
+  it("draws the file's own buttons before Viewed", () => {
+    const html = render({ files: [RATE], fileActions: (file) => createElement("button", { "aria-label": `Ask about ${file.path}` }), onToggleViewed: () => undefined });
+    expect(html.indexOf(`Ask about ${RATE.path}`)).toBeLessThan(html.indexOf(`Viewed ${RATE.path}`));
   });
 });
 

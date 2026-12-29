@@ -24,13 +24,14 @@ import { Field, FieldError, FieldLabel } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
+import { CUT, showCutText } from "@otterflo/ui/lib/cut-text";
 import { Delete02Icon, HugeiconsIcon, PencilEdit02Icon, PlugSocketIcon } from "@otterflo/ui/lib/icons";
 import { RUN_MODES } from "@/features/settings/agent-rules";
 import { agentSettingsQuery, refreshRoleOnForbidden } from "@/features/settings/api";
 import { lastSeenLabel } from "@/features/settings/format";
 import { canManageWorkspace } from "@/features/settings/permissions";
-import { EmptyBox, LoadError, PersonAvatar, RowMenuButton, SettingsSection, SkeletonRows } from "@/features/settings/settings-page";
+import { EmptyBox, LoadError, NarrowLine, PersonAvatar, RowMenuButton, SettingsSection, SettingsTable, SkeletonRows } from "@/features/settings/settings-page";
 import { AgentLogo } from "@/lib/agents/agent-logo";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { agentConnectionsQuery, useRevokeAgentConnection, useUpdateAgentConnection } from "./api";
@@ -60,11 +61,11 @@ export function ConnectedAgentsSection() {
   return (
     <SettingsSection title="Connected agents" count={connections.data?.length}>
       {connections.isPending ? (
-        <SkeletonRows rows={2} height="h-12" />
+        <SkeletonRows rows={2} height="h-13" />
       ) : connections.isError ? (
         <LoadError error={connections.error} onRetry={() => void connections.refetch()} />
       ) : connections.data.length === 0 ? (
-        <EmptyBox icon={PlugSocketIcon}>No agents signed in yet. Connect one above, and it shows here.</EmptyBox>
+        <EmptyBox>No agents signed in yet. Connect one above, and it shows here.</EmptyBox>
       ) : (
         <ConnectionsTable
           connections={connections.data}
@@ -103,14 +104,14 @@ function ConnectionsTable({
   onRevoke: (connection: AgentConnection) => void;
 }) {
   return (
-    <Table className="table-fixed">
+    <SettingsTable>
       <TableHeader>
         <TableRow className="hover:bg-transparent">
-          <TableHead className="pl-2 font-normal">Agent</TableHead>
-          {showPerson ? <TableHead className="w-[164px] px-0 font-normal">Person</TableHead> : null}
-          <TableHead className="w-[176px] px-0 font-normal">Mode</TableHead>
-          <TableHead className="w-28 px-0 font-normal">Last used</TableHead>
-          <TableHead className="w-10 px-0">
+          <TableHead>Agent</TableHead>
+          {showPerson ? <TableHead className="w-41 @max-[760px]/page:hidden">Person</TableHead> : null}
+          <TableHead className="w-44 @max-[620px]/page:w-36">Mode</TableHead>
+          <TableHead className="w-27 @max-[620px]/page:hidden">Last used</TableHead>
+          <TableHead className="w-13">
             <span className="sr-only">Actions</span>
           </TableHead>
         </TableRow>
@@ -119,36 +120,50 @@ function ConnectionsTable({
         {connections.map((connection) => {
           const name = connectionName(connection.agent.name, connection.device);
           const mine = connection.person.userId === myId;
+          const person = mine ? "You" : connection.person.name;
+          const lastUsed = lastSeenLabel(connection.lastUsedAt);
           return (
             <TableRow key={connection.id} className="hover:bg-transparent">
-              <TableCell className="py-2 pr-3 pl-2">
-                <span className="flex min-w-0 items-center gap-2.5">
+              <TableCell className="h-13 py-1.5" onPointerEnter={showCutText}>
+                <span className="flex min-w-0 items-center gap-3">
                   <AgentLogo agent={connection.agent} size={20} />
                   <span className="flex min-w-0 flex-col">
-                    <span className="truncate font-medium">{name}</span>
-                    <span className="truncate text-xs text-muted-foreground">
+                    <span {...CUT} className="truncate font-medium">
+                      {name}
+                    </span>
+                    <span {...CUT} className="truncate text-xs text-muted-foreground">
                       {setUpLine(connection.client.kind, connection.client.host)} · {connectedLabel(connection.createdAt)}
                     </span>
+                    {/* Whose goes under 760, and when under 620. */}
+                    <NarrowLine under={showPerson ? 760 : 620}>
+                      {showPerson ? person : null}
+                      <span className="hidden @max-[620px]/page:inline">
+                        {showPerson ? " · " : null}
+                        {connection.lastUsedAt ? lastUsed : "Never used"}
+                      </span>
+                    </NarrowLine>
                   </span>
                 </span>
               </TableCell>
               {showPerson ? (
-                <TableCell className="px-0 pr-3">
+                <TableCell className="@max-[760px]/page:hidden" onPointerEnter={showCutText}>
                   <span className="flex min-w-0 items-center gap-2">
                     <PersonAvatar name={connection.person.name} size={20} />
-                    <span className="truncate">{mine ? "You" : connection.person.name}</span>
+                    <span {...CUT} className="truncate">
+                      {person}
+                    </span>
                   </span>
                 </TableCell>
               ) : null}
-              <TableCell className="px-0 pr-3">
+              <TableCell>
                 {mine ? (
                   <ModePicker connection={connection} name={name} workspaceId={workspaceId} workspaceName={workspaceName} maxMode={maxMode} />
                 ) : (
                   <span className="truncate text-muted-foreground">{MODE_LABEL[connection.mode]}</span>
                 )}
               </TableCell>
-              <TableCell className="px-0 text-xs text-muted-foreground">{lastSeenLabel(connection.lastUsedAt)}</TableCell>
-              <TableCell className="px-0 text-center">
+              <TableCell className="text-xs text-muted-foreground @max-[620px]/page:hidden">{lastUsed}</TableCell>
+              <TableCell className="text-right">
                 <DropdownMenu>
                   <DropdownMenuTrigger render={<RowMenuButton label={`More for ${name}`} />} />
                   <DropdownMenuContent align="end" className="w-48">
@@ -172,7 +187,7 @@ function ConnectionsTable({
           );
         })}
       </TableBody>
-    </Table>
+    </SettingsTable>
   );
 }
 

@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import type { PartIcon } from "@otterflo/ui/components/icon-slot";
+import type { ChangeTag } from "@/features/changes/change-tags";
 import type { OpenItem } from "./open-item";
 
 /** Keys held when a command runs: ⌥ opens a file to the side. */
@@ -16,22 +18,46 @@ export interface CommandEntry {
   label: string;
   /** The matched parts of `label`, shown in semibold. */
   highlight?: ReadonlyArray<readonly [number, number]>;
-  /** A 16px icon. */
+  /** A 16px icon: a colorful one for a thing, a thin one for an action. */
   icon?: ReactNode;
-  /** Gray text at the right, such as the folder. */
+  /** How the thing stands, right after its name: "Waiting for you", "Merged", "In review". */
+  tags?: readonly ChangeTag[];
+  /** The folder it is in, at the right. */
+  place?: CommandPlace;
+  /** When it last changed, at the right: "8:51 AM", "Fri", "Dec 18". */
+  time?: string;
+  /** An agent works on it now: the dots stand in the time's place. */
+  working?: boolean;
+  /** What its tooltip says: all of its name and the way to it. */
+  tip?: string;
+  /** Gray words at the right: "Personal", what a key does. */
   meta?: ReactNode;
   /** A second line in gray: where a search matched. */
   description?: ReactNode;
-  /** A key that runs it from anywhere in the palette, such as `mod+enter`. */
+  /** A key that does the same outside the palette, such as `c`. The palette only shows it. */
+  hint?: string;
+  /** A key that runs it from anywhere in the palette, such as `shift+enter`. */
   shortcut?: string;
+  /** A row by itself over the groups, a step higher (the Ask row). */
+  tall?: boolean;
   /** What the row opens: a file, a design, a task or a chat. The search preview shows it. */
   opens?: OpenItem;
+  /** Offers to do something with the words that were typed (the Ask rows): it isn't something that was found. */
+  offer?: boolean;
   /** Runs with the palette left open (Ask, a recent search, Load more); otherwise the palette closes first. */
   keepOpen?: boolean;
   /** Never highlighted on its own when the rows change: ↵ picks the row after it (the Ask row above results). */
   passive?: boolean;
   /** The palette closes, then this runs. */
   run: (event: CommandRunEvent) => void;
+}
+
+/** A row's folder: the team folder's name and icon, or Private's. */
+export interface CommandPlace {
+  icon?: PartIcon;
+  name: string;
+  /** The way to it inside that folder, "Customer Success / Help center": said where the name isn't enough (`tellApart`). */
+  path?: string;
 }
 
 export interface CommandGroupResult {
@@ -97,6 +123,10 @@ export interface PaletteSearchView {
   pending: boolean;
   /** What to say when nothing matches with the filters on. */
   empty: ReactNode;
+  /** Over the foot, always in view: why some rows may be missing (search couldn't be reached), with what to do about it. */
+  note: ReactNode;
+  /** At the end of the foot: the preview's button. */
+  foot: ReactNode;
   /** The preview pane shows (a wide window, asked for or an answer showing): the palette takes its large size. */
   previewing: boolean;
   /** The answer or the preview shows: the large size. */
@@ -194,8 +224,8 @@ export function rankByMatch<T>(
 /**
  * The palette's groups from every source's, in order: one group per heading, where that heading
  * first came (empty groups too, so search results join "Files" where Files would be), entries in
- * the order they came. A row listed already (the same `id`) keeps its first place. Empty groups
- * are left out.
+ * the order they came, and an offer to ask after what was found. A row listed already (the same `id`)
+ * keeps its first place. Empty groups are left out.
  */
 export function mergeGroups(lists: ReadonlyArray<readonly CommandGroupResult[]>): CommandGroupResult[] {
   const groups: CommandGroupResult[] = [];
@@ -214,7 +244,25 @@ export function mergeGroups(lists: ReadonlyArray<readonly CommandGroupResult[]>)
       }
     }
   }
-  return groups.filter((group) => group.entries.length > 0);
+  const offersLast = (entries: CommandEntry[]) => [...entries.filter((entry) => !entry.offer), ...entries.filter((entry) => entry.offer)];
+  return groups.filter((group) => group.entries.length > 0).map((group) => ({ ...group, entries: offersLast(group.entries) }));
+}
+
+/**
+ * Two rows that read the same, such as two "notes" in one team folder, each say the whole way to them
+ * instead of the folder's name alone.
+ */
+export function tellApart(groups: readonly CommandGroupResult[]): CommandGroupResult[] {
+  const said = (entry: CommandEntry) => `${entry.label.toLowerCase()}\n${entry.place?.name ?? ""}`;
+  return groups.map((group) => {
+    const times = new Map<string, number>();
+    for (const entry of group.entries) if (entry.place?.path) times.set(said(entry), (times.get(said(entry)) ?? 0) + 1);
+    if (![...times.values()].some((count) => count > 1)) return group;
+    return {
+      ...group,
+      entries: group.entries.map((entry) => (entry.place?.path && times.get(said(entry))! > 1 ? { ...entry, place: { ...entry.place, name: entry.place.path } } : entry)),
+    };
+  });
 }
 
 /**
@@ -229,5 +277,5 @@ export function paletteGroups(input: {
   filters: PaletteFilters;
 }): CommandGroupResult[] {
   const filtered = input.filters.kind !== null || input.filters.team !== null;
-  return mergeGroups([input.leading, ...(filtered ? [] : input.sources), input.results]);
+  return tellApart(mergeGroups([input.leading, ...(filtered ? [] : input.sources), input.results]));
 }

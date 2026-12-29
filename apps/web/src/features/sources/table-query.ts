@@ -92,3 +92,21 @@ export function findTable<T extends { schema: string; name: string }>(tables: re
   if (!id) return undefined;
   return tables.find((table) => tableId(table) === id) ?? tables.find((table) => table.name === id);
 }
+
+// A row ----------------------------------------------------------------------------------------
+
+/**
+ * What a row is called: its table and its key, "contacts 4821". Where the table has no single key, or this
+ * person sees it masked, it goes by its place: "Row 14 of contacts". `place` counts from 1, over all pages.
+ */
+export function rowName(table: Pick<SchemaTable, "name" | "columns">, columns: readonly QueryColumn[], row: readonly unknown[], place: number): { name: string; key: string | null } {
+  const keys = table.columns.filter((column) => column.primaryKey);
+  const at = keys.length === 1 && keys[0]!.access === "visible" ? columns.findIndex((column) => column.name === keys[0]!.name && !column.masked) : -1;
+  const key = at === -1 ? null : cellText(row[at]);
+  return key ? { name: `${table.name} ${key}`, key } : { name: `Row ${count(place)} of ${table.name}`, key: null };
+}
+
+/** A row as lines, "company: Morrow & Co", for a question about one that has no key to find it by. Only what the person sees of it. */
+export function rowText(columns: readonly QueryColumn[], row: readonly unknown[]): string {
+  return columns.map((column, index) => `${column.name ?? "?column?"}: ${cellText(row[index]) ?? "null"}`).join("\n");
+}

@@ -1,387 +1,345 @@
-import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@otterflo/ui/components/alert-dialog";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
-import { ShortcutScope } from "@otterflo/ui/components/kbd";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
+import { FactList } from "@otterflo/ui/components/fact-list";
+import { PageBody, ThingHead } from "@otterflo/ui/components/page-body";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import {
-  ArrowLeft01Icon,
-  Calendar03Icon,
-  FlashIcon,
-  HugeiconsIcon,
-  LockIcon,
-  AgentSparkleIcon,
-  MoreHorizontalIcon,
-  Unlink03Icon,
-  UserIcon,
-  UserMultipleIcon,
-  type IconSvgElement,
-} from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
+import { usePageAbout } from "@/features/chats/beside/about";
+import { DidNotLoad, ToolPage } from "@/features/tools/tool-page";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { failureText } from "@/lib/http/failure-text";
 import { isApiError } from "@/lib/http/errors";
 import { at, idFromSlug } from "@/lib/links";
-import { WindowDragRow } from "@/shell/window-chrome";
-import { firstName, plural } from "@/features/chats/format";
-import { startNewChatWith } from "@/features/chats/new-chat-text";
-import { RenameAccountDialog } from "./account-name";
-import { SharingPicker } from "./sharing-picker";
-import { accountQuery, catalogQuery, pluginsApi, useDisconnectAccount, useUpdateAccount } from "./api";
-import { ConnectDialog, type ConnectStart } from "./connect-dialog";
+import { usePageKey } from "@/lib/page-keys";
+import { useView } from "@/lib/theme/view";
+import { dayTitle } from "@/lib/time";
+import { useNow } from "@/lib/use-now";
+import { accountPatch, type RuleChange } from "./abilities";
+import { ChangedTime, RulesChangeHead, useAccountHistory } from "./account-history";
+import { AccountMenu, AnotherAccountItems, useAccountActs, type AccountActs, type AnotherAccount } from "./account-menu";
+import { accountQuery, useSaveAccount, useSetPolicyApp } from "./api";
+import { connectedBy, unsaid } from "./connected";
+import { appFacts } from "./discover/app-facts";
+import { Fold, MissingPlugin, Notice } from "./discover/page-bits";
+import { WorkspacePolicyPanel } from "./discover/policy-panel";
 import { discoverAt } from "./discover/routes";
-import { cantSeeLine, disconnectLine, providerLine, reconnectBlock, usedByLine } from "./format";
-import { openBlankTab } from "./hand-off";
-import { verdict } from "./imap";
-import { StatusWord } from "./plugin-bits";
-import { LatelyList, PluginBody, StartRoutine, type PluginFact } from "./plugin-page";
+import { cantSeeLine, providerLine } from "./format";
+import { LatelySection } from "./lately-section";
+import { MoreToConnect } from "./more-to-connect";
 import { ProviderTile } from "./provider-tile";
+import { rulesKey, undoRules } from "./rule-changes";
+import { AccountRules } from "./rules-card";
+import { isForEveryone } from "./sharing";
+import { UsedByPicker } from "./sharing-picker";
+import { RoutineStarts, useRoutineIdeas } from "./start-routines";
 import { startersFor } from "./starters";
-import { UsedByList } from "./used-by";
-import type { Account } from "./types";
+import type { Account, AppPage, Plugin } from "./types";
+import { UsedByList, useUsedByChoices } from "./used-by";
 
 /*
- * An app account's page in the Plugins activity (W142b, W122; contracts/plugins.md, "A plugin's
- * page"): who it is and whose, Use in a chat; what it can do as reads, changes and triggers, one
- * rule per group; Lately and the starter routines of its triggers; then who can use it and
- * Disconnect, which says how many routines pause (default 8).
+ * An app's account: what agents may do with it, what they did with it lately, who can use it, and folded
+ * away under that the rest there is to know. Its place is its app's page, with `?account=`.
  */
 
-/** A centered column for plugin setup before the account is connected. */
-export function PluginColumn({ children }: { children: ReactNode }) {
-  return (
-    <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <WindowDragRow className="border-b border-border" />
-      <PluginBody>{children}</PluginBody>
-    </ShortcutScope>
-  );
-}
-
-/** "‹ Plugins", above a plugin form. */
-export function BackToPlugins() {
-  return (
-    <Link
-      {...at.plugins()}
-      search={{}}
-      className="flex h-4.5 w-fit items-center gap-1.5 pl-0.5 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
-    >
-      <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-      Plugins
-    </Link>
-  );
-}
-
-/**
- * An account's address (`/plugins/accounts/{handle}-{id}`): the account opens on its app's page,
- * picked there, with everything its own page had (2026-12-19). Old links, the side panel's rows
- * and agents' links keep working.
- */
+/** An account's own address, `/plugins/accounts/{name}-{id}`, which people and agents hand out. It leads to the app's page. */
 export function AccountPage() {
   const params = useParams({ strict: false }) as { account?: string };
   const navigate = useNavigate();
   const accountId = idFromSlug(params.account) ?? "";
   const account = useQuery({ ...accountQuery(accountId), enabled: Boolean(accountId) });
-  const provider = account.data?.provider ?? null;
+  const provider = account.data?.provider;
   useEffect(() => {
-    if (!provider) return;
-    void navigate({ ...discoverAt.app(provider), search: { account: accountId }, replace: true });
+    if (provider) void navigate({ ...discoverAt.app(provider), search: { account: accountId }, replace: true });
   }, [provider, accountId]);
 
-  if (!accountId || account.isError) {
-    const gone = !accountId || isApiError(account.error, "not_found");
-    return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 bg-background pb-16 text-center">
-        <h1 className="text-md font-semibold">{gone ? "This account isn’t here" : "Can’t open this account"}</h1>
-        <p className="max-w-96 text-xs text-muted-foreground">
-          {gone ? "It was disconnected, or it isn’t one you can see." : account.error instanceof Error ? account.error.message : null}
-        </p>
-        {gone ? (
-          <Link {...at.plugins()} search={{}} className="text-xs text-link hover:underline">
-            Back to Plugins
-          </Link>
-        ) : (
-          <Button variant="outline" size="sm" onClick={() => void account.refetch()}>
-            Try again
-          </Button>
-        )}
-      </div>
-    );
-  }
-  return <PluginPageSkeleton />;
+  if (!accountId || isApiError(account.error, "not_found")) return <MissingPlugin />;
+  if (account.isError) return <AccountDidNotLoad error={account.error} onRetry={() => void account.refetch()} />;
+  return <AccountLoading />;
 }
 
-/** The words a new chat starts with (Q6): the account by its name, which the agent picks it by. */
-export function inChatText(account: Pick<Account, "name" | "handle" | "providerName">): string {
-  return `Use ${account.name} (${account.providerName} · ${account.handle}) to `;
+type Tile = Pick<Plugin, "provider" | "providerName" | "group">;
+
+const tileOf = ({ provider, providerName, group }: Tile) => ({ provider, name: providerName, group });
+
+/** Its name and its logo are known from the list before it is read. */
+export function AccountLoading({ plugin }: { plugin?: Tile & Pick<Plugin, "name"> }) {
+  return (
+    <ToolPage places={plugin ? [{ icon: <ProviderTile {...tileOf(plugin)} size={16} />, label: plugin.name }] : []}>
+      <PageBody aria-busy="true" aria-label="Loading the account">
+        {plugin ? (
+          <ThingHead picture={<ProviderTile {...tileOf(plugin)} size={56} />} name={plugin.name}>
+            <Skeleton className="my-1 h-2.5 w-36" />
+          </ThingHead>
+        ) : (
+          <div className="flex items-center gap-4">
+            <Skeleton className="size-14 rounded-2xl" />
+            <span className="flex flex-col gap-3">
+              <Skeleton className="h-4 w-48" />
+              <Skeleton className="h-2.5 w-36" />
+            </span>
+          </div>
+        )}
+        <Skeleton className="mt-8 mb-3 h-3.5 w-40" />
+        {[180, 220, 150, 240, 190].map((width) => (
+          <div key={width} className="flex h-11 items-center justify-between gap-3 px-5">
+            <Skeleton className="h-2.5" style={{ width }} />
+            <Skeleton className="h-2.5 w-24" />
+          </div>
+        ))}
+      </PageBody>
+    </ToolPage>
+  );
+}
+
+export function AccountDidNotLoad({ plugin, error, onRetry }: { plugin?: Tile & Pick<Plugin, "name">; error: unknown; onRetry: () => void }) {
+  return (
+    <ToolPage places={plugin ? [{ icon: <ProviderTile {...tileOf(plugin)} size={16} />, label: plugin.name }] : []}>
+      <DidNotLoad icon={plugin ? <ProviderTile {...tileOf(plugin)} size={48} /> : null} title="Can’t open this account" error={error} onRetry={onRetry} />
+    </ToolPage>
+  );
 }
 
 /**
- * A connected account on its app's page (2026-12-19; W142b, W122 before): its name, status and
- * facts, who can use it (P20's picker), Use in a chat and its menu (Rename, Reconnect or Test again, Disconnect); then `rules`,
- * the page's What agents can do for it; its triggers; Lately and starter routines; who can use it
- * and Disconnect.
+ * The chat beside the page is about the account, from when its name is known. A new one works in the first
+ * team folder that uses it and that this person is in, or in none where everyone uses it.
  */
-export function AccountSections({ account, rules }: { account: Account; rules: ReactNode }) {
-  const navigate = useNavigate();
-  const { workspace, me } = useActiveWorkspace();
-  const update = useUpdateAccount(workspace.id);
-  const [reconnecting, setReconnecting] = useState<ConnectStart | null>(null);
-  const [disconnecting, setDisconnecting] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const direct = account.via === "direct";
-  const catalog = useQuery({ ...catalogQuery(workspace.id), enabled: !direct && account.canManage });
-  // A provider that isn't in the catalog now (its connector removed, until it's back): no sign-in to send people to.
-  const blocked = direct ? null : reconnectBlock(account, catalog.data);
-  const triggers = account.triggers ?? [];
-  const routines = account.routinesUsing.length;
-  const owned = account.owner.kind === "person";
-  const mine = owned && account.owner.kind === "person" && account.owner.userId === me.user.id;
-  const facts: PluginFact[] = [
-    // The account at the provider, under its own name.
-    { key: "provider", icon: account.accountKind === "mailbox" ? UserIcon : FlashIcon, text: `${providerLine(account.providerName, account.accountKind)} · ${account.handle}` },
-    {
-      key: "who",
-      icon: UserMultipleIcon,
-      text: owned ? (mine ? "Only runs for you" : `Only runs for ${firstName(account.owner.kind === "person" ? account.owner.name : "")}`) : usedByLine(account.usedBy),
-    },
-    { key: "agents", icon: AgentSparkleIcon, text: "Every agent, same rules" },
-    ...(account.createdBy
-      ? [{ key: "added", icon: Calendar03Icon as IconSvgElement, text: `Added by ${account.createdBy.userId === me.user.id ? "you" : account.createdBy.name} · ${new Date(account.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` }]
-      : []),
-  ];
-  const testAgain = async () => {
-    setTesting(true);
-    try {
-      const result = await pluginsApi.test(account.id);
-      if (result.ok) toast.success("All good", { description: "Signed in, found the inbox and can send." });
-      else toast.error("A check failed", { description: verdict(result).text });
-    } catch (error) {
-      toast.error("The test didn't run", { description: error instanceof Error ? error.message : undefined });
-    } finally {
-      setTesting(false);
-    }
-  };
-  const cantSee = cantSeeLine(account.cantSee);
-  const teamIds = owned ? null : (account.usedBy ?? []).filter((entry) => entry.folder === null).map((entry) => entry.teamId);
-
-  return (
-    <div className="flex min-w-0 flex-col gap-6">
-      <section aria-label={account.name} className="flex min-w-0 flex-wrap items-center gap-3 rounded-[10px] border border-border px-4 py-3">
-        <ProviderTile provider={account.provider} name={account.providerName} group={account.group} size={28} />
-        <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <h2 title={account.name} className="min-w-0 truncate text-[15px] leading-[22px] font-semibold text-foreground">
-              {account.name}
-            </h2>
-            <AccountStatus account={account} />
-          </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
-            {facts.map((fact) => (
-              <span key={fact.key} className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                <HugeiconsIcon icon={fact.icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-                <span title={fact.text} className="truncate">{fact.text}</span>
-              </span>
-            ))}
-          </div>
-          {account.statusMessage && account.status !== "connected" ? <p className="text-xs text-warning">{account.statusMessage}</p> : null}
-          {blocked && account.canManage && account.status !== "connected" ? <p className="text-xs text-muted-foreground">{blocked}</p> : null}
-        </div>
-        <SharingPicker account={account} />
-        {account.status === "connected" ? (
-          <Button
-            variant="outline"
-            className="shrink-0"
-            onClick={() => {
-              startNewChatWith(inChatText(account));
-              void navigate(at.chats());
-            }}
-          >
-            Use in a chat
-          </Button>
-        ) : null}
-        {account.canManage ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />}>
-              <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
-              <DropdownMenuItem onClick={() => setRenaming(true)}>Rename</DropdownMenuItem>
-              {direct ? (
-                <DropdownMenuItem disabled={testing} onClick={() => void testAgain()}>
-                  Test again
-                </DropdownMenuItem>
-              ) : (
-                <DropdownMenuItem
-                  disabled={!!blocked}
-                  // The tab opens on the click; the dialog points it at the provider.
-                  onClick={() => setReconnecting({ kind: "reconnect", account, tab: openBlankTab() })}
-                >
-                  Reconnect
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onClick={() => setDisconnecting(true)}>
-                Disconnect
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-      </section>
-
-      {rules}
-
-      {triggers.length ? (
-        <section aria-label="Triggers" className="flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <HugeiconsIcon icon={FlashIcon} strokeWidth={1.8} aria-hidden className="size-3.5 shrink-0 text-foreground" />
-            <h3 className="text-xs font-semibold text-foreground">Triggers</h3>
-            <span className="text-[12px] leading-4 text-muted-foreground">
-              {plural(triggers.length, "event", "events")} that can start a routine{routines ? ` · ${plural(routines, "routine uses", "routines use")} it` : ""}
-            </span>
-          </div>
-          <ul className="flex flex-col overflow-hidden rounded-[10px] border border-border bg-background">
-            {triggers.map((trigger) => (
-              <li key={trigger.event} title={trigger.hint} className="flex h-11 shrink-0 items-center gap-3 border-b border-border px-3.5 last:border-b-0">
-                <span className="min-w-0 flex-1 truncate text-xs text-foreground">{trigger.label}</span>
-                <span className="min-w-0 max-w-[50%] truncate text-[12px] leading-4 text-muted-foreground">{trigger.hint}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-    <div className="flex min-w-0 flex-col items-stretch gap-6 @4xl:flex-row @4xl:items-start">
-      <LatelyList workspaceId={workspace.id} pluginId={account.id} viewerId={me.user.id} empty="No agent has used it yet." />
-      <StartRoutine starters={startersFor({ kind: "account", triggers })} teamIds={teamIds} accountId={account.id} />
-    </div>
-
-    <section aria-label="Connection" className="flex min-w-0 flex-col gap-3 @4xl:flex-row @4xl:items-start">
-      {account.owner.kind === "workspace" ? (
-        <div className="flex min-w-0 flex-1 basis-0 flex-col gap-2">
-          <h2 className="text-md font-semibold tracking-[-0.015em] text-foreground">Who can use it</h2>
-          <UsedByList
-            value={account.usedBy ?? []}
-            workspaceId={workspace.id}
-            canManage={account.canManage}
-            busy={update.isPending}
-            onChange={(next) =>
-              update.mutate(
-                { accountId: account.id, patch: { usedBy: next.map(({ teamId, folder }) => ({ teamId, folder })) } },
-                { onError: (error) => toast.error("Couldn't change who can use it", { description: error instanceof Error ? error.message : undefined }) },
-              )
-            }
-          />
-          {cantSee ? (
-            <p className="flex items-start gap-2 rounded-md bg-sidebar px-3 py-2.5 text-xs text-muted-foreground">
-              <HugeiconsIcon icon={LockIcon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />
-              {cantSee}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-      {account.canManage ? (
-        <div className="flex min-w-0 flex-1 basis-0 items-center gap-4 rounded-[10px] border border-border p-4 @4xl:mt-7">
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <h2 className="truncate text-sm font-semibold text-foreground">Disconnect {account.name}</h2>
-            <p className="text-xs text-muted-foreground">{disconnectLine(account)}</p>
-          </div>
-          <Button variant="outline" className="border-destructive/25 text-destructive hover:bg-destructive/8" onClick={() => setDisconnecting(true)}>
-            <HugeiconsIcon icon={Unlink03Icon} strokeWidth={1.8} data-icon="inline-start" className="size-3.5" />
-            Disconnect
-          </Button>
-        </div>
-      ) : null}
-    </section>
-      <ConnectDialog start={reconnecting} onClose={() => setReconnecting(null)} />
-      {account.canManage ? <RenameAccountDialog account={account} workspaceId={workspace.id} open={renaming} onOpenChange={setRenaming} /> : null}
-      <DisconnectConfirm account={account} open={disconnecting} onOpenChange={setDisconnecting} />
-    </div>
-  );
-}
-
-function AccountStatus({ account }: { account: Account }) {
-  if (account.status === "connected") return <StatusWord tone="success">Connected</StatusWord>;
-  if (account.status === "needs_reconnect") return <StatusWord tone="warning">Needs reconnecting</StatusWord>;
-  // Its app isn't allowed in the workspace right now ("Workspace policy"): back once it is.
-  if (account.status === "paused") return <StatusWord tone="muted">Paused · not allowed in this workspace</StatusWord>;
-  return <StatusWord tone="muted">Disconnected</StatusWord>;
-}
-
-/** The confirm says how many routines pause (W122; default 8). */
-function DisconnectConfirm({ account, open, onOpenChange }: { account: Account; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function useAccountAbout(account: Pick<Plugin, "id" | "name" | "usedBy"> | null | undefined): void {
   const { workspace } = useActiveWorkspace();
-  const navigate = useNavigate();
-  const disconnect = useDisconnectAccount(workspace.id);
-  const routines = account.routinesUsing;
+  const teams = useUsedByChoices(workspace.id).teams ?? [];
+  const usedBy = account?.usedBy ?? [];
+  const folder = isForEveryone(usedBy, teams) ? null : usedBy.map((entry) => teams.find((team) => team.id === entry.teamId && team.isMember && !entry.folder)?.rootId).find(Boolean);
+  usePageAbout(account ? { kind: "account", id: account.id, label: account.name, placeholder: `Ask about ${account.name}` } : null, folder);
+}
+
+export interface AccountViewProps {
+  account: Account;
+  /** Every account of the app that this person sees, itself with them. */
+  accounts: readonly Plugin[];
+  /** What the catalog knows of the app. The page doesn't wait for it. */
+  app: AppPage | undefined;
+  /** One more account of the app, as this person can get one. */
+  another: readonly AnotherAccount[];
+  /** Somebody's request for the app. */
+  request: ReactNode;
+  onAsk: () => void;
+}
+
+export function AccountView({ account, accounts, app, another, request, onAsk }: AccountViewProps) {
+  const { workspace, me } = useActiveWorkspace();
+  const detailed = useView() === "detailed";
+  const now = useNow(60_000);
+  const acts = useAccountActs(account);
+  const save = useSaveAccount(workspace.id, account.id);
+  const { state, change, onBack } = useAccountHistory(account);
+  const { teams } = useUsedByChoices(workspace.id);
+  const shared = account.owner.kind === "workspace";
+  const usedBy = account.usedBy ?? [];
+  const everyone = shared && isForEveryone(usedBy, teams ?? []);
+  const triggers = account.triggers ?? [];
+  const ideas = useRoutineIdeas({
+    starters: startersFor({ kind: "account", triggers }),
+    teamIds: shared && !everyone ? usedBy.filter((entry) => !entry.folder).map((entry) => entry.teamId) : null,
+    accountId: account.id,
+  });
+
+  const setRules = (changes: RuleChange[]) => {
+    if (changes.length) save.mutate(accountPatch(changes, account), { onError: (error) => toast.error("Couldn’t change the rule", { description: failureText(error, "Try again in a moment.") }) });
+  };
+  // A change of rules is shown at the rules, which are at the page's beginning.
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (change) body.current?.scrollTo({ top: 0 });
+  }, [change?.key]);
+
+  const back = change && account.canManage ? undoRules(change.rules, account) : null;
+
+  const tile = tileOf(account);
+  const by = connectedBy(account.createdBy, me.user.id);
+  const changedAt = account.changedAt;
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Disconnect {account.name}?</AlertDialogTitle>
-          <AlertDialogDescription>
-            {routines.length === 0
-              ? "Agents stop using it now. Approvals waiting on it are canceled."
-              : `Agents stop using it now. ${routines.length === 1 ? "1 routine pauses" : `${routines.length} routines pause`} (${routines
-                  .slice(0, 3)
-                  .map((routine) => routine.name)
-                  .join(", ")}${routines.length > 3 ? "…" : ""}), and their owners get an Inbox item.`}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            loading={disconnect.isPending}
-            onClick={() =>
-              disconnect.mutate(account.id, {
-                onSuccess: (answer) => {
-                  onOpenChange(false);
-                  toast.success(`${account.name} is disconnected`, {
-                    description: answer.pausedRoutines.length ? `${answer.pausedRoutines.length === 1 ? "1 routine" : `${answer.pausedRoutines.length} routines`} paused.` : undefined,
-                  });
-                  void navigate({ ...at.plugins(), search: {} });
-                },
-                onError: (error) => toast.error("Couldn't disconnect", { description: error instanceof Error ? error.message : undefined }),
-              })
-            }
-          >
-            Disconnect
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <ToolPage
+      places={[
+        {
+          icon: <ProviderTile {...tile} size={16} />,
+          label: account.name,
+          menu: accounts.length > 1 ? <AccountsMenu accounts={accounts} shownId={account.id} another={another} /> : undefined,
+        },
+      ]}
+      actions={
+        <>
+          {changedAt ? (
+            <ChangedTime
+              at={changedAt}
+              by={account.ruleChanges?.find((line) => line.at === changedAt)?.by}
+              viewerId={me.user.id}
+              open={state.open}
+              onClick={() => (state.open ? state.close() : state.show(rulesKey(changedAt)))}
+            />
+          ) : null}
+          <AccountMenu account={account} acts={acts} ideas={ideas} another={another} />
+        </>
+      }
+    >
+      <PageBody ref={body}>
+        {change ? <RulesChangeHead change={change} onBack={onBack} busy={save.isPending} onUndo={back ? () => setRules(back) : null} /> : null}
+        <ThingHead picture={<ProviderTile {...tile} size={56} />} name={account.name} action={<UsedByPicker account={account} />}>
+          {unsaid(account).map((fact) => (
+            <span key={fact}>{fact}</span>
+          ))}
+          {by ? <span>{detailed ? `${by} ${atDay(account.connectedAt ?? account.createdAt, now)}` : by}</span> : null}
+        </ThingHead>
+        <Standing account={account} acts={acts} asked={Boolean(app?.entry.requested?.mine)} onAsk={onAsk} />
+        {request ? <div className="mt-5">{request}</div> : null}
+        <div className="mt-6 flex min-w-0 flex-col gap-6">
+          <AccountRules account={account} picked={change?.at ?? null} onChange={setRules} />
+          <LatelySection pluginId={account.id} onHistory={() => state.show()} changed={Boolean(changedAt)} />
+          <MoreToConnect />
+          <div className="flex min-w-0 flex-col">
+            {shared ? (
+              <Fold label="Who can use it">
+                <WhoCanUseIt account={account} onChange={(next) => save.mutate({ usedBy: next }, { onError: (error) => toast.error("Couldn’t change who can use it", { description: failureText(error, "Try again in a moment.") }) })} />
+              </Fold>
+            ) : null}
+            {triggers.length ? (
+              <Fold label="Starts routines on">
+                <RoutineStarts events={triggers} ideas={ideas} />
+              </Fold>
+            ) : null}
+            <Fold label="Details">
+              <Details account={account} app={app} now={now} />
+            </Fold>
+            {app?.policy && workspace.role !== "member" ? (
+              <Fold label={`Your workspace’s rules for ${account.providerName}`}>
+                <WorkspacePolicyPanel workspaceId={workspace.id} workspaceName={workspace.name} appKey={account.provider} appName={account.providerName} policy={app.policy} apis={app.apis} />
+              </Fold>
+            ) : null}
+          </div>
+        </div>
+      </PageBody>
+      {acts.dialogs}
+    </ToolPage>
   );
 }
 
-export function PluginPageSkeleton() {
+/** "on December 3", "today": the day in a sentence. */
+function atDay(iso: string, now: Date): string {
+  const day = dayTitle(iso, now);
+  return day === "Today" ? "today" : `on ${day}`;
+}
+
+/** The app's other accounts, behind the name in the top row. */
+function AccountsMenu({ accounts, shownId, another }: { accounts: readonly Plugin[]; shownId: string; another: readonly AnotherAccount[] }) {
   return (
-    <div aria-busy="true" aria-label="Loading the plugin" className="flex flex-1 flex-col bg-background">
-      <WindowDragRow className="border-b border-border" />
-      <div className="flex flex-col gap-5 px-6 pt-5">
-        <div className="flex items-center gap-3.5">
-          <Skeleton className="size-9 rounded-lg" />
-          <div className="flex flex-col gap-2">
-            <Skeleton className="h-4 w-48" />
-            <Skeleton className="h-3 w-72" />
-          </div>
-        </div>
-        <div className="grid grid-cols-3 gap-3">
-          <Skeleton className="h-48 rounded-[10px]" />
-          <Skeleton className="h-48 rounded-[10px]" />
-          <Skeleton className="h-48 rounded-[10px]" />
-        </div>
-      </div>
-    </div>
+    <>
+      {accounts.map((each) => (
+        <DropdownMenuItem key={each.id} aria-current={each.id === shownId || undefined} render={<Link {...discoverAt.app(each.provider)} search={{ account: each.id }} />}>
+          <ProviderTile {...tileOf(each)} size={16} />
+          <span className="min-w-0 flex-1 truncate">{each.name}</span>
+          {each.status === "needs_reconnect" ? <span className="text-xs text-destructive">Sign in again</span> : each.status === "paused" ? <span className="text-xs text-muted-foreground">Paused</span> : null}
+          {each.id === shownId ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-hidden /> : null}
+        </DropdownMenuItem>
+      ))}
+      {another.length ? <DropdownMenuSeparator /> : null}
+      <AnotherAccountItems another={another} />
+    </>
+  );
+}
+
+/** Why agents can't use it now, and the one thing that helps. Nothing while all is well. */
+function Standing({ account, acts, asked, onAsk }: { account: Account; acts: AccountActs; asked: boolean; onAsk: () => void }) {
+  const { workspace } = useActiveWorkspace();
+  const keys = usePageKey("mod+enter");
+  const policy = useSetPolicyApp(workspace.id);
+  if (account.status === "connected") return null;
+  const paused = account.status === "paused";
+  const words = paused
+    ? `Paused: your workspace doesn’t allow ${account.providerName} right now, so agents can’t use it. Its rules stay as they are.`
+    : (account.statusMessage ?? `${account.providerName} needs somebody to sign in again before agents can use it.`);
+  const help = !paused && account.canManage ? acts.blocked : !paused ? "Ask whoever connected it, or an owner or admin, to sign in again." : null;
+  const allow = () =>
+    policy.mutate(
+      { key: account.provider, input: { allowed: true } },
+      { onError: (error) => toast.error(`Couldn’t allow ${account.providerName}`, { description: failureText(error, "Try again in a moment.") }) },
+    );
+  const action = () => {
+    if (paused && workspace.role === "member") {
+      return (
+        <Button variant="outline" size="sm" disabled={asked} onClick={onAsk}>
+          {asked ? "Asked" : "Ask for it"}
+        </Button>
+      );
+    }
+    if (paused) {
+      return (
+        <Button variant="outline" size="sm" loading={policy.isPending} onClick={allow}>
+          Allow it again
+        </Button>
+      );
+    }
+    if (!account.canManage || acts.blocked) return null;
+    return acts.direct ? (
+      <Button shortcut={keys} loading={acts.testing} onClick={acts.test}>
+        Test again
+      </Button>
+    ) : (
+      <Button shortcut={keys} onClick={acts.signInAgain}>
+        Sign in again
+      </Button>
+    );
+  };
+  return (
+    <Notice broken={!paused} action={action()}>
+      {words}
+      {help ? <span className="text-muted-foreground"> {help}</span> : null}
+    </Notice>
+  );
+}
+
+/** Its team folders, a row each, and what that means for the agents that work in them. */
+function WhoCanUseIt({ account, onChange }: { account: Account; onChange: (next: NonNullable<Account["usedBy"]>) => void }) {
+  const { workspace } = useActiveWorkspace();
+  const cantSee = cantSeeLine(account.cantSee);
+  return (
+    <>
+      <UsedByList value={account.usedBy ?? []} workspaceId={workspace.id} canManage={account.canManage} onChange={onChange} />
+      <p className="text-sm text-muted-foreground">
+        The people of these team folders use it in their chats and routines, and so do agents at work on a task there. Every agent goes by the same rules.{cantSee ? ` ${cantSee}` : null}
+      </p>
+    </>
+  );
+}
+
+function Details({ account, app, now }: { account: Account; app: AppPage | undefined; now: Date }) {
+  const { me } = useActiveWorkspace();
+  const { createdBy, routinesUsing } = account;
+  const day = atDay(account.connectedAt ?? account.createdAt, now);
+  return (
+    <FactList
+      rows={[
+        { label: "Account", value: `${providerLine(account.providerName, account.accountKind)}, ${account.handle}` },
+        { label: "Connected", value: createdBy ? `By ${createdBy.userId === me.user.id ? "you" : createdBy.name} ${day}` : day },
+        {
+          label: "Routines",
+          value: routinesUsing.length ? (
+            <>
+              {routinesUsing.map((routine, index) => (
+                <span key={routine.id}>
+                  {index ? ", " : null}
+                  <Link {...at.routine(routine)} className="rounded-sm text-link outline-none hover:underline focus-visible:underline">
+                    {routine.name}
+                  </Link>
+                </span>
+              ))}
+              <span className="text-muted-foreground">. {routinesUsing.length === 1 ? "It pauses" : "They pause"} when it is disconnected.</span>
+            </>
+          ) : null,
+        },
+        ...(app ? appFacts(app) : []),
+      ]}
+    />
   );
 }

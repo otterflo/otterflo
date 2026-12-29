@@ -2,7 +2,7 @@
 // colors and its About page (contracts/onboarding.md, "Findings"). Framework-free.
 import { normalizeHex } from './colors.js';
 import { type PageScan, resolveUrl } from './html.js';
-import type { FindingSource, LogoCandidate } from './onboarding-types.js';
+import { COMPANY_LINK_KINDS, type CompanyLink, type CompanyLinkKind, type FindingSource, type LogoCandidate } from './onboarding-types.js';
 
 const page = (scan: PageScan, signal: string): FindingSource => ({ kind: 'page', url: scan.url, signal });
 
@@ -218,3 +218,47 @@ export function aboutLink(home: PageScan): string | null {
 }
 
 const stripHash = (href: string) => href.replace(/#.*$/, '');
+
+/** What a site calls these pages, in a path of one word (`/docs`) or a host's first word (`docs.acme.example`). */
+const LINK_WORDS = new Map<string, CompanyLinkKind>([
+  ['help', 'help'],
+  ['support', 'help'],
+  ['docs', 'docs'],
+  ['changelog', 'changelog'],
+  ['whats-new', 'changelog'],
+  ['releases', 'changelog'],
+  ['blog', 'blog'],
+  ['news', 'blog'],
+  ['pricing', 'pricing'],
+  ['careers', 'careers'],
+  ['jobs', 'careers'],
+]);
+const LINK_LENGTH = 300;
+/** Letters, digits and `. _ ~ -` between single slashes: no percent codes, quotes or empty parts. */
+const PLAIN_PATH = /^(?:\/[A-Za-z0-9._~-]+)*\/?$/;
+
+/**
+ * The company's help, docs, changelog, blog, pricing and jobs pages, as its homepage links them:
+ * the first of each. People read these addresses and may hand them to an agent, so only plain https
+ * ones count, on the homepage's own site or a name under it, and a link's words are never kept.
+ * Hosts are compared as parsed, so a name that only looks like the site's, or starts with it, is
+ * another site. None when the company's `domain` leads to a page further in on somebody else's site,
+ * such as its profile on a social network: the pages there are that site's own.
+ */
+export function siteLinks(home: PageScan, domain: string): CompanyLink[] {
+  const { hostname, pathname } = new URL(home.url);
+  const site = hostname.replace(/^www\./, '');
+  if (site !== domain && !site.endsWith(`.${domain}`) && pathname !== '/') return [];
+  const found = new Map<CompanyLinkKind, string>();
+  for (const { href } of home.anchors) {
+    if (href.length > LINK_LENGTH || /[?#]/.test(href)) continue;
+    const url = new URL(href);
+    const under = url.hostname.endsWith(`.${site}`);
+    if (url.protocol !== 'https:' || url.port || url.username || url.password) continue;
+    if ((url.hostname !== site && !under) || !PLAIN_PATH.test(url.pathname)) continue;
+    const kind =
+      LINK_WORDS.get(url.pathname.replace(/^\/|\/$/g, '').toLowerCase()) ?? (under ? LINK_WORDS.get(url.hostname.slice(0, url.hostname.indexOf('.'))) : undefined);
+    if (kind && !found.has(kind)) found.set(kind, href);
+  }
+  return COMPANY_LINK_KINDS.filter((kind) => found.has(kind)).map((kind) => ({ kind, url: found.get(kind)! }));
+}

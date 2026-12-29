@@ -2,6 +2,7 @@
 // people with post_message, the final answer of a run that posted nothing, and the words runs with
 // posts are given. Framework-free.
 import { isUuid } from '../../common/lib/ids.js';
+import { pathInLine } from '../../common/lib/quoted-text.js';
 import { clipText } from '../../common/lib/safe-text.js';
 import { type RunKind, runShape } from './run-types.js';
 
@@ -121,16 +122,22 @@ export function instructionWithPosting(run: PostingRun, instruction: string): st
 /**
  * A run's instruction in parts (the run context's `instructionParts`): `text`, the run's own
  * instruction (`run.instruction`), and `notes`, Otterflo's own lines in order: the files attached
- * to its chat message, then the posting note. `instructionOf` joins them into `instruction`.
+ * to its chat message, what the message is about, then the posting note. `instructionOf` joins them
+ * into `instruction`.
  */
 export interface InstructionParts {
   text: string;
   notes: string[];
 }
 
-/** The parts of a run's instruction, with the paths of the files attached to its chat message. */
-export function instructionParts(run: PostingRun & { instruction: string }, attachedPaths: readonly string[]): InstructionParts {
-  const notes = [attachedPaths.length ? `Attached: ${attachedPaths.join(', ')}` : null, postingNote(run)];
+/**
+ * The parts of a run's instruction, with the paths of the files attached to its chat message and the
+ * lines for what it is about (chats/lib/message-about.ts), when it says: a path is written as those
+ * lines write one then.
+ */
+export function instructionParts(run: PostingRun & { instruction: string }, attachedPaths: readonly string[], about: readonly string[] = []): InstructionParts {
+  const paths = about.length ? attachedPaths.map(pathInLine) : attachedPaths;
+  const notes = [paths.length ? `Attached: ${paths.join(', ')}` : null, ...about, postingNote(run)];
   return { text: run.instruction, notes: notes.filter((note): note is string => note !== null) };
 }
 
@@ -140,4 +147,4 @@ export function instructionOf(parts: InstructionParts): string {
 }
 
 /** The built-in agent's harness, which posts from its own prompt. */
-const BUILT_IN_HARNESS = 'otterflo';
+export const BUILT_IN_HARNESS = 'otterflo';

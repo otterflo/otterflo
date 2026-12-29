@@ -1,9 +1,8 @@
 import type { IconSvgElement } from "@otterflo/ui/lib/icons";
 
 /*
- * W118's icons, drawn on the 24 grid in Hugeicons' shapes (the board's own paths), for
- * `HugeiconsIcon`. Start fresh is History's arrow around a spark; the rest are the outlines the
- * confirmation lists what stays and what goes with.
+ * The icons of Start fresh, on the 24 grid in Hugeicons' shapes, for `HugeiconsIcon`: History's arrow
+ * around a spark, and the outlines its confirmation lists what stays and what goes with.
  */
 
 const line = { stroke: "currentColor", strokeLinecap: "round", strokeLinejoin: "round" } as const;

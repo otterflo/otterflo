@@ -173,6 +173,37 @@ describe("storage client", () => {
     expect(JSON.parse(call(1).init.body as string)).toEqual({ version: 1 });
   });
 
+  it("rewinds only the version it was told about, and says which one is there otherwise", async () => {
+    const { storage, call } = setup(
+      jsonResponse(commit(4)),
+      jsonResponse({ error: { code: "conflict", message: "The file changed: the current version is 5" }, current: version(5) }, { status: 409 }),
+    );
+    expect((await storage.restore("plan", 1, { baseVersion: 3 })).version.version).toBe(4);
+    expect(JSON.parse(call(0).init.body as string)).toEqual({ version: 1, baseVersion: 3 });
+
+    const error = await storage.restore("plan", 1, { baseVersion: 4 }).catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(ConflictError);
+    expect((error as ConflictError).current.version).toBe(5);
+  });
+
+  it("brings back a deleted node, under the name it has now", async () => {
+    const { storage, call } = setup(jsonResponse(node({ id: "plan", name: "plan 2.md", version: 3 }), { status: 201 }));
+    const back = await storage.undelete("plan");
+    expect(back).toMatchObject({ id: "plan", name: "plan 2.md", version: 3 });
+    expect(call().url).toBe("http://localhost:4303/v1/nodes/plan/undelete");
+    expect(call().init.method).toBe("POST");
+    expect(call().init.body).toBeUndefined();
+  });
+
+  it("says why something can't come back", async () => {
+    const refusal = (status: number, code: string) => jsonResponse({ error: { code, message: code } }, { status });
+    const { storage } = setup(refusal(409, "parent_gone"), refusal(404, "not_found"));
+    const gone = await storage.undelete("plan").catch((thrown: unknown) => thrown);
+    expect(gone).not.toBeInstanceOf(ConflictError);
+    expect(isApiError(gone, "parent_gone")).toBe(true);
+    await expect(storage.undelete("plan")).rejects.toMatchObject({ status: 404, code: "not_found", service: "storage" });
+  });
+
   it("explains errors without a JSON body, and unreachable services", async () => {
     const { storage, fetch } = setup(new Response("Bad gateway", { status: 502, statusText: "Bad Gateway" }));
     await expect(storage.getNode("x")).rejects.toMatchObject({ status: 502, code: "server_error" });

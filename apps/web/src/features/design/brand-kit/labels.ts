@@ -54,6 +54,26 @@ export function isDarkColor(value: string): boolean {
   return hex ? hsl(hex).l <= 0.15 : false;
 }
 
+/** How bright a color looks, from its red, green and blue (0 to 255): 0 is black, 1 is white. */
+export function luminance(red: number, green: number, blue: number): number {
+  const [r, g, b] = [red, green, blue].map((value) => {
+    const channel = value / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** The same for a color as it is written; null for one the app can't read. */
+export function luminanceOf(value: string): number | null {
+  const hex = normalizeColor(value);
+  if (!hex) return null;
+  const [r, g, b] = [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)) as [number, number, number];
+  return luminance(r, g, b);
+}
+
+/** Whether dark letters read better on a color than white ones: on yellow and on a pale gray, not on a mid blue. */
+export const takesDarkText = (value: string): boolean => (luminanceOf(value) ?? 0) > 0.4;
+
 /** The radius past which a corner is fully round. */
 export const FULL_RADIUS = 999;
 

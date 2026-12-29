@@ -1,6 +1,7 @@
 import { Button } from "@otterflo/ui/components/button";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@otterflo/ui/components/dropdown-menu";
-import { CloudIcon, HugeiconsIcon, InformationCircleIcon, LaptopIcon, Moon02Icon, Shield01Icon, UserIcon } from "@otterflo/ui/lib/icons";
+import { CloudIcon, HugeiconsIcon, InformationCircleIcon, Moon02Icon, Shield01Icon, UserIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { asleepText, macAccountLine, macAccountOf, onMacText, type MacWait } from "./macs";
 import type { RunnerPresence, Where } from "./types";
@@ -18,16 +19,16 @@ import type { WhereOption } from "./where";
 export const showsRunsOn = (options: readonly WhereOption[]) =>
   options.some((option) => option.kind === "mac") && !options.some((option) => option.kind === "runner");
 
-/** The laptop, with the Mac's state on its corner: green while it's online, gray while it's away. */
+/** The computer, with the Mac's state on its corner: green while it's online, gray while it's away. */
 function MacMark({ presence, size = 15, dot = true }: { presence: RunnerPresence | null; size?: number; dot?: boolean }) {
   return (
     <span aria-hidden className="relative flex shrink-0">
-      <HugeiconsIcon icon={LaptopIcon} strokeWidth={1.75} style={{ width: size, height: size }} />
+      <ColorIcon name="computer" size={size} />
       {dot && presence && presence !== "never" ? (
         <span
           className={cn(
             "absolute -right-0.5 -bottom-0.5 size-[7px] rounded-full border-[1.5px]",
-            presence === "online" ? "border-background bg-success" : "border-muted bg-muted-foreground/60",
+            presence === "online" ? "border-background bg-success" : "border-muted bg-line-number",
           )}
         />
       ) : null}
@@ -52,7 +53,7 @@ function SegmentLabel({ option, compact }: { option: WhereOption; compact: boole
 const segmentClass = (selected: boolean, off: boolean) =>
   cn(
     "relative flex min-w-0 flex-1 basis-0 items-center justify-center gap-1.5 rounded-sm px-2 outline-none transition-colors",
-    selected ? "bg-background font-medium text-foreground shadow-segment" : "text-muted-foreground",
+    selected ? "bg-segment text-foreground shadow-segment" : "text-muted-foreground",
     off ? "cursor-not-allowed opacity-55" : !selected && "hover:text-foreground focus-visible:text-foreground",
   );
 
@@ -97,7 +98,7 @@ export function RunsOnMenuGroup({
         <DropdownMenuRadioGroup
           value={value}
           onValueChange={(next) => onChange(next as Where)}
-          className="flex gap-0.5 rounded-md bg-muted p-[3px]"
+          className="flex gap-0.5 rounded-md bg-subtle p-[3px]"
           aria-label="Runs on"
         >
           {options.map((option) => (
@@ -110,7 +111,7 @@ export function RunsOnMenuGroup({
               className={cn(
                 "h-[30px] pr-2 pl-2 text-sm data-disabled:opacity-55 [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden",
                 segmentClass(option.where === value, Boolean(option.reason)),
-                option.where === value ? "data-highlighted:bg-background" : "data-highlighted:bg-transparent data-highlighted:text-foreground",
+                option.where === value ? "data-highlighted:bg-segment" : "data-highlighted:bg-transparent data-highlighted:text-foreground",
               )}
             >
               <SegmentLabel option={option} compact={false} />
@@ -138,7 +139,7 @@ export function RunsOnRow({
   return (
     <div className="flex flex-col gap-2.5 py-1">
       <div className="flex items-center gap-2">
-        <span className={cn("shrink-0 text-sm text-foreground/80", labelClassName)}>Runs on</span>
+        <span className={cn("shrink-0 text-sm text-foreground", labelClassName)}>Runs on</span>
         <div role="radiogroup" aria-label="Runs on" className="flex min-w-0 flex-1 gap-0.5 rounded-md bg-muted p-[3px]">
           {options.map((option) => {
             const selected = option.where === value;
@@ -161,7 +162,7 @@ export function RunsOnRow({
         </div>
       </div>
       {options.some((option) => option.where === value && option.kind === "mac") ? (
-        <p className="flex items-start gap-1.5 rounded-sm bg-sidebar p-2 text-xs text-muted-foreground">
+        <p className="flex items-start gap-1.5 rounded-sm bg-muted p-2 text-xs text-muted-foreground">
           <HugeiconsIcon icon={Shield01Icon} strokeWidth={2} aria-hidden className="mt-0.5 size-[13px] shrink-0" />
           <span>Only you can send work to your computer. It uses the same rules and approvals as the cloud.</span>
         </p>
@@ -176,14 +177,14 @@ export function RunsOnRow({
 export function MacChip({ name, className }: { name: string; className?: string }) {
   return (
     <span className={cn("inline-flex h-[22px] shrink-0 items-center gap-[5px] rounded-[5px] border border-border px-[7px] text-xs text-foreground", className)}>
-      <HugeiconsIcon icon={LaptopIcon} strokeWidth={2} aria-hidden className="size-3" />
+      <ColorIcon name="computer" size={12} />
       {onMacText(name)}
     </span>
   );
 }
 
 /**
- * A run waiting for its person's Mac (W119, "If it went to sleep mid-run"): the laptop tile,
+ * A run waiting for its person's Mac (W119, "If it went to sleep mid-run"): the computer's tile,
  * "Waiting for Alex's Mac", where it stopped, and, for its own person when the cloud can run it,
  * "Finish in Otterflo cloud" and "Wait" with what the cloud costs.
  */
@@ -207,10 +208,10 @@ export function MacWaitCard({
   className?: string;
 }) {
   return (
-    <div role="status" className={cn("flex flex-col gap-3 rounded-xl border border-border bg-background p-3.5", className)}>
+    <div role="status" className={cn("flex flex-col gap-3 rounded-xl border border-line-raised bg-card p-3.5", className)}>
       <div className="flex items-start gap-2.5">
         <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-muted text-foreground">
-          <HugeiconsIcon icon={LaptopIcon} strokeWidth={1.6} className="size-4" />
+          <ColorIcon name="computer" />
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
           <span className="truncate text-sm font-semibold text-foreground">{wait.title}</span>

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
-import { Tree, TreeAgentDot, TreeAgentWorking, TreeRow } from "@otterflo/ui/components/tree";
+import { Tree, TreeAgentWorking, TreeRow } from "@otterflo/ui/components/tree";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isStringArray, useStoredState } from "@/lib/local-storage";
@@ -12,9 +12,7 @@ import { displayName, fileRole } from "@/features/files/display-name";
 import { FilePage } from "@/features/files/editor/file-page";
 import { ItemIcon, iconNodeId } from "@/features/icons";
 import { NodeIcon } from "@/features/files/node-icon";
-import { useFilesState } from "@/features/files/files-store";
 import { useOpenItem } from "@/shell/use-open-item";
-import { showsAgentEdit } from "@/features/files/review";
 import { folderLabel } from "./format";
 import type { Project, TaskSummary } from "./types";
 
@@ -61,7 +59,6 @@ export function ProjectFiles({
 }) {
   const { workspace } = useActiveWorkspace();
   const tree = useTreeState();
-  const files = useFilesState(workspace.id);
   const agents = useAgentActivity();
   const opener = useOpenItem();
   const folder = nodeAtPath(tree, project.path);
@@ -147,8 +144,6 @@ export function ProjectFiles({
                 trailing={
                   agents.nodes.has(node.id) ? (
                     <TreeAgentWorking />
-                  ) : showsAgentEdit(node, files.kept[node.id] ?? null) ? (
-                    <TreeAgentDot />
                   ) : node.kind === "folder" && childCount > 0 ? (
                     <span className="text-xs font-normal text-muted-foreground tabular-nums">{childCount}</span>
                   ) : null

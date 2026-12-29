@@ -1,566 +1,310 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { KeyTooltip } from "@otterflo/ui/components/tooltip";
-import { FieldError } from "@otterflo/ui/components/field";
-import { Input } from "@otterflo/ui/components/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
-import { Spinner } from "@otterflo/ui/components/spinner";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
-import {
-  ArrowRight02Icon,
-  Briefcase01Icon,
-  Building03Icon,
-  Cancel01Icon,
-  Database01Icon,
-  Globe02Icon,
-  HugeiconsIcon,
-  Image01Icon,
-  PaintBoardIcon,
-  PencilEdit02Icon,
-  Tick02Icon,
-  TextAlignLeftIcon,
-  TextIcon,
-  Upload01Icon,
-  type IconSvgElement,
-} from "@otterflo/ui/lib/icons";
+import { ShortcutScope } from "@otterflo/ui/components/kbd";
+import { toast } from "@otterflo/ui/components/sonner";
 import { isEditableTarget, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
-import { BrandAvatar, normalizeHex } from "./brand";
-import { BUSINESS_TYPES, businessTypeLabel, teamsFor } from "./business-types";
-import { logoFileProblem, logoFromFile } from "./company";
-import { websiteDomain, websiteProblem } from "./email";
-import {
-  confirmLabel,
-  editFinding,
-  isEdited,
-  isRemoved,
-  removeFinding,
-  revertEdit,
-  shownValue,
-  undoLastRemove,
-  undoRemove,
-  type FindingsDraft,
-} from "./findings";
-import { DashedArrow, HeadingChip, SourceChip, StepFooter, StepHeading } from "./frame";
-import { lookupSummary, pagePath } from "./lookup";
-import { LookupChecklist } from "./lookup-checklist";
-import type { BusinessType, Finding, FindingKind, FindingSource, FindingValue, Lookup } from "./types";
+import { GuestFrame, SHEET, SHEET_PADDING, SheetHead, type GuestFrameProps } from "@/features/auth/guest-frame";
+import { invitationsQuery } from "@/features/settings/api";
+import { OnboardingAddressField, slugBlocks, slugBlockText, slugToSend, suggestedSlug } from "@/features/workspaces/onboarding-address";
+import { useSlugCheck } from "@/features/workspaces/slug-check";
+import { meQuery, queryKeys, teamsQuery } from "@/lib/api/queries";
+import { isApiError } from "@/lib/http/errors";
+import { failureText } from "@/lib/http/failure-text";
+import { onboardingApi, peopleQuery, suggestedTeamsQuery } from "./api";
+import { blankCompanyInput, changesOver, companyChange, companyInput, findingsFromCompany, logoFromFile, plainNameProblem } from "./company";
+import { CompanyParts, CompanyPartsWaiting } from "./company-parts";
+import { EMPTY_COMPANY, useDraft } from "./draft";
+import { keptFindings, removeFinding, setValue, undoLastRemove, undoRemove, valueOf, type FindingsDraft } from "./findings";
+import { readsFirst } from "./lookup";
+import { oneTabAtATime } from "./one-tab";
+import { writePendingSignUp } from "./pending-signup";
+import { SetupFoot, useFocusBack } from "./setup-parts";
+import { companyScreen } from "./steps";
+import type { FindingKind, FindingValue, OnboardingResume, OnboardingState } from "./types";
+import { useCompanyLookup } from "./use-company-lookup";
+import { WebsiteField, WebsiteNote, WebsiteRead } from "./website-field";
 
-const CARDS: Record<FindingKind, { label: string; icon: IconSvgElement; wide: boolean }> = {
-  name: { label: "Name", icon: TextIcon, wide: false },
-  logo: { label: "Logo", icon: Image01Icon, wide: false },
-  colors: { label: "Brand colors", icon: PaintBoardIcon, wide: false },
-  business_type: { label: "Business type", icon: Briefcase01Icon, wide: false },
-  description: { label: "What you do", icon: TextAlignLeftIcon, wide: true },
-  enrichment: { label: "Size and place", icon: Building03Icon, wide: true },
-};
+const REMOVED: Partial<Record<FindingKind, string>> = { logo: "Logo removed", colors: "Color removed", enrichment: "Size and place removed" };
 
 /**
- * W55, "We set up Acme": each finding as a card with where it came from. The person edits or
- * removes any of them (Undo, or ⌘Z, brings one back) before confirming; nothing is applied until
- * then. "Start blank" leaves the findings for the plain form.
+ * The first step: the company's website and what it says about the company, to change and to confirm.
+ * Without a website, or when it can't be read, the same sheet is filled in by hand.
+ *
+ * Confirming makes the workspace. Coming back to it shows the company as it was confirmed, and only
+ * what changes then is sent.
  */
 export function CompanyStep({
-  lookup,
-  findings,
-  draft,
-  onDraftChange,
-  onConfirm,
-  onStartBlank,
-  onOtherWebsite,
-  busy,
-  error,
-  address,
-  addressBlocked = false,
+  person,
+  resume,
+  another = false,
+  plain = false,
+  onDone,
+  onElsewhere,
+  back,
+  above,
 }: {
-  /** The workspace's address field (W91c). */
-  address?: ReactNode;
-  addressBlocked?: boolean;
-  lookup: Lookup;
-  findings: readonly Finding[];
-  draft: FindingsDraft;
-  onDraftChange: (draft: FindingsDraft) => void;
-  onConfirm: () => void;
-  onStartBlank: () => void;
-  onOtherWebsite: (website: string) => Promise<void>;
-  busy: boolean;
-  error: string | null;
+  person: { id: string; name: string; email: string };
+  /** What the server knows of this person's setup. */
+  resume: OnboardingResume;
+  /** One more company, for somebody who has a workspace already: it starts from nothing. */
+  another?: boolean;
+  /** They said before that there is no website. */
+  plain?: boolean;
+  /** The company is confirmed: its folders come next. */
+  onDone: (state: OnboardingState) => void;
+  /** Its setup was finished in another tab: there is nothing left to do here but open it. */
+  onElsewhere: (workspaceId: string) => void;
+  back?: GuestFrameProps["back"];
+  /** Over the sheet. */
+  above?: ReactNode;
 }) {
-  const ready = lookup.status === "done" && lookup.findings !== null;
-  const [otherSite, setOtherSite] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  // The workspace, once it is made and this step is still open.
+  const [made, setMade] = useState<OnboardingState | null>(null);
+  const state = made ?? (another ? null : resume.onboarding);
+  const empty = useMemo(() => (plain ? { ...EMPTY_COMPANY, blank: true } : EMPTY_COMPANY), [plain]);
+  const [draft, change, forget] = useDraft(`${person.id}.${state?.workspaceId ?? (another ? "another" : "first")}`, empty);
+  const verified = resume.person.emailVerified;
+  const website = useCompanyLookup({ on: !state, known: another ? null : resume.lookup, verified, email: another ? null : person.email, draft, change });
+  const { lookup, ready, reading } = website;
 
-  // ⌘Z brings back the finding removed last, unless the person is typing.
+  // What was found, and what the person made of it -------------------------------------------------
+  const findings = useMemo(() => (state ? findingsFromCompany(state.company) : website.findings), [state, website.findings]);
+  const which = !state && (draft.blank || draft.mine) ? "own" : "found";
+  const edits = draft[which];
+  const edit = (next: (edits: FindingsDraft) => FindingsDraft) => change((last) => ({ [which]: next(last[which]) }));
+  const kept = keptFindings(findings, edits);
+  const name = valueOf(kept, "name");
+  const named = Boolean(name?.name.trim());
+
+  const screen = state ? "parts" : SCREENS[companyScreen(lookup, { plain: draft.blank || draft.mine, verified })];
+  const view = screen === "ask" && website.starting ? "waiting" : screen;
+
+  // The workspace's address --------------------------------------------------------------------------
+  const newSlug = draft.slug !== null && draft.slug !== state?.company.slug;
+  const shortName = name?.shortName.trim() || name?.name.trim() || "";
+  const slug = draft.slug ?? state?.company.slug ?? (named ? suggestedSlug(another ? "" : person.email, shortName) : "");
+  const address = { slug, edited: newSlug };
+  const check = useSlugCheck(slug, { current: state?.company.slug, workspaceId: state?.workspaceId });
+  const blocked = slugBlocks(address, check);
+
+  // Fields -------------------------------------------------------------------------------------------
+  const siteField = useRef<HTMLInputElement>(null);
+  const nameField = useRef<HTMLInputElement>(null);
+  const lineField = useRef<HTMLInputElement>(null);
+  const [nameLeft, setNameLeft] = useState(false);
+  // Whoever began by hand keeps the name's field: it must not go away under them when the website's name comes.
+  const known = which === "found" && findings.some((finding) => finding.kind === "name");
+  // The first thing to type in, when nobody is typing anywhere. On a phone the keyboard would hide the rest.
+  useEffect(() => {
+    if (view === "waiting" || document.activeElement !== document.body || window.matchMedia("(pointer: coarse)").matches) return;
+    const field = (view === "ask" ? siteField : known ? lineField : nameField).current;
+    field?.focus({ preventScroll: true });
+    field?.setSelectionRange(field.value.length, field.value.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when the page changes, not when a name comes
+  }, [view]);
+
+  // Taken away, and back again -----------------------------------------------------------------------
+  const undos = useRef<Array<() => void>>([]);
+  function takeAway(kind: FindingKind, left?: FindingValue) {
+    const before = valueOf(kept, kind);
+    if (!before) return;
+    edit((last) => (left ? setValue(last, findings, left) : removeFinding(last, kind)));
+    const undo = () => {
+      undos.current = undos.current.filter((other) => other !== undo);
+      change((last) => ({ [which]: left ? setValue(last[which], findings, before) : undoRemove(last[which], kind) }));
+    };
+    undos.current.push(undo);
+    toast(REMOVED[kind] ?? "Removed", { action: { label: "Undo", onClick: undo } });
+  }
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isEditableTarget(event.target) || !matchesShortcut(event, "mod+z") || draft.removed.length === 0) return;
+      if (event.defaultPrevented || isEditableTarget(event.target) || !matchesShortcut(event, "mod+z")) return;
+      const undo = undos.current.at(-1);
+      if (!undo && edits.removed.length === 0) return;
       event.preventDefault();
-      onDraftChange(undoLastRemove(draft));
+      if (undo) undo();
+      else edit(undoLastRemove);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [draft, onDraftChange]);
+  });
 
-  const domain = lookup.domain ?? "your site";
-  const name = findings.find((finding) => finding.kind === "name");
-  const shortName = name && !isRemoved(draft, "name") ? (shownValue(draft, name) as Extract<FindingValue, { kind: "name" }>).shortName : null;
-  const logo = findings.find((finding) => finding.kind === "logo");
-  const logoUrl = logo && !isRemoved(draft, "logo") ? (shownValue(draft, logo) as Extract<FindingValue, { kind: "logo" }>).previewUrl : null;
-  const colors = findings.find((finding) => finding.kind === "colors");
-  const accent = colors && !isRemoved(draft, "colors") ? (shownValue(draft, colors) as Extract<FindingValue, { kind: "colors" }>).accent : null;
-  const descriptionPages = lookup.findings?.pages.map((page) => pagePath(page.url)) ?? [];
+  // Without a website, or back to what it said ---------------------------------------------------------
+  function toggle(blank: boolean) {
+    website.dismiss();
+    change({ blank, website: null });
+    // The field that is left takes the focus with it.
+    requestAnimationFrame(() => (blank ? nameField : lineField).current?.focus({ preventScroll: true }));
+  }
 
-  return (
-    <>
-      <StepHeading
-        title={ready && shortName ? `We set up ${shortName}` : `Reading ${domain}`}
-        subtitle={ready ? `From ${domain}. Edit or remove anything before you confirm.` : "What it finds shows here in a moment."}
-        chip={
-          ready ? (
-            <HeadingChip icon={Tick02Icon} iconClassName="text-success">
-              {lookupSummary(lookup)}
-            </HeadingChip>
-          ) : (
-            <span className="flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-agent-tint px-2 text-xs text-agent-foreground">
-              <Spinner className="size-3" />
-              {lookupSummary(lookup)}
-            </span>
-          )
-        }
-      />
-
-      {ready ? (
-        <div className="flex flex-wrap gap-3">
-          {findings.map((finding) => (
-            <FindingCard
-              key={finding.kind}
-              finding={finding}
-              draft={draft}
-              brand={{ name: shortName ?? domain, logoUrl, accent }}
-              pages={descriptionPages}
-              onEdit={(value) => onDraftChange(editFinding(draft, finding, value))}
-              onRemove={() => onDraftChange(removeFinding(draft, finding.kind))}
-              onUndo={() => onDraftChange(isRemoved(draft, finding.kind) ? undoRemove(draft, finding.kind) : revertEdit(draft, finding.kind))}
-            />
-          ))}
-        </div>
-      ) : (
-        <LookupChecklist lookup={lookup} domain={domain} />
-      )}
-
-      {ready && address ? (
-        <div className="flex items-center gap-4 rounded-xl border border-border px-3.5 py-3 max-sm:flex-col max-sm:items-stretch max-sm:gap-2">
-          <label htmlFor="workspace-address" className="w-30 shrink-0 text-sm font-medium">
-            Address
-          </label>
-          {address}
-        </div>
-      ) : null}
-
-      {otherSite !== null ? (
-        <OtherWebsite
-          value={otherSite}
-          onChange={setOtherSite}
-          onCancel={() => setOtherSite(null)}
-          onSubmit={async (website) => {
-            await onOtherWebsite(website);
-            setOtherSite(null);
-          }}
-        />
-      ) : null}
-
-      {error ? <p className="text-xs text-destructive">{error}</p> : null}
-
-      <StepFooter
-        icon={Globe02Icon}
-        note={
-          <>
-            Wrong company?
-            <button type="button" onClick={() => setOtherSite("")} className="font-medium text-link outline-none hover:underline focus-visible:underline">
-              Use another website
-            </button>
-          </>
-        }
-      >
-        <Button variant="ghost" size="lg" shortcut="escape" disabled={busy} onClick={onStartBlank}>
-          Start blank
-        </Button>
-        <Button size="lg" shortcut="mod+enter" disabled={!ready || addressBlocked} loading={busy} onClick={onConfirm}>
-          {confirmLabel(findings, draft)}
-        </Button>
-      </StepFooter>
-    </>
-  );
-}
-
-function OtherWebsite({
-  value,
-  onChange,
-  onCancel,
-  onSubmit,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  onCancel: () => void;
-  onSubmit: (website: string) => Promise<void>;
-}) {
-  const [problem, setProblem] = useState<string | null>(null);
+  // Continue -------------------------------------------------------------------------------------------
   const [busy, setBusy] = useState(false);
-  return (
-    <form
-      noValidate
-      className="flex flex-col gap-1.5 rounded-xl border border-border p-3"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const issue = websiteProblem(value);
-        if (issue) return setProblem(issue);
-        setBusy(true);
-        void onSubmit(websiteDomain(value)!)
-          .catch((error: unknown) => setProblem(error instanceof Error ? error.message : "Couldn't read that site."))
-          .finally(() => setBusy(false));
-      }}
-    >
-      <div className="flex items-center gap-2">
-        <HugeiconsIcon icon={Globe02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <Input
-          autoFocus
-          aria-label="Your company's website"
-          placeholder="acme.example"
-          value={value}
-          aria-invalid={problem ? true : undefined}
-          onChange={(event) => {
-            onChange(event.target.value);
-            setProblem(null);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.stopPropagation();
-              onCancel();
-            }
-          }}
-        />
-        <Button type="button" variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
-        <KeyTooltip keys="enter">
-          <Button type="submit" variant="outline" loading={busy}>
-            Read it
-          </Button>
-        </KeyTooltip>
-      </div>
-      {problem ? <FieldError>{problem}</FieldError> : null}
-    </form>
-  );
-}
-
-/** Where a finding came from, as a chip: the page's path, the logo, the domain or enrichment. */
-function Source({ source, pages }: { source: FindingSource; pages?: readonly string[] }) {
-  if (source.kind === "enrichment") return <SourceChip icon={Database01Icon}>Enrichment</SourceChip>;
-  if (pages && pages.length > 0) return <SourceChip>{pages.join(", ")}</SourceChip>;
-  const url = "url" in source ? source.url : undefined;
-  const label = source.kind === "logo" ? "logo" : url ? pagePath(url) : "domain";
-  return (
-    <span title={"signal" in source && source.signal ? source.signal : undefined}>
-      <SourceChip>{label}</SourceChip>
-    </span>
-  );
-}
-
-function FindingCard({
-  finding,
-  draft,
-  brand,
-  pages,
-  onEdit,
-  onRemove,
-  onUndo,
-}: {
-  finding: Finding;
-  draft: FindingsDraft;
-  brand: { name: string; logoUrl: string | null; accent: string | null };
-  pages: readonly string[];
-  onEdit: (value: FindingValue) => void;
-  onRemove: () => void;
-  onUndo: () => void;
-}) {
-  const meta = CARDS[finding.kind];
-  const [editing, setEditing] = useState(false);
-  const value = shownValue(draft, finding);
-  const width = meta.wide ? "w-full" : "w-full sm:w-[calc(50%-6px)]";
-  const source = <Source source={finding.source} pages={finding.kind === "description" ? pages : undefined} />;
-
-  if (isRemoved(draft, finding.kind)) {
-    return (
-      <div className={cn("flex h-10 min-w-0 shrink-0 items-center gap-1.5 rounded-xl border border-dashed border-border-focus bg-sidebar pr-3 pl-3.5", width)}>
-        <HugeiconsIcon icon={meta.icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="shrink-0 text-xs font-medium text-muted-foreground">{meta.label}</span>
-        <span className="min-w-0 truncate text-xs text-muted-foreground line-through">{summary(value)}</span>
-        <span className="flex-1" />
-        {meta.wide ? source : null}
-        <span className="shrink-0 text-xs text-muted-foreground">Removed</span>
-        <button type="button" onClick={onUndo} className="shrink-0 text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
-          Undo
-        </button>
-      </div>
-    );
-  }
-
-  const pencil = finding.kind === "name" || finding.kind === "colors" || finding.kind === "business_type";
-  return (
-    <section aria-label={meta.label} className={cn("flex min-w-0 shrink-0 flex-col gap-2.5 rounded-xl border border-border pt-3 pr-3 pb-3.5 pl-3.5", width)}>
-      <div className="flex h-6 shrink-0 items-center gap-1.5">
-        <HugeiconsIcon icon={meta.icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <h2 className="truncate text-xs font-medium text-muted-foreground">{meta.label}</h2>
-        {isEdited(draft, finding.kind) ? (
-          <button type="button" onClick={onUndo} className="shrink-0 text-2xs text-link outline-none hover:underline focus-visible:underline">
-            Edited · Undo
-          </button>
-        ) : null}
-        <span className="flex-1" />
-        {source}
-        {pencil ? (
-          <Button variant="ghost" size="icon-sm" aria-label={`Edit ${meta.label.toLowerCase()}`} aria-pressed={editing} onClick={() => setEditing((open) => !open)}>
-            <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.75} />
-          </Button>
-        ) : finding.kind === "logo" ? (
-          <LogoUpload onPicked={onEdit} />
-        ) : null}
-        <Button variant="ghost" size="icon-sm" aria-label={`Remove ${meta.label.toLowerCase()}`} onClick={onRemove}>
-          <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
-        </Button>
-      </div>
-      <FindingBody value={value} editing={editing} brand={brand} onEdit={onEdit} onDone={() => setEditing(false)} />
-    </section>
-  );
-}
-
-/** The upload button on the logo card: a dropped file replaces the lookup's pick. */
-function LogoUpload({ onPicked }: { onPicked: (value: FindingValue) => void }) {
   const [problem, setProblem] = useState<string | null>(null);
-  return (
-    <label
-      title={problem ?? "Upload another logo"}
-      className={cn(
-        "relative flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm transition-colors hover:bg-accent hover:text-foreground has-focus-visible:bg-accent has-focus-visible:text-foreground",
-        problem ? "text-destructive" : "text-muted-foreground",
-      )}
-    >
-      <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-      <input
-        type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-        aria-label="Upload another logo"
-        className="absolute inset-0 cursor-pointer opacity-0"
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          event.target.value = "";
-          if (!file) return;
-          const issue = logoFileProblem(file);
-          setProblem(issue);
-          if (issue) return;
-          void logoFromFile(file).then(({ data, mediaType, previewUrl }) => onPicked({ kind: "logo", choice: { data, mediaType }, previewUrl }));
-        }}
-      />
-    </label>
-  );
-}
+  const keepFocus = useFocusBack(busy);
+  const [workspacesBefore] = useState(() => new Set(queryClient.getQueryData(meQuery().queryKey)?.workspaces.map(({ id }) => id)));
+  const openBefore = useRef(resume.onboarding?.workspaceId ?? null);
 
-/** One line for a removed card. */
-function summary(value: FindingValue): string {
-  switch (value.kind) {
-    case "name":
-      return value.name;
-    case "logo":
-      return "From the site";
-    case "colors":
-      return value.colors.join(" · ");
-    case "business_type":
-      return value.label;
-    case "description":
-      return value.value;
-    case "enrichment":
-      return value.text;
+  async function confirm() {
+    keepFocus();
+    setBusy(true);
+    setProblem(null);
+    await oneTabAtATime(person.id, send).finally(() => setBusy(false));
   }
-}
 
-function FindingBody({
-  value,
-  editing,
-  brand,
-  onEdit,
-  onDone,
-}: {
-  value: FindingValue;
-  editing: boolean;
-  brand: { name: string; logoUrl: string | null; accent: string | null };
-  onEdit: (value: FindingValue) => void;
-  onDone: () => void;
-}) {
-  const enter = (event: React.KeyboardEvent) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      onDone();
+  async function send() {
+    let current = state;
+    let unsaved = false;
+    try {
+      if (!current) {
+        // A setup this page doesn't know of: the answer to an earlier try got lost, or another tab was faster. There is never a second one.
+        const open = (await onboardingApi.resume()).onboarding;
+        if (open && open.workspaceId !== openBefore.current) current = open;
+      }
+      if (current) {
+        const changed = companyChange(current.company, state ? edits : changesOver(current.company, kept), newSlug ? slug : undefined);
+        unsaved = Boolean(changed);
+        if (changed) current = await onboardingApi.changeCompany(current.workspaceId, changed);
+        unsaved = false;
+      } else {
+        const input = ready && !draft.blank ? companyInput(lookup!, findings, edits) : blankCompanyInput(edits);
+        const wanted = slugToSend(address, check);
+        current = await onboardingApi.confirmCompany(wanted ? { ...input, slug: wanted } : input);
+      }
+      forget();
+      writePendingSignUp(null);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+      const { workspaceId } = current;
+      const next = Promise.all([
+        queryClient.prefetchQuery(suggestedTeamsQuery(workspaceId)),
+        queryClient.prefetchQuery(teamsQuery(workspaceId)),
+        queryClient.prefetchQuery(peopleQuery(workspaceId)),
+        queryClient.prefetchQuery(invitationsQuery(workspaceId)),
+      ]);
+      const done = await onboardingApi.setStep(workspaceId, "company", "done");
+      // The next step opens with its folders in it, unless they take long.
+      await Promise.race([next, new Promise((resolve) => setTimeout(resolve, 1_500))]);
+      onDone(done);
+    } catch (error) {
+      // What went through stays: the next try changes it, or only goes on.
+      if (current) setMade(current);
+      if (isApiError(error) && error.status === 409 && current) {
+        const now = await onboardingApi.getState(current.workspaceId).catch(() => null);
+        // Another tab finished: there is nothing left to do here but open it.
+        if (now?.step === "finished") {
+          if (unsaved) toast("This company is set up already", { description: "Your last changes here weren't saved. Its name and address are in Settings › General." });
+          forget();
+          return onDone(now);
+        }
+      } else if (isApiError(error) && error.status === 409) {
+        const me = await queryClient.fetchQuery({ ...meQuery(), staleTime: 0 }).catch(() => null);
+        const theirs = me?.workspaces.find(({ id }) => !workspacesBefore.has(id));
+        if (theirs) return onElsewhere(theirs.id);
+        // A name that was free a moment ago: the field says so itself, as soon as it knows.
+        await queryClient.invalidateQueries({ queryKey: ["workspace-addresses", "check"] });
+      }
+      setProblem(failureText(error, "Couldn't make the workspace. Try again."));
     }
+  }
+
+  function retype(value: string) {
+    setProblem(null);
+    change({ slug: value });
+  }
+
+  const toRead = !state && (view === "ask" || readsFirst({ ...website, byHand: draft.blank }));
+  function goOn() {
+    if (toRead) return website.read();
+    if (!plainNameProblem(name?.name ?? "") && !blocked) void confirm();
+  }
+  const off = view === "waiting" || (view === "ask" && website.site.trim() === "") || (view === "parts" && !toRead && (!named || blocked));
+  const goOnByKey = () => {
+    if (!off && !busy) goOn();
   };
-  switch (value.kind) {
-    case "name":
-      return editing ? (
-        <div className="flex flex-col gap-1.5">
-          <Input autoFocus aria-label="Company name" maxLength={100} value={value.name} onChange={(event) => onEdit({ ...value, name: event.target.value })} onKeyDown={enter} />
-          <div className="flex items-center gap-1.5">
-            <span className="w-20 shrink-0 text-xs text-muted-foreground">Short name</span>
-            <Input aria-label="Short name" maxLength={64} value={value.shortName} onChange={(event) => onEdit({ ...value, shortName: event.target.value })} onKeyDown={enter} />
-          </div>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-1.5">
-          <span className="truncate text-[17px] leading-5.5 font-semibold tracking-[-0.01em]">{value.name || "No name"}</span>
-          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            Short name
-            <span className="flex h-5 items-center rounded-sm border border-border px-1.5 font-medium text-foreground">{value.shortName}</span>
-          </span>
-        </div>
-      );
-    case "logo":
-      return (
-        <div className="flex h-12.5 shrink-0 items-center gap-2.5">
-          <BrandAvatar name={brand.name} accent={brand.accent} logoUrl={value.previewUrl} size={44} />
-          <DashedArrow className="w-10 shrink-0" />
-          <span className="flex h-7 min-w-0 items-center gap-1.75 rounded-md border border-border bg-background pr-2 pl-1.25">
-            <BrandAvatar name={brand.name} accent={brand.accent} logoUrl={value.previewUrl} size={18} />
-            <span className="truncate text-sm font-semibold">{brand.name}</span>
-            <span className="shrink-0 text-xs text-muted-foreground">Workspace</span>
-          </span>
-        </div>
-      );
-    case "colors":
-      return <ColorsBody value={value} editing={editing} onEdit={onEdit} />;
-    case "business_type": {
-      const teams = teamsFor(value.value);
-      return (
-        <div className="flex h-12.5 shrink-0 items-center gap-2">
-          {editing ? (
-            <Select
-              value={value.value}
-              items={Object.fromEntries(BUSINESS_TYPES.map((type) => [type.value, type.label]))}
-              onValueChange={(next) => {
-                onEdit({ ...value, value: next as BusinessType, label: businessTypeLabel(String(next)) });
-                onDone();
-              }}
-            >
-              <SelectTrigger aria-label="Business type" className="w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {BUSINESS_TYPES.map((type) => (
-                  <SelectItem key={type.value} value={type.value}>
-                    {type.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <Tag>{value.label}</Tag>
-          )}
-          <DashedArrow className="min-w-6 flex-1" />
-          <div className="flex shrink-0 flex-col items-end gap-1">
-            <span aria-hidden className="flex gap-0.75">
-              {teams.map((team) => (
-                <TeamSquare key={team.name} color={team.color} size={14} />
-              ))}
-            </span>
-            <span className="text-2xs text-muted-foreground">{teams.length} teams, next step</span>
-          </div>
-        </div>
-      );
-    }
-    case "description":
-      return (
-        <>
-          <label className="flex h-8.5 shrink-0 items-center gap-2 rounded-lg border border-input bg-field pr-2 pl-3 transition-colors has-[input:focus-visible]:border-border-focus">
-            <input
-              aria-label="What you do"
-              maxLength={200}
-              value={value.value}
-              onChange={(event) => onEdit({ ...value, value: event.target.value })}
-              className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none"
-            />
-          </label>
-          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            Goes in
-            <HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={2} aria-hidden className="size-3" />
-            <span className="flex h-5 items-center rounded-sm border border-border px-1.5 text-foreground">company.md</span>
-            <span className="flex h-5 items-center rounded-sm border border-border px-1.5 text-foreground">voice.md</span>
-            with a model
-          </div>
-        </>
-      );
-    case "enrichment":
-      return <p className="text-sm">{value.text}</p>;
-  }
-}
 
-function ColorsBody({ value, editing, onEdit }: { value: Extract<FindingValue, { kind: "colors" }>; editing: boolean; onEdit: (value: FindingValue) => void }) {
-  const [hex, setHex] = useState(value.accent);
-  const accent = normalizeHex(value.accent) ?? "#4A12E0";
+  // Drawing ----------------------------------------------------------------------------------------------
+  const failed = !state && !draft.blank && lookup?.status === "failed";
+  let reason: string | null = null;
+  if (!state && view === "parts" && !reading) {
+    if (failed) reason = `${lookup.error?.message ?? "We couldn't read your site."} Fill in the basics.`;
+    else if (draft.blank || !lookup) reason = website.unread ? "Look it up, or fill in the basics." : "No website to read. Fill in the basics.";
+    else if (!ready) reason = "We only read websites for confirmed email addresses. Fill in the basics.";
+    else if (website.findings.length === 0) reason = "It says nothing about your company. Fill in the basics.";
+  }
+
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex h-12.5 shrink-0 items-start gap-2.5">
-        {value.colors.slice(0, 4).map((color) => {
-          const selected = color.toUpperCase() === accent;
-          return (
-            <button
-              key={color}
-              type="button"
-              aria-pressed={selected}
-              aria-label={selected ? `${color}, the accent` : `Use ${color} as the accent`}
-              onClick={() => onEdit({ ...value, accent: color })}
-              className="group/swatch flex flex-col items-center gap-1 outline-none"
-            >
-              <span
-                className="flex size-8.5 items-center justify-center rounded-md transition-[filter] group-hover/swatch:brightness-95 group-focus-visible/swatch:brightness-90 dark:shadow-[inset_0_0_0_1px_var(--border)]"
-                style={{ backgroundColor: color }}
-              >
-                {selected ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.75} className="size-3.5 text-white" /> : null}
-              </span>
-              <span className={cn("text-2xs leading-3 group-focus-visible/swatch:text-foreground", selected ? "text-foreground" : "text-muted-foreground")}>
-                {selected ? "Accent" : color}
-              </span>
-            </button>
-          );
-        })}
-        <span className="flex-1" />
-        <div aria-hidden className="flex w-24 shrink-0 flex-col gap-1 rounded-md border border-border bg-sidebar p-1.25 max-sm:hidden">
-          <span className="flex h-4 items-center gap-1.25 rounded-[4px] px-1.25" style={{ backgroundColor: `${accent}1F` }}>
-            <span className="size-2 shrink-0 rounded-[2px]" style={{ backgroundColor: accent }} />
-            <span className="text-[10px] leading-3 font-medium" style={{ color: accent }}>
-              General
-            </span>
-          </span>
-          <span className="flex h-3.5 items-center gap-1.25 px-1.25">
-            <span className="size-2 shrink-0 rounded-[2px] bg-border" />
-            <span className="h-1 w-10 rounded-[2px] bg-border" />
-          </span>
-        </div>
-      </div>
-      {editing ? (
-        <div className="flex items-center gap-2">
-          <span aria-hidden className="size-3 shrink-0 rounded-[3px] border border-border" style={{ backgroundColor: normalizeHex(hex) ?? "transparent" }} />
-          <Input
-            aria-label="Accent color"
-            value={hex}
-            className="w-28"
-            onChange={(event) => {
-              setHex(event.target.value);
-              const next = normalizeHex(event.target.value);
-              if (next) onEdit({ ...value, accent: next, colors: value.colors.some((c) => c.toUpperCase() === next) ? value.colors : [next, ...value.colors.slice(0, 3)] });
-            }}
-          />
-        </div>
-      ) : null}
-    </div>
+    <GuestFrame title="What’s your company’s website?" line="We read its public pages and fill this in" width={720} account back={back}>
+      <ShortcutScope page className="flex w-full flex-col gap-3">
+        {above}
+        <section aria-label="Your company" className={cn(SHEET, SHEET_PADDING, "sm:pb-7")}>
+          <SheetHead className="pb-[22px]" />
+          {/* What would be typed while it is on its way wouldn't be in it. */}
+          <div inert={busy}>
+            {state ? (
+              <div className="pb-6">
+                <WebsiteRead website={state.company.domain} />
+              </div>
+            ) : (
+              <div className="group/website">
+                <WebsiteField
+                  ref={siteField}
+                  value={website.site}
+                  mark={website.starting || reading ? "reading" : website.unread ? "unread" : ready && !draft.blank && website.site ? "read" : null}
+                  unread={website.unread}
+                  invalid={website.issue !== null}
+                  onChange={website.type}
+                  onRead={website.read}
+                />
+                <WebsiteNote
+                  reading={reading}
+                  mine={draft.mine}
+                  problem={website.issue}
+                  reason={reason}
+                  onAgain={failed && !website.unread ? website.read : undefined}
+                  onMine={view === "waiting" ? () => change({ mine: true }) : undefined}
+                  toggle={
+                    draft.blank
+                      ? ready
+                        ? { label: "Use what we found", onClick: () => toggle(false), hidden: false }
+                        : null
+                      : failed || (view === "parts" && !ready && !reading)
+                        ? null
+                        : { label: "We don’t have one", onClick: () => toggle(true), hidden: view === "parts" && !website.unread && !reading }
+                  }
+                />
+              </div>
+            )}
+            {view === "waiting" ? <CompanyPartsWaiting /> : null}
+            {view === "parts" ? (
+              <CompanyParts
+                findings={findings}
+                draft={edits}
+                known={known}
+                choose={!state && !findings.some(({ kind }) => kind === "colors")}
+                nameProblem={!named && (known || nameLeft) ? plainNameProblem("") : null}
+                addressProblem={slugBlockText(address, check)}
+                address={<OnboardingAddressField email={another ? "" : person.email} value={address} check={check} onChange={retype} />}
+                nameRef={nameField}
+                lineRef={lineField}
+                onNameLeft={() => setNameLeft(true)}
+                onContinue={goOnByKey}
+                onValue={(value) => edit((last) => setValue(last, findings, value))}
+                onRemove={takeAway}
+                onLogo={(file) => void logoFromFile(file).then((logo) => edit((last) => setValue(last, findings, logo)))}
+              />
+            ) : null}
+          </div>
+          <SetupFoot step={1} problem={blocked ? null : problem} className={view === "ask" ? "pt-2.5" : "pt-7"}>
+            <Button size="page" shortcut="mod+enter" className="h-10" disabled={off} loading={busy} onClick={goOn}>
+              Continue
+            </Button>
+          </SetupFoot>
+        </section>
+      </ShortcutScope>
+    </GuestFrame>
   );
 }
 
-function Tag({ children }: { children: ReactNode }) {
-  return <span className="flex h-5.5 shrink-0 items-center rounded-sm border border-border bg-muted px-2 text-xs font-medium">{children}</span>;
-}
+const SCREENS = { website: "ask", reading: "waiting", findings: "parts", plain: "parts" } as const;

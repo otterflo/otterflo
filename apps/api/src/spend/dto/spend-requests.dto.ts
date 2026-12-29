@@ -222,7 +222,7 @@ class RequestRunDto {
     nullable: true,
     example: 'Now draft the speaker notes.',
     description:
-      "The message a chat request sends once it is allowed, which the new run answers (`Carry on where you stopped.` for a stopped run): its asker's own words, for the asker only. Null for task runs and for approvers.",
+      "The message a chat request sends once it is allowed, which the new run answers (`Carry on where you stopped.` for a stopped run), or a task run's `note`: its asker's own words, for the asker only. Null for a task run without a note, and for approvers.",
   })
   content: string | null;
 }

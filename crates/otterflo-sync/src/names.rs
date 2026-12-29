@@ -151,6 +151,11 @@ fn truncate(text: &str, max: usize) -> &str {
 
 /// The media type a file gets from its name, like the web app's uploads.
 pub fn media_type_for(name: &str) -> String {
+    // TypeScript's endings are a video's too. In a workspace they are code.
+    let extension = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    if matches!(extension.as_deref(), Some("ts" | "mts" | "cts")) {
+        return "text/typescript".to_string();
+    }
     mime_guess::from_path(name)
         .first()
         .map(|mime| mime.essence_str().to_string())
@@ -213,6 +218,8 @@ mod tests {
         assert_eq!(media_type_for("plan.md"), "text/markdown");
         assert_eq!(media_type_for("photo.PNG"), "image/png");
         assert_eq!(media_type_for("Makefile"), "application/octet-stream");
+        assert_eq!(media_type_for("app.ts"), "text/typescript");
+        assert_eq!(media_type_for("vite.config.mts"), "text/typescript");
     }
 }
 

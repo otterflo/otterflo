@@ -28,6 +28,14 @@ export const instructionVersionsQuery = (workspaceId: string, scope: StoredScope
     queryFn: () => api.request<InstructionVersion[]>("GET", `${ws(workspaceId)}/instructions/${scope}/versions?limit=50`),
   });
 
+/** The newest version and the one before it, for what changed last. `version` is the newest one's, so another save reads them again. */
+export const newestVersionsQuery = (workspaceId: string, scope: StoredScope, version: number) =>
+  queryOptions({
+    queryKey: [...instructionKeys.versions(workspaceId, scope), "newest", version] as const,
+    queryFn: () => api.request<InstructionVersion[]>("GET", `${ws(workspaceId)}/instructions/${scope}/versions?limit=2`),
+    staleTime: Infinity,
+  });
+
 /** The Inbox's items: open (waiting, or an outcome not marked done) or handled since `since`. */
 export const instructionsInboxQuery = (workspaceId: string, status: "open" | "handled", since: string | null = null) =>
   queryOptions({

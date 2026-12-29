@@ -13,6 +13,7 @@ import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { ChatAnswers, type TypedMessage } from '../../chats/services/chat-answers.js';
 import { ChatsService } from '../../chats/services/chats.service.js';
 import { AppError, conflict, invalid, unavailable } from '../../common/lib/errors.js';
+import { pathInLine } from '../../common/lib/quoted-text.js';
 import { clipText } from '../../common/lib/safe-text.js';
 import type { MergeCardPull } from '../../github/lib/merge-cards.js';
 import { type GithubCaller, GithubToolsService } from '../../github/services/github-tools.service.js';
@@ -24,12 +25,25 @@ import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { RunSweeps } from '../../runs/services/run-sweeps.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { TaskRunsService } from '../../runs/services/task-runs.service.js';
+import { StorageError } from '../../storage/lib/storage-http.js';
+import type { StorageSession } from '../../storage/services/storage-public.client.js';
 import { runCaller } from '../../swarms/lib/helper-caller.js';
 import { SwarmTurnsService } from '../../swarms/services/swarm-turns.service.js';
 import { SwarmsService } from '../../swarms/services/swarms.service.js';
 import { TurnCards } from '../../swarms/services/turn-cards.js';
 import type { DecisionToolset } from '../lib/decision-tools.js';
-import { answerText, type AskPersonInput, type AskToMergeInput, askDetails, chosenAnswer, mergeAnswer, mergeKey, typedCard } from '../lib/decision-words.js';
+import {
+  answerText,
+  type AskAbout,
+  type AskPersonInput,
+  type AskToMergeInput,
+  askDetails,
+  chosenAnswer,
+  mergeAnswer,
+  mergeKey,
+  questionAbout,
+  typedCard,
+} from '../lib/decision-words.js';
 
 /** A merge card's pull request is read again when it was read longer ago than this. */
 const REFRESH_MS = 30_000;
@@ -66,6 +80,8 @@ export interface DecisionCaller {
   run: () => Promise<Run>;
   /** The run's reach for the GitHub tools (a task run: its team's repos only). */
   github: GithubCaller;
+  /** The files the run can open (a task run: its team's folder only). */
+  storage: () => Promise<StorageSession>;
 }
 
 /**
@@ -126,6 +142,7 @@ export class DecisionCardsService implements OnModuleInit {
     const images = (input.images ?? []).map((image) => ({ path: normalizePath(image.path), ...(image.alt?.trim() ? { alt: image.alt.trim() } : {}) }));
     const labels = input.options.map((option) => option.label.trim().toLowerCase());
     if (new Set(labels).size !== labels.length) throw new ToolError('Each answer on a card has its own label.');
+    const place = input.about ? await this.placeOf(caller, input.about) : null;
     const args: Record<string, unknown> = {
       id: key,
       title: input.title.trim(),
@@ -133,6 +150,7 @@ export class DecisionCardsService implements OnModuleInit {
       options: input.options.map((option) => ({ label: option.label.trim(), primary: option.primary === true })),
       other: input.other === true,
       images,
+      ...(place && 'about' in place ? { about: place.about } : {}),
     };
     const approvalId = await this.newCard(caller, run, 'ask_person', key, {
       title: clipText(input.title.trim(), 200),
@@ -142,8 +160,26 @@ export class DecisionCardsService implements OnModuleInit {
     });
     return {
       card: { id: key, approvalId, status: 'asked' },
-      note: `Asked ${await this.personName(run)}. End your turn when you have nothing else to do: their answer comes back as their message ("<answer> (on ${key})"), which wakes you.`,
+      note:
+        `Asked ${await this.personName(run)}. ${place && 'without' in place ? `The question went out without its place: ${place.without}. ` : ''}` +
+        `End your turn when you have nothing else to do: their answer comes back as their message ("<answer> (on ${key})"), which wakes you.`,
     };
+  }
+
+  /**
+   * The place a question is about, found with what its run can open, or why it goes out without one:
+   * a file the run can't open and one that isn't there are the same words. It never keeps the question back.
+   */
+  private async placeOf(caller: DecisionCaller, { path, quote }: AskAbout): Promise<{ about: Record<string, unknown> } | { without: string }> {
+    const nothing = { without: `this run can open nothing at ${pathInLine(path)}` };
+    try {
+      const node = await (await caller.storage()).resolve(normalizePath(path));
+      return node ? { about: { ...questionAbout(node, quote) } } : nothing;
+    } catch (error) {
+      if (error instanceof ToolError || (error instanceof StorageError && error.status < 500)) return nothing;
+      this.logger.warn(`A question's place could not be looked up: ${String(error)}`);
+      return { without: `${pathInLine(path)} couldn't be looked up just now` };
+    }
   }
 
   private async askToMerge(caller: DecisionCaller, input: AskToMergeInput) {
@@ -482,6 +518,7 @@ export class DecisionCardsService implements OnModuleInit {
           await this.taskRuns.start(person, run.taskId, { agent: run.agent.id, mode: run.mode, ...kept }, run.workspaceId, {
             extraInstruction: `${displayName(person)} answered your card "${claimed.title}": ${text}`,
             tellsOf: run.id,
+            carriesOn: run.id,
           });
         } catch (error) {
           // Another run works on the task: the answer goes when it ends.

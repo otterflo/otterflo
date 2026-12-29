@@ -53,6 +53,8 @@ describe("the link (W129, W130)", () => {
     expect(memberLine(LINKED)).toBe("By Alex Morgan on Nov 28 · server admins manage it");
     expect(statusWord(LINKED)).toEqual({ text: "Linked", tone: "success" });
     expect(statusWord({ status: "key_refused" }).tone).toBe("destructive");
+    // Nobody can do anything about it, so it doesn't ask for anything.
+    expect(statusWord({ status: "unreachable" })).toEqual({ text: "Can’t reach it", tone: "muted" });
   });
 
   it("gives each service its line, this month's figure and W131's states", () => {
@@ -86,8 +88,9 @@ describe("banners (W131, W135b)", () => {
   it("shows a refused key, an unreachable cloud and a server too old, and which show everywhere", () => {
     expect(cloudBanners({ ...LINKED, status: "key_refused" })[0]).toMatchObject({ title: "Otterflo Cloud doesn’t accept this server’s key", everywhere: true, actions: [{ kind: "paste" }, { kind: "link" }] });
     const unreachable = cloudBanners({ ...LINKED, status: "unreachable" })[0]!;
-    expect(unreachable.title).toMatch(/^Can’t reach Otterflo Cloud since \d\d:\d\d$/);
+    expect(unreachable.title).toMatch(/^Can’t reach Otterflo Cloud since \d{1,2}:\d\d [AP]M$/);
     expect(unreachable.everywhere).toBe(false);
+    expect(unreachable.tone).toBe("plain");
     expect(cloudBanners({ ...LINKED, status: "upgrade_required" })[0]).toMatchObject({ id: "upgrade", everywhere: true });
   });
 
@@ -103,7 +106,7 @@ describe("banners (W131, W135b)", () => {
     expect(banners).toHaveLength(2);
     expect(banners[0]).toMatchObject({ tone: "plain", title: "80% of this month’s model allowance is used", everywhere: false, actions: [{ kind: "plan", primary: false }] });
     expect(banners[0]!.line).toMatch(/^It resets \w+ \d+\. Workspaces with a model key of their own aren’t affected\.$/);
-    expect(banners[1]).toMatchObject({ tone: "warning", everywhere: true, actions: [{ kind: "plan", primary: true }] });
+    expect(banners[1]).toMatchObject({ tone: "destructive", everywhere: true, actions: [{ kind: "plan", primary: true }] });
     expect(banners[1]!.title).toMatch(/^This server’s plan has used its plugin calls for \w+$/);
     expect(banners[1]!.line).toMatch(/^New app calls stop until \w+ \d+\. Results already made stay readable\.$/);
   });

@@ -3,6 +3,7 @@
 // run's row with where its review stands, and visits that keep "since you were here" in place for
 // a whole visit. Files are written through the mock storage service, whose change events reach
 // the activity log as the real one's do; an agent's change and a move come in on the same stream.
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
@@ -37,7 +38,8 @@ describe('Files Home (e2e)', () => {
     expect(res.status, await res.clone().text()).toBe(201);
     return ((await res.json()) as Json).node as Json;
   };
-  const home = async (person: Person) => (await person.agent.get(`/v1/workspaces/${ws}/files-home`).expect(200)).body as Json;
+  const home = async (person: Person, include?: string) =>
+    (await person.agent.get(`/v1/workspaces/${ws}/files-home${include === undefined ? '' : `?include=${include}`}`).expect(200)).body as Json;
   const seen = async (person: Person) => (await person.agent.post(`/v1/workspaces/${ws}/files-home/seen`).expect(200)).body as Json;
   const stored = (nodeId: string, count = 1) =>
     eventually(async () => {
@@ -198,6 +200,131 @@ describe('Files Home (e2e)', () => {
     expect(after.suggestions.some((suggestion: Json) => suggestion.reason === 'agent_changed')).toBe(false);
   });
 
+  it('answers without `include` as it always did: the same rows, with the same keys in the same order', async () => {
+    const event = async (nodeId: string, kind: string) =>
+      (await t.db.query(`SELECT seq::int, event->>'at' AS at FROM activity WHERE workspace_id = $1 AND event->>'nodeId' = $2 AND event->>'kind' = $3`, [ws, nodeId, kind])).rows[0] as Json;
+    const run = (await t.db.query(`SELECT id, finished_at FROM runs WHERE workspace_id = $1`, [ws])).rows[0] as Json;
+    const comment = (await t.db.query(`SELECT id, created_at FROM file_comments WHERE node_id = $1`, [plan.id])).rows[0] as Json;
+    const [made, wrote, changed] = [await event(plan.id, 'create'), await event(notes.id, 'create'), await event(notes.id, 'update')];
+    const claude = { id: 'claude-code', name: 'Claude Code' };
+    const answer = {
+      since: null,
+      suggestions: [
+        { nodeId: plan.id, rootId: general.rootId, name: 'plan.md', path: '/General/plan.md', nodeKind: 'file', mediaType: 'text/markdown', version: 1, reason: 'commented', at: comment.created_at.toISOString(), by: { userId: alex.userId, name: 'Alex Morgan', agent: null }, runId: null },
+        { nodeId: notes.id, rootId: general.rootId, name: 'notes.md', path: '/General/notes.md', nodeKind: 'file', mediaType: 'text/markdown', version: 2, reason: 'edited', at: wrote.at, by: null, runId: null },
+      ],
+      changes: [
+        { seq: changed.seq, nodeId: notes.id, rootId: general.rootId, fromRootId: null, parentId: general.rootId, kind: 'update', nodeKind: 'file', name: 'notes.md', path: '/General/notes.md', version: 2, size: 10, mediaType: 'text/markdown', by: { userId: sam.userId, name: 'Sam Taylor', agent: claude, runId: run.id, device: null }, at: changed.at },
+        { seq: made.seq, nodeId: plan.id, rootId: general.rootId, fromRootId: null, parentId: general.rootId, kind: 'create', nodeKind: 'file', name: 'plan.md', path: '/General/plan.md', version: 1, size: 6, mediaType: 'text/markdown', by: { userId: alex.userId, name: 'Alex Morgan', agent: null, runId: null, device: null }, at: made.at },
+      ],
+      runs: [{ id: run.id, status: 'finished', state: 'kept', agent: claude, person: { userId: sam.userId, name: 'Sam Taylor' }, chatId: null, taskId: null, finishedAt: run.finished_at.toISOString() }],
+      comments: [
+        { id: comment.id, threadId: comment.id, nodeId: plan.id, rootId: general.rootId, name: 'plan.md', path: '/General/plan.md', nodeKind: 'file', mediaType: 'text/markdown', body: 'Can we move launch to the 25th? @Sam Taylor', author: { userId: alex.userId, name: 'Alex Morgan' }, agent: null, at: comment.created_at.toISOString() },
+      ],
+      more: false,
+    };
+    // The text itself, so an added key, a moved one or one with no value shows.
+    const text = async (query: string) => (await sam.agent.get(`/v1/workspaces/${ws}/files-home${query}`).expect(200)).text;
+    expect(await text('')).toBe(JSON.stringify(answer));
+    // No name asks for nothing, and what the route never read it still doesn't.
+    for (const query of ['?include=', '?include=,', '?limit=3&own=true']) expect(await text(query)).toBe(JSON.stringify(answer));
+    await sam.agent.get(`/v1/workspaces/${ws}/files-home?include=everything`).expect(400);
+  });
+
+  it("adds the reader's own direct changes with `include=own`, and what each run changed with `include=lines`", async () => {
+    const plain = await home(sam);
+    const own = await home(sam, 'own');
+    expect(paths(own.changes)).toEqual(['/General/notes.md', '/General/notes.md', '/General/plan.md']);
+    expect(own.changes.filter((change: Json) => !plain.changes.some((each: Json) => each.seq === change.seq))).toEqual([
+      expect.objectContaining({ nodeId: notes.id, kind: 'create', by: { userId: sam.userId, name: 'Sam Taylor', agent: null, runId: null, device: null } }),
+    ]);
+    // Newest first, as ever, and nothing else moved.
+    expect(own.changes.map((change: Json) => change.seq)).toEqual([...own.changes].map((change: Json) => change.seq).sort((a, b) => b - a));
+    expect({ ...own, changes: plain.changes }).toEqual(plain);
+
+    // A run that also changed a file in Design, which Sam can't open: Sam's answer counts the other alone.
+    const files = [
+      { path: '/General/notes.md', nodeId: notes.id, version: 2, baseVersion: 1, added: 12, removed: 3 },
+      { path: '/Design/secret.md', nodeId: secret.id, version: 2, baseVersion: 1, added: 900, removed: 0 },
+    ];
+    const run = plain.runs[0].id as string;
+    await t.db.query(`UPDATE runs SET file_changes = jsonb_set(file_changes, '{files}', $2) WHERE id = $1`, [run, JSON.stringify(files)]);
+    await changeEvent({
+      nodeId: secret.id,
+      rootId: design.rootId,
+      parentId: design.rootId,
+      kind: 'update',
+      nodeKind: 'file',
+      name: 'secret.md',
+      path: '/Design/secret.md',
+      version: 2,
+      by: { userId: sam.userId, name: 'Sam Taylor', agent: { id: 'claude-code', name: 'Claude Code' }, runId: run, device: null },
+    });
+    const lines = await home(sam, 'lines');
+    expect(lines.runs[0].lines).toEqual([{ nodeId: notes.id, added: 12, removed: 3 }]);
+    expect(JSON.stringify(lines)).not.toMatch(/secret|:900\b/);
+    expect(JSON.stringify(lines)).not.toContain(secret.id);
+    expect((await home(alex, 'lines')).runs[0].lines).toEqual([
+      { nodeId: notes.id, added: 12, removed: 3 },
+      { nodeId: secret.id, added: 900, removed: 0 },
+    ]);
+    expect(lines.changes).toEqual(plain.changes);
+    // Not counted yet: no lines.
+    await t.db.query(`UPDATE runs SET file_changes = NULL WHERE id = $1`, [run]);
+    const both = await home(sam, 'lines,own');
+    expect(both.runs[0].lines).toEqual([]);
+    expect(await home(sam, 'lines&include=own')).toEqual(both);
+    await t.db.query(`UPDATE runs SET file_changes = $2 WHERE id = $1`, [run, JSON.stringify({ files: files.slice(0, 1), missing: [], added: 1, removed: 0, countedAt: new Date().toISOString() })]);
+  });
+
+  it("names the routine that started a run with `include=routines`, to whoever can read the routine's folder", async () => {
+    const claude = { id: 'claude-code', name: 'Claude Code' };
+    const routine = async (name: string, team: Json) =>
+      (
+        await alex.agent
+          .post(`/v1/workspaces/${ws}/routines`)
+          .send({ name, folder: { teamId: team.id }, instruction: 'Tidy up.', triggers: [{ kind: 'schedule', cron: '0 9 * * 1', timeZone: 'UTC' }] })
+          .expect(201)
+      ).body.id as string;
+    const ran = async (routineId: string | null) =>
+      (
+        await t.db.query<{ id: string }>(
+          `INSERT INTO runs (kind, agent, model, status, budget, instruction, workspace_id, started_by, started_at, finished_at, ended_hook_at, routine_id)
+           VALUES ('chat', $1, '{"provider":"anthropic","id":"scripted"}', 'finished', '{"maxCostCents":500,"maxMinutes":30}', 'Tidy up.', $2, $3, now(), now(), now(), $4) RETURNING id`,
+          [JSON.stringify({ ...claude, harness: 'claude-code' }), ws, alex.userId, routineId],
+        )
+      ).rows[0]!.id;
+    const [digest, review] = [await routine('Weekly bug digest', general), await routine('Logo review', design)];
+    const [weekly, logos, asked] = [await ran(digest), await ran(review), await ran(null)];
+    for (const [index, runId] of [weekly, logos, asked].entries()) {
+      await changeEvent({
+        nodeId: plan.id,
+        rootId: general.rootId,
+        parentId: general.rootId,
+        kind: 'update',
+        nodeKind: 'file',
+        name: 'plan.md',
+        path: '/General/plan.md',
+        version: index + 2,
+        by: { userId: alex.userId, name: 'Alex Morgan', agent: claude, runId, device: null },
+      });
+    }
+
+    const routines = async (person: Person) => Object.fromEntries(((await home(person, 'routines')).runs as Json[]).map((run) => [run.id, run.routine]));
+    expect(await routines(alex)).toMatchObject({ [weekly]: { id: digest, name: 'Weekly bug digest' }, [logos]: { id: review, name: 'Logo review' }, [asked]: null });
+    // Sam can't open Design: the run is there, and nothing says that a routine started it.
+    expect(await routines(sam)).toMatchObject({ [weekly]: { id: digest, name: 'Weekly bug digest' }, [logos]: null, [asked]: null });
+    expect(JSON.stringify(await home(sam, 'own,repos,lines,routines'))).not.toMatch(/Logo review/);
+    expect(JSON.stringify(await home(sam, 'own,repos,lines,routines'))).not.toContain(review);
+    // Nobody hears of it who didn't ask.
+    for (const include of [undefined, 'own,repos,lines']) {
+      expect(((await home(alex, include)).runs as Json[]).filter((run) => 'routine' in run)).toEqual([]);
+    }
+    // A routine that was deleted leaves its runs without one.
+    await alex.agent.delete(`/v1/routines/${digest}`).expect(204);
+    expect((await routines(sam))[weekly]).toBeNull();
+  });
+
   it("drops a file from a member's Home once it moved into a folder they can't open", async () => {
     const roadmap = await upload(alex, general.rootId, 'roadmap.md', '# Roadmap');
     await stored(roadmap.id);
@@ -220,6 +347,26 @@ describe('Files Home (e2e)', () => {
     expect(forSam.changes.some((change: Json) => change.nodeId === roadmap.id)).toBe(false);
     // Alex, who can open Design, still sees it in Jump back in.
     expect(paths((await home(alex)).suggestions)).toContain('/Design/roadmap.md');
+  });
+
+  it("doesn't say which folder a file came from to someone who can't open that one", async () => {
+    const budget = (await upload(alex, general.rootId, 'budget.md', '# Budget')).id as string;
+    await stored(budget);
+    await changeEvent({
+      nodeId: budget,
+      rootId: general.rootId,
+      fromRootId: design.rootId,
+      parentId: general.rootId,
+      kind: 'move',
+      nodeKind: 'file',
+      name: 'budget.md',
+      path: '/General/budget.md',
+      version: 1,
+      by: { userId: randomUUID(), name: 'Casey Foster', agent: null, runId: null, device: null },
+    });
+    const cameFrom = async (person: Person) => (await home(person)).changes.find((change: Json) => change.nodeId === budget && change.kind === 'move')?.fromRootId;
+    expect(await cameFrom(sam)).toBeNull();
+    expect(await cameFrom(alex)).toBe(design.rootId);
   });
 
   it("suggests a file someone moved out of their My files into the person's view", async () => {
@@ -352,6 +499,23 @@ describe('Files Home (e2e)', () => {
 
     // Each person's visits are their own.
     expect((await home(alex)).since).toBeNull();
+  });
+
+  it("shows what a person did in their Private folder to them alone with `include=own`, never to their key", async () => {
+    const root = (await t.db.query<{ root_id: string }>(`SELECT root_id FROM person_roots WHERE workspace_id = $1 AND user_id = $2`, [ws, alex.userId])).rows[0]!.root_id;
+    const diary = await upload(alex, root, 'diary.md', '# Diary');
+    await stored(diary.id);
+    expect((await home(alex)).changes.some((change: Json) => change.nodeId === diary.id)).toBe(false);
+    expect((await home(alex, 'own,repos,lines,routines')).changes[0]).toMatchObject({ nodeId: diary.id, kind: 'create', by: { userId: alex.userId, agent: null } });
+    expect(JSON.stringify(await home(sam, 'own,repos,lines,routines'))).not.toContain('diary');
+
+    const key = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key as string;
+    const res = await fetch(`${t.url}/v1/workspaces/${ws}/files-home?include=own,repos,lines,routines`, { headers: { authorization: `Bearer ${key}` } });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain('diary');
+    // The folders a key opens are there, with the person's own changes in them.
+    expect(text).toContain('/Design/secret.md');
   });
 
   it("answers 404 to someone who isn't in the workspace", async () => {

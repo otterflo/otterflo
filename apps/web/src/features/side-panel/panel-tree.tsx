@@ -1,15 +1,18 @@
-import { useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
-import { SidebarMenuSkeleton } from "@otterflo/ui/components/sidebar";
+import { useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Tree, TreeRow } from "@otterflo/ui/components/tree";
 import { cn } from "@otterflo/ui/lib/utils";
 import { isStringArray, readStored, writeStored } from "@/lib/local-storage";
 import { personKey } from "@/lib/person-storage";
+import type { IconTeam } from "@/features/icons/team-look";
+import { moveAmongRows } from "./panel-keys";
+import { TeamBoxesLoading } from "./panel-state";
+import { TeamRowsBox } from "./team-box";
 
 /*
  * The rows of an activity's side panel section (2026-12-08): the same rows, icons, meta slot and
  * keys as Home's tree (features/files/explorer.tsx), for things that aren't files on their own:
  * Tasks' boards and projects, routines, the Inbox's teamspaces, plugins. A row with `children` opens
- * and closes like a folder.
+ * and closes like a folder. A team folder's row and what is in it sit in a box of the team's color.
  */
 
 export interface PanelNode {
@@ -21,6 +24,8 @@ export interface PanelNode {
   meta?: ReactNode;
   /** A teamspace: medium. */
   strong?: boolean;
+  /** The team a row at the top stands for: it and the rows in it sit in a box of the team's color. */
+  team?: IconTeam;
   /** Nothing of this kind in it: gray, as the Guide's empty notes. */
   muted?: boolean;
   selected?: boolean;
@@ -62,6 +67,20 @@ export function visibleLines(nodes: readonly PanelNode[], open: ReadonlySet<stri
   };
   for (const node of nodes) visit(node, 0, null);
   return lines;
+}
+
+/** The lines by team folder, for the box around each. Lines at the top that are no team's stay together (`team` null). */
+export function linesByTeam(lines: readonly PanelLine[]): { key: string; team: IconTeam | null; lines: PanelLine[] }[] {
+  const groups: { key: string; team: IconTeam | null; lines: PanelLine[] }[] = [];
+  for (const line of lines) {
+    const key = line.type === "node" ? line.node.key : line.key;
+    const team = line.type === "node" && line.depth === 0 ? (line.node.team ?? null) : null;
+    const last = groups.at(-1);
+    if (team) groups.push({ key, team, lines: [line] });
+    else if (last && (line.depth > 0 || last.team === null)) last.lines.push(line);
+    else groups.push({ key, team: null, lines: [line] });
+  }
+  return groups;
 }
 
 /** The keys of every row with children: Expand all. */
@@ -116,8 +135,9 @@ function writeOpen(key: string, keys: string[]) {
 const isOpenList = (value: unknown): value is string[] | null => value === null || isStringArray(value);
 
 /**
- * A tree of panel rows. Keys as in Home's tree: ↑ ↓ Home End move, → opens a row or goes into it,
- * ← closes it or goes to its parent, Enter and Space open. One row takes Tab at a time.
+ * A tree of panel rows. Keys as in Home's tree: ↑ ↓ Home End move, over the last row into the section
+ * after it, → opens a row or goes into it, ← closes it or goes to its parent, Enter and Space open. One
+ * row takes Tab at a time.
  */
 export function PanelTree({
   nodes,
@@ -131,7 +151,7 @@ export function PanelTree({
   onToggle: (key: string, open: boolean) => void;
   /** The tree's name for screen readers: "Teamspaces". */
   label: string;
-  /** Three skeleton rows while the data loads. */
+  /** Its team folders are on their way: gray boxes in their place. */
   loading?: boolean;
 }) {
   const lines = useMemo(() => visibleLines(nodes, open), [nodes, open]);
@@ -156,29 +176,21 @@ export function PanelTree({
     } else if (node.children) onToggle(node.key, !open.has(node.key));
   };
 
+  const rowKeyAt = (event: { target: EventTarget }) => (event.target as HTMLElement).closest<HTMLElement>("[data-row-key]")?.dataset.rowKey;
+  /** The row that has the focus is the one Tab comes back to. */
+  const onFocus = (event: FocusEvent<HTMLDivElement>) => {
+    const key = rowKeyAt(event);
+    if (key) setFocusKey(key);
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const key = (event.target as HTMLElement).closest<HTMLElement>("[data-row-key]")?.dataset.rowKey;
+    if (moveAmongRows(event)) return;
+    const key = rowKeyAt(event);
     const index = rows.findIndex((row) => row.node.key === key);
     const row = rows[index];
     if (!row) return;
     const { node } = row;
     switch (event.key) {
-      case "ArrowDown":
-        event.preventDefault();
-        focusRow(rows[index + 1]?.node.key);
-        return;
-      case "ArrowUp":
-        event.preventDefault();
-        focusRow(rows[index - 1]?.node.key);
-        return;
-      case "Home":
-        event.preventDefault();
-        focusRow(rows[0]?.node.key);
-        return;
-      case "End":
-        event.preventDefault();
-        focusRow(rows[rows.length - 1]?.node.key);
-        return;
       case "ArrowRight":
         if (!node.children) return;
         event.preventDefault();
@@ -200,44 +212,55 @@ export function PanelTree({
 
   if (loading) {
     return (
-      <div aria-busy="true" aria-label={`Loading ${label.toLowerCase()}`} className="px-2">
-        {Array.from({ length: 3 }, (_, index) => (
-          <SidebarMenuSkeleton key={index} showIcon />
-        ))}
+      <div className="px-2">
+        <TeamBoxesLoading label={`Loading ${label.toLowerCase()}`} />
       </div>
     );
   }
 
+  const drawLine = (line: PanelLine): ReactNode =>
+    line.type === "heading" ? (
+      <TreeHeading key={line.key} depth={line.depth}>
+        {line.text}
+      </TreeHeading>
+    ) : line.type === "empty" ? (
+      <TreeRow key={line.key} depth={line.depth} aria-disabled className="pointer-events-none text-muted-foreground">
+        {line.text}
+      </TreeRow>
+    ) : (
+      <TreeRow
+        key={line.node.key}
+        data-row-key={line.node.key}
+        data-box-head={line.depth === 0 && line.node.team ? "" : undefined}
+        tabIndex={currentFocus === line.node.key ? 0 : -1}
+        depth={line.depth}
+        expanded={line.node.children ? open.has(line.node.key) : undefined}
+        selected={Boolean(line.node.selected)}
+        aria-current={line.node.selected ? "page" : undefined}
+        strong={line.node.strong}
+        title={line.node.title ?? line.node.label}
+        className={cn(line.node.muted && !line.node.selected && "text-muted-foreground [&_[data-slot=tree-icon]]:opacity-60")}
+        icon={line.node.icon}
+        trailing={line.node.meta}
+        onToggle={line.node.children ? () => onToggle(line.node.key, !open.has(line.node.key)) : undefined}
+        onClick={() => activate(line.node)}
+      >
+        {line.node.label}
+      </TreeRow>
+    );
+
   return (
-    <Tree ref={treeRef} aria-label={label} className="px-2" onKeyDown={onKeyDown}>
-      {lines.map((line) =>
-        line.type === "heading" ? (
-          <TreeHeading key={line.key} depth={line.depth}>
-            {line.text}
-          </TreeHeading>
-        ) : line.type === "empty" ? (
-          <TreeRow key={line.key} depth={line.depth} aria-disabled className="pointer-events-none text-muted-foreground/60">
-            {line.text}
-          </TreeRow>
+    <Tree ref={treeRef} aria-label={label} className="gap-1 px-2" onFocus={onFocus} onKeyDown={onKeyDown}>
+      {linesByTeam(lines).map((group) =>
+        group.team ? (
+          <TeamRowsBox key={group.key} team={group.team} selected={group.lines.length === 1 && selectedKey === group.key}>
+            {group.lines.map(drawLine)}
+          </TeamRowsBox>
         ) : (
-          <TreeRow
-            key={line.node.key}
-            data-row-key={line.node.key}
-            tabIndex={currentFocus === line.node.key ? 0 : -1}
-            depth={line.depth}
-            expanded={line.node.children ? open.has(line.node.key) : undefined}
-            selected={Boolean(line.node.selected)}
-            aria-current={line.node.selected ? "page" : undefined}
-            strong={line.node.strong}
-            title={line.node.title ?? line.node.label}
-            className={cn(line.node.muted && !line.node.selected && "text-muted-foreground/60 [&_[data-slot=tree-icon]]:opacity-60")}
-            icon={line.node.icon}
-            trailing={line.node.meta}
-            onToggle={line.node.children ? () => onToggle(line.node.key, !open.has(line.node.key)) : undefined}
-            onClick={() => activate(line.node)}
-          >
-            <span className="truncate">{line.node.label}</span>
-          </TreeRow>
+          // No box around these: their icons stand under those in the boxes.
+          <div key={group.key} role="none" className="flex flex-col [--tree-start:7px]">
+            {group.lines.map(drawLine)}
+          </div>
         ),
       )}
     </Tree>
@@ -263,15 +286,17 @@ export function TreeHeading({
       role="presentation"
       data-slot="tree-heading"
       className={cn(
-        "group/tree-heading relative flex h-6 shrink-0 items-center gap-2 rounded-sm pr-1.5 text-xs text-muted-foreground select-none",
-        dropTarget && "bg-tint text-selected-foreground",
+        "group/tree-heading relative flex h-6 shrink-0 items-center gap-2 rounded-[9px] pr-2 text-xs text-muted-foreground select-none",
+        dropTarget && "bg-tint text-foreground",
         className,
       )}
-      style={{ paddingLeft: 6 + depth * 16 }}
+      // Under the chevron of the row it belongs to.
+      style={{ paddingLeft: `calc(var(--tree-start, 4px) + ${2 + depth * 16}px)` }}
       {...props}
     >
       <span className="shrink-0">{children}</span>
-      <span aria-hidden className="h-px min-w-0 flex-1 bg-border" />
+      {/* In a team's box a step darker than the box, where the gray one would hardly show. */}
+      <span aria-hidden className="h-px min-w-0 flex-1 bg-[color-mix(in_oklab,var(--team-selected,var(--border)),var(--foreground)_8%)]" />
       {actions ? (
         <span className="absolute inset-y-0 right-0 flex items-center pl-1 opacity-0 group-hover/tree-heading:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100">
           {actions}

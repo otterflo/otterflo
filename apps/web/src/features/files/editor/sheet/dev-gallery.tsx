@@ -1,24 +1,16 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Button } from "@otterflo/ui/components/button";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { cn } from "@otterflo/ui/lib/utils";
 import { BoardPair, Specimen } from "@/routes/dev/gallery-kit";
-import { diffSheet } from "../../diff";
-import type { ReviewControls } from "../file-body";
+import { changedCells } from "@/features/changes/last-change";
 import { SheetView } from "../sheet-view";
-import type { SheetReview } from "./sheet-footer";
 import { TableEditor } from "./table-editor";
 
 /*
- * Development only (`/dev/sheets`, registered only in dev builds): a sheet with an agent's changes
- * waiting (First Light, "Chat + CSV"). The changed values in the agent blue, the agent's face on
- * the changed column's header, and the footer: the size, "3 changes" stepping through them, then
- * Rewind and Keep for the person the agent worked for. Someone else sees the marks without the
- * buttons; another agent shows its own logo. The real table, on made-up files, with no backend.
+ * Development only (`/dev/sheets`, registered only in dev builds): a sheet with what an agent changed
+ * last, a bar beside the number of each row, to edit and to read; a new row; and a sheet nobody else
+ * changed. The real table, on made-up files, with no backend.
  */
-
-const OTTERFLO = { id: "otterflo", name: "Otterflo" };
-const CLAUDE = { id: "claude-code", name: "Claude Code" };
 
 const HEADER = ["SKU", "Item", "Finish", "On hand", "Reorder"];
 const STOCK: Array<[string, string, string, number]> = [
@@ -63,70 +55,20 @@ const RATES_AFTER = [
 
 const toCsv = (rows: readonly (readonly string[])[]) => rows.map((row) => row.join(",")).join("\n");
 
-/** One file in the editor: the agent's change until Keep, Rewind or an edit, and Reset to see it again. */
-function ReviewedTable({
-  before,
-  after,
-  agent,
-  name,
-  width,
-}: {
-  before: string[][];
-  after: string[][];
-  agent: { id: string; name: string };
-  name: string;
-  width: number;
-}) {
+/** One file in the editor, with the bars until somebody writes in it. */
+function ChangedTable({ before, after, label, name, width }: { before: string[][]; after: string[][]; label: string; name: string; width: number }) {
   const [value, setValue] = useState(() => toCsv(after));
-  const [waiting, setWaiting] = useState(true);
-  const [round, setRound] = useState(0);
-  const changes = useMemo(() => diffSheet(before, after), [before, after]);
-  const controls: ReviewControls = {
-    keep: () => setWaiting(false),
-    rewind: () => {
-      setValue(toCsv(before));
-      setWaiting(false);
-    },
-    keeping: false,
-    rewinding: false,
-  };
-  const review: SheetReview = { agent, count: changes.count, controls };
+  const change = useMemo(() => ({ sheet: changedCells(before, after), label }), [before, after, label]);
   return (
-    <div className="flex flex-col gap-2" style={{ width }}>
+    <div style={{ width }}>
       <SheetFrame name={name}>
-        <TableEditor
-          key={round}
-          name={name}
-          value={value}
-          delimiter=","
-          onChange={(text) => {
-            setValue(text);
-            setWaiting(false);
-          }}
-          onSaveNow={() => {}}
-          changes={waiting ? changes : null}
-          review={waiting ? review : null}
-        />
+        <TableEditor name={name} value={value} delimiter="," onChange={setValue} onSaveNow={() => {}} change={value === toCsv(after) ? change : null} />
       </SheetFrame>
-      {waiting ? null : (
-        <Button
-          variant="outline"
-          size="sm"
-          className="self-start"
-          onClick={() => {
-            setValue(toCsv(after));
-            setWaiting(true);
-            setRound((count) => count + 1);
-          }}
-        >
-          Show the change again
-        </Button>
-      )}
     </div>
   );
 }
 
-/** The file as the editor panel holds it: a shortcut scope, so ⌘↵ and ⌘⌫ reach the footer. */
+/** The file as the editor panel holds it. */
 function SheetFrame({ name, children, className }: { name: string; children: ReactNode; className?: string }) {
   return (
     <ShortcutScope className={cn("flex h-[640px] min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-background", className)}>
@@ -137,17 +79,16 @@ function SheetFrame({ name, children, className }: { name: string; children: Rea
 }
 
 function ChangesBoard() {
-  const changes = useMemo(() => diffSheet(INVENTORY_BEFORE, INVENTORY_AFTER), []);
-  const others: SheetReview = { agent: OTTERFLO, count: changes.count };
+  const change = useMemo(() => ({ sheet: changedCells(INVENTORY_BEFORE, INVENTORY_AFTER), label: "Changed by Otterflo at 8:49 AM" }), []);
   return (
     <div className="flex flex-wrap items-start gap-6">
-      <Specimen label="Alex Morgan, whose agent it is: Rewind and Keep in the footer">
-        <ReviewedTable before={INVENTORY_BEFORE} after={INVENTORY_AFTER} agent={OTTERFLO} name="Inventory.csv" width={600} />
+      <Specimen label="To edit">
+        <ChangedTable before={INVENTORY_BEFORE} after={INVENTORY_AFTER} label="Changed by Otterflo at 8:49 AM" name="Inventory.csv" width={600} />
       </Specimen>
-      <Specimen label="Sam Taylor, who reads it: the marks and the count">
+      <Specimen label="To read">
         <div style={{ width: 560 }}>
           <SheetFrame name="Inventory.csv">
-            <SheetView rows={INVENTORY_AFTER} changes={changes} review={others} />
+            <SheetView rows={INVENTORY_AFTER} change={change} />
           </SheetFrame>
         </div>
       </Specimen>
@@ -155,13 +96,13 @@ function ChangesBoard() {
   );
 }
 
-function OtherAgentBoard() {
+function OtherBoard() {
   return (
     <div className="flex flex-wrap items-start gap-6">
-      <Specimen label="Claude Code's changes, a new row among them, at the file panel's 500">
-        <ReviewedTable before={RATES_BEFORE} after={RATES_AFTER} agent={CLAUDE} name="Rate card.csv" width={500} />
+      <Specimen label="Two prices and a new row, beside a chat">
+        <ChangedTable before={RATES_BEFORE} after={RATES_AFTER} label="Changed by Claude Code on Sunday at 4:40 PM" name="Rate card.csv" width={500} />
       </Specimen>
-      <Specimen label="Nothing waiting: the size only">
+      <Specimen label="Nobody else changed it">
         <div style={{ width: 500 }}>
           <SheetFrame name="Rate card.csv">
             <SheetView rows={RATES_BEFORE} />
@@ -176,12 +117,12 @@ export function SheetsGallery() {
   return (
     <div className="min-h-svh bg-muted/40 px-8 py-8">
       <div className="mx-auto flex max-w-[1240px] flex-col gap-10">
-        <h1 className="text-lg font-semibold">A sheet with an agent's changes: the marks, the footer, Rewind and Keep</h1>
+        <h1 className="text-lg font-semibold">A sheet, and what changed last in it</h1>
         <div data-shot="changes">
-          <BoardPair id="changes" number="01" title="Chat + CSV: Otterflo filled in three quantities" board={ChangesBoard} stacked />
+          <BoardPair id="changes" number="01" title="Otterflo filled in three quantities" board={ChangesBoard} stacked />
         </div>
         <div data-shot="other">
-          <BoardPair id="other" number="02" title="Another agent, and a sheet with nothing waiting" board={OtherAgentBoard} stacked />
+          <BoardPair id="other" number="02" title="A new row, and a sheet nobody else changed" board={OtherBoard} stacked />
         </div>
       </div>
     </div>

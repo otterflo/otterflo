@@ -14,7 +14,7 @@ const clean: TaskCheck = {
 };
 const badStatus: TaskCheck = {
   task: true,
-  error: 'The status "doing!" isn\'t one Otterflo knows. Pick Backlog, Todo, In progress, In review, Done or Canceled.',
+  error: 'The status "doing!" isn\'t one Otterflo knows. Pick Backlog, To do, In progress, In review, Done or Canceled.',
   recovered: false,
   fields: { ...clean.fields!, status: null },
 };

@@ -1,33 +1,33 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useState } from "react";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@otterflo/ui/components/input-group";
+import { ConnectCards } from "@otterflo/ui/components/connect-card";
+import { ListRow } from "@otterflo/ui/components/list-row";
+import { PageBody } from "@otterflo/ui/components/page-body";
+import { PageTitle, SectionTitle } from "@otterflo/ui/components/page-title";
+import { Segmented } from "@otterflo/ui/components/segmented";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
-import { ArrowRight01Icon, HugeiconsIcon, Search01Icon } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { FindField } from "@/features/plugins/discover/page-bits";
 import { canManageWorkspace } from "@/features/settings/permissions";
-import { LoadError } from "@/features/settings/settings-page";
+import { DidNotLoad, ToolPage } from "@/features/tools/tool-page";
+import { useFind } from "@/features/tools/use-find";
 import { lookupsQuery, useLookupSettings, useSetCategory } from "./api";
-import { CapCard } from "./cap-card";
 import { CapDialog } from "./cap-dialog";
+import { CapLine } from "./cap-line";
 import { LookupCategoryCard } from "./category-card";
+import { CategoryTile } from "./category-icons";
 import { BackendNotice, NoMatch, NothingOff } from "./empty-states";
-import { capLabel, countLabel } from "./format";
-import { LookupsFrame, PLUGINS_CRUMB } from "./lookup-bits";
-import { lookupIcon } from "./lookup-icons";
-import { isOff, offLookups, searchLookups, tabCounts, type LookupsTab } from "./model";
+import { countLabel, lookupsCount } from "./format";
+import { LookupMark, LOOKUPS } from "./lookup-bits";
+import { isOff, offLookups, searchLookups, navCount, type LookupsTab } from "./model";
 import { lookupsAt, type LookupsSearch } from "./routes";
 import type { LookupCategory, LookupListItem, LookupsOverview } from "./types";
 
-const GRID = "grid grid-cols-1 gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3";
-
 /**
- * Lookups (P9; contracts/lookups.md, "Lookups"): a box per category, active or inactive, the
- * monthly cap, All and Off tabs and a search. Members see everything; owners and admins turn
- * categories on; owners change the cap.
+ * Built-in Lookups: what agents can look up without anyone connecting an account, by category, and what it
+ * costs this month. Everyone sees all of it. Owners and admins turn categories on, owners change the cap.
  */
 export function LookupsPage() {
   const { workspace, me } = useActiveWorkspace();
@@ -37,38 +37,31 @@ export function LookupsPage() {
   const settings = useLookupSettings(workspace.id);
   const setCategory = useSetCategory(workspace.id, { userId: me.user.id, name: me.user.name ?? "" });
   const [capOpen, setCapOpen] = useState(false);
-  const [query, setQuery] = useState(search.q ?? "");
   const tab: LookupsTab = search.tab === "off" ? "off" : "all";
-  const canManage = overview.data?.canManage ?? canManageWorkspace(workspace.role);
-  const isOwner = workspace.role === "owner";
-
-  const setSearch = (next: LookupsSearch) => void navigate({ to: ".", search: next, replace: true });
+  const go = (next: LookupsSearch) => void navigate({ to: ".", search: (previous: LookupsSearch) => ({ ...previous, ...next }), replace: true });
+  const [query, setQuery] = useFind(search.q, (text) => go({ q: text || undefined }));
 
   return (
-    <LookupsFrame crumbs={[PLUGINS_CRUMB, { label: "Lookups" }]}>
-      {overview.isPending ? (
-        <LookupsSkeleton />
+    <ToolPage places={[LOOKUPS]}>
+      {overview.data ? (
+        <PageBody width="list">
+          <LookupsView
+            overview={overview.data}
+            tab={tab}
+            query={query}
+            canManage={overview.data.canManage ?? canManageWorkspace(workspace.role)}
+            onTab={(next) => go({ tab: next === "off" ? "off" : undefined })}
+            onQuery={setQuery}
+            onChangeCap={workspace.role === "owner" ? () => setCapOpen(true) : undefined}
+            onTurnOn={(category) =>
+              setCategory.mutate({ category: category.id, on: true }, { onError: () => toast.error(`Couldn't turn ${category.title} on. Try again.`) })
+            }
+          />
+        </PageBody>
       ) : overview.isError ? (
-        <>
-          <LookupsHeader />
-          <LoadError error={overview.error} onRetry={() => void overview.refetch()} />
-        </>
+        <DidNotLoad icon={<CategoryTile category="search_seo" size={56} />} title="Lookups didn’t load" error={overview.error} onRetry={() => void overview.refetch()} />
       ) : (
-        <LookupsView
-          overview={overview.data}
-          tab={tab}
-          query={query}
-          canManage={canManage}
-          onTab={(next) => setSearch({ ...(next === "off" ? { tab: "off" } : {}), ...(query.trim() ? { q: query } : {}) })}
-          onQuery={(next) => {
-            setQuery(next);
-            setSearch({ ...(tab === "off" ? { tab: "off" } : {}), ...(next.trim() ? { q: next } : {}) });
-          }}
-          onChangeCap={isOwner ? () => setCapOpen(true) : undefined}
-          onTurnOn={(category) =>
-            setCategory.mutate({ category: category.id, on: true }, { onError: () => toast.error(`Couldn't turn ${category.title} on. Try again.`) })
-          }
-        />
+        <Loading />
       )}
       <CapDialog
         open={capOpen}
@@ -79,25 +72,23 @@ export function LookupsPage() {
           settings.mutate(
             { monthlyCapCents: cents },
             {
-              onSuccess: () => {
-                setCapOpen(false);
-                toast.success(cents === null ? "Lookups have no monthly cap." : `Lookups are capped at ${capLabel(cents)} a month.`);
-              },
-              onError: (error) => toast.error(error instanceof Error ? error.message : "Couldn't change the cap."),
+              // The line under the title says the new cap.
+              onSuccess: () => setCapOpen(false),
+              onError: (error) => toast.error("Couldn't change the cap", { description: error instanceof Error ? error.message : undefined }),
             },
           )
         }
       />
-    </LookupsFrame>
+    </ToolPage>
   );
 }
 
-function LookupsHeader() {
+function Head({ count }: { count?: string | null }) {
   return (
-    <header className="flex flex-col gap-1">
-      <h1 className="text-[26px] leading-8 font-semibold tracking-[-0.02em] text-foreground">Lookups</h1>
-      <p className="text-sm text-muted-foreground">Built-in lookups agents can use without anyone connecting an account. Open a category to choose its lookups and folders.</p>
-    </header>
+    <>
+      <PageTitle count={count}>Built-in Lookups</PageTitle>
+      <p className="pt-1 text-sm text-muted-foreground">Agents can look things up with these. No account to connect, and you pay per call.</p>
+    </>
   );
 }
 
@@ -113,57 +104,52 @@ export interface LookupsViewProps {
   onTurnOn: (category: LookupCategory) => void;
 }
 
-/** P9 on data: the screens' part that tests and the dev gallery render. */
+/** What scrolls, on data: tests and the dev gallery render it without a server. */
 export function LookupsView({ overview, tab, query, canManage, onTab, onQuery, onChangeCap, onTurnOn }: LookupsViewProps) {
-  const counts = tabCounts(overview);
   const found = searchLookups(overview, query);
   const searching = query.trim().length > 0;
   const categories = new Map(overview.categories.map((category) => [category.id, category]));
-  const off = offLookups(overview).filter((lookup) => !searching || found.lookups.some((match) => match.id === lookup.id));
+  const allOff = offLookups(overview);
+  const off = allOff.filter((lookup) => !searching || found.lookups.some((match) => match.id === lookup.id));
+  const nothing = searching && (tab === "all" ? found.categories.length === 0 : off.length === 0);
 
   return (
     <>
-      <LookupsHeader />
-      <Tabs value={tab} onValueChange={(value) => onTab(value === "off" ? "off" : "all")}>
-        <div className="flex h-10 items-center gap-5 border-b border-border">
-          <TabsList variant="line" aria-label="Lookups" className="h-10 w-auto gap-5 group-data-horizontal/tabs:h-10 group-data-horizontal/tabs:border-b-0">
-            <TabsTrigger value="all" className="gap-1.5 px-0">
-              All <span className="text-[13px] font-normal text-muted-foreground tabular-nums">{countLabel(counts.all)}</span>
-            </TabsTrigger>
-            <TabsTrigger value="off" className="gap-1.5 px-0">
-              Off <span className="text-[13px] font-normal text-muted-foreground tabular-nums">{countLabel(counts.off)}</span>
-            </TabsTrigger>
-          </TabsList>
-          <span className="flex-1" />
-          <InputGroup className="h-7 w-[260px] max-w-[45%] shrink gap-1.5 rounded-lg px-2">
-            <InputGroupAddon>
-              <HugeiconsIcon icon={Search01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-            </InputGroupAddon>
-            <InputGroupInput type="search" aria-label="Search lookups" placeholder="Search lookups" value={query} onChange={(event) => onQuery(event.target.value)} className="text-[13px]" />
-          </InputGroup>
-        </div>
-      </Tabs>
-      <BackendNotice backend={overview.backend} />
-      {tab === "all" ? <CapCard cap={overview.cap} onChange={onChangeCap} /> : null}
-      {tab === "all" ? (
-        searching && !found.categories.length ? (
-          <NoMatch query={query} />
-        ) : (
-          <>
-            <ul className={GRID} aria-label="Categories">
-              {found.categories.map((category) => (
-                <li key={category.id} className="flex">
-                  <LookupCategoryCard category={category} canManage={canManage} onTurnOn={() => onTurnOn(category)} className="flex-1" />
-                </li>
-              ))}
-            </ul>
-            {searching && found.lookups.length ? <LookupList title="Lookups" lookups={found.lookups} categories={categories} /> : null}
-          </>
-        )
+      <Head count={tab === "all" ? lookupsCount(navCount(overview)) : `${countLabel(allOff.length)} off`} />
+      <CapLine cap={overview.cap} resetsAt={overview.resetsAt} onChange={onChangeCap} className="pt-1.5" />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-5">
+        <Segmented
+          label="What shows"
+          value={tab}
+          onChange={onTab}
+          items={[
+            { value: "all", label: "All" },
+            { value: "off", label: "Off" },
+          ]}
+        />
+        <FindField label="Search lookups" placeholder="Search lookups" value={query} onChange={onQuery} />
+      </div>
+      <BackendNotice backend={overview.backend} className="mt-5" />
+      {nothing ? (
+        <NoMatch query={query} onClear={() => onQuery("")} />
+      ) : tab === "all" ? (
+        <>
+          <ConnectCards wide aria-label="Categories" className="pt-6">
+            {found.categories.map((category) => (
+              <LookupCategoryCard key={category.id} category={category} canManage={canManage} onTurnOn={() => onTurnOn(category)} />
+            ))}
+          </ConnectCards>
+          {found.lookups.length ? (
+            <section aria-labelledby="found-lookups" className="pt-7">
+              <SectionTitle id="found-lookups" note={countLabel(found.lookups.length)}>
+                Lookups
+              </SectionTitle>
+              <LookupList lookups={found.lookups} categories={categories} />
+            </section>
+          ) : null}
+        </>
       ) : off.length ? (
-        <LookupList lookups={off} categories={categories} />
-      ) : searching ? (
-        <NoMatch query={query} />
+        <LookupList label="Lookups that are off" lookups={off} categories={categories} className="pt-4" />
       ) : (
         <NothingOff />
       )}
@@ -171,52 +157,44 @@ export function LookupsView({ overview, tab, query, canManage, onTab, onQuery, o
   );
 }
 
-/** Lookups in a list (the Off tab, a search's matches), each opening its row on its category's page. */
-function LookupList({ title, lookups, categories }: { title?: string; lookups: LookupListItem[]; categories: ReadonlyMap<string, LookupCategory> }) {
+/** Lookups by name, each leading to its place on its category's page. */
+function LookupList({ label, lookups, categories, className }: { label?: string; lookups: readonly LookupListItem[]; categories: ReadonlyMap<string, LookupCategory>; className?: string }) {
   return (
-    <section className="flex flex-col gap-2.5" aria-label={title ?? "Lookups that are off"}>
-      {title ? <h2 className="text-[15px] leading-[22px] font-semibold text-foreground">{title}</h2> : null}
-      <ul className="flex flex-col overflow-clip rounded-[10px] border border-border bg-card">
-        {lookups.map((lookup) => {
-          const category = categories.get(lookup.category);
-          const off = isOff(lookup, categories);
-          const why = !lookup.available ? "Coming soon" : category && !category.on ? "Off with its category" : off ? "Off" : "On";
-          return (
-            <li key={lookup.id} className="border-b border-border last:border-b-0">
-              <Link
-                {...lookupsAt.category(lookup.category)}
-                search={{ lookup: lookup.id }}
-                className="flex h-12 items-center gap-2.5 px-3.5 outline-none hover:bg-accent focus-visible:bg-accent"
-              >
-                <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-[7px] border border-border bg-muted">
-                  <HugeiconsIcon icon={lookupIcon(lookup.id)} strokeWidth={1.75} className={cn("size-4", off ? "text-muted-foreground" : "text-foreground")} />
-                </span>
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className={cn("truncate text-sm font-medium", off ? "text-muted-foreground" : "text-foreground")}>{lookup.title}</span>
-                  <span className="truncate text-xs text-muted-foreground">{category?.title ?? lookup.category}</span>
-                </span>
-                <span className="shrink-0 text-xs text-muted-foreground">{why}</span>
-                <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+    <ul role="list" aria-label={label} className={className}>
+      {lookups.map((lookup) => {
+        const category = categories.get(lookup.category);
+        const off = isOff(lookup, categories);
+        const why = !lookup.available ? "Coming soon" : category && !category.on ? "Off with its category" : off ? "Off" : null;
+        return (
+          <li key={lookup.id}>
+            <ListRow
+              title={lookup.title}
+              picture={<LookupMark id={lookup.id} off={off} />}
+              note={[category?.title ?? lookup.category, why]}
+              render={<Link {...lookupsAt.category(lookup.category)} search={{ lookup: lookup.id }} />}
+            />
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
-function LookupsSkeleton() {
+function Loading() {
   return (
-    <div className="flex flex-col gap-5" aria-busy>
-      <LookupsHeader />
-      <Skeleton className="h-10 w-full rounded-none" />
-      <Skeleton className="h-[100px] rounded-[10px]" />
-      <div className={GRID}>
+    <PageBody width="list" aria-busy="true" aria-label="Loading the lookups">
+      <Head />
+      <div className="grid grid-cols-1 gap-x-8 gap-y-3 pt-24 @min-[660px]/page:grid-cols-2 @min-[960px]/page:grid-cols-3">
         {Array.from({ length: 9 }, (_, index) => (
-          <Skeleton key={index} className="h-[203px] rounded-xl" />
+          <div key={index} className="flex h-11 items-center gap-3">
+            <Skeleton className="size-[34px] rounded-[9px]" />
+            <span className="flex flex-1 flex-col gap-2">
+              <Skeleton className="h-2.5 w-2/5" />
+              <Skeleton className="h-2 w-1/4" />
+            </span>
+          </div>
         ))}
       </div>
-    </div>
+    </PageBody>
   );
 }

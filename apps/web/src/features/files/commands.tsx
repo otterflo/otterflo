@@ -6,6 +6,7 @@ import { ancestorsOf, getNode, listFiles, shareRoots, type FileEntry } from "@/l
 import { matchText, rankByMatch, type CommandEntry, type CommandSource } from "@/shell/commands";
 import { useOpenItem } from "@/shell/use-open-item";
 import { at, onFilesPage } from "@/lib/links";
+import { useRowFacts } from "@/features/search/use-row-facts";
 import { useTaskFiles } from "@/features/tasks/task-files";
 import { displayName, fileRole } from "./display-name";
 import { filesStore, useFilesState } from "./files-store";
@@ -17,19 +18,12 @@ import { ItemIcon, iconNodeId } from "@/features/icons";
 
 const MAX_FILES = 8;
 
-/** Where a file sits: "Marketing / Launch". */
-function folderLabel(entry: FileEntry, state: ReturnType<typeof useTreeState>): string {
-  return ancestorsOf(state, entry.node.id)
-    .map((ancestor) => ancestor.name)
-    .join(" / ");
-}
-
 /**
  * Files in the ⌘K palette: names first, then paths. With no query, the open files. ↵ opens the
  * file where it opens from the activity the tab shows (shell/open-item.ts): in Files a tab, a
  * design's editor too; elsewhere a design full width in Design, any other file in Files. ⌥↵ in
- * Files opens it in a tab behind the one in view. Names are the ones Files shows (W74): pages
- * without ".md", tasks with their status, a project.md as its project.
+ * Files opens it in a tab behind the one in view. Names are the ones Files shows (W74), a
+ * project.md as its project.
  */
 export const fileCommands: CommandSource = {
   id: "files",
@@ -43,6 +37,7 @@ export const fileCommands: CommandSource = {
     const store = filesStore(workspace.id);
     const taskFiles = useTaskFiles();
     const opener = useOpenItem();
+    const facts = useRowFacts();
     // Files by their titles: a project.md its project, a MEMORY.md "Fernway memory" (./item-titles.ts).
     const nameOf = (item: FileEntry) => itemTitleOf(item.node, state);
 
@@ -55,18 +50,21 @@ export const fileCommands: CommandSource = {
     };
 
     const itemName = (item: SearchItem) => item.name ?? displayName(item.node, state);
-    const itemEntry = (item: SearchItem, highlight: Array<[number, number]>): CommandEntry => {
-      if (item.kind === "file") return entry({ node: item.node, path: item.path }, highlight);
-      return {
-        id: `file:${item.node.id}`,
-        label: itemName(item),
-        highlight,
-        icon: <ItemIcon nodeId={iconNodeId(item.node, item.kind)} fallback={<NodeIcon name={item.node.name} mediaType={item.node.mediaType} role={item.kind} />} />,
-        meta: folderLabel({ node: item.kind === "project" && item.node.parentId ? (getNode(state, item.node.parentId) ?? item.node) : item.node, path: item.path }, state),
-        opens: { kind: "node", node: { id: item.node.id, name: item.node.name } },
-        run: (event) => open(item.node.id, event.altKey),
-      };
+    const itemEntry = (item: SearchItem, highlight: Array<[number, number]> | undefined): CommandEntry => {
+      const row = item.kind === "file" ? entry({ node: item.node, path: item.path }, highlight ?? []) : wholeEntry(item, highlight ?? []);
+      // Its folders matched, not its name: they say why it is in the list.
+      return highlight || !row.place?.path ? row : { ...row, place: { ...row.place, name: row.place.path } };
     };
+    /** A design, a skill, a project or a memory, by the name the list of items gives it. */
+    const wholeEntry = (item: SearchItem, highlight: Array<[number, number]>): CommandEntry => ({
+      id: `file:${item.node.id}`,
+      label: itemName(item),
+      highlight,
+      icon: <ItemIcon nodeId={iconNodeId(item.node, item.kind)} fallback={<NodeIcon nodeId={item.node.id} name={item.node.name} mediaType={item.node.mediaType} role={item.kind === "file" ? "file" : item.kind} />} />,
+      ...facts.file(item.node),
+      opens: { kind: "node", node: { id: item.node.id, name: item.node.name } },
+      run: (event) => open(item.node.id, event.altKey),
+    });
 
     const entry = (item: FileEntry, highlight: Array<[number, number]>): CommandEntry => {
       const role = fileRole(item.node, state);
@@ -74,15 +72,8 @@ export const fileCommands: CommandSource = {
         id: `file:${item.node.id}`,
         label: nameOf(item),
         highlight,
-        icon: (
-          <NodeIcon
-            name={item.node.name}
-            mediaType={item.node.mediaType}
-            role={role}
-            status={role === "task" ? taskFiles.taskOf(item.node)?.status : null}
-          />
-        ),
-        meta: folderLabel(item, state),
+        icon: <ItemIcon nodeId={iconNodeId(item.node, role)} fallback={<NodeIcon nodeId={item.node.id} name={item.node.name} mediaType={item.node.mediaType} role={role} />} />,
+        ...facts.file(item.node),
         opens: { kind: "node", node: { id: item.node.id, name: item.node.name } },
         run: (event) => {
           // A task's file is the task: Tasks shows its page there, Files its file (shell/open-item.ts).
@@ -114,7 +105,7 @@ export const fileCommands: CommandSource = {
       MAX_FILES * 4,
     );
     const items = searchItems([...byName.map(({ item }) => item), ...byPath.map(({ item }) => item)], state, trimmed).slice(0, MAX_FILES);
-    const entries = items.map((item) => itemEntry(item, matchText(trimmed, itemName(item))?.ranges ?? []));
+    const entries = items.map((item) => itemEntry(item, matchText(trimmed, itemName(item))?.ranges));
 
     const actions: CommandEntry[] = [];
     const target = targetFolderId(state, files.selectedId) ?? shareRoots(state)[0]?.id ?? null;

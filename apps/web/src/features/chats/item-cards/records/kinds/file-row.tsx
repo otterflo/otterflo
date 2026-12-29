@@ -10,13 +10,13 @@ import { NodeIcon } from "@/features/files/node-icon";
 import { useItems, useOpening, useTree } from "../../item-resolve";
 import { NodeImage, useRecordStorage } from "../pictures";
 import { changedLabel, parentLabel } from "../record-facts";
-import { RecordInset, RecordPanel } from "../record-panel";
+import { RecordInset, RecordPanel, RecordPicture } from "../record-panel";
 import { RecordPerson, RecordRow, RecordThumb } from "../record-row";
 
 /*
- * A file's row (Paper "Chat · Record cards library", 01 and 03): its icon, name and folder, who
- * changed it last (an image: itself, small) and when. Open: the agent's note, then a page's first
- * lines or an image large, Open file. Files the app shows only by their icon show the note alone.
+ * A file's row: its icon, name and folder, who changed it last (an image: itself, small) and when.
+ * Open: the agent's note, then a page's first lines or an image large, Open file. Files the app shows
+ * only by their icon show the note alone.
  */
 
 /** How many of a page's lines the glance shows. */
@@ -59,9 +59,9 @@ export function FileRecord({ node, rowId, note }: { node: TreeNode; rowId: strin
       ) : (
         <RecordPanel note={note} primary={{ label: "Open file", ...go }} meta={folder}>
           {glance === "image" ? (
-            <div className="flex h-[180px] items-center justify-center overflow-hidden rounded-lg border border-border bg-muted">
+            <RecordPicture>
               <NodeImage node={node} workspaceId={items.workspaceId} />
-            </div>
+            </RecordPicture>
           ) : null}
         </RecordPanel>
       )}
@@ -80,12 +80,12 @@ function PageGlance({ node, note, go }: { node: TreeNode; note?: ReactNode; go: 
     <RecordPanel note={note} primary={{ label: "Open file", ...go }} meta={words !== null ? `${count(words)} ${words === 1 ? "word" : "words"}` : null}>
       {lines?.length ? (
         <RecordInset>
-          <div className="flex flex-col gap-1 px-3.5 py-3">
-          {lines.map((line, index) => (
-            <p key={index} className={cn("line-clamp-2", line.kind === "heading" ? "text-sm leading-5 font-medium text-foreground" : "text-[13px] leading-5 text-muted-foreground")}>
-              {line.text}
-            </p>
-          ))}
+          <div className="flex flex-col gap-1 px-3 py-2.5">
+            {lines.map((line, index) => (
+              <p key={index} dir="auto" className={cn("line-clamp-2 text-left text-sm wrap-anywhere", line.kind === "heading" ? "font-medium text-foreground" : "text-muted-foreground")}>
+                {line.text}
+              </p>
+            ))}
           </div>
         </RecordInset>
       ) : null}

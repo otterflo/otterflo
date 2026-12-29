@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { Dialog } from "@otterflo/ui/components/dialog";
 import { ApiError } from "@/lib/http/errors";
-import { CATALOG, EMAIL_CARD, HELLO_ACCOUNT, ME, TEAMS } from "./fixtures";
+import { CATALOG, EMAIL_CARD, ME, TEAMS } from "./fixtures";
 
 let role: "owner" | "admin" | "member" = "owner";
 
@@ -29,7 +29,7 @@ vi.mock("@/lib/api/use-workspace", async (original) => ({
   }),
 }));
 
-const { AccountNameField, chosenName, nameAndHandle, nameError, RenameAccountDialog } = await import("../account-name");
+const { AccountNameField, chosenName, nameError } = await import("../account-name");
 const { WhoSignsIn } = await import("../discover/connect-dialog");
 const { cardAccount } = await import("../format");
 const { createPluginsApi, pluginKeys } = await import("../api");
@@ -59,12 +59,6 @@ describe("an account's own name", () => {
     expect(chosenName("Acme careers", "Acme LinkedIn")).toBe("Acme careers");
     // A blank one goes, so the API says what's wrong.
     expect(chosenName("", "Acme LinkedIn")).toBe("");
-  });
-
-  it("labels an account by its name, then its handle when that says more", () => {
-    expect(nameAndHandle({ name: "Acme support inbox", handle: "hello@acme.example" })).toBe("Acme support inbox · hello@acme.example");
-    expect(nameAndHandle({ name: "hello@acme.example", handle: "HELLO@acme.example" })).toBe("hello@acme.example");
-    expect(nameAndHandle({ name: "Acme Notion" })).toBe("Acme Notion");
   });
 
   it("names the account a write card goes through, and an older card's as before", () => {
@@ -110,7 +104,7 @@ describe("the connect dialogs' Name field", () => {
     expect(html).toContain("Another LinkedIn account here is already called “Sam&#x27;s LinkedIn”. Pick another name.");
   });
 
-  it("shows in Discover's connect dialog (P14) for the shared account, named for the workspace", () => {
+  it("shows in Discover's connect dialog for the shared account, named for the workspace", () => {
     const entry = { ...CATALOG.entries.find((candidate) => candidate.provider === "notion")!, kind: "account" as const };
     const html = render(
       createElement(Dialog, { open: true }, createElement(WhoSignsIn, { entry, keyed: false, busy: false, problem: null, onContinue: () => undefined })),
@@ -121,15 +115,5 @@ describe("the connect dialogs' Name field", () => {
     );
     expect(html).toContain(">Name</label>");
     expect(html).toContain('value="Acme Notion"');
-  });
-});
-
-describe("Rename on the account page", () => {
-  it("opens with the account's name, its provider and handle, and Save", () => {
-    const html = render(createElement(RenameAccountDialog, { account: HELLO_ACCOUNT, workspaceId: "ws-1", open: true, onOpenChange: () => undefined }));
-    expect(html).toContain("Rename account");
-    expect(html).toContain("Email (IMAP) · hello@acme.example. Agents find it by its name.");
-    expect(html).toContain('value="Acme support inbox"');
-    expect(html).toContain(">Save<");
   });
 });

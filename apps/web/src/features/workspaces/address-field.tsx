@@ -72,6 +72,7 @@ export function SlugInput({
   onEnter,
   onEscape,
   autoFocus,
+  className,
 }: {
   id: string;
   value: string;
@@ -80,10 +81,16 @@ export function SlugInput({
   onEnter?: () => void;
   onEscape?: () => void;
   autoFocus?: boolean;
+  className?: string;
 }) {
   return (
-    <InputGroup className={cn("gap-0 overflow-hidden pl-0", invalid && "border-destructive")}>
-      <InputGroupAddon className="h-full border-r border-input bg-muted px-2.5">{workspaceUrlPrefix()}</InputGroupAddon>
+    <InputGroup className={cn("gap-0 overflow-hidden pl-0", invalid && "border-destructive", className)}>
+      {/* A long address of a server of one's own gives way to the name, which is what is written here. */}
+      <InputGroupAddon className="h-full min-w-0 shrink border-r border-input bg-muted px-2.5">
+        <span className="min-w-0 truncate" title={workspaceUrlPrefix()}>
+          {workspaceUrlPrefix()}
+        </span>
+      </InputGroupAddon>
       <InputGroupInput
         id={id}
         value={value}
@@ -92,7 +99,7 @@ export function SlugInput({
         spellCheck={false}
         autoFocus={autoFocus}
         aria-invalid={invalid || undefined}
-        className="pl-2.5"
+        className="min-w-24 pl-2.5 max-sm:text-md"
         onChange={(event) => onChange(typedSlug(event.target.value))}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && onEnter) {
@@ -237,7 +244,7 @@ function ConfirmChange({
           <div className="flex min-w-0 items-center gap-2.5 text-sm">
             <span className="min-w-0 truncate rounded-md border border-border bg-background px-2 py-0.5 text-muted-foreground">/w/{from}</span>
             <HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 truncate rounded-md border border-primary bg-background px-2 py-0.5 font-medium">/w/{to}</span>
+            <span className="min-w-0 truncate rounded-md border border-link bg-background px-2 py-0.5 font-medium">/w/{to}</span>
           </div>
           <span className="flex items-center gap-1.5 text-xs font-medium text-success">
             <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />

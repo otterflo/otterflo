@@ -1,7 +1,7 @@
 import { PEOPLE, TEAM_IDS } from "../../discover/fixtures";
 import type { McpCheckResult, McpServerListItem, McpServerPage, McpServerTool, McpTool } from "../types";
 
-/* Acme CRM, a custom plugin (P21, P22), and two more servers: one shared, one waiting for approval. */
+/* Acme CRM, a custom plugin, and two more servers: one shared, one waiting for approval. */
 
 export const SERVER_ID = "5c1f6a3e-2b7d-4e8a-9f10-0a1b2c3d4e5f";
 

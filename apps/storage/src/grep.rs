@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::auth::RootFilter;
 use crate::error::{ApiError, ApiResult};
 use crate::names::MAX_DEPTH;
+use crate::routes::is_typescript;
 use crate::{db, objects};
 
 /// Longest pattern, in bytes.
@@ -552,7 +553,8 @@ impl Searcher<'_> {
         let size = file.size.unwrap_or(0);
         size >= 0
             && size as u64 <= self.limits.max_file_bytes
-            && !binary_media_type(file.media_type.as_deref())
+            // One stored as a video by its ending. Its first bytes tell a real one apart.
+            && (is_typescript(&file.path) || !binary_media_type(file.media_type.as_deref()))
     }
 
     async fn read(

@@ -4,7 +4,7 @@
 import { classifyBusiness } from './business-types.js';
 import { addDistinct, isNearWhite, isNeutral, normalizeHex, pngColors, pngSize, svgColors } from './colors.js';
 import type { EnrichmentProvider } from './enrichment.js';
-import { aboutLink, findDescription, findName, logoCandidates, type ManifestFacts, manifestLink, metaColors, parseManifest } from './findings.js';
+import { aboutLink, findDescription, findName, logoCandidates, type ManifestFacts, manifestLink, metaColors, parseManifest, siteLinks } from './findings.js';
 import { decodeHtml, type PageScan, scanHtml } from './html.js';
 import {
   CHECK_IDS,
@@ -179,6 +179,7 @@ export async function readCompany(
     tools,
     enrichment,
     pages: pages.map((scan) => ({ url: scan.url, title: scan.title })),
+    links: siteLinks(home, website.domain),
   };
   const pageTexts = pages.map((scan) => ({ url: scan.url, title: scan.title, text: [scan.title, scan.meta.get('description'), scan.text].filter(Boolean).join('\n') }));
   return { findings, pages: pageTexts, logo: logoBytes, checks, pagesRead };

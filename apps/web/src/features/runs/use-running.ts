@@ -53,7 +53,7 @@ export function useRunning(options: { watch?: boolean } = {}): { rows: RunningRo
   const refresh = useCallback(() => void queryClient.invalidateQueries({ queryKey: runKeys.running(workspace.id) }), [queryClient, workspace.id]);
   // A run that ended here leaves the list now; the list reads again to catch up.
   useEffect(() => store.subscribeChanges((change) => (change.type === "ended" ? refresh() : undefined)), [store, refresh]);
-  // A run of the person's that started here, or that the status bar's list found, joins at once.
+  // A run of the person's that started here, or that another list found, joins at once.
   const active = useActiveRuns();
   const listed = useRef(new Set<string>());
   listed.current = new Set(ids);

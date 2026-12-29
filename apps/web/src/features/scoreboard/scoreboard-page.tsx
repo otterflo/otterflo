@@ -1,8 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
+import { Segmented } from "@otterflo/ui/components/segmented";
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
+import { CUT, showCutText } from "@otterflo/ui/lib/cut-text";
 import { cn } from "@otterflo/ui/lib/utils";
-import { LoadError, SettingsCard, SettingsPage, SettingsSection, SkeletonRows } from "@/features/settings/settings-page";
+import { EmptyBox, LoadError, SettingsCard, SettingsPage, SettingsSection, SettingsTable, SkeletonRows } from "@/features/settings/settings-page";
+import { isApiError } from "@/lib/http/errors";
 import { SCOREBOARD_WINDOWS, scoreboardQuery, type Scoreboard } from "./api";
 import { CAP_LABELS, dayLabel, duration, REASON_LABELS, share, STEP_LABELS } from "./format";
 
@@ -13,43 +16,33 @@ import { CAP_LABELS, dayLabel, duration, REASON_LABELS, share, STEP_LABELS } fro
 export function ScoreboardPage() {
   const [days, setDays] = useState<number>(30);
   const board = useQuery(scoreboardQuery(days));
+  // Someone who typed the address: another window or another try shows them nothing either.
+  const notTheirs = isApiError(board.error, "forbidden");
   return (
     <SettingsPage
       title="Scoreboard"
       description="Everyone on this server, with no customer content. Days are UTC."
-      action={<WindowSwitch days={days} onChange={setDays} />}
+      action={
+        notTheirs ? null : (
+          <Segmented
+            label="Window"
+            value={String(days)}
+            onChange={(value) => setDays(Number(value))}
+            items={SCOREBOARD_WINDOWS.map((value) => ({ value: String(value), label: `${value} days` }))}
+          />
+        )
+      }
     >
       {board.isPending ? (
         <SkeletonRows rows={6} />
+      ) : notTheirs ? (
+        <EmptyBox>{board.error?.message}</EmptyBox>
       ) : board.isError ? (
         <LoadError error={board.error} onRetry={() => void board.refetch()} />
       ) : (
         <ScoreboardBody board={board.data} />
       )}
     </SettingsPage>
-  );
-}
-
-/** 7 · 30 · 90 days: the open one is blue on the tint, its weight unchanged. */
-function WindowSwitch({ days, onChange }: { days: number; onChange: (days: number) => void }) {
-  return (
-    <div role="group" aria-label="Window" className="flex h-7 items-center overflow-hidden rounded-md border border-border bg-background">
-      {SCOREBOARD_WINDOWS.map((value, index) => (
-        <button
-          key={value}
-          type="button"
-          aria-pressed={value === days}
-          onClick={() => onChange(value)}
-          className={cn(
-            "flex h-full items-center px-2.5 text-sm font-medium tabular-nums outline-none transition-colors hover:bg-accent focus-visible:bg-accent",
-            index > 0 && "border-l border-border",
-            value === days && "bg-tint text-tint-foreground hover:bg-tint focus-visible:bg-tint-hover",
-          )}
-        >
-          {value} days
-        </button>
-      ))}
-    </div>
   );
 }
 
@@ -60,7 +53,7 @@ function ScoreboardBody({ board }: { board: Scoreboard }) {
   return (
     <>
       <SettingsSection title="Sign-ups" count={board.signups.total} aside={`${dayLabel(board.signups.byDay[0]?.day ?? board.since.slice(0, 10))} to today`}>
-        <SettingsCard className="flex flex-col gap-2 p-4">
+        <SettingsCard className="gap-2 px-5 py-4">
           <div className="flex h-24 items-end gap-px" role="img" aria-label={`${board.signups.total} sign-ups in ${board.days} days`}>
             {board.signups.byDay.map((day) => (
               <div key={day.day} title={`${dayLabel(day.day)}: ${day.count}`} className="flex h-full min-w-0 flex-1 items-end">
@@ -77,7 +70,7 @@ function ScoreboardBody({ board }: { board: Scoreboard }) {
       </SettingsSection>
 
       <SettingsSection title="Onboarding" aside="How far the people who signed up got">
-        <SettingsCard className="flex flex-col gap-1.5 p-4">
+        <SettingsCard className="gap-1.5 px-5 py-4 @max-[620px]/page:gap-3">
           {board.onboarding.map((step) => (
             <BarRow key={step.step} label={STEP_LABELS[step.step]} value={step.people} max={Math.max(1, signedUp)} note={share(step.people, signedUp)} />
           ))}
@@ -85,7 +78,7 @@ function ScoreboardBody({ board }: { board: Scoreboard }) {
       </SettingsSection>
 
       <SettingsSection title="Time to a first useful answer" aside="A run of theirs that finished, or a Search answer">
-        <div className="grid grid-cols-4 gap-3">
+        <div className="grid grid-cols-4 gap-3 @max-[680px]/page:grid-cols-2">
           <Tile label="Got one" value={`${board.firstAnswer.answered} of ${board.firstAnswer.people}`} />
           <Tile label="Median" value={duration(board.firstAnswer.medianSeconds)} />
           <Tile label="75th percentile" value={duration(board.firstAnswer.p75Seconds)} />
@@ -95,44 +88,53 @@ function ScoreboardBody({ board }: { board: Scoreboard }) {
 
       <SettingsSection
         title="Weekly active people"
-        inset="md"
         aside="Sent a message, started a run, asked Search or changed a file, in each 7 days back from now"
       >
-        <Table>
+        {/* It ends with a number, where a table's last column mostly holds a button. */}
+        <SettingsTable className="[&_:is(th,td):last-child]:pr-5">
           <TableHeader>
             <TableRow>
               <TableHead>Workspace</TableHead>
-              <TableHead className="text-right">Members</TableHead>
-              <TableHead className="text-right">This week</TableHead>
-              <TableHead className="text-right">Last week</TableHead>
-              <TableHead className="text-right">2 weeks ago</TableHead>
-              <TableHead className="text-right">3 weeks ago</TableHead>
+              <TableHead className="w-20 text-right @max-[760px]/page:hidden">Members</TableHead>
+              <TableHead className="w-21 text-right">This week</TableHead>
+              <TableHead className="w-21 text-right @max-[620px]/page:pr-5!">Last week</TableHead>
+              <TableHead className="w-24 text-right @max-[620px]/page:hidden">2 weeks ago</TableHead>
+              <TableHead className="w-24 text-right @max-[620px]/page:hidden">3 weeks ago</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {board.weeklyActive.workspaces.map((workspace) => (
-              <TableRow key={workspace.id}>
-                <TableCell className="max-w-0">
-                  <div className="flex min-w-0 items-baseline gap-1.5">
-                    <span className="truncate">{workspace.name}</span>
-                    <span className="truncate text-xs text-muted-foreground">{workspace.slug}</span>
-                  </div>
+              <TableRow key={workspace.id} className="hover:bg-transparent">
+                <TableCell className="h-11 py-2" onPointerEnter={showCutText}>
+                  <span className="flex min-w-0 items-baseline gap-1.5">
+                    <span {...CUT} className="truncate">
+                      {workspace.name}
+                    </span>
+                    <span className="truncate text-xs text-muted-foreground @max-[760px]/page:hidden">{workspace.slug}</span>
+                  </span>
+                  <span className="hidden text-xs whitespace-normal text-muted-foreground @max-[760px]/page:block">
+                    {workspace.members} {workspace.members === 1 ? "member" : "members"}
+                    <span className="hidden @max-[620px]/page:inline">
+                      {" "}
+                      · {workspace.active[2] ?? 0} and {workspace.active[3] ?? 0} before that
+                    </span>
+                  </span>
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{workspace.members}</TableCell>
+                <TableCell className="text-right tabular-nums @max-[760px]/page:hidden">{workspace.members}</TableCell>
                 {workspace.active.map((count, week) => (
-                  <TableCell key={week} className={cn("text-right tabular-nums", count === 0 && "text-muted-foreground")}>
+                  <TableCell key={week} className={cn("text-right tabular-nums", count === 0 && "text-muted-foreground", week === 1 && "@max-[620px]/page:pr-5!", week > 1 && "@max-[620px]/page:hidden")}>
                     {count}
                   </TableCell>
                 ))}
               </TableRow>
             ))}
           </TableBody>
-        </Table>
-        {board.weeklyActive.more ? <p className="pl-2 text-xs text-muted-foreground">And {board.weeklyActive.more} more, quieter workspaces.</p> : null}
+        </SettingsTable>
+        {board.weeklyActive.more ? <p className="text-xs text-muted-foreground">And {board.weeklyActive.more} more, quieter workspaces.</p> : null}
       </SettingsSection>
 
       <SettingsSection title="Failed runs" aside={`${board.failedRuns.failed} of ${board.failedRuns.ended} runs that ended (${share(board.failedRuns.failed, board.failedRuns.ended)})`}>
-        <SettingsCard className="flex flex-col gap-1.5 p-4">
+        <SettingsCard className="gap-1.5 px-5 py-4 @max-[620px]/page:gap-3">
           {board.failedRuns.byReason.length === 0 ? (
             <p className="text-sm text-muted-foreground">No run failed.</p>
           ) : (
@@ -144,11 +146,11 @@ function ScoreboardBody({ board }: { board: Scoreboard }) {
       </SettingsSection>
 
       <SettingsSection title="Limits reached">
-        <SettingsCard className="flex flex-col p-1">
+        <SettingsCard>
           {board.caps.map((cap) => (
-            <div key={cap.cap} className="flex h-8 items-center justify-between gap-3 px-3 text-sm">
-              <span>{CAP_LABELS[cap.cap]}</span>
-              <span className={cn("tabular-nums", cap.count === 0 && "text-muted-foreground")}>{cap.count}</span>
+            <div key={cap.cap} className="flex min-h-10 items-center justify-between gap-4 border-b border-border px-5 py-2 text-sm last:border-b-0">
+              <span className="min-w-0">{CAP_LABELS[cap.cap]}</span>
+              <span className={cn("shrink-0 tabular-nums", cap.count === 0 && "text-muted-foreground")}>{cap.count}</span>
             </div>
           ))}
         </SettingsCard>
@@ -157,11 +159,12 @@ function ScoreboardBody({ board }: { board: Scoreboard }) {
   );
 }
 
+/** A name, its bar and its number; in a narrow page the bar stands under the two. */
 function BarRow({ label, value, max, note, tone = "primary" }: { label: string; value: number; max: number; note?: string; tone?: "primary" | "destructive" }) {
   return (
-    <div className="flex h-6 items-center gap-3 text-sm">
-      <span className="w-56 shrink-0 truncate">{label}</span>
-      <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+    <div className="flex min-h-6 items-center gap-x-3 gap-y-1.5 text-sm @max-[620px]/page:flex-wrap">
+      <span className="w-56 shrink-0 truncate @max-[620px]/page:w-auto @max-[620px]/page:min-w-0 @max-[620px]/page:flex-1">{label}</span>
+      <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-meter-track @max-[620px]/page:order-1 @max-[620px]/page:flex-none @max-[620px]/page:basis-full">
         <div className={cn("h-full rounded-full", tone === "destructive" ? "bg-destructive" : "bg-primary")} style={{ width: `${Math.min(100, (value / max) * 100)}%` }} />
       </div>
       <span className="w-10 shrink-0 text-right tabular-nums">{value}</span>
@@ -172,7 +175,7 @@ function BarRow({ label, value, max, note, tone = "primary" }: { label: string; 
 
 function Tile({ label, value }: { label: string; value: string }) {
   return (
-    <SettingsCard className="flex flex-col gap-1 p-3">
+    <SettingsCard className="gap-1 px-4 py-3">
       <span className="text-xs text-muted-foreground">{label}</span>
       <span className="text-lg font-semibold tabular-nums">{value}</span>
     </SettingsCard>

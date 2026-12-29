@@ -5,10 +5,10 @@ import { opensHere } from "./item-links";
 import { tipOf } from "./item-tip";
 
 /*
- * An item named inside a sentence, in a chat answer (Paper "Chat · Record cards library", 04), a
- * page or a comment (Paper "Tasks · Smart links"): an unboxed mention, the kind's 14px icon and its
- * name in the link color, underlined on hover, its facts in the tip (./item-tip.tsx); a task shows
- * its status and its key. Lists of records in an answer draw as record rows instead (./records). Both are real links, so ⌘-click, Ctrl-click and the middle button open a
+ * An item named inside a sentence, in a chat answer, a page or a comment: an unboxed mention, the
+ * kind's 14px icon and its name in the link color, underlined on hover, its facts in the tip
+ * (./item-tip.tsx); a task shows its status and its key. Lists of records in an answer draw as record
+ * rows instead (./records). Both are real links, so ⌘-click, Ctrl-click and the middle button open a
  * new tab, and a plain click opens the item here (`onOpen`, with the router).
  */
 
@@ -21,6 +21,7 @@ export type ItemShape = "mention" | "text" | ((item: ShapedItem) => ReactNode);
 
 export interface ShapedItem {
   href: string;
+  /** 14px, as a mention draws it. */
   icon: ReactNode;
   /** The icon is a tile of its own (a provider's logo). */
   ownTile?: boolean;
@@ -56,7 +57,7 @@ export function ItemMention({ href, icon, facts, onOpen, label }: Omit<ShapedIte
   };
   if (label) {
     return (
-      <a {...about} className="group/mention text-link no-underline outline-none [&_svg]:size-3.5">
+      <a {...about} className="group/mention text-link no-underline outline-none">
         <span className="mr-1 inline-flex align-[-0.125em]">{icon}</span>
         <span className="underline-offset-4 group-hover/mention:underline group-focus-visible/mention:underline">{label}</span>
       </a>
@@ -65,7 +66,7 @@ export function ItemMention({ href, icon, facts, onOpen, label }: Omit<ShapedIte
   return (
     <a
       {...about}
-      className="group/mention inline-flex max-w-72 items-baseline gap-1 align-baseline text-link no-underline outline-none [&_svg]:size-3.5"
+      className="group/mention inline-flex max-w-72 items-baseline gap-1 align-baseline text-link no-underline outline-none"
     >
       <span className="flex shrink-0 items-center self-center">{icon}</span>
       <span className="truncate underline-offset-4 group-hover/mention:underline group-focus-visible/mention:underline">{name}</span>

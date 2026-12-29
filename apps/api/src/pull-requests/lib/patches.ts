@@ -57,6 +57,11 @@ export function diffFile(file: GithubFile): DiffFile {
   return { ...base, hunks: hunksOf(file.patch, { path: file.filename, oldPath, status }) };
 }
 
+/** A file's blob: its new one, or its old one when deleted. */
+export function blobOf(file: Pick<DiffFile, 'newSha' | 'oldSha'>): string | null {
+  return file.newSha ?? file.oldSha ?? null;
+}
+
 function hunksOf(patch: string, file: { path: string; oldPath: string | null; status: DiffFileStatus }): DiffHunk[] {
   try {
     const parsed = parsePatch(patch, file);

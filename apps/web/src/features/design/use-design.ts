@@ -28,6 +28,7 @@ import { AUTOSAVE_MS, retryDelay } from "@/features/files/editor/autosave";
 import { nodeDelta, removedDelta } from "@/features/files/tree-ops";
 import { useFileActions, type FileActions } from "@/features/files/use-file-actions";
 import { useCanWrite } from "@/features/files/use-teams";
+import type { Point } from "./canvas/geometry";
 import type { CanvasArtboard, LoadedDesign } from "./extensions";
 import {
   ASSETS_FOLDER,
@@ -40,6 +41,7 @@ import {
   kitFiles,
   MANIFEST_NAME,
   orderArtboards,
+  orderWith,
   type DesignFiles,
 } from "./model/design-files";
 import {
@@ -602,11 +604,21 @@ export class DesignSession {
 
   /**
    * Makes an artboard: its file in `artboards/`, named after it (`instagram-post.html`, then
-   * `instagram-post-2.html`), and its id at the end of the manifest's order with its file in
-   * `files` (contracts/design.md, "Marked by design.json"). Without `html`, a white artboard of
-   * the size. Answers its id.
+   * `instagram-post-2.html`), and its id at the end of the manifest's order (or `at` its place)
+   * with its file in `files` (contracts/design.md, "Marked by design.json"). Without `html`, a white
+   * artboard of the size. Answers its id.
    */
-  async createArtboard(input: { name: string; width: number; height: number; x: number; y: number; preset?: string | null; html?: string; id?: string }): Promise<string | null> {
+  async createArtboard(input: {
+    name: string;
+    width: number;
+    height: number;
+    x: number;
+    y: number;
+    preset?: string | null;
+    html?: string;
+    id?: string;
+    at?: number;
+  }): Promise<string | null> {
     const tree = this.#deps.tree();
     if (!tree) return null;
     const files = this.#files(tree);
@@ -652,8 +664,7 @@ export class DesignSession {
         error: false,
       });
       this.#deps.applyNode(result.node);
-      const order = [...this.currentOrder().filter((each) => each !== id), id];
-      this.updateManifest((manifest) => ({ ...manifest, order, files: { ...manifest.files, [id]: fileName } }));
+      this.#list(id, fileName, input.at);
       this.#emit();
       return id;
     } catch (error) {
@@ -663,26 +674,25 @@ export class DesignSession {
     }
   }
 
-  /** A copy of an artboard beside it (⌘D on an artboard). */
-  async duplicateArtboard(id: string): Promise<string | null> {
-    const view = this.#slots.get(id)?.view;
-    if (!view) return null;
-    const width = view.tree.width ?? 1080;
-    return this.createArtboard({
-      name: view.tree.name ?? "Artboard",
-      width,
-      height: view.tree.height ?? 1080,
-      x: view.tree.x + width + 120,
-      y: view.tree.y,
-      html: view.html,
-    });
+  /** Puts an artboard in design.json: its place in the order (the end without one) and its file. */
+  #list(id: string, fileName: string, at?: number): void {
+    const order = orderWith(this.currentOrder(), id, at);
+    this.updateManifest((manifest) => ({ ...manifest, order, files: { ...manifest.files, [id]: fileName } }));
   }
 
-  /** Deletes an artboard's file (softly); answers its HTML, for Undo. */
-  async deleteArtboard(id: string): Promise<{ html: string; name: string } | null> {
+  /** A copy of an artboard at a place on the canvas (⌘D on an artboard). */
+  async duplicateArtboard(id: string, place: Point): Promise<string | null> {
+    const view = this.#slots.get(id)?.view;
+    if (!view) return null;
+    const { name, width, height } = view.tree;
+    return this.createArtboard({ name: name ?? "Artboard", width: width ?? 1080, height: height ?? 1080, ...place, html: view.html });
+  }
+
+  /** Deletes an artboard's file (softly). Answers how to bring it back, for Undo. */
+  async deleteArtboard(id: string): Promise<(() => Promise<void>) | null> {
     const slot = this.#slots.get(id);
     if (!slot?.view) return null;
-    const kept = { html: slot.view.html, name: slot.view.tree.name ?? "Artboard" };
+    const at = this.currentOrder().indexOf(id);
     this.#clearTimer(id);
     const ok = await this.#deps.actions.remove(slot.nodeId);
     if (!ok) return null;
@@ -694,11 +704,34 @@ export class DesignSession {
       return { ...manifest, order: manifest.order.filter((each) => each !== id), ...(manifest.files ? { files } : {}) };
     });
     this.#emit();
-    return kept;
+    return () => this.#bringBack(slot, at);
   }
 
-  /** Puts an image into `assets/` (⇧⌘K); answers its `../assets/<name>`. */
-  async uploadAsset(file: File): Promise<string | null> {
+  /** The same file again, with its history, its comments and what can be undone in it, at its place in the order. */
+  async #bringBack(slot: ArtboardSlot, at: number): Promise<void> {
+    const { id, nodeId } = slot;
+    if (this.#slots.has(id)) return;
+    let node: StorageNode;
+    try {
+      node = await this.#deps.storage.undelete(nodeId);
+    } catch {
+      // The file can't come back (its folder went too): a new one with what it held.
+      const { html, tree } = slot.view!;
+      await this.createArtboard({ id, at, name: tree.name ?? "Artboard", width: tree.width ?? 1080, height: tree.height ?? 1080, x: tree.x, y: tree.y, html });
+      return;
+    }
+    this.#pendingCreate.add(id);
+    this.#known.set(nodeId, id);
+    this.#slots.set(id, { ...slot, loading: false, saving: false });
+    if (canUndo(slot.edits ?? undefined)) this.#undoOrder = [...this.#undoOrder, id];
+    this.#deps.applyNode(node);
+    this.#emit();
+    this.#list(id, node.name, at);
+    if (isDirty(slot.edits ?? undefined)) this.#schedule(id);
+  }
+
+  /** Puts an image into `assets/` (⇧⌘K, or with a question): its `../assets/<name>`, and its file. */
+  async uploadAsset(file: File): Promise<{ src: string; nodeId: string } | null> {
     const tree = this.#deps.tree();
     if (!tree) return null;
     const files = designFiles(tree, this.#deps.folderId);
@@ -711,7 +744,7 @@ export class DesignSession {
       );
       const result = await this.#deps.storage.createFile({ parentId, name, body: file, mediaType: file.type || "application/octet-stream" });
       this.#deps.applyNode(result.node);
-      return `../assets/${name}`;
+      return { src: `../assets/${name}`, nodeId: result.node.id };
     } catch (error) {
       toast.error(`Couldn't add “${file.name}”`, { description: error instanceof Error ? error.message : undefined });
       return null;
@@ -781,7 +814,7 @@ export interface UseDesign {
   /** Grows as the kit's fonts load: text sizes change, so the canvas measures again. */
   fontsLoaded: number;
   readOnly: boolean;
-  /** Every file in the design, for Keep and Rewind. */
+  /** Every file in the design, by what it is. */
   files: DesignFiles;
 }
 
@@ -900,5 +933,5 @@ export function useDesign(node: TreeNode): UseDesign {
     [node.id, path, node.name, state.manifestNodeId, state.manifest, state.artboards, kit, kitPath, assetUrls],
   );
 
-  return { session, state, design, css, fontsLoaded, readOnly: !canWrite(node.rootId), files };
+  return { session, state, design, css, fontsLoaded, readOnly: !canWrite(node.rootId, node.id), files };
 }

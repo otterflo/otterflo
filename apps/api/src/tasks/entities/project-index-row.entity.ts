@@ -4,7 +4,8 @@ import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 
 /**
  * One project: a folder in a team folder with a project.md. Rows are rebuilt from the files
- * like the task index; `id` stays the same for as long as the project.md file exists.
+ * like the task index; `id` stays the same for as long as the project.md file exists, and when the
+ * file was deleted and is brought back (`project_ids`).
  */
 @Entity({ name: 'project_index' })
 @Index(['workspaceId', 'folderKey'])

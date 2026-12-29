@@ -1,24 +1,25 @@
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent, type ReactNode } from "react";
 import { DropdownMenuItem } from "@otterflo/ui/components/dropdown-menu";
+import { PanelNew, PanelRow } from "@otterflo/ui/components/panel-row";
 import { SidebarContent } from "@otterflo/ui/components/sidebar";
-import { TreeRow } from "@otterflo/ui/components/tree";
-import { Add01Icon, HugeiconsIcon, UnfoldLessIcon, UnfoldMoreIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, UnfoldLessIcon, UnfoldMoreIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { SidePanelHeader } from "@/shell/side-panel-header";
 import { useNewDot } from "./new-dot";
-import type { SidePanelSection } from "./registry";
+import { moveAmongRows } from "./panel-keys";
+import type { SectionMenuItem, SidePanelSection } from "./registry";
 import { DropLine, SECTION_DRAG_TYPE, SectionFrame } from "./section-frame";
 import { dropBefore, foldSection, isCollapsed, moveBefore, moveBy, panelSectionId, resolveOrder, savedOrder, setAllCollapsed, type SectionId } from "./sections";
 import { useSidePanelSettings } from "./ui-settings";
 
 /**
- * Every activity's side panel (2026-12-08, the founder: "keep it cohesive"; contracts/side-panel.md):
- * the header with the activity's name, its own buttons, its ··· view menu and search; rows pinned at
- * the top (Home's New and Guide, Tasks' My tasks); then the activity's sections in the person's
- * order, each collapsible and movable from its ··· menu or by dragging its name, with the new dot
- * while collapsed. Order and collapsed sections are the person's UI settings, one set per activity
- * (./sections.ts, `panelSectionId`), so they follow them to every device. The footer is the shell's.
+ * Every activity's side panel (contracts/side-panel.md): the header with the activity's name, its own
+ * buttons, its ··· view menu and search; rows pinned at the top (+ New, Tasks' My tasks); then the
+ * activity's sections in the person's order, each collapsible and movable from its ··· menu or by
+ * dragging its name, with the new dot while collapsed. Order and collapsed sections are the person's UI
+ * settings, one set per activity (./sections.ts, `panelSectionId`), so they follow them to every device.
+ * The arrow keys go through all of its rows (./panel-keys.ts). The row at the bottom is the shell's.
  */
 export function ActivitySidePanel({
   activity,
@@ -26,6 +27,7 @@ export function ActivitySidePanel({
   menu,
   pinned,
   sections,
+  sectionGap,
   children,
 }: {
   /** The activity's id (`files` for Home): its sections' ids in UI settings are scoped by it. */
@@ -40,6 +42,8 @@ export function ActivitySidePanel({
   /** Rows that stay at the top, above the sections, and don't move (`PinnedRows`). */
   pinned?: ReactNode;
   sections: readonly SidePanelSection[];
+  /** How far the sections after the first stand from what is above them, in pixels: 18 when left out. */
+  sectionGap?: number;
   /** Dialogs and hosts the panel keeps (Home's New teamspace). */
   children?: ReactNode;
 }) {
@@ -63,7 +67,7 @@ export function ActivitySidePanel({
   const toggle = (id: SectionId) => change({ collapsed: foldSection(settings.collapsed, id, !folded(id), foldedByDefault.includes(id)) });
   const setAll = (open: boolean) => change({ collapsed: setAllCollapsed(settings.collapsed, known, open, foldedByDefault) });
 
-  // Dragging a section by its name: the primary line shows where it lands.
+  // Dragging a section by its name: the blue line shows where it lands.
   const [dragging, setDragging] = useState<SectionId | null>(null);
   const [landing, setLanding] = useState<SectionId | null | undefined>(undefined);
   const list = useRef<HTMLDivElement>(null);
@@ -89,13 +93,14 @@ export function ActivitySidePanel({
 
   return (
     <>
-      {/* The activity's name; the workspace's name and menu are in the footer (shell/side-panel-footer.tsx). */}
+      {/* The activity's name; the workspace's name and menu are in the row at the bottom (shell/workspace-row.tsx). */}
       <SidePanelHeader menu={menu ? menu(sectionItems) : sectionItems}>{title}</SidePanelHeader>
-      <SidebarContent className="pb-3">
+      <SidebarContent className="pb-3" onKeyDown={moveAmongRows}>
         {pinned}
         <div
           ref={list}
           className="relative flex flex-col"
+          style={sectionGap === undefined ? undefined : ({ "--section-gap": `${sectionGap}px` } as CSSProperties)}
           onDragOver={(event) => {
             if (!dragging || !event.dataTransfer.types.includes(SECTION_DRAG_TYPE)) return;
             event.preventDefault();
@@ -206,6 +211,8 @@ function SectionHost({
   const newItem = (section.useNewItem ?? noNewItem)();
   const menuItems = (section.useMenuItems ?? noMenuItems)();
   const headerActions = (section.useHeaderActions ?? noMenuItems)();
+  const action = (section.useAction ?? noAction)();
+  const label = (section.useLabel ?? noLabel)(collapsed) ?? section.label;
   const dot = useNewDot(workspaceId, id, collapsed, latest);
   const report = useRef(onVisible);
   report.current = onVisible;
@@ -215,16 +222,17 @@ function SectionHost({
   return (
     <SectionFrame
       id={id}
-      label={section.label}
+      label={label}
       labelIcon={section.labelIcon}
       collapsed={collapsed}
       dot={dot}
       first={first}
       last={last}
       dropLine={dropLine}
+      action={action}
       newItem={newItem}
       menuItems={menuItems}
-      headerActions={headerActions}
+      headerActions={collapsed ? openingFirst(headerActions, onToggle) : headerActions}
       onToggle={onToggle}
       onMove={onMove}
       onDragStart={onDragStart}
@@ -239,82 +247,83 @@ const alwaysShown = () => true;
 const noLatest = () => null;
 const noNewItem = () => null;
 const noMenuItems = () => [];
+const noAction = () => null;
+const noLabel = (): string | undefined => undefined;
 
 /**
- * The rows pinned above the sections (Home's New and Guide): they don't move or collapse. 4 px under
- * the header's line, so a selected row doesn't touch it.
+ * A folded section's header buttons: what New file and New folder make gets its name among the section's
+ * rows, so the section opens first.
  */
+export function openingFirst(actions: readonly SectionMenuItem[], open: () => void): readonly SectionMenuItem[] {
+  return actions.map((action) =>
+    action.group === "new"
+      ? {
+          ...action,
+          onSelect: () => {
+            open();
+            action.onSelect();
+          },
+        }
+      : action,
+  );
+}
+
+/** The rows pinned above the sections (+ New, My tasks): they don't move or collapse. */
 export function PinnedRows({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div role="list" aria-label="Pinned" className={cn("flex flex-col px-2 pt-1", className)}>
+    <div role="group" aria-label="Pinned" className={cn("flex flex-col px-2", className)}>
       {children}
     </div>
   );
 }
 
-/**
- * A pinned row: the same height as the sections' rows (icon, name, meta at the right edge). `strong` is
- * the primary + New (`NewRow`). Enter or Space opens it, as a click does. Other props go on the
- * row, so a menu's trigger can render as one (Plugins' + Add a plugin).
- */
+/** A pinned row: a view or a filter, its icon under the plus of `NewRow`. Everything `PanelRow` takes works here too. */
 export function PinnedRow({
-  label,
-  icon,
   selected,
-  strong,
   trailing,
   onOpen,
-  className,
-  onClick,
-  onKeyDown,
   ...props
-}: Omit<ComponentProps<typeof TreeRow>, "children" | "icon"> & {
-  label: string;
-  icon: IconSvgElement | ReactNode;
+}: Omit<ComponentProps<typeof PanelRow>, "count" | "onClick" | "selected"> & {
   selected: boolean;
-  strong?: boolean;
   /** The meta at the right edge: a count. */
   trailing?: ReactNode;
+  /** What it opens. Left out on a row that is a link or a menu's trigger (`render`). */
+  onOpen?: () => void;
+}) {
+  return <PanelRow aria-current={selected ? "page" : undefined} {...props} selected={selected} count={trailing} onClick={onOpen} />;
+}
+
+/**
+ * "+ New …", the first pinned row of a side panel: Home's + New, New task and New project, New design,
+ * New routine, New chat, Add a plugin. One component, so they can't drift apart. Other props go on the
+ * button, so a menu's trigger can render as one.
+ */
+export function NewRow({
+  label,
+  selected = false,
+  onOpen,
+  className,
+  ...props
+}: Omit<ComponentProps<typeof PanelNew>, "children" | "onClick"> & {
+  label: string;
+  /** The page of a new one shows now: the row is gray like any selected row, and its word isn't blue. */
+  selected?: boolean;
   /** What it opens. Left out on a menu's trigger, whose own click and keys open the menu. */
   onOpen?: () => void;
 }) {
   return (
-    <TreeRow
-      role="listitem"
-      aria-current={selected ? "page" : undefined}
-      tabIndex={0}
+    <PanelNew
       {...props}
-      selected={selected}
-      className={cn(strong && !selected && "text-primary dark:text-foreground [&_[data-slot=tree-icon]>svg]:text-primary dark:[&_[data-slot=tree-icon]>svg]:text-foreground", className)}
-      icon={isIconData(icon) ? <HugeiconsIcon icon={icon} strokeWidth={1.5} aria-hidden /> : icon}
-      trailing={trailing}
-      onClick={(event) => {
-        onClick?.(event);
-        onOpen?.();
-      }}
-      onKeyDown={(event) => {
-        onKeyDown?.(event);
-        if (!onOpen || event.defaultPrevented || (event.key !== "Enter" && event.key !== " ")) return;
-        event.preventDefault();
-        onOpen();
-      }}
+      data-new-row=""
+      aria-current={selected ? "page" : undefined}
+      // Only with something to open: a menu's trigger brings its own click.
+      {...(onOpen ? { onClick: onOpen } : {})}
+      className={cn(selected && "bg-selected-row text-foreground hover:bg-selected-row focus-visible:bg-selected-row-hover", className)}
     >
       {label}
-    </TreeRow>
+    </PanelNew>
   );
 }
-
-/**
- * "+ New …", the first pinned row of a side panel (2026-12-08, the founder: as Routines' + New
- * routine): the plus and the name in the primary color. Home's + New, New task and New project,
- * New design, New routine, New chat, Add a plugin: one component, so they can't drift apart.
- */
-export function NewRow({ label, selected = false, ...props }: Omit<ComponentProps<typeof PinnedRow>, "icon" | "strong" | "selected"> & { selected?: boolean }) {
-  return <PinnedRow {...props} data-new-row="" label={label} icon={Add01Icon} strong selected={selected} />;
-}
-
-/** A Hugeicons icon's data (an array of its shapes), not an element already drawn. */
-const isIconData = (icon: unknown): icon is IconSvgElement => Array.isArray(icon);
 
 /** A count in a row's meta slot: small, gray, in step with the selected row's color. */
 export function MetaCount({ value, tone }: { value: number | string | null | undefined; tone?: "warning" }) {
@@ -323,7 +332,7 @@ export function MetaCount({ value, tone }: { value: number | string | null | und
     <span
       className={cn(
         "shrink-0 text-xs tabular-nums",
-        tone === "warning" && value !== 0 ? "text-warning" : "text-muted-foreground group-aria-selected/tree-row:text-selected-foreground",
+        tone === "warning" && value !== 0 ? "text-warning" : "text-muted-foreground group-aria-selected/tree-row:text-foreground",
       )}
     >
       {value}

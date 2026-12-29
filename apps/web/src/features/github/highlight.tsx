@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 
 /*
- * Light coloring for code at a branch (W114b): keywords, strings, numbers, calls and comments, for
- * the C-like languages repos mostly hold. One line at a time, so a string or comment that spans
- * lines shows plain past its first line: good enough for reading, never for editing.
+ * Light coloring for code that is read, not edited: known words, strings, numbers and comments, for the
+ * C-like languages repositories mostly hold. One line at a time: a string that goes on over several shows
+ * plain past its first, and a comment only where its lines start with a star.
  */
 
 const KEYWORDS = new Set(
@@ -14,7 +14,7 @@ const KEYWORDS = new Set(
 
 export type TokenKind = "keyword" | "string" | "number" | "call" | "comment" | "plain";
 
-const TOKEN = /(\/\/.*$|#(?!\[).*$)|("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|`(?:[^`\\]|\\.)*`?)|(\b\d[\d_.]*\b)|([A-Za-z_$][\w$]*)(?=\s*\()|([A-Za-z_$][\w$]*)/g;
+const TOKEN = /(\/\/.*$|#(?!\[).*$|\/\*.*?(?:\*\/|$)|^\s*\*(?=[\s/]|$).*$|<!--.*?(?:-->|$))|("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|`(?:[^`\\]|\\.)*`?)|(\b\d[\d_.]*\b)|([A-Za-z_$][\w$]*)(?=\s*\()|([A-Za-z_$][\w$]*)/g;
 
 /** A line as colored tokens. */
 export function tokenize(line: string): Array<{ kind: TokenKind; text: string }> {
@@ -44,33 +44,22 @@ export function tokenize(line: string): Array<{ kind: TokenKind; text: string }>
   return tokens;
 }
 
+/** Known words and what is written out have a color of their own. Calls and names stay the text color, so that a change's green and red are the loudest. */
 const TONE: Record<TokenKind, string | undefined> = {
-  keyword: "text-[#2f3fbf] dark:text-[#9aa8ff]",
-  string: "text-[#0f7b3f] dark:text-[#7ccf9a]",
-  number: "text-[#b4540a] dark:text-[#f0a36b]",
-  call: "text-[#1f6fb2] dark:text-[#7cb8ef]",
-  comment: "text-muted-foreground italic",
-  plain: undefined,
-};
-
-// Diffs (contracts/git-changes.md, boards G1 to G3): keywords in violet, strings and numbers in
-// brown, calls and names in ink, comments muted, so the green and red rows stay the loudest color.
-const DIFF_TONE: Record<TokenKind, string | undefined> = {
-  keyword: "text-[#6D35C9] dark:text-[#b69cf0]",
-  string: "text-[#9A5B13] dark:text-[#e0b27a]",
-  number: "text-[#9A5B13] dark:text-[#e0b27a]",
+  keyword: "text-code-keyword",
+  string: "text-code-value",
+  number: "text-code-value",
   call: undefined,
   comment: "text-muted-foreground",
   plain: undefined,
 };
 
-/** A line as colored spans: a repo's file at a branch (`code`), or a diff's line (`diff`). */
-export function highlight(line: string, palette: "code" | "diff" = "code"): ReactNode {
+/** A line as colored spans. */
+export function highlight(line: string): ReactNode {
   if (!line) return " ";
-  const tones = palette === "diff" ? DIFF_TONE : TONE;
   return tokenize(line).map((token, index) =>
-    tones[token.kind] ? (
-      <span key={index} className={tones[token.kind]}>
+    TONE[token.kind] ? (
+      <span key={index} className={TONE[token.kind]}>
         {token.text}
       </span>
     ) : (

@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { FirstLightTeamIcon } from "@otterflo/ui/components/first-light-team-icon";
+import { cropBox, cropFor, inkFor, slotOf } from "@otterflo/ui/lib/icon-crop";
 import { HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { env } from "@/env";
@@ -18,15 +19,23 @@ import { useIconWorkspaceId, useNodeIcon } from "./queries";
 
 export type ItemIconSize = "xs" | "sm" | "md" | "lg";
 
-/** Box, emoji type size and stroke per size: xs 14 (chips, tabs), sm 16 (rows), md 20, lg 40 (page headers). */
-const SIZES: Record<ItemIconSize, { box: string; emoji: string; stroke: number; radius: string }> = {
-  xs: { box: "size-3.5", emoji: "text-[12px] leading-[14px]", stroke: 1.75, radius: "rounded-[3px]" },
-  sm: { box: "size-4", emoji: "text-[14px] leading-4", stroke: 1.5, radius: "rounded-[4px]" },
-  md: { box: "size-5", emoji: "text-[17px] leading-5", stroke: 1.5, radius: "rounded-[5px]" },
-  lg: { box: "size-10", emoji: "text-[34px] leading-10", stroke: 1.5, radius: "rounded-lg" },
-};
+/** The slot's side in pixels per size: xs for chips and tabs, sm for rows, md, lg for page headers. */
+const SLOTS: Record<ItemIconSize, number> = { xs: 14, sm: 16, md: 20, lg: 40 };
 
-/** A parsed icon drawn at `size`. Uploads need the workspace to find their image. */
+/** How much of its type size an emoji takes, on average. Apple draws them smaller than the others do. */
+const EMOJI_INK = /mac os x/i.test(globalThis.navigator?.userAgent ?? "") ? 0.92 : 1.1;
+
+/**
+ * An emoji is typed at this size, in pixels, and scaled down to its slot. In small type Apple's come
+ * out larger and off to one side, and Safari and Chrome each do that their own way.
+ */
+const EMOJI_TYPE = 64;
+
+/**
+ * A parsed icon drawn at `size` (or a size class), as large as a colorful icon in the same slot: in
+ * a row that is a little past the slot, so nothing right around it may clip it. Uploads need the
+ * workspace to find their image.
+ */
 export function IconGlyph({
   value,
   size = "sm",
@@ -35,47 +44,52 @@ export function IconGlyph({
   tint,
 }: {
   value: ItemIconValue;
-  size?: ItemIconSize;
+  /** A name, or the slot's side in pixels. */
+  size?: ItemIconSize | number;
   className?: string;
   tint?: string;
 }) {
-  const spec = SIZES[size];
-  if (value.kind === "emoji") {
-    return (
-      <span aria-hidden className={cn("inline-flex shrink-0 items-center justify-center overflow-hidden text-center select-none", spec.box, spec.emoji, className)}>
-        {value.emoji}
-      </span>
-    );
-  }
+  const slot = slotOf(className) ?? (typeof size === "number" ? size : SLOTS[size]);
+  const side = { width: slot, height: slot };
   if (value.kind === "icon") {
-    if (isFolderIcon(value.name)) {
-      return (
-        <FirstLightTeamIcon
-          name={folderIconName(value.name)}
-          className={cn(spec.box, className)}
-          style={{ color: tint ?? teamIconColor(value.color) }}
-          aria-hidden
-        />
-      );
-    }
-    return (
-      <HugeiconsIcon
-        icon={ICONS[value.name]}
-        strokeWidth={spec.stroke}
-        aria-hidden
-        className={cn("shrink-0", spec.box, className)}
-        style={{ color: tint ?? iconColorCss(value.color) }}
-      />
+    const crop = { viewBox: cropBox(24, cropFor(slot)), className: cn("shrink-0 overflow-visible", className), "aria-hidden": true };
+    return isFolderIcon(value.name) ? (
+      <FirstLightTeamIcon name={folderIconName(value.name)} {...crop} style={{ ...side, color: tint ?? teamIconColor(value.color) }} />
+    ) : (
+      <HugeiconsIcon icon={ICONS[value.name]} strokeWidth={slot < 16 ? 1.75 : 1.5} {...crop} style={{ ...side, color: tint ?? iconColorCss(value.color) }} />
     );
   }
-  return <UploadGlyph id={value.id} className={cn(spec.box, spec.radius, className)} />;
+  return (
+    <span aria-hidden className={cn("relative inline-flex shrink-0 items-center justify-center select-none", className)} style={side}>
+      {value.kind === "emoji" ? (
+        // An emoji this computer doesn't have can come out as several, so what goes far past the slot is cut.
+        <span className="absolute -inset-1/8 flex items-center justify-center overflow-hidden leading-none">
+          <span className="shrink-0 whitespace-nowrap" style={{ fontSize: EMOJI_TYPE, transform: `scale(${(inkFor(slot) / EMOJI_INK / EMOJI_TYPE).toFixed(4)})` }}>
+            {value.emoji}
+          </span>
+        </span>
+      ) : (
+        <UploadGlyph id={value.id} style={pictureStyle(slot)} />
+      )}
+    </span>
+  );
 }
 
-function UploadGlyph({ id, className }: { id: string; className?: string }) {
+/**
+ * A picture's size in a slot: a little less than a drawing's, since a full square looks larger, in
+ * whole pixels that leave the same room on both sides.
+ */
+export function pictureStyle(slot: number): CSSProperties {
+  const side = slot + 2 * Math.round((inkFor(slot) * 0.93 - slot) / 2);
+  return { width: side, height: side, borderRadius: Math.round(side / 4) };
+}
+
+/** An uploaded picture on its own, as large as its classes or its style say. */
+export function UploadGlyph({ id, className, style }: { id: string; className?: string; style?: CSSProperties }) {
   const workspaceId = useIconWorkspaceId();
   const src = useApiImage(workspaceId ? uploadUrl(env.apiUrl, workspaceId, id) : null);
-  if (!src) return <span aria-hidden className={cn("inline-block shrink-0 bg-muted", className)} />;
-  return <img src={src} alt="" aria-hidden draggable={false} className={cn("inline-block shrink-0 object-cover", className)} />;
+  if (!src) return <span aria-hidden className={cn("inline-block shrink-0 bg-muted", className)} style={style} />;
+  return <img src={src} alt="" aria-hidden draggable={false} className={cn("inline-block shrink-0 object-cover", className)} style={style} />;
 }
 
 /**

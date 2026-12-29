@@ -1,8 +1,9 @@
 /*
  * The Lookups pages' REST answers (contracts/lookups.md, "REST for the Lookups pages") as the
- * mocks show them (Paper P9 to P11), for tests, the dev gallery and the dev fixtures flag. Sample
+ * pages show them, for tests, the dev gallery and the dev fixtures flag. Sample
  * people and workspaces only: Alex Morgan, Sam Taylor, Dana Brooks, Acme on acme.example.
  */
+import type { Team } from "@/lib/api/types";
 import type {
   Answerer,
   LookupAnswerers,
@@ -184,10 +185,10 @@ const CATEGORY_META: Array<Pick<LookupCategory, "id" | "title" | "icon" | "platf
   { id: "government", title: "Government data", icon: "BankIcon", platformsNote: "and US public records" },
 ];
 
-/** Generic platforms the card's note already names: they aren't drawn as logos on P9. */
+/** Generic platforms a category's note already names: they aren't drawn as logos. */
 const NOTED = new Set(["open_web", "company_sites", "news", "careers", "law", "clinical"]);
 
-/** This month's numbers per category, as P9 shows them. */
+/** This month's numbers per category. */
 const MONTH: Record<string, { cents: number; calls: number }> = {
   search_seo: { cents: 731.0022, calls: 2104 },
   social: { cents: 38.12, calls: 96 },
@@ -233,7 +234,7 @@ export interface FixtureState {
   backend: LookupsOverview["backend"];
 }
 
-/** As P9 to P11 show it: Government data off by Alex, Search social posts answered by Hootsuite. */
+/** Government data off by Alex, Search social posts answered by Hootsuite. */
 export function mockState(): FixtureState {
   return {
     available: (entry) => entry.wave !== 0,
@@ -258,6 +259,23 @@ export const TEAMS: Array<{ teamId: string; name: string; calls: number; cents: 
   { teamId: "8f4b5c6d-7e8f-4091-b2a3-3d4e5f6a7b08", name: "Marketing", calls: 71, cents: 28.2 },
   { teamId: "90a5b6c7-8f90-41a2-83b4-4e5f6a7b8c09", name: "Studio", calls: 7, cents: 2.8 },
 ];
+
+const TEAM_LOOKS: ReadonlyArray<Pick<Team, "key" | "icon" | "color">> = [
+  { key: "ENG", icon: "code", color: "indigo" },
+  { key: "MKT", icon: "megaphone", color: "magenta" },
+  { key: "STU", icon: "design", color: "violet" },
+];
+
+/** The same team folders as the workspace's own list has them, which is where their icons come from. */
+export const TEAM_FOLDERS: Team[] = TEAMS.map(({ teamId, name }, index) => ({
+  id: teamId,
+  name,
+  ...TEAM_LOOKS[index]!,
+  rootId: `root-${teamId}`,
+  isGeneral: false,
+  memberCount: 4,
+  isMember: true,
+}));
 
 function categoryFor(state: FixtureState, meta: (typeof CATEGORY_META)[number]): LookupCategory {
   const entries = ENTRIES.filter((entry) => entry.category === meta.id);

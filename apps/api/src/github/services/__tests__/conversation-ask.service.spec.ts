@@ -3,7 +3,8 @@ import { AppError } from '../../../common/lib/errors.js';
 import { ConversationAskService } from '../conversation-ask.service.js';
 
 const BRANCH = '6f1d2c3b-4a59-4687-9a0b-1c2d3e4f5a6b';
-const ALEX = { userId: 'u-alex', name: 'Alex Morgan' };
+const ALEX = { userId: 'u-alex', name: 'Alex Morgan', apiKey: null };
+const KEY = { id: 'k1', name: 'Release script', workspaceId: 'w1' };
 
 /** The service over stand-ins: the branch row, who may ask, the run going in the conversation. */
 function setup(options: { chat: boolean; may?: boolean; going?: { id: string; started_by: string; agent_name: string; person_name: string } | null }) {
@@ -54,6 +55,19 @@ describe('asking Otterflo (contracts/pull-request-review.md, "Asking Otterflo")'
     // With the repo's folder, for the chat's other readers.
     expect((sent[0] as unknown[])[3]).toEqual({ tellsOfRoots: ['root-finance'] });
     expect(started).toEqual([]);
+  });
+
+  it("asks as the API key when a key asks: a run it starts is the key's, and its words don't go into the person's own run", async () => {
+    const key = { ...ask, person: { ...ALEX, apiKey: KEY } };
+    const idle = setup({ chat: true });
+    expect(await idle.service.ask(key)).toEqual({ runId: 'run-new', delivered: 'new_run', chatId: 'c1' });
+    expect((idle.started[0] as unknown[])[1]).toMatchObject({ userId: ALEX.userId, apiKey: KEY });
+    const busy = setup({ chat: true, going: { id: 'run-going', started_by: ALEX.userId, agent_name: 'Claude Code', person_name: 'Alex Morgan' } });
+    expect(await busy.service.ask(key)).toEqual({ runId: null, delivered: 'message', chatId: 'c1' });
+    expect((busy.sent[0] as unknown[])[0]).toMatchObject({ userId: ALEX.userId, apiKey: KEY });
+    // Signed in, it is the person.
+    await idle.service.ask(ask);
+    expect((idle.started[1] as unknown[])[1]).toMatchObject({ userId: ALEX.userId, apiKey: null });
   });
 
   it("refuses while someone else's run works, and anyone who may not work in the conversation", async () => {

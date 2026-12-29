@@ -2,19 +2,23 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
+import { HeaderButton } from "@otterflo/ui/components/page-header";
 import { RadioGroup, RadioGroupItem } from "@otterflo/ui/components/radio-group";
 import { toast } from "@otterflo/ui/components/sonner";
+import { Tag } from "@otterflo/ui/components/tag";
 import { Textarea } from "@otterflo/ui/components/textarea";
 import {
+  Add01Icon,
   Clock01Icon,
   HugeiconsIcon,
   InboxIcon,
   LockKeyIcon,
   Message01Icon,
-  MessageMultiple01Icon,
   ViewIcon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { AnyIcon } from "@/features/icons/any-icon";
 import { queryKeys } from "@/lib/api/queries";
 import { initials } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
@@ -29,9 +33,8 @@ import {
 import type { ChatAccess } from "./api";
 import { clockTime, isToday } from "./format";
 import { noAccessView } from "./no-access-view";
-import { useLeadingInset, WindowControlsSlot, windowDragRegion, useLeadingPadding } from "@/shell/window-chrome";
-import { FileTabs } from "@otterflo/ui/components/file-tabs";
-import { LeadingPanelToggle } from "@/shell/side-panel-header";
+import { WindowControlsSlot } from "@/shell/window-chrome";
+import { CloseButton, HeaderRow } from "./chat-header";
 
 /*
  * A chat the person can't open (W35), and asking for access to it (W46): whose chat it is, a
@@ -40,26 +43,16 @@ import { LeadingPanelToggle } from "@/shell/side-panel-header";
  * waits); denied, the person hears in their Inbox.
  */
 
-/** The header over a chat the person can't open. */
-export function NoAccessHeader({ notFound, tabs }: { notFound: boolean; tabs?: ReactNode }) {
-  const inset = useLeadingInset();
-  const leadingPadding = useLeadingPadding(16);
-  // Beside the files the open chats' tabs stay, so the others are a click away.
-  if (tabs) {
-    return (
-      <FileTabs {...windowDragRegion()} leadingInset={inset} leading={<LeadingPanelToggle />} actions={<WindowControlsSlot />}>
-        {tabs}
-      </FileTabs>
-    );
-  }
+/** The top row over a chat the person can't open: what it is, a new chat, and × beside a page. */
+export function NoAccessHeader({ notFound, alone, onNewChat }: { notFound: boolean; alone: boolean; onNewChat: () => void }) {
   return (
-    <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border pr-1.5" style={{ paddingLeft: leadingPadding }}>
-      <LeadingPanelToggle />
-      <HugeiconsIcon icon={notFound ? MessageMultiple01Icon : LockKeyIcon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <h2 className="truncate text-sm font-medium text-muted-foreground">{notFound ? "A chat that isn't here" : "A chat you can't open"}</h2>
-      <span className="flex-1" />
+    <HeaderRow>
+      <AnyIcon icon={notFound ? "chats" : LockKeyIcon} strokeWidth={2} className="size-4 text-muted-foreground" />
+      <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground">{notFound ? "A chat that isn't here" : "A chat you can't open"}</h2>
+      <HeaderButton label="New chat" icon={Add01Icon} onClick={onNewChat} />
+      {alone ? null : <CloseButton />}
       <WindowControlsSlot />
-    </header>
+    </HeaderRow>
   );
 }
 
@@ -68,18 +61,18 @@ function LockedChat({ name, waiting }: { name: string; waiting: boolean }) {
   return (
     <div className="relative h-16 w-18 shrink-0" aria-hidden>
       <span className="absolute top-1.5 left-2 flex h-13 w-14 items-center justify-center rounded-[14px] border border-border bg-muted">
-        <HugeiconsIcon icon={MessageMultiple01Icon} strokeWidth={1.5} className="size-6.5 text-muted-foreground" />
+        <ColorIcon name="chats" size={26} />
       </span>
       {name ? (
         <Avatar size="sm" className="absolute top-0 left-0 border-2 border-background bg-background">
-          <AvatarFallback className="bg-background text-[9px] leading-3">{initials(name)}</AvatarFallback>
+          <AvatarFallback className="text-[9px] leading-3">{initials(name)}</AvatarFallback>
         </Avatar>
       ) : null}
       <span className="absolute top-10 left-12 flex size-6 items-center justify-center rounded-full border border-border bg-background">
         <HugeiconsIcon
           icon={waiting ? Clock01Icon : LockKeyIcon}
           strokeWidth={2.25}
-          className={cn("size-3", waiting ? "text-warning" : "text-foreground")}
+          className={cn("size-3", waiting ? "text-muted-foreground" : "text-foreground")}
         />
       </span>
     </div>
@@ -89,7 +82,7 @@ function LockedChat({ name, waiting }: { name: string; waiting: boolean }) {
 /** A 18px avatar on a primary button. */
 function ButtonAvatar({ name }: { name: string }) {
   return (
-    <span aria-hidden className="flex size-4.5 shrink-0 items-center justify-center rounded-full bg-white/18 text-[8px] leading-2.5 font-semibold text-primary-foreground" data-icon="inline-start">
+    <span aria-hidden className="flex size-4.5 shrink-0 items-center justify-center rounded-full bg-primary-foreground/18 text-[8px] leading-2.5 font-semibold text-primary-foreground" data-icon="inline-start">
       {initials(name)}
     </span>
   );
@@ -103,14 +96,13 @@ export function NoAccess({ chatId, error, onNewChat }: { chatId: string; error: 
   const local = made && made.chatId === chatId ? made : null;
   const view = noAccessView(error, local ? { request: local.request } : null);
 
-  if (view.kind === "not_found" || view.kind === "error") {
+  if (view.kind === "error") return <NotLoaded chatId={chatId} reason={view.message} />;
+
+  if (view.kind === "not_found") {
     return (
       <Centered>
         <LockedChat name="" waiting={false} />
-        <Copy
-          title={view.kind === "not_found" ? "This chat isn't here" : "Couldn't open this chat"}
-          line={view.kind === "not_found" ? "It was deleted, or it belongs to someone else." : view.message}
-        />
+        <Copy title="This chat isn't here" line="It was deleted, or it belongs to someone else." />
         <Button variant="outline" onClick={onNewChat}>
           New chat
         </Button>
@@ -148,6 +140,19 @@ export function NoAccess({ chatId, error, onNewChat }: { chatId: string; error: 
           {view.askFrom === "creator" ? `Ask ${view.askLabel} to share it` : "Ask for access"}
         </Button>
       )}
+    </Centered>
+  );
+}
+
+/** It may be there: the connection is away, or the server for a moment. */
+function NotLoaded({ chatId, reason }: { chatId: string; reason: string }) {
+  const queryClient = useQueryClient();
+  return (
+    <Centered>
+      <Copy title="Couldn't load this chat" line={reason} />
+      <Button variant="outline" onClick={() => void queryClient.invalidateQueries({ queryKey: queryKeys.chat(chatId) })}>
+        Try again
+      </Button>
     </Centered>
   );
 }
@@ -208,7 +213,7 @@ function AskForm({
         event.preventDefault();
         void send();
       }}
-      className="flex w-110 max-w-full flex-col rounded-xl border border-border bg-background text-left shadow-xs"
+      className="flex w-110 max-w-full flex-col rounded-xl border border-line-raised bg-card text-left"
     >
       <div className="flex flex-col gap-2.5 p-3.5">
         <span className="text-xs font-medium text-muted-foreground">
@@ -220,7 +225,7 @@ function AskForm({
               key={choice.access}
               className={cn(
                 "flex flex-1 cursor-default items-start gap-2 rounded-md border p-2.5",
-                access === choice.access ? "border-primary bg-tint" : "border-border hover:bg-accent",
+                access === choice.access ? "border-primary bg-primary/8" : "border-border hover:bg-accent",
               )}
             >
               <RadioGroupItem value={choice.access} className="mt-0.5 size-3.5" />
@@ -243,7 +248,7 @@ function AskForm({
           className="min-h-18 resize-none"
         />
       </div>
-      <div className="flex items-center gap-2 rounded-b-xl border-t border-border bg-sidebar py-2 pr-2.5 pl-3.5">
+      <div className="flex items-center gap-2 rounded-b-xl border-t border-border bg-muted py-2 pr-2.5 pl-3.5">
         <HugeiconsIcon icon={InboxIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="flex-1 truncate text-xs text-muted-foreground">Goes to {inboxLabel}</span>
         <Button type="submit" shortcut="mod+enter" loading={sending} className="pl-1.5">
@@ -284,7 +289,7 @@ function SentCard({
   };
   const sent = isToday(request.createdAt) ? `Sent today at ${clockTime(request.createdAt)}` : `Sent ${new Date(request.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
   return (
-    <div className="flex w-110 max-w-full flex-col rounded-xl border border-border bg-background text-left">
+    <div className="flex w-110 max-w-full flex-col rounded-xl border border-line-raised bg-card text-left">
       <div className="flex items-center gap-2 border-b border-border px-3.5 py-3">
         <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-foreground">
           <Avatar size="xs" aria-hidden>
@@ -294,10 +299,9 @@ function SentCard({
         </span>
         <span className="flex min-w-0 flex-1 items-center gap-1.5" aria-hidden>
           <span className="h-px flex-1 bg-border-focus" />
-          <span className="flex h-5 shrink-0 items-center gap-1 rounded-lg border border-warning/30 bg-warning/10 px-1.5 text-2xs font-medium text-warning">
-            <HugeiconsIcon icon={Clock01Icon} strokeWidth={2.5} className="size-[11px]" />
+          <Tag tone="gray" icon={Clock01Icon}>
             Waiting
-          </span>
+          </Tag>
           <span className="h-px flex-1 border-t border-dashed border-border-focus" />
         </span>
         <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-foreground">
@@ -324,7 +328,7 @@ function SentCard({
           </span>
         ) : null}
       </div>
-      <div className="flex items-center gap-2 rounded-b-xl border-t border-border bg-sidebar py-2 pr-2.5 pl-3.5">
+      <div className="flex items-center gap-2 rounded-b-xl border-t border-border bg-muted py-2 pr-2.5 pl-3.5">
         <span className="flex-1 truncate text-xs text-muted-foreground">{askLabel} picks view, reply, or no.</span>
         <Button variant="outline" shortcut="mod+backspace" loading={withdrawing} onClick={() => void withdraw()}>
           Cancel request

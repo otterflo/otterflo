@@ -126,6 +126,74 @@ export function tokensJson(company: Pick<ConfirmedCompany, 'shortName' | 'colors
   return `${JSON.stringify(kit, null, 2)}\n`;
 }
 
+/**
+ * A Markdown file setup wrote, after a change of the company: its own text (`was`) becomes `will`,
+ * and what people wrote before or after it stays. Null when a word in that text is someone else's
+ * now: the file is left as it is.
+ */
+export function replaceDraft(text: string, was: string, will: string): string | null {
+  const own = was.trimEnd();
+  const start = text.indexOf(own);
+  const end = start + own.length;
+  const whole = start >= 0 && (start === 0 || text[start - 1] === '\n') && (end === text.length || text[end] === '\n');
+  return whole ? `${text.slice(0, start)}${will.trimEnd()}${text.slice(end)}` : null;
+}
+
+interface KitColor {
+  id: string;
+  name: string;
+  value: string;
+  role?: string;
+}
+
+const kitOf = (text: string) => JSON.parse(text) as { name?: unknown; colors?: unknown; logos?: unknown } | null;
+const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const valueOf = (color: KitColor) => String(color?.value ?? '').toUpperCase();
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * tokens.json after a change of the company: what differs between setup's own `was` and `will`, its
+ * colors, name or logo, follows. The fonts, logos and colors people added to the kit stay, and so
+ * does the name they gave a color that is still one of the company's. Null when the file isn't a
+ * kit any more: it is left as it is.
+ */
+export function mergeTokens(text: string, was: string, will: string): string | null {
+  if (text === was) return will;
+  let kit: ReturnType<typeof kitOf>;
+  try {
+    kit = kitOf(text);
+  } catch {
+    return null;
+  }
+  if (!kit || typeof kit !== 'object' || Array.isArray(kit)) return null;
+  const [before, after] = [kitOf(was)!, kitOf(will)!];
+  const next = { ...kit };
+  if (kit.name === before.name) next.name = after.name;
+  if (!same(before.colors, after.colors)) next.colors = mergeColors(listOf(kit.colors) as KitColor[], before.colors as KitColor[], after.colors as KitColor[]);
+  if (!same(before.logos, after.logos)) {
+    const added = listOf(kit.logos).filter((logo) => !listOf(before.logos).includes(logo) && !listOf(after.logos).includes(logo));
+    next.logos = [...listOf(after.logos), ...added];
+  }
+  return same(next, kit) ? text : `${JSON.stringify(next, null, 2)}\n`;
+}
+
+/** The company's colors (`after`) and those people added to the kit, without setup's former ones (`before`). */
+function mergeColors(colors: KitColor[], before: KitColor[], after: KitColor[]): KitColor[] {
+  const isFormer = (color: KitColor) => before.some((own) => own.id === color?.id && own.name === color.name && own.value === valueOf(color));
+  // The company's first color is the main one, so no other keeps that role.
+  const added = colors.filter((color) => !isFormer(color)).map((color) => (after.length && color?.role === 'primary' ? { ...color, role: undefined } : color));
+  const ids = new Set(added.map((color) => color?.id));
+  const own = after.map((color) => {
+    const named = added.findIndex((other) => valueOf(other) === color.value);
+    if (named >= 0) return { ...added.splice(named, 1)[0]!, ...(color.role ? { role: color.role } : {}) };
+    let id = color.id;
+    for (let n = 2; ids.has(id); n++) id = `${color.id.slice(0, 36)}-${n}`;
+    ids.add(id);
+    return { ...color, id };
+  });
+  return [...own, ...added];
+}
+
 /** Pages' text in a run's instruction is at most this long, all pages together. */
 const PAGES_CHARS = 16_000;
 

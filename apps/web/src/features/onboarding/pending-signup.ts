@@ -1,14 +1,13 @@
 /**
- * What the sign-up page keeps on this device until the code is checked: the address the code
- * went to, the lookup started for it, and whether the person chose "No website". A reload of
- * W54 picks it up; the signed-in onboarding reads `plain` once and forgets it.
+ * What the sign-up page keeps on this device until the company is confirmed: the address the code
+ * went to and the lookup started for it. A reload of the page picks it up.
  */
 import { readStored, writeStored } from "@/lib/local-storage";
 
 export interface PendingSignUp {
   email: string;
   lookupId: string | null;
-  /** "No website" (W63): the plain form comes next. */
+  /** "No website", from when this page asked for it: the next step begins without one. The next step asks by itself now, so this page only keeps `false`. */
   plain: boolean;
   /** When the code was sent, ms since the epoch. A day later it is forgotten. */
   sentAt: number;

@@ -194,12 +194,6 @@ function attachmentsOf(value: unknown): EmailPreview["attachments"] {
   });
 }
 
-/** "1 attachment · invoice.pdf (48 KB)", "2 attachments · invoice.pdf (48 KB) · terms.txt (12 B)". */
-export function attachmentsLine(attachments: EmailPreview["attachments"]): string {
-  const files = attachments.map((file) => (file.size === null ? file.name : `${file.name} (${sizeLabel(file.size)})`));
-  return [`${files.length} attachment${files.length === 1 ? "" : "s"}`, ...files].join(" · ");
-}
-
 /** A field's value as text, whole. Only a file sent as letters shows by its size. */
 export function fieldText(value: unknown): string {
   if (value === undefined || value === null) return "";

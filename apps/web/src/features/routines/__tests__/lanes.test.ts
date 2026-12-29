@@ -1,22 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { createInput, draftFromRoutine, draftProblems, emptyDraft, updateInput, type RoutineDraft } from "../form";
 import {
+  checkerHint,
+  checkerLine,
   copyGroupLine,
   deadlineText,
   homeFolderFor,
   keeperInput,
-  keeperLine,
   LANE_TASK_TITLE,
-  laneCounts,
   laneDraft,
-  laneRows,
   lanesInput,
   lanesPatch,
   newLane,
-  resultLabel,
-  resultMark,
 } from "../lanes";
-import type { Firing, Routine, RoutineResult } from "../types";
+import type { Routine } from "../types";
 
 const STUDIO = "team-studio";
 const FERNWAY = "team-fernway";
@@ -57,26 +54,6 @@ const routine: Routine = {
   createdAt: "2026-12-01T09:00:00.000Z",
   updatedAt: "2026-12-01T09:00:00.000Z",
 };
-
-const result = (overrides: Partial<RoutineResult> = {}): RoutineResult => ({
-  id: "res",
-  firingId: "f1",
-  lane: { id: "ln_F", name: "Fernway" },
-  folder: { teamId: FERNWAY, name: "Fernway", path: "/Fernway" },
-  state: "review",
-  late: false,
-  reason: null,
-  error: null,
-  run: { id: "run1", status: "finished" },
-  taskId: "FER-12",
-  keeper: JORDAN,
-  holder: JORDAN,
-  handedOver: null,
-  dueAt: null,
-  review: { files: 1, kept: 0, rewound: 0, handledAt: null },
-  createdAt: "2026-12-07T09:00:00.000Z",
-  ...overrides,
-});
 
 describe("lanes in the form", () => {
   it("reads a saved routine's lanes and keeper, and sends nothing back when nothing changed", () => {
@@ -128,8 +105,8 @@ describe("lanes in the form", () => {
     expect(messages({ ...base, lanes: [fernway, newLane({ id: HEARTH, name: "fernway" })] })).toContain("Two lanes are called fernway.");
     expect(messages({ ...base, action: "chat", lanes: [fernway] })).toContain("A routine with lanes makes a task in each lane's folder. Pick a task under Each run.");
     expect(messages({ ...base, lanes: [{ ...fernway, teamId: null }] })).toContain("Pick the lane's folder.");
-    expect(messages({ ...base, keeper: { ...base.keeper, userId: SAM.userId, backupId: SAM.userId } })).toContain("The backup is someone other than the keeper.");
-    expect(messages({ ...base, action: "chat", keeper: { ...base.keeper, userId: SAM.userId } })).toContain("A keeper reviews the tasks a routine makes. Pick a task under Each run.");
+    expect(messages({ ...base, keeper: { ...base.keeper, userId: SAM.userId, backupId: SAM.userId } })).toContain("Somebody else steps in, not the same person.");
+    expect(messages({ ...base, action: "chat", keeper: { ...base.keeper, userId: SAM.userId } })).toContain("Only the tasks a routine makes can be checked. Pick a task under Each run.");
     const owned = draftProblems({ ...base, lanes: [{ ...fernway, name: "" }] });
     expect(owned.find((problem) => problem.laneKey === fernway.key)?.message).toBe("Give the lane a name.");
   });
@@ -163,51 +140,26 @@ describe("lanes in the form", () => {
   });
 });
 
-describe("results on the routine's page", () => {
-  it("marks each result: an agent working, waiting for its keeper, late, kept, rewound, failed or skipped", () => {
-    expect(resultMark(result({ state: "running", review: null }))).toBe("running");
-    expect(resultMark(result())).toBe("waiting");
-    expect(resultMark(result({ late: true }))).toBe("late");
-    expect(resultMark(result({ state: "done", review: { files: 2, kept: 2, rewound: 0, handledAt: "x" } }))).toBe("kept");
-    expect(resultMark(result({ state: "done", review: { files: 2, kept: 0, rewound: 2, handledAt: "x" } }))).toBe("rewound");
-    expect(resultMark(result({ state: "done", review: { files: 0, kept: null, rewound: null, handledAt: "x" } }))).toBe("kept");
-    expect(resultMark(result({ state: "failed" }))).toBe("failed");
-    expect(resultMark(result({ state: "skipped" }))).toBe("skipped");
-    expect(resultMark(result({ state: "queued", run: null }))).toBe("queued");
+describe("who checks what a routine makes", () => {
+  it("is said with the time, and who does it otherwise", () => {
+    expect(checkerLine(routine.keeper, ALEX.userId)).toBe("Sam checks it by 11:30 AM, else you");
+    expect(checkerLine(routine.keeper, SAM.userId)).toBe("You check it by 11:30 AM, else Alex");
+    expect(checkerLine({ ...SAM, backup: null, deadline: null }, ALEX.userId)).toBe("Sam checks it");
+    expect(checkerLine({ userId: "gone", name: "Former member", backup: null, deadline: null }, ALEX.userId)).toBe("A former member checks it");
+    expect(checkerLine(null, ALEX.userId)).toBeNull();
+    expect(deadlineText({ time: "17:00", day: "monday" })).toBe("by Monday 5:00 PM");
   });
 
-  it("says who has it and by when", () => {
-    expect(resultLabel(result(), ALEX.userId)).toBe("Waiting for Jordan");
-    expect(resultLabel(result(), JORDAN.userId)).toBe("Waiting for you");
-    expect(resultLabel(result({ dueAt: "2026-12-07T11:30:00.000Z" }), ALEX.userId)).toMatch(/^Waiting for Jordan · by \d{2}:\d{2}$/);
-    expect(resultLabel(result({ late: true, holder: SAM }), ALEX.userId)).toBe("Late · with Sam");
-    expect(resultLabel(result({ state: "done", review: { files: 1, kept: 1, rewound: 0, handledAt: "x" } }), ALEX.userId)).toBe("Kept by Jordan");
-    expect(resultLabel(result({ state: "done", late: true, review: { files: 1, kept: 1, rewound: 0, handledAt: "x" } }), ALEX.userId)).toBe("Kept by Jordan · late");
-    expect(resultLabel(result({ state: "skipped", reason: "still_running", run: null }), ALEX.userId)).toBe("Skipped · still running");
-    expect(resultLabel(result({ state: "failed", run: null, error: "The agent is off." }), ALEX.userId)).toBe("Failed to start · The agent is off.");
-  });
-
-  it("puts each lane's results in its row, newest first, and counts a firing's lanes", () => {
-    const firings = [
-      { results: [result({ id: "f2-f", state: "running", review: null }), result({ id: "f2-h", lane: { id: "ln_H", name: "Hearth" }, state: "queued", run: null })] },
-      { results: [result({ id: "f1-f", state: "done" }), result({ id: "f1-h", lane: { id: "ln_H", name: "Hearth" }, late: true })] },
-      { results: null },
-    ] as Array<Pick<Firing, "results">>;
-    const rows = laneRows(routine.lanes, firings);
-    expect(rows.map((row) => [row.lane.name, row.last?.id, row.recent.map((entry) => entry.id)])).toEqual([
-      ["Fernway", "f2-f", ["f2-f", "f1-f"]],
-      ["Hearth", "f2-h", ["f2-h", "f1-h"]],
-    ]);
-    expect(laneCounts(firings[1]!.results!)).toBe("1 done · 1 late");
-    expect(laneCounts([result({ state: "running" }), result({ state: "queued" }), result(), result({ state: "failed" })])).toBe("2 running · 1 waiting · 1 failed");
-  });
-
-  it("says who keeps it, by when, and the backup", () => {
-    expect(keeperLine(routine.keeper, ALEX.userId)).toBe("Sam keeps it by 11:30, else you");
-    expect(keeperLine(routine.keeper, SAM.userId)).toBe("You keep it by 11:30, else Alex");
-    expect(keeperLine({ ...SAM, backup: null, deadline: null }, ALEX.userId)).toBe("Sam keeps it");
-    expect(keeperLine(null, ALEX.userId)).toBeNull();
-    expect(deadlineText({ time: "17:00", day: "monday", timeZone: "UTC" })).toBe("by Monday 17:00");
+  it("says what waits in whose Inbox, and that nothing does while nobody is named", () => {
+    const nobody = { userId: null, backupId: null, time: "" };
+    const from = { lanes: [], readerId: ALEX.userId, backupName: "Sam Taylor" };
+    expect(checkerHint(nobody, from)).toMatch(/^Then nothing waits for anybody\./);
+    expect(checkerHint(nobody, { ...from, lanes: [{ keeperId: null }, { keeperId: SAM.userId }] })).toBe("Only a lane that has somebody of its own waits in their Inbox. The others wait for nobody.");
+    expect(checkerHint({ ...nobody, userId: ALEX.userId }, from)).toBe("When the work is done, each task waits in your Inbox until you say it looks good.");
+    expect(checkerHint({ userId: ALEX.userId, backupId: SAM.userId, time: "17:00" }, { ...from, lanes: [{ keeperId: null }] })).toBe(
+      "When the work is done, each lane’s task waits in your Inbox until you say it looks good. Sam gets it if you can’t open its folder, or haven’t checked it by then.",
+    );
+    expect(checkerHint({ userId: SAM.userId, backupId: null, time: "17:00" }, from)).toMatch(/in their Inbox until they say it looks good\. After that time it is late\.$/);
   });
 });
 

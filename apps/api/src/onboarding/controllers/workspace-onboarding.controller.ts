@@ -15,7 +15,16 @@ import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { invalid } from '../../common/lib/errors.js';
-import { ConfirmTeamsDto, DatabaseRulesDto, MarkStepDto, OnboardingDatabaseDto, PutDomainJoinDto, SetStepDto, UploadsDto } from '../dto/onboarding.dto.js';
+import {
+  ChangeCompanyDto,
+  ConfirmTeamsDto,
+  DatabaseRulesDto,
+  MarkStepDto,
+  OnboardingDatabaseDto,
+  PutDomainJoinDto,
+  SetStepDto,
+  UploadsDto,
+} from '../dto/onboarding.dto.js';
 import {
   ConfirmedTeamsDto,
   DomainJoinDto,
@@ -26,6 +35,7 @@ import {
   UploadsFolderDto,
 } from '../dto/onboarding-views.dto.js';
 import { STEPS, type Step } from '../lib/onboarding-types.js';
+import { CompanyChangesService } from '../services/company-changes.service.js';
 import { CompanySetupService } from '../services/company-setup.service.js';
 import { DomainJoinService } from '../services/domain-join.service.js';
 import { OnboardingStepsService } from '../services/onboarding-steps.service.js';
@@ -41,6 +51,7 @@ export class WorkspaceOnboardingController {
     private readonly onboarding: OnboardingService,
     private readonly steps: OnboardingStepsService,
     private readonly company: CompanySetupService,
+    private readonly companyChanges: CompanyChangesService,
     private readonly domainJoin: DomainJoinService,
   ) {}
 
@@ -57,6 +68,21 @@ export class WorkspaceOnboardingController {
   @ApiOkResponse({ type: OnboardingStateDto })
   setStep(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: SetStepDto): Promise<OnboardingStateDto> {
     return this.onboarding.setStep(actor, id, body.step);
+  }
+
+  @Patch('onboarding/company')
+  @ApiOperation({
+    summary: 'Change the company while setup is open',
+    description:
+      'Owners and admins, signed in. Its name and address, logo, colors, line and type: give what changes, the rest stays. All of it lands or none does. ' +
+      'company.md is written again until the built-in agent has started on it.',
+  })
+  @ApiOkResponse({ type: OnboardingStateDto })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: 'A member, or an API key.' })
+  @ApiNotFoundResponse({ type: ErrorResponse, description: 'The workspace had no onboarding.' })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'The address is taken, onboarding has finished, or someone else is changing the company right now.' })
+  changeCompany(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: ChangeCompanyDto): Promise<OnboardingStateDto> {
+    return this.companyChanges.change(actor, id, body);
   }
 
   @Post('onboarding/steps/:step')

@@ -1,15 +1,14 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { createRoute, lazyRouteComponent, Outlet, useRouter, type AnyRoute } from "@tanstack/react-router";
+import { createRoute, lazyRouteComponent, Outlet, redirect, useRouter, type AnyRoute } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { isEditableTarget } from "@otterflo/ui/lib/shortcuts";
-import { RoutinesActivityIcon } from "@otterflo/ui/lib/activity-icons";
-import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
+import { composing } from "@/lib/composing";
+import { at, idFromSlug } from "@/lib/links";
+import { menuIcon } from "@/features/icons/drawings";
+import { useTeamFilter } from "@/features/side-panel/team-filter";
 import { defineActivity } from "@/shell/activity";
-import { routineKeys } from "./api";
-import { parseRoutinesPath, validateNewRoutineSearch, validateRoutineSearch } from "./paths";
-import { RoutinesSidePanel } from "./side-panel";
-import type { Routine } from "./types";
+import { openRoutineId, parseRoutinesPath, validateNewRoutineSearch, validateRoutineSearch } from "./paths";
+import { newRoutineTarget, RoutinesSidePanel } from "./side-panel";
+import { useFreshRoutines } from "./use-routines";
 
 /** Something modal is open: a dialog, a menu, a popover or the palette. Keys belong to it. */
 function somethingOpen(): boolean {
@@ -17,69 +16,70 @@ function somethingOpen(): boolean {
 }
 
 /**
- * On Routines pages C makes a routine (W48's "New routine C"), in the team folder in view, where
- * on other pages it makes a task (features/tasks/quick-create.ts leaves these pages to this).
+ * On Routines pages C makes a routine, where on other pages it makes a task
+ * (features/tasks/quick-create.ts leaves these pages to this). It goes where + New routine puts it.
  */
 function useNewRoutineKey() {
   const router = useRouter();
-  const queryClient = useQueryClient();
-  const { workspace } = useActiveWorkspace();
+  const { chosen } = useTeamFilter();
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || event.isComposing) return;
+      if (event.defaultPrevented || event.repeat || composing(event)) return;
       if (event.key.toLowerCase() !== "c" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (isEditableTarget(event.target) || somethingOpen()) return;
       const location = parseRoutinesPath(router.state.location.pathname);
       if (location.view === "new" || location.view === "edit" || location.view === "elsewhere") return;
-      let team: string | undefined;
-      if (location.view === "team") team = location.teamId;
-      if (location.view === "routine") team = queryClient.getQueryData<Routine>(routineKeys.detail(workspace.id, location.routineId))?.folder.teamId;
       event.preventDefault();
-      void router.navigate({ ...at.newRoutine(), search: team ? { team } : {} } as never);
+      void router.navigate(newRoutineTarget(chosen ?? undefined, openRoutineId(location)) as never);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [router, queryClient, workspace.id]);
+  }, [router, chosen]);
 }
 
 function RoutinesLayout() {
   useNewRoutineKey();
+  useFreshRoutines();
   return <Outlet />;
 }
 
 /**
- * Routines (W48–W53): agent runs that start by themselves, on a schedule, a change in a folder or
- * a signed webhook (contracts/routines.md). The person's own at `/routines`, the paused ones, each
- * team folder's, a routine's page and its editor. Each page loads when it is first opened.
+ * Routines: agent runs that start by themselves, on a schedule, a change in a folder, a webhook, an email or
+ * something on GitHub (contracts/routines.md). All of them at `/routines` (`?team=`: one team folder's), the
+ * paused ones, a routine's page and its editor. Each page loads when it is first opened.
  */
 export const routinesActivity = defineActivity({
   id: "routines",
   label: "Routines",
-  icon: RoutinesActivityIcon,
+  icon: menuIcon("routines"),
   path: "/routines",
   sidePanel: RoutinesSidePanel,
   routes: (parent: AnyRoute) => {
     const routines = createRoute({ getParentRoute: () => parent, path: "/routines", component: RoutinesLayout });
-    const yours = createRoute({
+    const all = createRoute({
       getParentRoute: () => routines,
       path: "/",
-      component: lazyRouteComponent(() => import("./list-page"), "YourRoutinesPage"),
+      component: lazyRouteComponent(() => import("./list-page"), "AllRoutinesPage"),
     });
     const paused = createRoute({
       getParentRoute: () => routines,
       path: "paused",
       component: lazyRouteComponent(() => import("./list-page"), "PausedRoutinesPage"),
     });
+    // A team folder's had an address of their own: now the same list shows only them.
     const team = createRoute({
       getParentRoute: () => routines,
       path: "teams/$team",
-      component: lazyRouteComponent(() => import("./list-page"), "TeamRoutinesPage"),
+      beforeLoad: ({ params, search }) => {
+        const { workspace, team } = params as { workspace: string; team: string };
+        throw redirect({ to: at.routines().to, params: { workspace }, search: { ...(search as Record<string, unknown>), team: idFromSlug(team) ?? undefined }, replace: true });
+      },
     });
     const create = createRoute({
       getParentRoute: () => routines,
       path: "new",
       validateSearch: validateNewRoutineSearch,
-      component: lazyRouteComponent(() => import("./form-page"), "NewRoutinePage"),
+      component: lazyRouteComponent(() => import("./new-page"), "NewRoutinePage"),
     });
     // A routine by `{name}-{id}` (contracts/web-addresses.md); its editor under it.
     const routine = createRoute({
@@ -93,6 +93,6 @@ export const routinesActivity = defineActivity({
       path: "$routine/edit",
       component: lazyRouteComponent(() => import("./form-page"), "EditRoutinePage"),
     });
-    return [routines.addChildren([yours, paused, team, create, routine, edit])];
+    return [routines.addChildren([all, paused, team, create, routine, edit])];
   },
 });

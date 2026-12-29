@@ -1,7 +1,6 @@
 import { useQueries } from "@tanstack/react-query";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
-import { cn } from "@otterflo/ui/lib/utils";
 import { taskFileOf } from "@/shell/open-item";
 import { taskQuery } from "@/features/tasks/queries";
 import type { Task } from "@/features/tasks/types";
@@ -14,17 +13,17 @@ import { RecordPerson, RecordRow, RecordRowSkeleton } from "../record-row";
 import type { RecordKindProps } from "./common";
 
 /*
- * Related tasks as one row (Paper "Chat · Record cards library", 02): `GEN-2 – GEN-5`, the words
- * their titles share, how many. Open: the agent's note, then one compact row per task (its status,
- * key, what its title adds, its own fact), each a link to it. Tasks the person can't see are left out.
+ * Related tasks as one row: `GEN-2 – GEN-5`, the words their titles share, how many. Open: the
+ * agent's note, then a row per task (its status, what its title adds, its key and its own fact), each
+ * a link to it. Tasks the person can't see are left out.
  */
 
 /** The first task's status with a second one behind it: several tasks. */
 function RangeIcon({ status }: { status: TaskStatus | null }) {
   return (
     <span className="relative flex size-4 items-center">
-      <span aria-hidden className="absolute top-1/2 left-1 size-3 -translate-y-1/2 rounded-[4px] border-[1.5px] border-border-focus" />
-      <span className="relative flex rounded-[4px] bg-card [&_svg]:size-3.5">{status ? <TaskStatusIcon status={status} /> : null}</span>
+      <span aria-hidden className="absolute top-1/2 right-0 size-3 -translate-y-1/2 rounded-full border-[1.5px] border-status-todo" />
+      <span className="relative flex rounded-full bg-(--row) pr-px">{status ? <TaskStatusIcon status={status} className="size-[13px]" /> : null}</span>
     </span>
   );
 }
@@ -56,7 +55,7 @@ export function TaskRangeRecord({ range, rowId, note, fallback }: RecordKindProp
       tooltip={tasks.map((task) => `${task.id} ${task.title}`).join("\n")}
     >
       {note ? <RecordPanel note={note} /> : null}
-      <ul className={cn("m-0 flex list-none flex-col bg-muted/40 p-0 [&>li+li]:border-t [&>li+li]:border-border/60", note ? "border-t border-border" : "")}>
+      <ul className="m-0 flex list-none flex-col p-0 [&>li]:border-t [&>li]:border-line-subtle">
         {tasks.map((task) => {
           const to = goTo(task);
           const fact = taskTrailing(task, items.now);
@@ -66,12 +65,16 @@ export function TaskRangeRecord({ range, rowId, note, fallback }: RecordKindProp
                 href={to.href}
                 onClick={(event) => openHere(event, to.onOpen)}
                 title={`${task.id} ${task.title}`}
-                className="flex h-[34px] items-center gap-2 pr-3 pl-[56px] text-[13px] leading-[18px] no-underline outline-none hover:bg-accent/60 focus-visible:bg-accent/60"
+                className="flex min-h-9 items-center gap-2.5 pr-3 pl-[38px] text-sm no-underline outline-none hover:bg-accent focus-visible:bg-accent pointer-coarse:min-h-11"
               >
-                {task.status ? <TaskStatusIcon status={task.status} className="size-3" /> : <span className="size-3 shrink-0" />}
-                <span className="w-[52px] shrink-0 text-muted-foreground">{task.id}</span>
-                <span className="min-w-0 flex-1 truncate text-foreground">{titleInRange(task.title, shared)}</span>
-                {fact ? <span className={cn("shrink-0", fact.tone === "destructive" ? "text-destructive" : "text-muted-foreground")}>{fact.text}</span> : null}
+                {task.status ? <TaskStatusIcon status={task.status} className="size-3.5" /> : <span className="size-3.5 shrink-0" />}
+                <span dir="auto" className="min-w-0 flex-1 truncate text-left text-foreground">
+                  {titleInRange(task.title, shared)}
+                </span>
+                <span className="shrink-0 text-[12px] leading-4 text-muted-foreground">
+                  {task.id}
+                  {fact ? <span className={fact.tone === "destructive" ? "text-destructive" : undefined}> · {fact.text}</span> : null}
+                </span>
               </a>
             </li>
           );

@@ -85,6 +85,8 @@ function toolMessage(message: MessageDto) {
     content: message.content,
     ...(message.hidden ? { hidden: true, sources: message.sources ?? [], dataSources: message.dataSources ?? [], ...(message.plugins ? { plugins: message.plugins } : {}) } : {}),
     attachments: message.attachments,
+    // What the message is about, as its reader sees it (contracts/product-api.md, "What a message is about").
+    ...(message.about ? { about: message.about } : {}),
     runId: message.runId,
     createdAt: message.createdAt,
   };

@@ -1,7 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "./themes.css";
 
 /*
  * Dark mode follows the nearest theme class. A `.light` island inside `.dark` stays light,
@@ -13,8 +12,9 @@
 @source "../**/*.{ts,tsx}";
 
 /*
- * Otterflo theme (docs/design.md). Every text color below is at least 4.5:1 on the
- * surfaces it is used on, in light and dark.
+ * Otterflo's colors as Tailwind names (docs/design.md, "Color"): `bg-selected`, `text-link`,
+ * `border-line-subtle`. The values are in the light and dark blocks below. Every text color is at
+ * least 4.5:1 on the surfaces it is used on, in both (apps/web/src/__tests__/colors.test.ts).
  */
 @theme inline {
   --color-background: var(--background);
@@ -59,20 +59,76 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
-  /* Selected rows (file tree, lists). */
+  /* What is selected: a menu item, a tab, a row of a list. Gray, and its text keeps its color. */
+  --color-selected: var(--selected);
+  /* The same with the keyboard on it: one shade more. */
+  --color-selected-hover: var(--selected-hover);
+  /* A selected row on the side panel, which is gray itself in light. */
+  --color-selected-row: var(--selected-row);
+  --color-selected-row-hover: var(--selected-row-hover);
+  /* The picked part of a segmented control, on its gray track. */
+  --color-segment: var(--segment);
+  /* The same with the keyboard on it: one shade more. */
+  --color-segment-hover: var(--segment-hover);
+  /* A switch that is off. On, its track is the main color. */
+  --color-switch-off: var(--switch-off);
+  --color-switch-thumb: var(--switch-thumb);
+  /* Blue information: a tag, a note, what an agent asks, where a drop would land. */
   --color-tint: var(--tint);
   --color-tint-foreground: var(--tint-foreground);
-  /* Text and icons on a selected or current row: the tint's blue in light, plain foreground in dark (no blue text there). */
-  --color-selected-foreground: var(--selected-foreground);
-  /* A selected row with keyboard focus: one shade from the tint. */
   --color-tint-hover: var(--tint-hover);
-  /* The halftone sea while an agent works: the primary, like every agent mark. */
+  /* A small gray label or choice. */
+  --color-chip: var(--chip);
+  --color-chip-foreground: var(--chip-foreground);
+  /* The strip behind file tabs over code. */
+  --color-code-tabs: var(--code-tabs);
+  /* Lines between rows, and the edge of menus, cards and other raised surfaces. */
+  --color-line-subtle: var(--line-subtle);
+  --color-line-raised: var(--line-raised);
+  /* The numbers beside unchanged lines of code, and quiet marks: an arrow, a task nobody started. */
+  --color-line-number: var(--line-number);
+  /* "+ New", the one thing to start from. Other links use `link`. */
+  --color-action: var(--action);
+  --color-tag-green: var(--tag-green);
+  --color-tag-green-foreground: var(--tag-green-foreground);
+  --color-tag-red: var(--tag-red);
+  --color-tag-red-foreground: var(--tag-red-foreground);
+  --color-tag-blue: var(--tag-blue);
+  --color-tag-blue-foreground: var(--tag-blue-foreground);
+  /* It waits for the person reading, and nothing else. */
+  --color-tag-amber: var(--tag-amber);
+  --color-tag-amber-foreground: var(--tag-amber-foreground);
+  /* Changed lines of code. Their numbers and signs take the tag's text color. */
+  --color-diff-added: var(--diff-added);
+  --color-diff-removed: var(--diff-removed);
+  --color-diff-heading: var(--diff-heading);
+  /* Words in code that a language knows (`return`), and what is written out (text, numbers). The rest is the text color. */
+  --color-code-keyword: var(--code-keyword);
+  --color-code-value: var(--code-value);
+  /* The commands an agent ran, dark in both modes. */
+  --color-commands: var(--commands);
+  --color-commands-foreground: var(--commands-foreground);
+  /* A person's round without a photo. */
+  --color-face: var(--face);
+  --color-face-foreground: var(--face-foreground);
+  --color-meter-track: var(--meter-track);
+  /* Send while the box is empty. */
+  --color-send-empty: var(--send-empty);
+  --color-send-empty-foreground: var(--send-empty-foreground);
+  /* What is picked, pinned or drawn by an agent on a design: the same blue in both modes, because the ground is the design's. */
+  --color-design-mark: var(--design-mark);
+  /* The halftone sea while an agent works: the main color, like every agent mark. */
   --color-sea: var(--sea);
-  /* Agent activity only: the otter face, the dot and spinner, content an agent changed. Aliases of the primary. */
+  /* Agent activity only: the otter face, the dot and spinner, content an agent changed. Aliases of the main color, the tint and the link. */
   --color-agent: var(--agent);
   --color-agent-tint: var(--agent-tint);
   --color-agent-foreground: var(--agent-foreground);
   --color-success: var(--success);
+  --color-status-todo: var(--status-todo);
+  --color-status-progress: var(--status-progress);
+  --color-review: var(--review);
+  --color-status-done: var(--status-done);
+  --color-status-done-check: var(--status-done-check);
   --color-warning: var(--warning);
   /* The Important callout's violet, and the callouts' tints. */
   --color-important: var(--important);
@@ -81,26 +137,20 @@
   --color-callout-important: var(--callout-important);
   --color-callout-warning: var(--callout-warning);
   --color-callout-caution: var(--callout-caution);
-  --color-callout-warning-foreground: var(--callout-warning-foreground);
-  /* Electric blue, for brand moments only. */
-  --color-otterflo-blue: var(--otterflo-blue);
   /* Key chips on outline, secondary, ghost and soft destructive buttons. */
   --color-kbd: var(--kbd);
   --color-kbd-foreground: var(--kbd-foreground);
   /* Behind dialogs and sheets. */
   --color-scrim: var(--scrim);
-  /*
-   * File and folder icons (docs/design.md, "File icons"): folders are blue with a light fill, and
-   * each file kind has its own color. Pages and other files stay gray.
-   */
-  --color-folder: var(--folder);
-  --color-folder-fill: var(--folder-fill);
-  --color-file-sheet: var(--file-sheet);
-  --color-file-pdf: var(--file-pdf);
-  --color-file-media: var(--file-media);
-  --color-file-code: var(--file-code);
-  --color-file-design: var(--file-design);
-  --color-file-skill: var(--file-skill);
+  /* Send, once there is something to send. Ink, so the main color is left to a page's one filled button. */
+  --color-send: var(--send);
+  --color-send-foreground: var(--send-foreground);
+  /* The ground a design lies on. */
+  --color-canvas: var(--canvas);
+  /* The edge of the small message box that floats at a thing on a design, where it has a point. */
+  --color-ask-edge: var(--ask-edge);
+  /* Pages outside a workspace: the edge of the sheet. Their ground is `--guest`, a picture and not a color: `bg-(image:--guest)`. */
+  --color-guest-line: var(--guest-line);
   /*
    * Corner radius follows control height: 16–24px → sm (6px), 26–30px → md (8px),
    * 32–48px → lg (10px), 52px and up → xl (12px).
@@ -112,7 +162,7 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
-  /* Elevation. Light mode uses soft ink shadows; dark mode goes deeper instead of wider. */
+  /* Only for what floats over the page. What lies on it has a line, and so has the picked one of a few (`segment`). Light mode uses soft ink shadows; dark mode goes deeper instead of wider. */
   --shadow-popover: var(--popover-shadow);
   --shadow-floating: var(--floating-shadow);
   --shadow-dialog: var(--dialog-shadow);
@@ -156,208 +206,265 @@
 
   --radius: 0.625rem;
 
-  /* First Light ink on white; one blue for buttons, links, selection and agents (docs/design.md, "Color"). */
+  /*
+   * Navy is the main color: the one filled button, switches, checks, counts, agents at work. Blue is a
+   * link or a piece of information. Gray is what is selected. (docs/design.md, "Color")
+   */
   --background: #ffffff;
   --foreground: #0e0f12;
   --card: #ffffff;
   --card-foreground: #0e0f12;
   --popover: #ffffff;
   --popover-foreground: #0e0f12;
-  --primary: #1559e8;
+  --primary: #16306f;
   --primary-foreground: #ffffff;
   /* One shade darker: hover and keyboard focus. No rings or glows anywhere. */
-  --primary-hover: #0f4bcb;
-  --link: #1559e8;
-  --secondary: #f2f3f6;
+  --primary-hover: #101f4c;
+  --link: #1249c0;
+  --action: #1559e8;
+  --secondary: #f1f2f5;
   --secondary-foreground: #0e0f12;
-  --secondary-hover: #e5e6eb;
-  /* Muted surfaces and code (Paper "Otterflo — First Light", Foundations); hover fills use the accent. */
-  --muted: #f5f5f7;
-  /* Slate. */
+  --secondary-hover: #e4e5ea;
+  --muted: #f6f7f9;
   --muted-foreground: #555e6e;
-  --accent: #ededf0;
+  /* Hover: always weaker than what is selected. */
+  --accent: #eff0f4;
   --accent-foreground: #0e0f12;
-  --destructive: #c10007;
+  --destructive: #a62b2b;
   --border: #e5e6eb;
   --border-focus: #8a93a6;
-  --input: #e5e6eb;
+  --line-subtle: #eeeff2;
+  --line-raised: #dcdee5;
+  --line-number: #6b7382;
+  --input: #d5d8df;
   --field: #ffffff;
-  /* Kept for the blue outline on selected sheet cells. Controls never draw a ring. */
-  --ring: #1559e8;
-  --chart-1: #1559e8;
+  /* The blue outline of picked sheet cells. Controls never draw a ring. */
+  --ring: #1249c0;
+  --chart-1: #16306f;
   --chart-2: #ff2e8a;
   --chart-3: #ff4a2a;
   --chart-4: #ffd24d;
-  /* Mist. */
   --sidebar: #f8f8fa;
   --sidebar-foreground: #0e0f12;
-  --sidebar-primary: #1559e8;
+  --sidebar-primary: #16306f;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #ededf0;
+  --sidebar-accent: #eff0f4;
   --sidebar-accent-foreground: #0e0f12;
   --sidebar-border: #e5e6eb;
-  --sidebar-ring: #1559e8;
-  /* Electric blue: brand moments only (never a control). */
-  --otterflo-blue: #1f6bff;
+  --sidebar-ring: #1249c0;
 
-  /* A person's message in a chat. */
+  /* A person's message in a chat, and the track of a segmented control. */
   --subtle: #f1f2f5;
+  --segment: #ffffff;
+  --segment-hover: #e1e3e8;
+  --switch-off: #c9cdd7;
+  --switch-thumb: #ffffff;
 
-  --tint: #eaf1fe;
-  --tint-foreground: #1559e8;
-  --selected-foreground: var(--tint-foreground);
-  --tint-hover: #dce7fd;
+  --selected: #e9eaee;
+  --selected-hover: #e1e3e8;
+  --selected-row: #e4e5ea;
+  --selected-row-hover: #dcdde2;
+
+  --tint: #dae4fb;
+  --tint-foreground: #1249c0;
+  --tint-hover: #cbd9f8;
+  --chip: #f1f2f5;
+  --chip-foreground: #555e6e;
+  --tag-green: #dcf1e3;
+  --tag-green-foreground: #1b6b3a;
+  --tag-red: #fbe3e3;
+  --tag-red-foreground: #a62b2b;
+  --tag-blue: var(--tint);
+  --tag-blue-foreground: var(--tint-foreground);
+  --tag-amber: #fcebc8;
+  --tag-amber-foreground: #7a4b00;
+
+  --code-tabs: #f8f8fa;
+  --diff-added: #eaf7ee;
+  --diff-removed: #fdeeee;
+  --diff-heading: #f1f4fb;
+  --code-keyword: #6d35c9;
+  --code-value: #8a4f0f;
+  --commands: #101f4c;
+  --commands-foreground: #f5f5f5;
+
   /*
-   * Agents are the primary blue (docs/design.md, "Agents"): the otter face, the dot and spinner, the
-   * dotted underline on changes waiting for Keep or Rewind, and the halftone sea ("an agent is
-   * working": its dots, and the dot screen on layers an agent writes on a design). They alias the
-   * primary, so a color theme moves them with its accent. Agents' names stay in the text color.
+   * Agents take the main color (docs/design.md, "Agents"): the otter face, the dot and spinner, and the
+   * halftone sea ("an agent is working"). What one changed sits on the tint. Agents' names stay in the
+   * text color.
    */
   --agent: var(--primary);
   --agent-tint: var(--tint);
   --agent-foreground: var(--link);
   --sea: var(--primary);
-  --sea-build: var(--primary);
-  --success: #15803d;
+  --design-mark: #1559e8;
+  --success: #1b6b3a;
+  /* The round marks of a task's status: to do, in progress, in review, done and the check in it. */
+  --status-todo: #8a92a0;
+  --status-progress: #1559e8;
+  --review: #6d48d6;
+  --status-done: #278550;
+  --status-done-check: #ffffff;
   /* Caution: amber, always with a warning-triangle icon. */
-  --warning: #925508;
+  --warning: #7a4b00;
   /* The Important callout's violet. */
   --important: #6d28d9;
   /* Callout fills: a light tint of each callout's own color. */
   --callout-note: var(--tint);
-  --callout-tip: #eaf6ee;
-  --callout-important: #f3eefe;
-  --callout-warning: #fcf4df;
-  --callout-caution: #fdecec;
-  /* The Warning callout's label and icon: a darker amber, 4.5:1 or more on its fill. */
-  --callout-warning-foreground: #854d0e;
-  --kbd: #ededf0;
+  --callout-tip: #dcf1e3;
+  --callout-important: #eee9fb;
+  --callout-warning: #fcebc8;
+  --callout-caution: #fbe3e3;
+  --face: #e3e5ea;
+  --face-foreground: #555e6e;
+  --meter-track: #d9dce3;
+  --send-empty: #e4e5ea;
+  --send-empty-foreground: #555e6e;
+  --kbd: #f1f2f5;
   --kbd-foreground: #555e6e;
-  --scrim: rgb(14 15 18 / 10%);
+  /* The page's own color over what waits behind a window. */
+  --scrim: rgb(255 255 255 / 60%);
+  --send: #0e0f12;
+  --send-foreground: #ffffff;
+  --canvas: #eef0f4;
+  --ask-edge: #b7becb;
+  --guest: linear-gradient(180deg, #e6ecf6 0%, #f3f6fb 55%, #fbfcfe 100%);
+  --guest-line: #d3dbe8;
 
-  --folder: #2f7fd8;
-  --folder-fill: #d9e9fb;
-  --file-sheet: #16a34a;
-  --file-pdf: #dc2626;
-  --file-media: #c026d3;
-  --file-code: #0d9488;
-  --file-design: #7c3aed;
-  /* A skill's wand (contracts/skills.md, "In Files"): teal, in every theme. */
-  --file-skill: #0f8b8d;
-
-  --popover-shadow: 0 8px 24px #0e0f1214, 0 1px 2px #0e0f120f;
+  --popover-shadow: 0 12px 32px #0e0f121a;
   --floating-shadow: 0 12px 32px #0e0f121f, 0 0 0 1px #0e0f1214;
-  --dialog-shadow: 0 24px 48px #0e0f1224, 0 0 0 1px #0e0f1214;
+  --dialog-shadow: 0 12px 40px #0e0f1233, 0 2px 6px #0e0f121a, 0 0 0 1px var(--line-raised);
   --toast-shadow: 0 8px 24px #0e0f121a, 0 0 0 1px #0e0f1214;
   --sheet-shadow: -16px 0 40px #0e0f121a;
-  --segment-shadow: 0 1px 2px #0e0f1214, 0 0 0 1px #0e0f120a;
+  --segment-shadow: 0 0 0 1px #0e0f1214;
 
-  /* Team folder squares: linear-gradient(in oklab 135deg, from, to). Saffron takes an ink icon. */
+  /* The square of a company without a logo, its first letter in white. */
   --team-indigo: linear-gradient(in oklab 135deg, #4a12e0, #6a22ec);
-  --team-violet: linear-gradient(in oklab 135deg, #8a24e6, #b01ed0);
-  --team-magenta: linear-gradient(in oklab 135deg, #d81fb0, #ff2e8a);
-  --team-red: linear-gradient(in oklab 135deg, #ff3a64, #ff4a2a);
-  --team-orange: linear-gradient(in oklab 135deg, #ff7a30, #ff9636);
-  --team-saffron: linear-gradient(in oklab 135deg, #ffc23d, #ffd24d);
-
-  /*
-   * The brand blend, for brand moments only (the app icon, posters, sign-in art): one 45° gradient,
-   * bottom-left to top-right, from indigo through magenta, pink-coral and red-orange to a short
-   * saffron end. This is the only definition in the app; it is copied, by script, from the brand
-   * files (mark-v2/brand-blend.css). Large sizes lay the grain over it (overlay, about 36%);
-   * app tiles at 32 px and below have none. Use the `otterflo-blend` and `otterflo-blend-grain`
-   * utilities below.
-   */
-  --otterflo-blend: linear-gradient(45deg, #4411DC 0%, #4511DB 1.7%, #4612DB 3.3%, #4812DB 5%, #4913DB 6.7%, #4B13DA 8.3%, #4D14DA 10%, #4F14DA 11.7%, #5215D9 13.3%, #5615D9 15%, #5A16D8 16.7%, #5E17D8 18.3%, #6418D7 20%, #6A19D6 21.7%, #701AD4 23.3%, #771CD2 25%, #7F1ED0 26.7%, #871FCD 28.3%, #8F21C9 30%, #9723C5 31.7%, #9F25C1 33.3%, #A727BD 35%, #AE29B8 36.7%, #B52BB3 38.3%, #BB2DAE 40%, #C12FA9 41.7%, #C630A5 43.3%, #CB32A1 45%, #CF349D 46.7%, #D33599 48.3%, #D63695 50%, #D93791 51.7%, #DC388D 53.3%, #DF3988 55%, #E23A83 56.7%, #E53A7E 58.3%, #E83C78 60%, #EB3D72 61.7%, #ED3F6C 63.3%, #EF4266 65%, #F14560 66.7%, #F3485A 68.3%, #F44D55 70%, #F6514F 71.7%, #F7574B 73.3%, #F85D46 75%, #F96342 76.7%, #FA6A3E 78.3%, #FB723A 80%, #FC7A36 81.7%, #FD8234 83.3%, #FD8A33 85%, #FE9333 86.7%, #FE9B35 88.3%, #FDA338 90%, #FDAA3C 91.7%, #FCB041 93.3%, #FBB646 95%, #FBBB4A 96.7%, #FABE4E 98.3%, #F9C151 100%);
-  --otterflo-blend-fallback: #D63695;
-  /* The grain: gray fractal noise at 36%, tiled at 160 px, laid on with overlay. Matched to the app icon PNGs. */
-  --otterflo-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g' x='0' y='0' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)' opacity='0.36'/%3E%3C/svg%3E");
 }
 
+/* The same names as above, or dark shows the light value of the one left out. */
 .dark {
   color-scheme: dark;
 
-  /* First Light uses a charcoal canvas and lighter panels. */
-  --background: #181818;
+  /* One gray for the whole window, the menu and the side panel included; what is raised is lighter. */
+  --background: #282828;
   --foreground: #f5f5f5;
-  --card: #181818;
+  --card: #343434;
   --card-foreground: #f5f5f5;
-  --popover: #232323;
+  --popover: #343434;
   --popover-foreground: #f5f5f5;
-  /* Filled controls keep a saturated blue with white text; links and blue text use a lighter blue. */
-  --primary: #2462e2;
-  --primary-foreground: #ffffff;
-  /* Keyboard focus and hover deepen the blue to keep white labels readable. */
-  --primary-hover: #1e56cd;
-  --link: #95b6ff;
-  --secondary: #303030;
+  /* Apricot with navy on it: white on apricot is 1.9:1. */
+  --primary: #ffa574;
+  --primary-foreground: #101f4c;
+  --primary-hover: #ffb48c;
+  --link: #aecbff;
+  --action: #aecbff;
+  --secondary: #484848;
   --secondary-foreground: #f5f5f5;
-  --secondary-hover: #404040;
-  --muted: #303030;
+  --secondary-hover: #505050;
+  --muted: #313131;
   --muted-foreground: #b4b4b4;
-  --accent: #343434;
+  /* Between a quiet fill and what is selected, so hover shows on both. */
+  --accent: #363636;
   --accent-foreground: #f5f5f5;
-  --destructive: #fa695c;
-  --border: #383838;
+  --destructive: #f4abab;
+  --border: #3d3d3d;
   --border-focus: rgb(255 255 255 / 40%);
-  --input: #383838;
-  --field: #232323;
-  --ring: #2462e2;
-  --chart-1: #2462e2;
+  --line-subtle: #3d3d3d;
+  --line-raised: #505050;
+  --line-number: #a3a3a3;
+  --input: #505050;
+  --field: #343434;
+  /* Follows the link, not the main color: it rings blue tags and tiles too. */
+  --ring: #aecbff;
+  --chart-1: #ffa574;
   --chart-2: #ff2e8a;
   --chart-3: #ff4a2a;
   --chart-4: #ffd24d;
-  --sidebar: #232323;
+  --sidebar: #282828;
   --sidebar-foreground: #f5f5f5;
-  --sidebar-primary: #2462e2;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #343434;
+  --sidebar-primary: #ffa574;
+  --sidebar-primary-foreground: #101f4c;
+  --sidebar-accent: #363636;
   --sidebar-accent-foreground: #f5f5f5;
-  --sidebar-border: #383838;
-  --sidebar-ring: #2462e2;
-  --otterflo-blue: #1f6bff;
+  --sidebar-border: #3d3d3d;
+  --sidebar-ring: #aecbff;
 
-  --subtle: var(--muted);
+  --subtle: #3a3a3a;
+  --segment: #555555;
+  --segment-hover: #656565;
+  --switch-off: #5e5e5e;
+  --switch-thumb: #e6e6e6;
 
-  --tint: #223558;
-  --tint-foreground: #a9c4ff;
-  --selected-foreground: var(--foreground);
-  --tint-hover: #2a426d;
+  --selected: #3b3b3b;
+  --selected-hover: #434343;
+  --selected-row: #3b3b3b;
+  --selected-row-hover: #434343;
+
+  --tint: #27395f;
+  --tint-foreground: #aecbff;
+  --tint-hover: #30466f;
+  --chip: #484848;
+  /* A step lighter than quiet text, which is 4.4:1 on a chip. */
+  --chip-foreground: #d0d0d0;
+  --tag-green: #23402f;
+  --tag-green-foreground: #93d8ae;
+  --tag-red: #4a2a2a;
+  --tag-red-foreground: #f4abab;
+  --tag-blue: var(--tint);
+  --tag-blue-foreground: var(--tint-foreground);
+  --tag-amber: #4a3a1c;
+  --tag-amber-foreground: #f2ce85;
+
+  --code-tabs: #313131;
+  --diff-added: #22372a;
+  --diff-removed: #402a2b;
+  --diff-heading: #2d3443;
+  --code-keyword: #b9a1f2;
+  --code-value: #e0b27a;
+  --commands: #1b1b1b;
+  --commands-foreground: #f5f5f5;
+
   --agent: var(--primary);
   --agent-tint: var(--tint);
   --agent-foreground: var(--link);
-  /* The sea's dots in the lighter blue, so they read on the dark ground. */
-  --sea: var(--link);
-  --sea-build: var(--primary);
-  --success: #4ade80;
-  --warning: #fbbf24;
+  --sea: var(--primary);
+  /* On the design, not on the app: apricot would be lost on a white artboard. */
+  --design-mark: #1559e8;
+  --success: #93d8ae;
+  --status-todo: #a3a3a3;
+  --status-progress: #7fa9ff;
+  --review: #b49bf2;
+  --status-done: #4cc38a;
+  --status-done-check: #14311f;
+  --warning: #f2ce85;
   --important: #c4b5fd;
-  /* Dark mode uses dark tints of the same colors. */
   --callout-note: var(--tint);
-  --callout-tip: color-mix(in oklab, #15803d 28%, var(--background));
-  --callout-important: color-mix(in oklab, #6d28d9 30%, var(--background));
-  --callout-warning: color-mix(in oklab, #a16207 30%, var(--background));
-  --callout-caution: color-mix(in oklab, #c10007 30%, var(--background));
-  --callout-warning-foreground: var(--warning);
-  --kbd: rgb(255 255 255 / 12%);
+  --callout-tip: #23402f;
+  --callout-important: #302d3c;
+  --callout-warning: #4a3a1c;
+  --callout-caution: #4a2a2a;
+  --face: #444444;
+  --face-foreground: #d8d8d8;
+  --meter-track: #4a4a4a;
+  --send-empty: #4c4c4c;
+  --send-empty-foreground: #d8d8d8;
+  --kbd: #484848;
   --kbd-foreground: #d0d0d0;
-  --scrim: rgb(0 0 0 / 40%);
+  --scrim: rgb(40 40 40 / 60%);
+  --send: #f5f5f5;
+  --send-foreground: #1b1b1b;
+  --canvas: #1f1f1f;
+  --ask-edge: #5e5e5e;
+  --guest: linear-gradient(#282828, #282828);
+  --guest-line: #4a4a4a;
 
-  --folder: #6aaef0;
-  --folder-fill: #1c3452;
-  --file-sheet: #4ade80;
-  --file-pdf: #f87171;
-  --file-media: #e879f9;
-  --file-code: #2dd4bf;
-  --file-design: #a78bfa;
-  --file-skill: #3cbfc1;
-
-  --popover-shadow: 0 12px 32px #00000073;
-  --floating-shadow: 0 12px 32px #00000073, 0 0 0 1px rgb(255 255 255 / 10%);
-  --dialog-shadow: 0 24px 48px #00000080, 0 0 0 1px rgb(255 255 255 / 10%);
-  --toast-shadow: 0 12px 32px #00000073, 0 0 0 1px rgb(255 255 255 / 10%);
+  --popover-shadow: 0 1px 2px #00000040, 0 8px 24px #00000033;
+  --floating-shadow: 0 12px 32px #00000073, 0 0 0 1px var(--line-raised);
+  --dialog-shadow: 0 16px 48px #00000099, 0 0 0 1px var(--line-raised);
+  --toast-shadow: 0 12px 32px #00000073, 0 0 0 1px var(--line-raised);
   --sheet-shadow: -16px 0 40px #00000073;
-  --segment-shadow: 0 1px 2px #00000066, 0 0 0 1px rgb(255 255 255 / 6%);
+  --segment-shadow: 0 0 0 1px #ffffff14;
 }
 
 /* VS Code's defaults on the Mac: 12px on 18px lines (1.5). `data-platform` is set at start (apps/web/src/lib/platform.ts). */
@@ -372,15 +479,24 @@
   line-height: var(--code-leading);
 }
 
-@utility otterflo-blend {
-  background-color: var(--otterflo-blend-fallback);
-  background-image: var(--otterflo-blend);
+/*
+ * What is off or not here yet, words and all: an app nobody may add, a skill that is off. Quiet text
+ * starts from the text color there, so it can still be read through the fade.
+ */
+@utility faded {
+  --muted-foreground: var(--foreground);
+  opacity: 60%;
 }
 
-@utility otterflo-blend-grain {
-  background-color: var(--otterflo-blend-fallback);
-  background-image: var(--otterflo-grain), var(--otterflo-blend);
-  background-blend-mode: overlay, normal;
+/*
+ * What is selected goes one step further with the keyboard on it (docs/design.md, "Color"). Not in the
+ * layer below with the other focus rules: the fill it goes on from is a utility, which wins over those.
+ */
+:where(.bg-selected):focus-visible {
+  background-color: var(--selected-hover);
+}
+:where(.bg-selected-row):focus-visible {
+  background-color: var(--selected-row-hover);
 }
 
 @layer base {
@@ -441,14 +557,124 @@
   [class*="hover:text-foreground"]:focus-visible {
     color: var(--foreground);
   }
+  /* What an empty field asks for, in the same quiet text everywhere. The browser's half-faded ink is 3.5:1. */
+  ::placeholder {
+    color: var(--muted-foreground);
+  }
+  /*
+   * In dark, what is raised is lighter than the page: a card, a menu, a dialog, a field, the chat box.
+   * Lines, quiet fills, hovered and selected rows on it move up by as much, and so does `bg-background`,
+   * the ground a ring or a dot is cut out of. One rule, because everything raised wears one of these
+   * three fills. In light they are white like the page and need none. It stays in this layer, so that
+   * a card with a theme class of its own takes that theme's colors.
+   */
+  .dark :where(.bg-card, .bg-popover, .bg-field):not(:where(.dark .light *)) {
+    --background: var(--card);
+    --border: #4a4a4a;
+    --line-subtle: #4a4a4a;
+    --muted: #393939;
+    --accent: #3d3d3d;
+    --sidebar-accent: #3d3d3d;
+    --selected: #414141;
+    --selected-row: #414141;
+    /* As light as quiet text allows: 4.55:1. */
+    --selected-hover: #464646;
+    --selected-row-hover: #464646;
+  }
 }
 
 /*
- * File tabs (../components/file-tabs.tsx): with nothing before the tabs (no Mac inset, no reopen
- * button), they start at the pane's left edge with no padding (the founder, 2026-12-13), 1px further
- * left still, so the first tab's left hairline lands on the pane's 1px divider instead of doubling it.
+ * Windows' high contrast mode paints its own color over every fill and takes every shadow away. Here a
+ * fill says what is selected, on or new, where the keyboard is and where a drop would land, and a shadow
+ * is a dialog's edge. So there, and nowhere else, those get an outline or the system's own text color.
  */
-[data-slot="file-tabs"]:not(:has(> [data-slot="file-tabs-inset"], > [data-slot="file-tabs-leading"]:not(:empty)))
-  > [role="tablist"] {
-  margin-left: -1px;
+@media (forced-colors: active) {
+  /* Tailwind turns this class into a line here, so every row of a menu would look like the one pointed at. */
+  :where(.outline-hidden) {
+    outline: none;
+    outline-offset: -2px;
+  }
+  /*
+   * What is selected, on, or pointed at to ask about it. Two pixels: every edge is a line of one pixel here, also a
+   * button's or a segment's, which is clear elsewhere. A picture to pick has a ring of its own for it.
+   */
+  :where(
+    .bg-selected,
+    .bg-selected-row,
+    .outline-primary.outline-solid,
+    [data-active],
+    [data-selected]:not([role="option"] *),
+    [data-state="selected"],
+    [aria-selected="true"],
+    [aria-checked="true"]:not(:has(.border-2.border-transparent)),
+    [aria-pressed="true"],
+    :has(> input.sr-only:checked)
+  ) {
+    outline: 2px solid;
+    outline-offset: -2px;
+  }
+  /*
+   * An edge that only keeps the place of a mark: at one side, for a changed line or an open tab, or all around, for a
+   * picture to pick. The browser draws a see-through edge here, and every line would look changed.
+   */
+  :where(.border-transparent:is(.border-2:not([aria-checked="true"] *), [class*="border-l-"], [class*="border-b-"])) {
+    border-color: Canvas;
+  }
+  /*
+   * An edge for what a fill or a shadow sets off: a switch, a drop target, what an agent changed, what stands in while
+   * something loads, what floats. A toast twice: its own styles come later and would take the line away.
+   */
+  :where(
+    [data-slot="switch"],
+    .bg-tint,
+    .bg-agent-tint:empty,
+    .bg-accent.animate-pulse:empty,
+    .shadow-dialog,
+    .shadow-floating,
+    .shadow-toast
+  ),
+  [data-sonner-toast].shadow-toast {
+    outline: 1px solid;
+    outline-offset: -1px;
+  }
+  /* Bars and color samples say it with their colors, so they keep them. */
+  :where(.bg-meter-track, [role="progressbar"], [style*="background"]:empty) {
+    forced-color-adjust: none;
+  }
+  /*
+   * What a fill draws alone: a switch's thumb, a radio's dot, lines, and the dots, squares and bars that say something
+   * is new, changed, stopped or wrong. Not the parts of a bar or of a picture that keeps its colors.
+   */
+  :where(
+    [data-slot="switch-thumb"],
+    .bg-border[role="separator"],
+    :is(
+      .bg-border,
+      .bg-primary,
+      .bg-primary-foreground,
+      .bg-agent,
+      .bg-agent-foreground,
+      .bg-link,
+      .bg-tint-foreground,
+      .bg-success,
+      .bg-warning,
+      .bg-destructive,
+      .bg-line-number,
+      .bg-muted-foreground,
+      .bg-foreground,
+      .bg-current
+    ):empty:not(.forced-color-adjust-none, :is(.forced-color-adjust-none, .bg-meter-track, [role="progressbar"]) *)
+  ),
+  :where(.after\:bg-border)::after {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+  /* The row of a menu that is pointed at, and a slider or a label whose focus is in a hidden field. */
+  :focus-visible,
+  [data-sonner-toast]:focus-visible,
+  [data-highlighted],
+  [data-slot="slider-thumb"]:has(:focus-visible),
+  :has(> input:is(.sr-only, .opacity-0):focus-visible) {
+    outline: 2px solid Highlight;
+  }
 }

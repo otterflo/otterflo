@@ -90,7 +90,7 @@ describe('task files that do not read cleanly (e2e)', () => {
     const version = await saveByHand(PATH, '---\nid: MKT-1\ntitle Draft launch emails, second pass\nstatus: doing!\npriority: high\nrank: a0\n---\n\nThree emails.\n');
     const error =
       'Otterflo can\'t read the line "title Draft launch emails, second pass". Put a colon after title, as in "title: Draft launch emails". ' +
-      'The status "doing!" isn\'t one Otterflo knows. Pick Backlog, Todo, In progress, In review, Done or Canceled.';
+      'The status "doing!" isn\'t one Otterflo knows. Pick Backlog, To do, In progress, In review, Done or Canceled.';
     const row = await listed((task) => task.id === 'MKT-1');
     expect(row).toMatchObject({
       id: 'MKT-1',
@@ -134,7 +134,7 @@ describe('task files that do not read cleanly (e2e)', () => {
       recovered: false,
       lastGoodVersion: null,
       unreadFields: [],
-      error: 'This task has no id. Add a line such as "id: MKT-12". The status "whenever" isn\'t one Otterflo knows. Pick Backlog, Todo, In progress, In review, Done or Canceled.',
+      error: 'This task has no id. Add a line such as "id: MKT-12". The status "whenever" isn\'t one Otterflo knows. Pick Backlog, To do, In progress, In review, Done or Canceled.',
     });
   });
 
@@ -233,7 +233,7 @@ describe('task files that do not read cleanly (e2e)', () => {
     expect(JSON.parse(wrote.content[0]!.text)).toMatchObject({
       path,
       created: true,
-      taskProblem: 'The status "whenever" isn\'t one Otterflo knows. Pick Backlog, Todo, In progress, In review, Done or Canceled.',
+      taskProblem: 'The status "whenever" isn\'t one Otterflo knows. Pick Backlog, To do, In progress, In review, Done or Canceled.',
     });
     // Its slip fixed, it reads; files outside tasks/ are never checked.
     const fixed = JSON.parse((await call('write_file', { path, content: '---\nid: MKT-40\ntitle: From: an agent\nstatus: todo\n---\n', baseVersion: 1 })).content[0]!.text);

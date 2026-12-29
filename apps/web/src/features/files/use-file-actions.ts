@@ -13,6 +13,7 @@ import { ancestorsOf, getNode } from "@/lib/tree/tree-state";
 import { useWorkspaceRuntime } from "@/shell/runtime/workspace-runtime";
 import { useOpenItem } from "@/shell/use-open-item";
 import { fileTextQuery } from "./content";
+import { fileKind } from "./file-kinds";
 import { filesStore } from "./files-store";
 import { checkCreate, checkMove, checkRename, nodeDelta, removedDelta, uploadNames } from "./tree-ops";
 
@@ -32,8 +33,8 @@ export interface SaveOutcome {
 }
 
 /**
- * Everything the files screen changes: create, rename, move, delete, upload, save and rewind.
- * Each write shows in the status bar while it runs, updates the tree as soon as the storage
+ * Everything the files screen changes: create, rename, move, delete, upload and save.
+ * Each write says that it is on its way, updates the tree as soon as the storage
  * service answers, and explains failures in a toast.
  */
 export function useFileActions() {
@@ -103,7 +104,9 @@ export function useFileActions() {
         );
         applyNode(node);
         if (kind === "file") {
-          store.setMode(node.id, "edit");
+          // Something new opens to be written in, with the cursor there: a page as a page, anything else as its text.
+          if (fileKind(name, node.mediaType) !== "markdown") store.setMode(node.id, "edit");
+          store.made(node.id);
           open(node.id);
         } else {
           store.expand([parentId, node.id]);
@@ -256,22 +259,23 @@ export function useFileActions() {
       }
     }
 
-    /** Rewinds a file to an earlier version (adds a version with the old content). */
+    /** An earlier version's content as the newest one, on top of the version that is known here. */
     async function restore(nodeId: string, version: number): Promise<boolean> {
       const state = tree();
       if (!session || !state) return false;
-      const name = getNode(state, nodeId)?.name ?? "file";
+      const node = getNode(state, nodeId);
+      const name = node?.name ?? "file";
       try {
         const result = await syncActivity.track({ kind: "rewind", label: name, nodeId }, () =>
-          session.storage.restore(nodeId, version),
+          session.storage.restore(nodeId, version, { baseVersion: node?.version ?? undefined }),
         );
         applyNode(result.node);
-        store.view(nodeId, null);
         store.setDraft(nodeId, null);
         void queryClient.invalidateQueries({ queryKey: ["files", workspace.id, nodeId, "versions"] });
         return true;
       } catch (error) {
-        toast.error(`Couldn't rewind “${name}”`, { description: storageMessage(error) });
+        const description = error instanceof ConflictError ? "Someone changed it just now. Look at it again." : storageMessage(error);
+        toast.error(`Couldn't take “${name}” back`, { description });
         return false;
       }
     }

@@ -104,7 +104,7 @@ export function ComponentsPanel({ names, colors, selected, hidden, onSelect, onT
                 </Tooltip>
               }
             >
-              <span className="truncate">{node.label}</span>
+              {node.label}
             </TreeRow>
           );
         })}

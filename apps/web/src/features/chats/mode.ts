@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
 import { isStringArray, readStored, writeStored } from "@/lib/local-storage";
 import { personKey } from "@/lib/person-storage";
 import { ownPlan } from "@/features/run-locations/choices";
 import { PLAN_FIRST_ELSEWHERE, withPlanFirst } from "./plan-first";
+import { usePicks } from "./stored-picks";
 
 /*
  * The composer's mode (./mode-chip.tsx; contracts/agent-runs.md, "Plan first" and "Permission
@@ -102,37 +102,33 @@ export function isChatMode(value: unknown): value is ChatMode {
   return typeof value === "string" && (CHAT_MODES as readonly string[]).includes(value);
 }
 
+/** A new chat's mode, held for it until its first message makes it (./drafts.ts). */
+export interface NewChatMode {
+  mode: ChatMode;
+  onChange: (mode: ChatMode) => void;
+}
+
 /**
- * The mode for the chat in view: stored per chat, or held here for a new chat until its first
- * message makes it (`keep` then stores it for the new chat). Plan first keeps the key it had as a
- * toggle, so chats that had it on still do.
+ * The mode for the chat in view: stored per chat, or `fresh`, a new chat's, until its first message
+ * makes it (`keep` then stores it for the new chat). Plan first keeps the key it had as a toggle, so
+ * chats that had it on still do.
  */
-export function useChatMode(workspaceId: string, chatId: string | null): { mode: ChatMode; onChange: (mode: ChatMode) => void; keep: (chatId: string, mode: ChatMode) => void } {
+export function useChatMode(workspaceId: string, chatId: string | null, fresh?: NewChatMode): NewChatMode & { keep: (chatId: string, mode: ChatMode) => void } {
   const planKey = personKey(`otterflo.chats.planFirst.${workspaceId}`);
   const askKey = personKey(`otterflo.chats.ask.${workspaceId}`);
-  const read = useCallback((): ModeLists => ({ planFirst: readStored(planKey, [], isStringArray), ask: readStored(askKey, [], isStringArray) }), [planKey, askKey]);
-  const [lists, setLists] = useState<ModeLists>(read);
-  useEffect(() => setLists(read()), [read]);
-  const [fresh, setFresh] = useState<ChatMode>("auto");
-  useEffect(() => setFresh("auto"), [chatId]);
-  const set = useCallback(
-    (id: string, mode: ChatMode) =>
-      setLists((previous) => {
-        const next = withChatMode(previous, id, mode);
-        writeStored(planKey, next.planFirst.length ? next.planFirst : undefined);
-        writeStored(askKey, next.ask.length ? next.ask : undefined);
-        return next;
-      }),
-    [planKey, askKey],
-  );
-  return useMemo(
-    () => ({
-      mode: chatId ? modeOfChat(lists, chatId) : fresh,
-      onChange: (mode: ChatMode) => (chatId ? set(chatId, mode) : setFresh(mode)),
-      keep: (id: string, mode: ChatMode) => {
-        if (mode !== "auto") set(id, mode);
-      },
-    }),
-    [chatId, lists, fresh, set],
-  );
+  const [lists, changeLists] = usePicks<ModeLists>(planKey, {
+    read: () => ({ planFirst: readStored(planKey, [], isStringArray), ask: readStored(askKey, [], isStringArray) }),
+    write: (next) => {
+      writeStored(planKey, next.planFirst.length ? next.planFirst : undefined);
+      writeStored(askKey, next.ask.length ? next.ask : undefined);
+    },
+  });
+  const set = (id: string, mode: ChatMode) => changeLists((previous) => withChatMode(previous, id, mode));
+  return {
+    mode: chatId ? modeOfChat(lists, chatId) : (fresh?.mode ?? "auto"),
+    onChange: (mode) => (chatId ? set(chatId, mode) : fresh?.onChange(mode)),
+    keep: (id, mode) => {
+      if (mode !== "auto") set(id, mode);
+    },
+  };
 }

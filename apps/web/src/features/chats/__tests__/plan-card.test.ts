@@ -247,9 +247,9 @@ describe("the plan card, as it renders", () => {
     expect([...html.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/g)].map(([, inner]) => textOf(inner!).trim())).toEqual(STEPS);
     expect(buttons(html)).toEqual([
       { text: "Details", disabled: false },
-      { text: "Cancel", disabled: false },
-      { text: "Change plan", disabled: false },
       { text: "Approve plan", disabled: false },
+      { text: "Change plan", disabled: false },
+      { text: "Cancel", disabled: false },
     ]);
     // The details stay folded until opened.
     expect(text).not.toContain("What I found");
@@ -257,7 +257,7 @@ describe("the plan card, as it renders", () => {
 
   it("has no Details without details, and counts down while it can expire", () => {
     const html = render({ approval: card({ expiresAt: new Date(Date.now() + 5 * 60_000).toISOString() }, { details: null }) });
-    expect(buttons(html).map((button) => button.text)).toEqual(["Cancel", "Change plan", "Approve plan"]);
+    expect(buttons(html).map((button) => button.text)).toEqual(["Approve plan", "Change plan", "Cancel"]);
     expect(textOf(html)).toMatch(/\d:\d\d left/);
   });
 
@@ -272,18 +272,18 @@ describe("the plan card, as it renders", () => {
     expect(html).toContain('placeholder="Tell Claude Code what to change"');
     expect(buttons(html)).toEqual([
       { text: "Details", disabled: false },
-      { text: "Back", disabled: false },
       { text: "Send", disabled: true },
+      { text: "Back", disabled: false },
     ]);
   });
 
   it("holds the other answers while one is on its way", () => {
     const answers = buttons(render({ deciding: "allow_once" })).filter((button) => button.text !== "Details");
     expect(answers.map((button) => [button.text, button.disabled])).toEqual([
-      ["Cancel", true],
-      ["Change plan", true],
       // Loading: it shows busy, and takes no second click.
       ["Approve plan", true],
+      ["Change plan", true],
+      ["Cancel", true],
     ]);
   });
 

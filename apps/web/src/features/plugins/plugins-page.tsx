@@ -9,7 +9,7 @@ import { CloudBanners } from "@/features/cloud/banners";
 import { ToolsTable } from "@/features/settings/agent-rules-page";
 import { toolRulesQuery } from "@/features/settings/api";
 import { canManageWorkspace } from "@/features/settings/permissions";
-import { LoadError, SettingsCard, SettingsPage, SettingsSection, SkeletonRows } from "@/features/settings/settings-page";
+import { LoadError, ManagersNote, SettingsCard, SettingsPage, SettingsSection, SkeletonRows } from "@/features/settings/settings-page";
 import { catalogQuery } from "./api";
 import { serverNotLinked } from "./format";
 
@@ -17,7 +17,7 @@ import { serverNotLinked } from "./format";
 const PLUGIN_TOOL_GROUPS = new Set(["plugins", "data"]);
 
 /*
- * Settings › Plugins (Q1; contracts/plugins.md, "Settings › Plugins"): only what owners set once.
+ * Settings › Plugins: only what owners set once.
  * The server's link to Otterflo Cloud, for the accounts the connect service connects, and the
  * agent rules for plugins. Connecting, the list and each plugin's page are in the Plugins activity.
  */
@@ -59,14 +59,14 @@ export function PluginsPage() {
           </Link>
         </p>
       </SettingsSection>
-      {!manage ? <p className="-mt-6 px-1 text-xs text-muted-foreground">Only owners and admins can change these.</p> : null}
+      {manage ? null : <ManagersNote />}
     </SettingsPage>
   );
 }
 
 /**
  * The connect service's side of plugins: linked (Otterflo Cloud connects app accounts), not linked
- * (W132: a server admin links it; others hear who can), hosted, or off.
+ * (a server admin links it; others hear who can), hosted, or off.
  */
 function CloudLine({ cloud, notLinked }: { cloud: { mode: string; ready: boolean; canLink: boolean }; notLinked: boolean }) {
   const text =
@@ -83,11 +83,9 @@ function CloudLine({ cloud, notLinked }: { cloud: { mode: string; ready: boolean
             : "Linked, but Otterflo Cloud can’t connect app accounts right now.";
   return (
     <SettingsCard>
-      <div className="flex min-h-14 items-center gap-3 px-3.5 py-2">
-        <span aria-hidden className={cn("flex size-7 shrink-0 items-center justify-center rounded-[7px]", notLinked && cloud.canLink ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}>
-          <HugeiconsIcon icon={CloudIcon} strokeWidth={1.8} className="size-4" />
-        </span>
-        <p className="min-w-0 flex-1 text-sm text-foreground">{text}</p>
+      <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5">
+        <HugeiconsIcon icon={CloudIcon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <p className="min-w-0 flex-[1_1_240px] text-sm">{text}</p>
         {cloud.mode === "self_hosted" && (cloud.canLink || !notLinked) ? (
           <Link {...at.settings("otterflo-cloud")} className={cn(buttonVariants({ variant: notLinked ? "default" : "outline" }), "shrink-0")}>
             {notLinked ? "Link this server" : "Otterflo Cloud"}

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { DesignApi } from "../extensions";
 import type { CommentAnchor, ThreadFilter } from "./threads";
 
 /*
@@ -36,4 +37,10 @@ function subscribe(listener: () => void): () => void {
 
 export function useCommentsUi(nodeId: string): CommentsUi {
   return useSyncExternalStore(subscribe, () => commentsUi(nodeId));
+}
+
+/** Puts the comments away again, with the tool that pins them. */
+export function hideComments(api: Pick<DesignApi, "tool" | "setTool" | "setRightPanel">): void {
+  if (api.tool === "comment") api.setTool("move");
+  api.setRightPanel("inspector");
 }

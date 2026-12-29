@@ -140,7 +140,7 @@ export function folderNote(workspaceName: string, who: FilesFor): string {
   if (who.kind === 'run') {
     lines.push(`This is /workspace: ${workspaceName} as this run can open it, at workspace paths (/workspace/Marketing/plan.md is /Marketing/plan.md).`, '');
     if (who.run === 'task') {
-      if (who.folder) lines.push(`- You work in ${who.folder}: it is your current folder. What you change there is saved to Otterflo as versions when the run ends, with Keep and Rewind.`);
+      if (who.folder) lines.push(`- You work in ${who.folder}: it is your current folder. What you change there is saved to Otterflo as versions when the run ends. Each change shows in History, where people can undo it.`);
       lines.push("- Repo folders are git checkouts on the run's branch: commit there; a push goes through Otterflo.");
     } else {
       lines.push("- The files here are read only in a chat's run: change workspace files with Otterflo's tools (write_file), which follow your rules.");

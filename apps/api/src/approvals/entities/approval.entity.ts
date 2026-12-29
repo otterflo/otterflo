@@ -14,6 +14,7 @@ import { Run } from '../../runs/entities/run.entity.js';
 import { AgentConnection } from '../../agent-connections/entities/agent-connection.entity.js';
 import { ApiKey } from '../../api-keys/entities/api-key.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
+import type { RaiseKind } from '../../routines/lib/routine-raises.js';
 import type { PermissionMode, RunMode } from '../../runs/lib/run-types.js';
 
 export const APPROVAL_STATUSES = ['pending', 'allowed', 'denied', 'canceled', 'expired'] as const;
@@ -37,7 +38,8 @@ const list = (values: readonly string[]) => values.map((value) => `'${value}'`).
  * the API checked, as contracts/agent-swarms.md, "Approvals" shows it, and `forced` when it asks
  * whatever its rule says (no Always allow). `ask_person` and `ask_to_merge` (decision cards): their
  * key in the conversation, a merge card's pull request, and when the answer reached the run. `plan`:
- * a plan-first run's plan (`propose_plan`).
+ * a plan-first run's plan (`propose_plan`). `routine`: what an agent's change would give a routine
+ * more of (contracts/routines.md, "A routine's own rules"), so nothing else is let through on it.
  */
 export type ApprovalCard =
   | { kind: 'start'; start: Record<string, unknown>; forced?: 'private_context' | 'plan' | null }
@@ -64,7 +66,8 @@ export type ApprovalCard =
       /** `ask`: once approved, the run still asks before each change (contracts/agent-runs.md, "Ask"). Absent without it. */
       permissionMode?: PermissionMode;
       answer?: 'approved' | 'changed' | 'canceled' | null;
-    };
+    }
+  | { kind: 'routine'; /** Null: a second routine with a name there is already. */ routineId: string | null; raises: RaiseKind[] };
 
 /**
  * A tool call waiting for the person a run acts for (contracts/agent-runs.md, "Approvals").

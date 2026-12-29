@@ -2,8 +2,8 @@
 // a task run uses only the accounts every member of its task's team could use, worked out at its
 // start. The rule itself is in sharing/lib/plugin-uses.ts (`taskRunAccounts`). Framework-free.
 
-/** `plugin_calls.error_code` of an approved card that didn't run. */
-export type CanceledCode = 'task_team' | 'no_longer_allowed' | 'too_big';
+/** `plugin_calls.error_code` of a call that asked and didn't run: approved too late, or never answered. */
+export type CanceledCode = 'task_team' | 'no_longer_allowed' | 'too_big' | 'replaced' | 'answered_first';
 
 /** An account as these words need it. */
 export interface OutsideAccount {
@@ -42,10 +42,12 @@ export function notConnectedText(providerName: string, task: { shared: boolean }
     : `This run has no ${providerName} account to use. Ask the person you work for to connect one in Plugins.`;
 }
 
-/** An action's `reason` (contracts/plugins.md, "Actions"): why an approved call was canceled without running, or null. */
+/** An action's `reason` (contracts/plugins.md, "Actions"): why a call that asked was canceled without running, or null. */
 export function canceledReason(code: string | null, handle: string): string | null {
   if (code === 'task_team') return `It didn't run: by the time it was approved, not everyone on its task's team could use ${handle}.`;
   if (code === 'no_longer_allowed') return "It didn't run: by the time it was approved, the account or its rule no longer let it.";
   if (code === 'too_big') return "It didn't run: it was too big to keep once its agent had stopped waiting.";
+  if (code === 'replaced') return "It didn't run: a newer version took its place.";
+  if (code === 'answered_first') return "It wasn't asked: the one it would have replaced was answered first.";
   return null;
 }

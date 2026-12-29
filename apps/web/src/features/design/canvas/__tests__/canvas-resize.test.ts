@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { Canvas, type CanvasProps } from "../canvas";
 import { CanvasController } from "../canvas-controller";
+import { canvasIn } from "./canvas-element";
 
 const id = "k3f9x2ab";
 const html = `<div data-artboard data-oid="${id}" data-name="Sign in" style="width: 480px; height: 320px;">
@@ -40,22 +41,25 @@ function dragEdge(...points: number[]) {
   const apply = vi.fn(() => null);
   let element: ReactElement<HTMLAttributes<HTMLDivElement>> | null = null;
   const Page = () => {
-    element = Canvas({
-      controller,
-      artboards: [{ id, tree: parseArtboard(html, { id }), shown: html }],
-      view: { x: 0, y: 0, zoom: 1 },
-      selection: { artboard: id, oids: ["card01"] },
-      select: () => {},
-      tool: "move",
-      readOnly: false,
-      apply,
-      editing: null,
-      setEditing: () => {},
-      canvasClicks: [],
-      overlays: [],
-      agents: [],
-      badges: new Map(),
-    } as unknown as CanvasProps);
+    element = canvasIn(
+      Canvas({
+        controller,
+        artboards: [{ id, tree: parseArtboard(html, { id }), shown: html }],
+        view: { x: 0, y: 0, zoom: 1 },
+        selection: { artboard: id, oids: ["card01"] },
+        select: () => {},
+        tool: "move",
+        readOnly: false,
+        apply,
+        editing: null,
+        setEditing: () => {},
+        canvasClicks: [],
+        overlays: [],
+        menu: { ask: "Ask", byHand: true, onAction: vi.fn() },
+        agents: [],
+        badges: new Map(),
+      } as unknown as CanvasProps),
+    );
     return null;
   };
   renderToStaticMarkup(createElement(Page));

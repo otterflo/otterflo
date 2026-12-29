@@ -150,18 +150,6 @@ export function showsSnippet(result: Pick<SearchResult, "matchedIn" | "snippet">
   return result.snippet.length > 0 && result.matchedIn !== "name" && result.matchedIn !== "title";
 }
 
-const TIME = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
-const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
-const MONTH_DAY_YEAR = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
-
-/** When it last changed, at a row's right edge: "9:45" today, "Nov 19", "Nov 19, 2025" in another year. */
-export function changedLabel(iso: string, now: Date = new Date()): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  if (date.toDateString() === now.toDateString()) return TIME.format(date);
-  return date.getFullYear() === now.getFullYear() ? MONTH_DAY.format(date) : MONTH_DAY_YEAR.format(date);
-}
-
 /** Recent searches: the newest first, without repeats (in any letter case), at most `max`. */
 export function addRecent(list: readonly string[], query: string, max = 5): string[] {
   const trimmed = query.trim();

@@ -1,4 +1,5 @@
-import { HugeiconsIcon, AgentSparkleIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
+import { AgentAvatar } from "@otterflo/ui/components/agent-avatar";
+import { HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { initials } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { DesignApi } from "../extensions";
@@ -59,16 +60,16 @@ export function PinsOverlay({ api, artboard }: { api: DesignApi; artboard: strin
                 resolved
                   ? "size-5 border-[1.5px] border-[#E2E3E8] bg-white text-[#5B6478] opacity-85"
                   : active
-                    ? "size-7 border-2 border-white bg-primary text-[10px] text-primary-foreground shadow-[0_0_0_3px_color-mix(in_oklab,var(--primary)_25%,transparent),0_4px_10px_rgb(11_27_63/0.18)]"
+                    ? "size-7 border-2 border-white bg-design-mark text-[10px] text-white shadow-[0_0_0_3px_color-mix(in_oklab,var(--design-mark)_25%,transparent)]"
                     : thread.root.agent
-                      ? "size-[26px] border-2 border-white bg-[#1559E8] text-white shadow-[0_4px_10px_rgb(11_27_63/0.18)]"
-                      : "size-[26px] border-2 border-white bg-[#EAF1FE] text-[10px] text-[#1559E8] shadow-[0_4px_10px_rgb(11_27_63/0.18)]",
+                      ? "size-[26px] border-2 border-white bg-white scheme-light shadow-[0_0_0_1px_rgb(11_27_63/0.14)]"
+                      : "size-[26px] border-2 border-white bg-[#EAF1FE] text-[10px] text-design-mark shadow-[0_0_0_1px_rgb(11_27_63/0.14)]",
               )}
             >
               {resolved ? (
                 <HugeiconsIcon icon={Tick02Icon} strokeWidth={3} className="size-2.5" />
               ) : thread.root.agent && !active ? (
-                <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} className="size-3" />
+                <AgentAvatar agent={thread.root.agent} size={20} />
               ) : (
                 initials(thread.root.agent?.name ?? thread.root.author.name)
               )}
@@ -80,7 +81,7 @@ export function PinsOverlay({ api, artboard }: { api: DesignApi; artboard: strin
         <div className="absolute origin-top-left" style={{ ...pointStyle(place(ui.draft)), transform: `scale(${scale})` }}>
           <span
             aria-hidden
-            className="absolute bottom-0 left-0 flex size-7 items-center justify-center rounded-full rounded-bl-[3px] border-2 border-white bg-primary text-sm font-bold text-primary-foreground shadow-[0_0_0_3px_color-mix(in_oklab,var(--primary)_25%,transparent),0_4px_10px_rgb(14_15_18/0.18)]"
+            className="absolute bottom-0 left-0 flex size-7 items-center justify-center rounded-full rounded-bl-[3px] border-2 border-white bg-design-mark text-sm font-bold text-white shadow-[0_0_0_3px_color-mix(in_oklab,var(--design-mark)_25%,transparent)]"
           >
             +
           </span>

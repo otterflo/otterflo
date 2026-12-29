@@ -84,6 +84,12 @@ export function countsLabel(counts: ThreadCounts): string {
   return `${counts.open} open · ${counts.resolved} resolved`;
 }
 
+/** "3 comments": the open threads, on top of the design. */
+export function openCommentsLabel(open: number): string {
+  if (open === 0) return "Comments";
+  return open === 1 ? "1 comment" : `${open} comments`;
+}
+
 /**
  * Pin numbers: by when each thread started, oldest first, so a number stays with its thread as
  * replies come in and other threads are resolved.

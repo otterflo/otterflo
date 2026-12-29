@@ -19,6 +19,8 @@ export const FIXED_MS = 10 * 60_000;
 export const MAX_KEPT_BYTES = 32 * 1024 * 1024;
 /** Below this many calls left, reads use what is kept until the limit resets. */
 export const RATE_LIMIT_FLOOR = 100;
+/** Below this many, nothing is read that nobody waits for: the rest is for what people open. */
+export const SPARE_CALLS_FLOOR = 1_000;
 
 /** GET answers by key, the least recently used dropped first past `maxBytes`. */
 export class RestCache {
@@ -113,12 +115,12 @@ export class RateLimits {
   }
 
   /** When reads may ask GitHub again (ms), while the installation is at its floor or refused; else null. */
-  heldUntil(installationId: string): number | null {
+  heldUntil(installationId: string, floor = RATE_LIMIT_FLOOR): number | null {
     const known = this.limits.get(installationId);
     if (!known) return null;
     const now = this.now();
     if (known.blockedUntil > now) return known.blockedUntil;
-    if (known.remaining < RATE_LIMIT_FLOOR && known.resetAt > now) return known.resetAt;
+    if (known.remaining < floor && known.resetAt > now) return known.resetAt;
     return null;
   }
 }

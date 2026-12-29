@@ -13,7 +13,8 @@ import { matchBlocks } from "./page-merge";
  *   kind, the most text in common at its start and end), so a caret in a reworded line stays in
  *   that line; blocks with no counterpart are added or removed;
  * - empty paragraphs stay: Markdown can't hold them, so the new page never has them, and a person
- *   who just pressed Enter is waiting on one.
+ *   who just pressed Enter is waiting on one. Alone, it is what an empty page looks like: the new
+ *   page's text goes into it, not under it.
  *
  * Lining whole pages up by position instead (`updateYFragment` over the page) rewrote one line
  * into the next whenever a block was added or removed beside a changed one, and deleted empty
@@ -90,7 +91,8 @@ export function applyBlocks(doc: Y.Doc, fragment: Y.XmlFragment, target: PMNode,
   target.forEach((node) => wanted.push(node));
 
   // Empty lines take no part in lining up: they stay where they are.
-  const counted = blocks.map((_, index) => index).filter((index) => !emptyLine(blocks[index]!));
+  const stands = (index: number) => blocks.length > 1 && emptyLine(blocks[index]!);
+  const counted = blocks.map((_, index) => index).filter((index) => !stands(index));
   const matched = matchBlocks(
     counted.map((index) => keyOf(blocks[index]!)),
     wanted.map(keyOf),
@@ -100,7 +102,7 @@ export function applyBlocks(doc: Y.Doc, fragment: Y.XmlFragment, target: PMNode,
   const run = (fromBlock: number, toBlock: number, fromWanted: number, toWanted: number) => {
     const between: number[] = [];
     for (let index = fromBlock; index < toBlock; index++) between.push(index);
-    const changed = between.filter((index) => !emptyLine(blocks[index]!));
+    const changed = between.filter((index) => !stands(index));
     const added = wanted.slice(fromWanted, toWanted);
     const pairs = pairRun(
       changed.map((index) => blocks[index]!),
@@ -115,7 +117,7 @@ export function applyBlocks(doc: Y.Doc, fragment: Y.XmlFragment, target: PMNode,
         steps.push({ kind: "edit", index, node: wanted[pair[1]]! });
         next = pair[1] + 1;
         at++;
-      } else if (emptyLine(blocks[index]!)) steps.push({ kind: "keep", index });
+      } else if (stands(index)) steps.push({ kind: "keep", index });
       // A changed block with no counterpart goes.
     }
     for (; next < toWanted; next++) steps.push({ kind: "add", node: wanted[next]! });

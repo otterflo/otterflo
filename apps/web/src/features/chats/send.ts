@@ -5,6 +5,7 @@ import type { Chat, Message, PostMessageInput } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
 import { chatsApi, updateNewestMessages } from "./api";
 import { MessageQueue, type QueuedMessage } from "./queue";
+import { sendOnce } from "./send-once";
 import type { RunState } from "./run-state";
 import { isActiveRunStatus, type Run } from "./run-types";
 import type { RunsStore } from "./runs-store";
@@ -12,7 +13,8 @@ import { latestRunId, titleFromMessage } from "./timeline";
 
 /*
  * Sending a message: a new chat is made first (titled from the message), the message is posted
- * with the agent that should answer, and the run it starts is followed from its first event.
+ * with the agent that should answer, and the run it starts is followed from its first event. One for
+ * the chat's people (`answer: false`) names no agent and starts nothing.
  */
 
 /** The chat endpoints sending uses; tests pass fakes. */
@@ -39,6 +41,9 @@ export interface SendContext {
 
 export type SendInput = PostMessageInput & { agent: NonNullable<PostMessageInput["agent"]> };
 
+/** A message for the people in the chat: it names no agent. */
+export type PeopleInput = PostMessageInput & { answer: false; agent?: undefined };
+
 /**
  * Posts a message; makes the chat first when `chatId` is null. Returns the chat and the message.
  * `onChatMade` hears of a chat made here before the message went out, so a refused message is sent
@@ -47,7 +52,7 @@ export type SendInput = PostMessageInput & { agent: NonNullable<PostMessageInput
 export async function postChatMessage(
   context: SendContext,
   chatId: string | null,
-  input: SendInput,
+  input: SendInput | PeopleInput,
   onChatMade?: (chatId: string) => void,
 ): Promise<{ chatId: string; message: Message }> {
   const { workspaceId, queryClient, store } = context;
@@ -62,11 +67,12 @@ export async function postChatMessage(
     queryClient.setQueryData<Chat[]>(queryKeys.chats(workspaceId), (chats) => (chats ? [chat, ...chats] : chats));
     onChatMade?.(chat.id);
   }
-  const message = await api.postMessage(id, input);
+  const target = id;
+  const message = await sendOnce({ api, queryClient, me: context.me, chatId: target }, input.content, () => api.postMessage(target, input));
   updateNewestMessages(queryClient, id, (messages) =>
     messages && !messages.some((item) => item.id === message.id) ? [...messages, message] : (messages ?? [message]),
   );
-  if (message.runId) {
+  if (message.runId && input.agent) {
     store.seed(message.runId, {
       agent: { id: input.agent.id, name: context.agentName, harness: input.agent.id },
       startedBy: { userId: context.me.userId, name: context.me.name },
@@ -90,11 +96,11 @@ export function isBusy(error: unknown): boolean {
 
 const queues = new Map<string, MessageQueue>();
 
-/** The workspace's queued messages, kept in this tab's session so a reload doesn't lose them. */
+/** The signed-in person's queued messages in a workspace, kept in this tab's session so a reload doesn't lose them. */
 export function messageQueue(workspaceId: string): MessageQueue {
-  let queue = queues.get(workspaceId);
+  const key = personKey(`otterflo.chats.queue.${workspaceId}`);
+  let queue = queues.get(key);
   if (!queue) {
-    const key = personKey(`otterflo.chats.queue.${workspaceId}`);
     queue = new MessageQueue({
       load: () => {
         try {
@@ -114,7 +120,7 @@ export function messageQueue(workspaceId: string): MessageQueue {
         }
       },
     });
-    queues.set(workspaceId, queue);
+    queues.set(key, queue);
   }
   return queue;
 }

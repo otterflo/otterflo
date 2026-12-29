@@ -10,7 +10,7 @@ import {
 } from "@otterflo/agent-registry/step-names";
 import { baseName, firstName } from "./format";
 import { hiddenStepsLead, type HiddenPlace } from "./hidden-text";
-import { isRunActive, type RunBlock, type RunState, type StepView, type ThoughtBlock } from "./run-state";
+import { isRunActive, isTerminalStatus, type RunBlock, type RunState, type StepView, type ThoughtBlock } from "./run-state";
 import type { RunMessageBlock } from "./run-messages";
 import type { Approval, PersonRef, PlanEntry, Run } from "./run-types";
 import { workingText } from "./working-words";
@@ -170,7 +170,7 @@ export function runPieces(state: RunState): RunPiece[] {
  * so the calls the reader may see stand as steps of their own, and a hidden call stands as its own
  * hidden step.
  */
-function childSteps(state: RunState): { of: Map<string, StepView[]>; parents: Set<string> } {
+export function childSteps(state: Pick<RunState, "blocks">): { of: Map<string, StepView[]>; parents: Set<string> } {
   const visible = new Set<string>();
   for (const block of state.blocks) if (block.kind === "steps") for (const step of block.steps) if (step.hidden === undefined) visible.add(step.stepId);
   const of = new Map<string, StepView[]>();
@@ -319,7 +319,9 @@ export function approvalStepParts(approval: Approval, by: PersonRef | null | und
           : "Denied"
         : approval.status === "expired"
           ? "Nobody answered"
-          : "Not answered before the run ended";
+          : approval.plugin?.replacedBy
+            ? "A newer one took its place"
+            : "Not answered before the run ended";
   const reason = approval.status === "denied" && approval.message?.trim() ? ` (${approval.message.trim()})` : "";
   return [`${outcome}: `, ...titleParts(lowerFirst(approval.title.trim()), approvalPath(approval)), ...(reason ? [reason] : [])];
 }
@@ -388,11 +390,6 @@ export function liveLabel(line: WorkLine, viewerId: string, runId?: string | nul
     if (counted) return { parts: [counted], tone: "working" };
   }
   return { parts: stepNameOf(running, "live"), tone: "working" };
-}
-
-/** "9 steps". */
-export function stepCountLabel(count: number): string {
-  return count ? `${count} ${count === 1 ? "step" : "steps"}` : "";
 }
 
 /** The clauses of a sentence, joined: "A, b, c and d". The first keeps its capital. */
@@ -491,6 +488,61 @@ export function groupLabel(steps: readonly StepView[]): NamePart[] {
     if (counted) return [counted];
   }
   return stepNameOf(running[running.length - 1]!, "live");
+}
+
+// The line over a turn -------------------------------------------------------------------------
+
+/** What the line over an agent's turn says: what it does right now, whom it waits for, or how long it worked. */
+export interface TurnLine {
+  state: "working" | "waiting" | "done";
+  parts: NamePart[];
+  /** What screen readers hear instead of an otter word. */
+  spoken?: string;
+}
+
+/**
+ * The one line over a turn. While the agent works it is the step it is on ("Reading roadmap.md"),
+ * "Writing" while its answer comes in, else the run's otter word; "Waiting for Riley" while a card
+ * waits; "Worked for 2 minutes" once it ended. Null for a run that never started: there is no work to
+ * tell of, and its own words say what it waits for.
+ */
+export function turnLine(state: RunState, pieces: readonly RunPiece[], viewerId: string, agentName?: string | null): TurnLine | null {
+  if (isRunActive(state)) {
+    if (state.status === "queued") return null;
+    const live = pieces.findLast((piece) => piece.kind === "work" && piece.line.live);
+    if (live?.kind === "work") {
+      const label = liveLabel(live.line, viewerId, state.runId);
+      return { state: label.tone, parts: label.parts, spoken: label.spoken };
+    }
+    const last = state.blocks[state.blocks.length - 1];
+    if (last?.kind === "text" && !last.completed && !last.hidden) return { state: "working", parts: ["Writing"] };
+    const word = workingText(state.runId);
+    return { state: "working", parts: [word.text], spoken: word.spoken };
+  }
+  // Known from the run itself too, for one whose events haven't come or can't be read.
+  const over = state.ended || isTerminalStatus(state.status);
+  // Its own turn is over, and it goes on once the agents it started are done.
+  if (state.status === "waiting_helpers" && !over) return { state: "waiting", parts: ["Waiting for its subagents"] };
+  const startedAt = state.run?.startedAt;
+  if (!startedAt || !over) return null;
+  return { state: "done", parts: [workedLine({ agentName, startedAt, finishedAt: state.run?.finishedAt })] };
+}
+
+/** One line of what a turn did: an item of its work lines, or a change of model on the way. */
+export type TurnStep = WorkItem | { kind: "routed"; key: string; text: string };
+
+/** Everything a turn did, in order, whatever it wrote in between. */
+export function turnSteps(pieces: readonly RunPiece[]): TurnStep[] {
+  return pieces.flatMap((piece): TurnStep[] => (piece.kind === "work" ? piece.line.items : piece.kind === "routed" ? [{ kind: "routed", key: piece.key, text: piece.text }] : []));
+}
+
+const stepsIn = (step: TurnStep) => (step.kind === "step" ? 1 + (step.children?.length ?? 0) : step.kind === "group" || step.kind === "hidden" ? step.steps.length : 0);
+
+/** The newest `most` lines of a turn, and how many steps came before them. */
+export function newestSteps(steps: readonly TurnStep[], most: number): { shown: readonly TurnStep[]; earlier: number } {
+  if (steps.length <= most) return { shown: steps, earlier: 0 };
+  const shown = steps.slice(-most);
+  return { shown, earlier: steps.slice(0, -most).reduce((count, step) => count + stepsIn(step), 0) };
 }
 
 // The run's status line -----------------------------------------------------------------------

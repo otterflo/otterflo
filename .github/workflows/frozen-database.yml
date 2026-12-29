@@ -1,0 +1,156 @@
+# The frozen version (FROZEN_TAG) has to keep running on a database that a newer version migrated, so that going back to
+# it is a deploy and nothing else. This runs the frozen version's own end-to-end suite on the database this checkout's
+# migrations make (scripts/frozen-database.sh, which runs the same locally). Its other half is a unit test that reads the
+# migrations: apps/api/src/database/lib/__tests__/additions-only.spec.ts.
+#
+# The frozen version never changes, so only the migrations can change the result. A marker in the Actions cache remembers
+# the ones that passed: the suite runs once for each set of them (on the pull request, then on main), and every other run
+# is over in a minute. Run by hand (workflow_dispatch), it always runs the suite.
+#
+# Release Please's own PRs skip it, as in ci.yml. A skipped job counts as passed.
+name: Frozen version
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frozen-database-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+  # The Docker images' Node (.docker/Dockerfile).
+  NODE_VERSION: 26.13.1
+  # scripts/frozen-database.sh reads it from here. FROZEN in additions-only.spec.ts is the same version, and its test fails
+  # when the two differ.
+  FROZEN_TAG: v0.33.3
+
+jobs:
+  marker:
+    name: Whether these migrations passed before
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      key: ${{ steps.marker.outputs.cache-primary-key }}
+      passed: ${{ steps.marker.outputs.cache-hit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: marker
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: passed.txt
+          key: frozen-database-${{ env.FROZEN_TAG }}-${{ hashFiles('apps/api/src/database/migrations/**', 'scripts/frozen-database.sh', '.github/workflows/frozen-database.yml') }}
+          lookup-only: true
+
+  # GitHub adds the part's number to the name. A run that skips them shows one check, without a number.
+  part:
+    name: Its suites, part
+    needs: marker
+    if: needs.marker.outputs.passed != 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      # The other parts tell what else breaks.
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The frozen version's tag
+        run: git fetch --no-tags --depth 1 origin "refs/tags/${FROZEN_TAG}:refs/tags/${FROZEN_TAG}"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: pnpm
+        run: >-
+          npm install --global --allow-scripts=pnpm --no-fund --no-audit --no-update-notifier
+          "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
+          && echo "STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+
+      # The store ci.yml saves. The frozen version's packages are nearly the same ones.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.STORE }}
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-${{ runner.os }}-
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # A test worker that crashes (SIGSEGV, seen a few times on Node 26 with no stack) leaves a core dump here, as in
+      # ci.yml: the steps after a failure print the kernel's line for it and its native stacks, and keep the cores.
+      - name: Keep core dumps
+        run: |
+          mkdir -p /tmp/cores && chmod 1777 /tmp/cores
+          sudo sysctl -w kernel.core_pattern=/tmp/cores/core.%e.%p
+
+      - name: The frozen version's end-to-end tests
+        run: |
+          ulimit -c unlimited
+          scripts/frozen-database.sh --part ${{ matrix.part }}/${{ strategy.job-total }}
+
+      - name: A crashed worker's stacks
+        if: failure()
+        run: |
+          sudo dmesg | grep -iE 'segfault|general protection|traps:' || true
+          shopt -s nullglob
+          cores=(/tmp/cores/core.*)
+          if [[ ${#cores[@]} -eq 0 ]]; then echo "No worker crashed."; exit 0; fi
+          command -v gdb >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gdb; }
+          for core in "${cores[@]}"; do
+            echo "::group::$core"
+            gdb -batch -ex 'info sharedlibrary' -ex 'thread apply all bt 40' "$(command -v node)" "$core" 2>&1 | head -n 600
+            echo "::endgroup::"
+          done
+
+      - name: Keep the cores
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frozen-database-cores-${{ matrix.part }}
+          path: /tmp/cores
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The one to require: its name stays the same, however many parts there are and whether they ran.
+  database:
+    name: The frozen version on the new database
+    needs: [marker, part]
+    # Also when a part failed or was canceled: skipped, this would count as passed.
+    if: always() && (github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed, now or before
+        env:
+          PARTS: ${{ needs.part.result }}
+          PASSED_BEFORE: ${{ needs.marker.outputs.passed }}
+        run: |
+          case "$PARTS, $PASSED_BEFORE" in
+            success,*) echo "Every part passed." | tee passed.txt ;;
+            "skipped, true") echo "These migrations passed before." ;;
+            *) echo "::error::The frozen version doesn't run on this database, or that wasn't found out (its suites: $PARTS)." && exit 1 ;;
+          esac
+
+      - name: Remember these migrations
+        if: needs.part.result == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: passed.txt
+          key: ${{ needs.marker.outputs.key }}

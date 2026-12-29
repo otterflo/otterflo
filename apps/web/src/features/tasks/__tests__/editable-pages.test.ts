@@ -7,12 +7,13 @@ import { emptyTree, loadTree } from "@/lib/tree/tree-state";
 import { CurrentActivityContext } from "@/shell/open-item";
 import type { FilePageProps } from "@/features/files/editor/file-page";
 import { fullTree, node } from "@/test/fixtures";
+import type { TaskLook } from "../task-look";
 import type { Project, Task, TaskSummary } from "../types";
 
 /*
- * In Tasks, a task's page and a project's page edit as Home does, in Home's editor: a task's page
- * is its file's page (features/files/editor/file-page.tsx) under Tasks' header, and a project's
- * Overview is its project.md there, under an editable name and icon. No read-only views of their own.
+ * In Tasks, a task's page and a project's page edit as Files does, in its editor: a task's page is its
+ * file's page (features/files/editor/file-page.tsx) under a header that says where the task is, and a
+ * project's Overview is its project.md there, under an editable name and icon. No read-only views of their own.
  */
 
 const seen = vi.hoisted(() => ({ filePages: [] as FilePageProps[], params: {} as Record<string, string>, search: {} as Record<string, unknown> }));
@@ -26,10 +27,12 @@ vi.mock("@/features/files/editor/file-page", () => ({
       { "data-file-page": props.nodeId ?? "none" },
       // The page's action sits among the file's controls (FileBarControls' action slot).
       props.bar?.(createElement("span", { "data-file-controls": "" }, props.action)),
-      props.taskPage?.below,
     );
   },
 }));
+
+// The ··· of project.md, which a project's Tasks and Files have too.
+vi.mock("@/features/files/editor/file-menu", () => ({ FileMenu: () => createElement("span", { "data-file-menu": "" }), FileMenuView: () => null }));
 
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
@@ -45,7 +48,7 @@ vi.mock("@/shell/runtime/workspace-runtime", () => ({ useAgentActivity: () => ({
 vi.mock("@/features/files/use-teams", () => ({ useCanWrite: () => () => true }));
 vi.mock("@/features/files/files-store", async (original) => ({
   ...(await original<typeof import("@/features/files/files-store")>()),
-  useFilesState: () => ({ kept: {}, drafts: {} }),
+  useFilesState: () => ({ drafts: {} }),
 }));
 
 const tree = vi.hoisted(() => ({ state: null as unknown }));
@@ -54,18 +57,14 @@ vi.mock("@/lib/storage/workspace-storage", () => ({
   useTreeState: () => tree.state,
 }));
 
-vi.mock("../task-activity", () => ({
-  useActivityFeed: () => ({ activity: { data: [], isPending: false }, latest: null, followId: null, live: null }),
-}));
-vi.mock("../agent-picker", () => ({ AgentPicker: ({ trigger }: { trigger: ReactNode }) => trigger }));
-vi.mock("@/features/sessions/session-marker", () => ({ useSession: () => null, SessionMarkerView: () => null }));
-vi.mock("@/features/sessions/start-fresh", () => ({ StartFreshDialog: () => null, StartFreshMenuItem: () => null }));
-vi.mock("@/features/swarms/stop-confirm", () => ({ useTaskStopConfirm: () => ({ request: () => undefined, dialog: null }) }));
+const session = vi.hoisted(() => ({ now: null as unknown }));
+vi.mock("@/features/sessions/session-marker", () => ({ useSession: () => session.now, SessionMarkerView: () => "Resuming" }));
+vi.mock("@/features/sessions/start-fresh", () => ({ StartFreshDialog: () => null, StartFreshLabel: () => "Start fresh" }));
 
 const { TaskPage } = await import("../task-page");
 const { ProjectPage } = await import("../project-page");
-const { ProjectRows } = await import("../team-projects-page");
-const { ListView } = await import("../list-view");
+const { ProjectRows } = await import("../projects-page");
+const { ListView, statusGroups } = await import("../list-view");
 const { projectsQuery, taskQuery, tasksQuery } = await import("../queries");
 
 const WS = "ws-acme";
@@ -129,9 +128,9 @@ tree.state = loadTree(
   ]),
 );
 
-function render(page: () => ReactNode, project = SPRING): string {
+function render(page: () => ReactNode, project = SPRING, task = TASK): string {
   const client = new QueryClient();
-  client.setQueryData(taskQuery(WS, "MKT-12").queryKey, TASK);
+  client.setQueryData(taskQuery(WS, "MKT-12").queryKey, task);
   client.setQueryData(projectsQuery(WS).queryKey, [project]);
   client.setQueryData(tasksQuery(WS, { projectId: SPRING.id }).queryKey, [SUMMARY]);
   return renderToStaticMarkup(
@@ -143,41 +142,74 @@ function render(page: () => ReactNode, project = SPRING): string {
   );
 }
 
+/** Tasks as a list, by status, as a page of them draws it. */
+function list(tasks: TaskSummary[], look: Partial<TaskLook> = {}, props: Partial<Parameters<typeof ListView>[0]> = {}): string {
+  const all: TaskLook = { reader: { me: "u-alex", asks: new Map() }, now: new Date("2026-12-06T10:00:00.000Z"), pictures: new Map(), projects: new Map(), teams: new Map(), place: "team", ...look };
+  const pointed = { key: null, ask: () => undefined, clear: () => false };
+  return render(() => createElement(ListView, { groups: statusGroups(tasks), look: all, canChange: () => true, pointed, scroller: { current: null }, ...props }));
+}
+
 beforeEach(() => {
   seen.filePages.length = 0;
   seen.search = {};
+  session.now = null;
 });
 
+/** The task's own items in ···, by name. */
+const taskItems = () => seen.filePages[0]?.menu?.extra?.map((group) => group.map((entry) => entry.label));
+
 describe("a task's page in Tasks", () => {
-  it("is its file's page in Home's editor, under Tasks' header with the file's controls", () => {
+  it("is its file's page under a header that says where the task is", () => {
     seen.params = { taskId: "MKT-12" };
     const html = render(TaskPage);
     expect(seen.filePages).toHaveLength(1);
     const [file] = seen.filePages;
     expect(file).toMatchObject({ nodeId: "task-node", scoped: false });
-    // The header: the breadcrumb, then the file's controls (presence, Saved, Task | Markdown) with the agent as their one action.
-    const order = ["MKT-12", "data-file-controls", "Start with an agent"].map((piece) => html.indexOf(piece));
+    // Its project leads back, itself is where you are; then the file's controls, with nothing of the task's own among them.
+    const order = ["Spring launch", "Draft launch emails", "data-file-controls"].map((piece) => html.indexOf(piece));
     expect(order.every((position) => position >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    // The task's own ··· items come first in the file's ···, whose Copy link copies the task's page.
-    expect(file?.menu?.extra?.map((group) => group.map((entry) => entry.label))).toEqual([["Open the task file"]]);
-    vi.stubGlobal("window", { location: { origin: "https://otterflo.acme.example" } });
-    expect(file?.menu?.linkOf?.()).toMatch(/^https:\/\/otterflo\.acme\.example\/.*\/tasks\/MKT-12/);
-    vi.unstubAllGlobals();
-    // No description view of its own: the file's page edits it.
-    expect(html).not.toContain("Add a description");
+    expect(file?.action).toBeUndefined();
+    // What to do with the task, what is known of it and its description belong to the file's page.
+    expect(html).not.toContain("Start with an agent");
     expect(html).not.toContain("Three emails to the waitlist.");
   });
 
-  it("gives the page the run it follows, the agent picker's actions and the task file's place; the task's own parts are the page's", () => {
+  it("puts the task's own items first in the file's ···, whose Copy link copies this page", () => {
     seen.params = { taskId: "MKT-12" };
-    const html = render(TaskPage);
-    const slots = seen.filePages[0]?.taskPage;
-    expect(slots?.feed).toBeDefined();
-    expect(typeof slots?.activityActions?.onRetry).toBe("function");
-    expect(slots?.enterKeyTaken).toBe(true);
-    expect(html).toContain("tasks/MKT-12 Draft launch emails.md");
-    expect(Object.keys(slots ?? {}).sort()).toEqual(["activityActions", "below", "enterKeyTaken", "feed"]);
+    render(TaskPage);
+    const menu = seen.filePages[0]?.menu;
+    expect(taskItems()).toEqual([["Open the task file"]]);
+    // It says where the file is, from the task's own project on.
+    expect(renderToStaticMarkup(menu?.extra?.[0]?.[0]?.content)).toContain(">tasks/MKT-12 Draft launch emails.md<");
+    vi.stubGlobal("window", { location: { origin: "https://otterflo.acme.example" } });
+    expect(menu?.linkOf?.()).toMatch(/^https:\/\/otterflo\.acme\.example\/.*\/tasks\/MKT-12/);
+    vi.unstubAllGlobals();
+  });
+
+  it("offers the way back to To do only where an agent failed or was stopped", () => {
+    seen.params = { taskId: "MKT-12" };
+    const stuck: Task = { ...TASK, status: "in_progress", assignee: { type: "agent", id: "otterflo", name: "Otterflo" }, lastRun: { status: "failed", changedFiles: 0 } };
+    render(TaskPage, SPRING, stuck);
+    expect(taskItems()).toEqual([["Open the task file", "Move back to To do"]]);
+    seen.filePages.length = 0;
+    render(TaskPage, SPRING, { ...stuck, running: { runId: "run-2", agentName: "Otterflo", startedFor: "Alex Morgan", startedAt: "2026-12-06T10:00:00.000Z" } });
+    expect(taskItems()).toEqual([["Open the task file"]]);
+  });
+
+  it("says in ··· how the agent's own place is, and in the header only that it is coming back", () => {
+    seen.params = { taskId: "MKT-12" };
+    session.now = { state: "paused", stateSince: "2026-12-06T10:00:00.000Z", endedAt: null };
+    render(TaskPage);
+    expect(taskItems()).toEqual([["Open the task file", "Start fresh"]]);
+    const item = renderToStaticMarkup(seen.filePages[0]?.menu?.extra?.[0]?.[1]?.content);
+    expect(item).toContain("Paused");
+    expect(item).toMatch(/title="Paused since [^"]+\. The agent picks up right where it left off\."/);
+    expect(seen.filePages[0]?.action).toBeUndefined();
+
+    seen.filePages.length = 0;
+    session.now = { state: "resuming", stateSince: null, endedAt: null };
+    expect(render(TaskPage)).toContain("Resuming");
   });
 });
 
@@ -189,7 +221,7 @@ describe("a project's page in Tasks", () => {
     expect(name).toMatch(/>Spring launch$/);
     expect(name).not.toContain("readOnly");
     expect(html).toContain("Add icon");
-    expect(html).toContain('data-kind="project"');
+    expect(html).toContain('data-name="project"');
     expect(seen.filePages).toHaveLength(1);
     expect(seen.filePages[0]).toMatchObject({ nodeId: "project-md" });
     // The tabs are the file's bar: its controls sit beside them.
@@ -212,20 +244,22 @@ describe("a project's page in Tasks", () => {
     seen.search = { tab: "files" };
     const project = { ...SPRING, icon: "icon:of-frontend:blue" };
     const html = render(ProjectPage, project);
-    expect(html.match(/data-name="frontend"/g)).toHaveLength(2);
+    // Where it is, beside its name, and project.md among its files.
+    expect(html.match(/data-name="frontend"/g)).toHaveLength(3);
     expect(html).toContain('data-status="todo"');
-    expect(html).not.toContain('data-kind="project"');
+    expect(html).not.toContain('data-name="project"');
     const list = render(() => createElement(ProjectRows, { projects: [project, { ...SPRING, id: "second" }] }));
     expect(list).toContain('data-name="frontend"');
-    expect(list).toContain('data-kind="project"');
+    expect(list).toContain('data-name="project"');
   });
 
-  it.each(["team", "folder"] as const)("keeps the task status and separate project mark in the %s lane", (lane) => {
-    const projects = new Map([[SPRING.id, { ...SPRING, icon: "icon:of-rocket:red" }]]);
-    const html = render(() => createElement(ListView, { projects, lane, tasks: [{ ...SUMMARY, icon: "🦦" }] }));
+  it.each(["team", "project"] as const)("keeps the task's status, its own icon and its project in a list where the row's place is the %s", (place) => {
+    const html = list([{ ...SUMMARY, icon: "🦦" }], { place, projects: new Map([[SPRING.id, { ...SPRING, icon: "icon:of-rocket:red" }]]) });
     expect(html).toContain('data-status="todo"');
     expect(html).toContain("🦦");
-    expect(html).toContain('data-name="rocket"');
+    expect(html).toContain("Spring launch");
+    // Inside one team folder every row's place is its project, with its icon. Elsewhere it is the team folder, and the project is one of the facts.
+    expect(html.includes('data-name="rocket"')).toBe(place === "project");
   });
 });
 
@@ -235,10 +269,10 @@ describe("First Light in live task and project views", () => {
       { ...SUMMARY, labels: ["Launch"] },
       { ...SUMMARY, id: "MKT-13", nodeId: "other-node", title: "Already done", status: "done" },
     ];
-    const html = render(() => createElement(ListView, { tasks, projects: new Map(), onAdd: () => undefined }));
-    expect(html).toMatch(/<button[^>]*aria-expanded="true"[^>]*>.*?Todo.*?<\/button>/);
+    const html = list(tasks, {}, { onAdd: () => undefined });
+    expect(html).toMatch(/<button[^>]*aria-expanded="true"[^>]*>.*?To do.*?<\/button>/);
     expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*>.*?Done.*?<\/button>/);
-    expect(html).toContain('aria-label="New task in Todo"');
+    expect(html).toContain('aria-label="New task in To do"');
     expect(html).toContain('aria-label="New task in Done"');
     expect(html).toContain('data-priority="high"');
     expect(html).toContain("Launch");
@@ -251,11 +285,11 @@ describe("First Light in live task and project views", () => {
       status: null,
       assignee: { type: "user", id: "alex", name: "Alex Morgan" },
     };
-    const html = render(() => createElement(ListView, { tasks: [broken], projects: new Map() }));
+    const html = list([broken]);
     expect(html).toContain("Needs fixing");
     expect(html).toContain("No status");
     expect(html).toContain("Draft launch emails");
-    expect(html).toContain('aria-label="Alex Morgan"');
+    expect(html).toContain("Alex Morgan");
     expect(html).toContain('data-priority="high"');
   });
 

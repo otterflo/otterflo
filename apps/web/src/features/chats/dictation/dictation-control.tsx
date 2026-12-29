@@ -1,45 +1,63 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type JSX, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { type JSX, type RefObject, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Kbd } from "@otterflo/ui/components/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { useShortcut } from "@otterflo/ui/hooks/use-shortcut";
+import { composing } from "@otterflo/ui/lib/composing";
 import { Cancel01Icon, HugeiconsIcon, Mic01Icon } from "@otterflo/ui/lib/icons";
 import { ariaKeyShortcut, detectPlatform } from "@otterflo/ui/lib/shortcuts";
-import { cn } from "@otterflo/ui/lib/utils";
 import { desktopBridge } from "@/features/desktop/bridge";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
+import { useMenuPlace } from "../box-trigger";
 import { dictationQuery, transcribe } from "./api";
 import { dictationReducer, formatElapsed, INITIAL_DICTATION, isBusy, reportedState } from "./dictation-machine";
 import { DictationMenu } from "./dictation-menu";
 import { canRecordAudio, type DictationEngine, pickEngine, readSpeechResults, type SpeechRecognitionLike, speechRecognitionOf } from "./engine";
 import { type DictationError, type DictationPlace, errorFromApi, errorFromMedia, errorFromSpeech, FAILED, NOTHING_HEARD, stoppedAtMaxNotice } from "./errors";
-import { DICTATION_SHORTCUT } from "./keys";
+import { DICTATION_SHORTCUT, MIC_TIPS } from "./keys";
 import { recognitionLanguage } from "./languages";
 import { closeStream, openMicrophone, type Recording, startRecording } from "./recorder";
 import { useDictationSettings } from "./settings";
 import { useLevel } from "./use-microphones";
 
 /*
- * Voice dictation in the chat composer (contracts/product-api.md, "Dictation"): a mic and a
- * chevron. Click the mic to record and again to stop: the recording is transcribed and its text
- * goes to `onText`, which the composer puts at the caret (./insert-text.ts). Esc cancels. The
- * chevron's menu shows the input level, picks the microphone and the language (kept per person on
- * this device). The workspace's server transcribes when it can; else the browser's own speech
- * recognition, with its words shown as they come; else there's no mic.
+ * Voice dictation in the chat composer (contracts/product-api.md, "Dictation"): a mic, and in it a
+ * chevron, which shows with the pointer or the focus on it and while it listens. Click the mic to record and again to
+ * stop: the recording is transcribed and its text goes to `onText`, which the composer puts at the
+ * caret (./insert-text.ts). Esc cancels. The chevron's menu shows the input level, picks the
+ * microphone and the language (kept per person on this device). The workspace's server transcribes
+ * when it can; else the browser's own speech recognition, with its words shown as they come; else
+ * there's no mic.
  */
 
-export interface DictationControlProps {
-  /** Called with the transcript; the composer inserts it at the caret (with a space if needed). */
-  onText: (text: string) => void;
-  /** Off while sending is off. */
-  disabled?: boolean;
-  /** Recording state, so the composer can show it in the field and block Send while recording. */
-  onStateChange?: (state: "idle" | "recording" | "transcribing") => void;
+/** The draft words are said for (../drafts.ts): Home's box, for one, has the same key in every workspace. */
+export interface SaidFor {
+  workspaceId: string;
+  draftKey: string;
 }
+
+export const sameDraft = (one: SaidFor, other: SaidFor) => one.workspaceId === other.workspaceId && one.draftKey === other.draftKey;
+
+export interface DictationControlProps {
+  /** The draft its words are for, in the workspace on screen. When either changes meanwhile, the recording ends, and its words go to the one they were said for. */
+  draftKey: string;
+  /** Called with the transcript and the draft it was said for; the composer inserts it at the caret (with a space if needed). */
+  onText: (text: string, saidFor: SaidFor) => void;
+  /** Off while nothing can be added to the message. */
+  disabled?: boolean;
+  /** Recording state and the draft it is for, so the composer can show it in the field and block Send while recording. */
+  onStateChange?: (state: "idle" | "recording" | "transcribing", saidFor: SaidFor) => void;
+  /** What has the keyboard once a note is put away: the words, as after the box's menus. */
+  returnFocus?: RefObject<HTMLElement | null>;
+}
+
+/** 32 px in a wide message box, narrower in a small one. */
+const MIC = "h-8 w-6 rounded-full px-0 text-foreground @min-[600px]/composer:w-8";
+const MIC_ICON = "size-4 @min-[600px]/composer:size-[18px]";
 
 /** How long a notice (an error, the 10-minute stop) stays before it closes itself. */
 const NOTICE_MS = 8_000;
@@ -49,7 +67,7 @@ function placeOf(): DictationPlace {
   return detectPlatform() === "mac" ? "mac-app" : "desktop-app";
 }
 
-export function DictationControl({ onText, disabled = false, onStateChange }: DictationControlProps): JSX.Element | null {
+export function DictationControl({ draftKey, onText, disabled = false, onStateChange, returnFocus }: DictationControlProps): JSX.Element | null {
   const { workspace } = useActiveWorkspace();
   const queryClient = useQueryClient();
   const info = useQuery(dictationQuery(workspace.id));
@@ -71,6 +89,10 @@ export function DictationControl({ onText, disabled = false, onStateChange }: Di
   live.current.session = state.session;
   const callbacks = useRef({ onText, onStateChange });
   callbacks.current = { onText, onStateChange };
+  const here: SaidFor = { workspaceId: workspace.id, draftKey };
+  /** The draft that was on screen when it started. */
+  const saidFor = useRef(here);
+  const elsewhere = !sameDraft(saidFor.current, here);
   const anchor = useRef<HTMLSpanElement>(null);
   /** The latest `stop`, for timers and the microphone's own end. */
   const stopRef = useRef<(atMax?: boolean) => void>(() => undefined);
@@ -100,7 +122,7 @@ export function DictationControl({ onText, disabled = false, onStateChange }: Di
   useEffect(() => {
     if (lastReported.current === reported) return;
     lastReported.current = reported;
-    callbacks.current.onStateChange?.(reported);
+    callbacks.current.onStateChange?.(reported, saidFor.current);
   }, [reported]);
 
   // Errors show in the popover; a dismissed one leaves the machine's error state too.
@@ -116,6 +138,11 @@ export function DictationControl({ onText, disabled = false, onStateChange }: Di
     setNotice(null);
     dispatch({ type: "dismiss" });
   }, []);
+  /** By its × or Esc: the button that may have the keyboard goes with the note. */
+  const dismissByHand = () => {
+    dismiss();
+    returnFocus?.current?.focus();
+  };
 
   const deliver = useCallback((session: number, text: string) => {
     if (live.current.session !== session) return;
@@ -124,7 +151,7 @@ export function DictationControl({ onText, disabled = false, onStateChange }: Di
       dispatch({ type: "failed", session, error: NOTHING_HEARD });
       return;
     }
-    callbacks.current.onText(words);
+    callbacks.current.onText(words, saidFor.current);
     dispatch({ type: "transcribed", session });
   }, []);
 
@@ -143,14 +170,15 @@ export function DictationControl({ onText, disabled = false, onStateChange }: Di
       const abort = new AbortController();
       live.current.abort = abort;
       try {
-        const result = await transcribe(workspace.id, audio, { language: settings.language, seconds, signal: abort.signal });
+        // By the workspace it was said in, also when the person has gone to another one meanwhile.
+        const result = await transcribe(saidFor.current.workspaceId, audio, { language: settings.language, seconds, signal: abort.signal });
         if (atMax && live.current.session === session) setNotice(stoppedAtMaxNotice(maxSeconds));
         deliver(session, result.text);
       } catch (error) {
         if (abort.signal.aborted || live.current.session !== session) return;
         if (isApiError(error)) {
           // No server engine now: ask again, so the browser's own can take over.
-          if (error.code === "dictation_unavailable") void queryClient.invalidateQueries({ queryKey: dictationQuery(workspace.id).queryKey });
+          if (error.code === "dictation_unavailable") void queryClient.invalidateQueries({ queryKey: dictationQuery(saidFor.current.workspaceId).queryKey });
           dispatch({ type: "failed", session, error: errorFromApi(error.status, error.code, error.message) });
         } else {
           dispatch({ type: "failed", session, error: FAILED });
@@ -159,13 +187,14 @@ export function DictationControl({ onText, disabled = false, onStateChange }: Di
         if (live.current.abort === abort) live.current.abort = null;
       }
     },
-    [workspace.id, settings.language, maxSeconds, deliver, queryClient],
+    [settings.language, maxSeconds, deliver, queryClient],
   );
 
   const start = useCallback(
     (which: DictationEngine) => {
       setNotice(null);
       setHeard("");
+      saidFor.current = { workspaceId: workspace.id, draftKey };
       const session = state.session + 1;
       dispatch({ type: "start" });
       if (which === "browser" && Recognition) {
@@ -226,7 +255,7 @@ export function DictationControl({ onText, disabled = false, onStateChange }: Di
           if (live.current.session === session) dispatch({ type: "denied", session, error: errorFromMedia(error, placeOf()) });
         });
     },
-    [state.session, Recognition, settings.language, settings.deviceId, deliver],
+    [state.session, Recognition, settings.language, settings.deviceId, deliver, workspace.id, draftKey],
   );
 
   const stop = useCallback(
@@ -278,30 +307,43 @@ export function DictationControl({ onText, disabled = false, onStateChange }: Di
     return () => clearInterval(timer);
   }, [state.phase, state.startedAt, maxSeconds, maxBytes]);
 
+  // The person went to another chat, or with Home to another workspace: it ends there, and what was said until then is for the one they left.
+  useEffect(() => {
+    if (!elsewhere) return;
+    if (state.phase === "recording") stopRef.current();
+    else if (state.phase === "requesting") cancel();
+  }, [elsewhere, state.phase, cancel]);
+
   // Esc cancels while it asks, records or transcribes: nothing is sent, or its text is dropped.
   useEffect(() => {
-    if (!isBusy(state.phase)) return;
+    if (!isBusy(state.phase) || elsewhere) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+      if (event.key !== "Escape" || composing(event) || event.defaultPrevented) return;
       cancel();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [state.phase, cancel]);
+  }, [state.phase, cancel, elsewhere]);
 
-  // Off (sending is off), or gone: a dictation going stops, and nothing is sent.
+  // Off, or gone: a dictation going stops, and nothing is sent.
   useEffect(() => {
-    if (disabled && isBusy(state.phase)) cancel();
-  }, [disabled, state.phase, cancel]);
+    if (disabled && isBusy(state.phase) && !elsewhere) cancel();
+  }, [disabled, state.phase, cancel, elsewhere]);
   useEffect(() => () => release(), [release]);
 
   useShortcut(anchor, DICTATION_SHORTCUT, toggle, { enabled: !disabled && engine !== null });
 
+  const showHeard = engine === "browser" && state.phase === "recording" && heard !== "";
+  const popoverOpen = notice !== null || showHeard;
+  // Beside the whole box, on the side its menus open to: over the mic it would lie on the words it is said for.
+  const { trigger, side } = useMenuPlace(popoverOpen);
+  const theBox = () => anchor.current?.closest("[data-slot=message-box]") ?? anchor.current;
+
   if (!info.data) {
     // Still asking the server: a quiet mic where the browser can dictate anyway, so nothing jumps.
     return Recognition ? (
-      <Button variant="ghost" size="icon" aria-label="Dictate" disabled>
-        <HugeiconsIcon icon={Mic01Icon} strokeWidth={1.5} />
+      <Button variant="ghost" size="icon" aria-label="Dictate" disabled className={MIC}>
+        <HugeiconsIcon icon={Mic01Icon} strokeWidth={1.5} className={MIC_ICON} />
       </Button>
     ) : null;
   }
@@ -310,10 +352,8 @@ export function DictationControl({ onText, disabled = false, onStateChange }: Di
   const platform = detectPlatform();
   const recording = state.phase === "recording";
   const transcribing = state.phase === "transcribing";
-  const label = recording ? "Stop dictating" : transcribing ? "Transcribing… (Esc cancels)" : state.phase === "requesting" ? "Cancel dictation" : "Dictate";
+  const { label, key } = MIC_TIPS[state.phase];
   const hint = engine === "browser" ? "Uses your browser's speech recognition" : null;
-  const showHeard = engine === "browser" && recording && heard !== "";
-  const popoverOpen = notice !== null || showHeard;
 
   const micButton = (
     <Button
@@ -325,27 +365,32 @@ export function DictationControl({ onText, disabled = false, onStateChange }: Di
       aria-haspopup={false}
       aria-keyshortcuts={ariaKeyShortcut(DICTATION_SHORTCUT, platform)}
       disabled={disabled}
-      onClick={toggle}
-      className={cn(
-        "rounded-r-none",
-        (recording || transcribing) && "h-7 gap-1.5 px-2 text-xs text-foreground tabular-nums aria-pressed:bg-destructive/10 aria-pressed:text-destructive",
-      )}
+      // The second half of a double click on Queue, which stood here until its first half, doesn't turn it on.
+      onClick={({ detail }) => (detail !== 2 || isBusy(state.phase)) && toggle()}
+      className={
+        recording || transcribing
+          ? "h-7 gap-1.5 rounded-full pr-4 pl-2 text-xs text-foreground tabular-nums aria-pressed:bg-destructive/10 aria-pressed:text-destructive aria-pressed:hover:bg-destructive/15 aria-pressed:focus-visible:bg-destructive/15"
+          : MIC
+      }
     />
   );
 
   return (
-    <span ref={anchor} className="inline-flex items-center" data-slot="dictation-control" data-state={reported}>
+    <span ref={anchor} className="group/dictation relative inline-flex shrink-0 items-center" data-slot="dictation-control" data-state={reported}>
       <Popover
         open={popoverOpen}
-        onOpenChange={(open) => {
+        onOpenChange={(open, { reason }) => {
           // Only a notice or the words heard open it; closing it puts either away.
           if (open) return;
-          if (notice) dismiss();
+          const byEsc = reason === "escape-key";
+          if (notice) (byEsc ? dismissByHand : dismiss)();
+          // It takes the Esc that cancels, and no one else hears of it: the microphone would go on listening.
+          else if (byEsc) cancel();
           else setHeard("");
         }}
       >
         <Tooltip>
-          <TooltipTrigger render={<PopoverTrigger render={micButton} />}>
+          <TooltipTrigger render={<PopoverTrigger ref={trigger} render={micButton} />}>
             {recording ? (
               <>
                 <LevelBars level={engine === "server" ? level : null} />
@@ -357,27 +402,25 @@ export function DictationControl({ onText, disabled = false, onStateChange }: Di
                 {formatElapsed(state.elapsedMs)}
               </>
             ) : (
-              <HugeiconsIcon icon={Mic01Icon} strokeWidth={1.5} />
+              <HugeiconsIcon icon={Mic01Icon} strokeWidth={1.5} className={MIC_ICON} />
             )}
           </TooltipTrigger>
-          <TooltipContent className="h-auto max-w-64 py-1.5 whitespace-normal">
-            <span className="flex flex-col gap-0.5">
-              <span className="flex items-center gap-1.5">
-                {label}
-                {!transcribing ? <Kbd keys={recording || state.phase === "requesting" ? "escape" : DICTATION_SHORTCUT} /> : null}
-              </span>
-              {hint ? <span className="text-muted-foreground">{hint}</span> : null}
+          <TooltipContent className={hint ? "flex-col items-start gap-0.5 py-1.5 has-data-[slot=kbd]:pr-2.5" : undefined}>
+            <span className="flex items-center gap-1.5">
+              {label}
+              {key ? <Kbd keys={key} /> : null}
             </span>
+            {hint ? <span className="font-normal text-background/65">{hint}</span> : null}
           </TooltipContent>
         </Tooltip>
-        <PopoverContent side="top" align="end" initialFocus={false} finalFocus={false} className="w-72 gap-1 p-3">
+        <PopoverContent anchor={theBox} side={side} align="end" initialFocus={false} finalFocus={false} className="w-72 gap-1 p-3">
           {notice ? (
             <div role="alert" className="flex items-start gap-2">
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="text-sm font-medium text-foreground">{notice.title}</span>
                 <span className="text-xs text-muted-foreground">{notice.message}</span>
               </div>
-              <Button variant="ghost" size="icon-sm" aria-label="Dismiss" onClick={dismiss}>
+              <Button variant="ghost" size="icon-sm" aria-label="Dismiss" title="Dismiss" onClick={dismissByHand}>
                 <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
               </Button>
             </div>
@@ -388,7 +431,7 @@ export function DictationControl({ onText, disabled = false, onStateChange }: Di
           )}
         </PopoverContent>
       </Popover>
-      <DictationMenu engine={engine} settings={settings} onSettingsChange={updateSettings} recordingStream={recording ? stream : null} disabled={disabled} />
+      <DictationMenu engine={engine} settings={settings} onSettingsChange={updateSettings} recordingStream={recording ? stream : null} phase={reported} disabled={disabled} />
     </span>
   );
 }

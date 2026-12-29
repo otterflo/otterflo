@@ -4,9 +4,9 @@ import { groupByTeamspace, type Grouped } from "@/features/side-panel/teamspace-
 import type { DesignEntry } from "./list";
 
 /*
- * Design's side panel (2026-12-08): the designs the tree holds, by where they are. In a teamspace,
- * under the project they sit in (a folder holding project.md) or at the teamspace's level; the
- * person's own in Private; others' shared with them in Shared with you. Plain, for the tests.
+ * Designs' side panel: the designs and brand kits the tree holds, by where they are. In a team folder,
+ * under the project they sit in (a folder holding project.md) or right in it; the person's own in
+ * Private; others' shared with them in Shared with you. Plain, for the tests.
  */
 
 /** A project as the tree has it: its folder. */
@@ -36,9 +36,9 @@ export interface DesignPanelGroups<T> {
 }
 
 /**
- * The designs by place. `teams` are the teamspaces the panel lists, each with its folder
- * (`rootId`); a design in a team folder the list doesn't have is left out (the person can't see
- * that teamspace in the panel). Only projects holding a design are listed.
+ * The designs by place, in the order given: newest first. `teams` are the team folders the panel lists,
+ * each with its folder (`rootId`); a design in one the list doesn't have is left out (the person can't
+ * see that team in the panel). Only projects holding a design are listed, by name.
  */
 export function designPanelGroups<T extends { id: string; rootId: string }>(state: TreeState, teams: readonly T[], designs: readonly DesignEntry[]): DesignPanelGroups<T> {
   const teamByRoot = new Map(teams.map((team) => [team.rootId, team]));
@@ -59,8 +59,7 @@ export function designPanelGroups<T extends { id: string; rootId: string }>(stat
     } else if (rootId === myRoot) own.push(design);
     else if (isMyFilesRoot({ id: rootId, parentId: null })) shared.push(design);
   }
-  const byName = (a: DesignEntry, b: DesignEntry) => a.stem.localeCompare(b.stem, undefined, { numeric: true, sensitivity: "base" });
   const sortedProjects = [...projects.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
-  const grouped = groupByTeamspace(teams, sortedProjects, [...inTeams].sort(byName), (design) => places.get(design.node.id) ?? null);
-  return { teams: grouped.teams, private: own.sort(byName), shared: shared.sort(byName) };
+  const grouped = groupByTeamspace(teams, sortedProjects, inTeams, (design) => places.get(design.node.id) ?? null);
+  return { teams: grouped.teams, private: own, shared };
 }

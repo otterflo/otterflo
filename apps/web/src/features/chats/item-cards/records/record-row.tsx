@@ -1,41 +1,45 @@
-import { useId, type ReactNode } from "react";
+import { Fragment, useId, type ReactNode } from "react";
+import { Face } from "@otterflo/ui/components/face";
+import { OpenChevron } from "@otterflo/ui/components/open-row";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { TaskAssigneeMark } from "@otterflo/ui/components/task-card";
-import { ArrowRight01Icon, ArrowUpRight01Icon, HugeiconsIcon, LockIcon } from "@otterflo/ui/lib/icons";
+import { ArrowUpRight01Icon, HugeiconsIcon, LockKeyIcon } from "@otterflo/ui/lib/icons";
 import type { TaskAssignee } from "@otterflo/ui/lib/tasks";
+import { thingName } from "@otterflo/ui/lib/thing-name";
 import { cn } from "@otterflo/ui/lib/utils";
 import { openHere } from "../item-card";
-import type { DotTone, Trailing } from "./record-facts";
+import type { Trailing } from "./record-facts";
 import { useRecordOpen } from "./record-list";
 
 /*
- * One record in a list card (Paper "Chat · Record cards library", 01 and 04): a 38px row whose
- * lanes are fixed-width slots, so rows line up: the arrow (14), the kind's icon (16), the key and
- * title with a muted suffix, an optional go-to arrow on hover, the right lane (a person, a
- * thumbnail, a progress bar, a status dot) and the one fact that matters, 84 wide at the right.
+ * One record in a list card: its mark, its name, and in quiet words what else matters, the one fact
+ * that counts last. Beside a page, where the chat is narrow, the facts stand under the name; in a
+ * wide chat they stand at the right on the same line. Then a person, a small picture or a progress
+ * bar, and the sign that the row opens.
  *
- * The row is a button that opens the record in place (aria-expanded and aria-controls); its panel
- * (./record-panel.tsx) draws only while open, so what it reads is read only then. The go-to arrow
- * is a real link to the record. Opening never changes a weight: the open record is tinted only.
+ * A click opens the record in place (aria-expanded and aria-controls); its panel (./record-panel.tsx)
+ * draws only while open, so what it reads is read only then. The arrow goes to the record itself and
+ * is a real link. It takes the person's or the picture's place under the pointer and on keyboard
+ * focus, so nothing moves; on a touch screen, where nothing hovers, the two stand side by side.
  */
 
 export interface RecordRowProps {
   /** The row's id in its list, for its open state: its link. */
   id: string;
-  /** The record's address, for the go-to arrow: a real link (⌘-click opens a new tab). */
+  /** The record's address, for the arrow: a real link (⌘-click opens a new tab). */
   href: string;
-  /** A plain click on the go-to arrow: opens the record here. */
+  /** A plain click on the arrow: opens the record here. */
   onGo: () => void;
-  /** The kind's 16px mark: TaskStatusIcon for a task. */
+  /** The kind's mark, at most 16 wide: TaskStatusIcon for a task. */
   icon: ReactNode;
-  /** A task's key (`MKT-1`) or a range's (`GEN-2 – GEN-5`), muted before the title. */
-  prefix?: string | null;
   title: string;
-  /** Muted after the title: `· Marketing`, `· 3 artboards`, `· Marketing/campaigns`. */
+  /** A task's key (`MKT-1`) or a range's (`GEN-2 – GEN-5`): the first of the facts, never cut. */
+  prefix?: string | null;
+  /** Where it is or what it is: `Marketing`, `3 artboards`, `Marketing/campaigns`. Cut when there is no room. */
   suffix?: string | null;
-  /** The right lane: RecordPerson, RecordThumb, RecordProgress or RecordDot. */
-  lane?: ReactNode;
+  /** The fact that counts, never cut. Red when something went wrong. */
   trailing?: Trailing | null;
+  /** RecordPerson, RecordThumb or RecordProgress. */
+  lane?: ReactNode;
   /** The record's facts, as the row's tooltip. */
   tooltip?: string;
   /** What `data-record-kind` says: task, project, design… */
@@ -44,16 +48,31 @@ export interface RecordRowProps {
   children?: ReactNode;
 }
 
-const trailingClass = (trailing: Trailing | null | undefined) =>
-  cn("min-w-[84px] shrink-0 truncate text-right text-[13px] leading-[18px] whitespace-nowrap", trailing?.tone === "destructive" ? "text-destructive" : "text-muted-foreground");
+/** Every row's own box: 46 high with its words on one line, 54 with two. */
+export const RECORD_ROW = "flex min-h-[46px] min-w-0 items-center gap-2.5 px-3 py-2";
 
-/** The key, title and suffix, cut short on one line. */
-function TitleLine({ prefix, title, suffix }: Pick<RecordRowProps, "prefix" | "title" | "suffix">) {
+/** The name and its facts: two lines, or one where the list is wide. */
+export const RECORD_WORDS = "flex min-w-0 flex-1 flex-col @lg/records:flex-row @lg/records:items-baseline @lg/records:gap-4";
+const FACTS = "min-w-0 text-[12px] leading-4 text-muted-foreground tabular-nums @lg/records:max-w-[60%] @lg/records:shrink-0";
+
+export interface RecordFact {
+  text: string;
+  /** It gives way where there is no room. The others are never cut. */
+  cut?: boolean;
+  tone?: "wrong" | "strong";
+}
+
+/** The quiet line of a row. `whole`: it takes as many lines as it needs, and nothing gives way. */
+export function RecordFacts({ facts, whole = false }: { facts: readonly RecordFact[]; whole?: boolean }) {
+  if (!facts.length) return null;
   return (
-    <span className="min-w-0 flex-1 truncate text-sm leading-5 tracking-[-0.01em]">
-      {prefix ? <span className="text-[13px] text-muted-foreground">{prefix} </span> : null}
-      <span className="font-medium text-foreground">{title}</span>
-      {suffix ? <span className="text-muted-foreground"> · {suffix}</span> : null}
+    <span className={cn(FACTS, whole ? "wrap-anywhere @lg/records:text-right" : "flex items-baseline")}>
+      {facts.map((fact, index) => (
+        <Fragment key={index}>
+          {index > 0 ? <span className={cn(!whole && "shrink-0 whitespace-pre")}> · </span> : null}
+          <span className={cn(!whole && (fact.cut ? "truncate" : "shrink-0"), fact.cut && "min-w-0", fact.tone === "wrong" && "text-destructive", fact.tone === "strong" && "text-foreground")}>{fact.text}</span>
+        </Fragment>
+      ))}
     </span>
   );
 }
@@ -62,9 +81,20 @@ export function RecordRow({ id, href, onGo, icon, prefix, title, suffix, lane, t
   const [open, setOpen] = useRecordOpen(id);
   const panelId = useId();
   const name = prefix ? `${prefix} ${title}` : title;
+  const facts: RecordFact[] = [
+    ...(prefix ? [{ text: prefix }] : []),
+    ...(suffix ? [{ text: suffix, cut: true }] : []),
+    ...(trailing ? [{ text: trailing.text, tone: trailing.tone === "destructive" ? ("wrong" as const) : undefined }] : []),
+  ];
   return (
-    <li data-record-kind={kind} data-open={open ? "" : undefined} className={cn("relative list-none transition-colors", open && "bg-muted/50")}>
-      <div className="group/record relative flex h-[38px] items-center gap-2 pr-3 pl-[10px] transition-colors hover:bg-accent/60 has-[[data-record-toggle]:focus-visible]:bg-accent/60">
+    <li data-record-kind={kind} data-open={open ? "" : undefined} className="relative list-none">
+      <div
+        className={cn(
+          RECORD_ROW,
+          // `--row` is the color it has now, for what is cut out of it (two faces, one over the other).
+          "group/record relative bg-(--row) [--row:var(--background)] hover:[--row:var(--accent)] has-[:focus-visible]:[--row:var(--accent)]",
+        )}
+      >
         <button
           type="button"
           data-record-toggle=""
@@ -72,26 +102,36 @@ export function RecordRow({ id, href, onGo, icon, prefix, title, suffix, lane, t
           aria-controls={panelId}
           title={tooltip ?? name}
           onClick={() => setOpen(!open)}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none after:absolute after:inset-0 after:content-['']"
+          className="flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none after:absolute after:inset-0"
         >
-          <span className="flex w-[14px] shrink-0 justify-center text-muted-foreground">
-            <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className={cn("size-3 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
+          <span className="flex w-4 shrink-0 items-center justify-center">{icon}</span>
+          <span className={RECORD_WORDS}>
+            <span dir="auto" className="min-w-0 flex-auto truncate text-left text-sm font-medium text-foreground">
+              {thingName(title)}
+            </span>
+            <RecordFacts facts={facts} />
           </span>
-          <span className="flex w-4 shrink-0 items-center justify-center [&_svg]:size-3.5">{icon}</span>
-          <TitleLine prefix={prefix} title={title} suffix={suffix} />
         </button>
-        <a
-          href={href}
-          aria-label={`Go to ${name}`}
-          title={`Go to ${name}`}
-          data-record-go=""
-          onClick={(event) => openHere(event, onGo)}
-          className="relative z-[1] flex size-6 shrink-0 items-center justify-center rounded-md bg-accent text-foreground opacity-0 outline-none group-hover/record:opacity-100 hover:bg-secondary-hover focus-visible:bg-secondary-hover focus-visible:opacity-100"
+        {/* Where the facts stand at the right, a row with nobody on it keeps the edge the others have. */}
+        <span
+          data-record-lane=""
+          className="flex shrink-0 items-center empty:hidden empty:w-5 group-hover/record:opacity-0 group-has-[[data-record-go]:focus-visible]/record:opacity-0 @lg/records:group-has-[[data-record-lane]:not(:empty)]/records:empty:block pointer-coarse:opacity-100!"
         >
-          <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-        </a>
-        {lane ? <span className="flex shrink-0 items-center">{lane}</span> : null}
-        <span className={trailingClass(trailing)}>{trailing?.text ?? ""}</span>
+          {lane}
+        </span>
+        <span className="pointer-events-none absolute inset-y-0 right-[30px] flex items-center bg-[linear-gradient(to_right,transparent,var(--row)_12px)] pl-4 opacity-0 group-hover/record:opacity-100 group-has-[[data-record-go]:focus-visible]/record:opacity-100 forced-colors:bg-[Canvas] pointer-coarse:static pointer-coarse:-mx-1.5 pointer-coarse:bg-none pointer-coarse:pl-0 pointer-coarse:opacity-100">
+          <a
+            href={href}
+            aria-label={`Go to ${name}`}
+            title={`Go to ${name}`}
+            data-record-go=""
+            onClick={(event) => openHere(event, onGo)}
+            className="pointer-events-auto relative z-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-foreground/8 hover:text-foreground focus-visible:bg-foreground/8 focus-visible:text-foreground pointer-coarse:size-8"
+          >
+            <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={1.75} aria-hidden className="size-4" />
+          </a>
+        </span>
+        <OpenChevron open={open} />
       </div>
       {open ? (
         <div id={panelId} data-record-panel="">
@@ -104,64 +144,60 @@ export function RecordRow({ id, href, onGo, icon, prefix, title, suffix, lane, t
 
 // Lanes ----------------------------------------------------------------------------------------
 
-/** A person (an avatar) or an agent (its mark), 20px. */
-export function RecordPerson({ person }: { person: TaskAssignee | null | undefined }) {
-  return person ? <TaskAssigneeMark assignee={person} className="size-5" /> : null;
+/** A person's or an agent's face, 20 wide. */
+export function RecordPerson({ person, className }: { person: TaskAssignee | null | undefined; className?: string }) {
+  if (!person) return null;
+  return person.type === "agent" ? <Face agent={{ harness: person.id, name: person.name }} size={20} className={className} /> : <Face name={person.name} size={20} className={className} />;
 }
 
 /** A 30 by 20 picture: a design's cover or an image; `children` is the picture, the plate shows without one. */
 export function RecordThumb({ children }: { children?: ReactNode }) {
-  return <span className="flex h-5 w-[30px] shrink-0 items-center justify-center overflow-hidden rounded-[4px] border border-border bg-muted">{children}</span>;
+  return <span className="flex h-5 w-[30px] shrink-0 items-center justify-center overflow-hidden rounded-[4px] border border-line-subtle bg-canvas">{children}</span>;
 }
 
-/** A project's progress, 44 by 4. */
+/** A project's progress, 30 by 4. The words beside it say the numbers. */
 export function RecordProgress({ done, total }: { done: number; total: number }) {
   const share = total > 0 ? Math.min(1, done / total) : 0;
   return (
-    <span role="presentation" className="block h-1 w-11 overflow-hidden rounded-full bg-border">
-      <span className="block h-full rounded-full bg-success" style={{ width: `${Math.round(share * 100)}%` }} />
+    <span role="presentation" className="block h-1 w-[30px] overflow-hidden rounded-full bg-meter-track forced-color-adjust-none">
+      <span className="block h-full rounded-full bg-status-done" style={{ width: `${Math.round(share * 100)}%` }} />
     </span>
   );
 }
 
-const DOT: Record<DotTone, string> = { success: "bg-success", warning: "bg-warning", destructive: "bg-destructive", muted: "bg-muted-foreground/50" };
-
-/** A status dot, 8px. */
-export function RecordDot({ tone }: { tone: DotTone }) {
-  return <span aria-hidden className={cn("block size-2 rounded-full", DOT[tone])} />;
-}
-
 // States ---------------------------------------------------------------------------------------
 
-/** A row while its record loads: the row's size, its lanes as bars. */
+/** A row while its record loads: the row's size, its words as bars. */
 export function RecordRowSkeleton() {
   return (
-    <li aria-busy="true" aria-label="Loading" data-record-kind="loading" className="flex h-[38px] list-none items-center gap-2 pr-3 pl-[10px]">
-      <span className="w-[14px] shrink-0" />
-      <Skeleton className="size-3.5 shrink-0 rounded-full" />
-      <span className="flex min-w-0 flex-1">
-        <Skeleton className="h-2.5 w-64 max-w-full rounded-full" />
+    <li aria-busy="true" aria-label="Loading" data-record-kind="loading" className={cn(RECORD_ROW, "list-none")}>
+      <Skeleton className="size-4 shrink-0 rounded-full" />
+      <span className={cn(RECORD_WORDS, "@lg/records:justify-between")}>
+        <span className="flex h-5 items-center">
+          <Skeleton className="h-2.5 w-44 max-w-full rounded-full" />
+        </span>
+        <span className="flex h-4 items-center">
+          <Skeleton className="h-2 w-24 max-w-full rounded-full" />
+        </span>
       </span>
-      <Skeleton className="h-2.5 w-14 shrink-0 rounded-full" />
     </li>
   );
 }
 
 /**
- * A record the API says exists but the person may not see: a lock, its key, "Not shared with
- * you" and its team. It doesn't open.
+ * A record the API says exists but the person may not see: a lock, "Not shared with you", its key and
+ * its team. It doesn't open.
  */
 export function RecordRowLocked({ prefix, team }: { prefix?: string | null; team?: string | null }) {
   return (
-    <li data-record-kind="locked" className="flex h-[38px] list-none items-center gap-2 pr-3 pl-[10px] text-muted-foreground">
-      <span className="w-[14px] shrink-0" />
-      <span className="flex w-4 shrink-0 items-center justify-center">
-        <HugeiconsIcon icon={LockIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+    <li data-record-kind="locked" className={cn(RECORD_ROW, "list-none")}>
+      <span className="flex w-4 shrink-0 items-center justify-center text-muted-foreground">
+        <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="size-4" />
       </span>
-      <span className="min-w-0 flex-1 truncate text-sm leading-5">
-        {prefix ? <span className="text-[13px]">{prefix} </span> : null}Not shared with you
+      <span className={RECORD_WORDS}>
+        <span className="min-w-0 flex-auto truncate text-sm text-muted-foreground">Not shared with you</span>
+        <RecordFacts facts={[...(prefix ? [{ text: prefix }] : []), ...(team ? [{ text: team, cut: true }] : [])]} />
       </span>
-      <span className={trailingClass(null)}>{team ?? ""}</span>
     </li>
   );
 }
@@ -172,8 +208,8 @@ export function RecordRowLocked({ prefix, team }: { prefix?: string | null; team
  */
 export function RecordRowWritten({ head, note }: { head: ReactNode; note?: ReactNode }) {
   return (
-    <li data-record-kind="written" className="flex min-h-[38px] list-none items-center py-2 pr-3 pl-[32px] text-sm leading-5">
-      <span className="min-w-0">
+    <li data-record-kind="written" className={cn(RECORD_ROW, "list-none pl-[38px] text-sm")}>
+      <span className="min-w-0 wrap-anywhere">
         {head}
         {note ? <span className="text-muted-foreground"> {note}</span> : null}
       </span>

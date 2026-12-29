@@ -6,7 +6,6 @@ import { isUuid } from '../../common/lib/ids.js';
 import { safeJson, safeText } from '../../common/lib/safe-text.js';
 import { decodeText } from '../../mcp/lib/paths.js';
 import { type ParsedProjectFile, parseProjectFile } from '../lib/project-file.js';
-import { RedisService } from '../../redis/services/redis.service.js';
 import { GOING_RUN_STATUSES } from '../../runs/lib/run-types.js';
 import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
 import type { Author, StorageNode } from '../../storage/lib/storage.types.js';
@@ -118,9 +117,11 @@ export interface TaskRow {
   running_person_name: string | null;
   running_person_email: string | null;
   running_created_at: Date | null;
-  /** The task's newest agent run, of any status, and how many files it changed. */
+  /** The task's newest agent run, of any status, its agent and how many files it changed. */
   last_run_status: string | null;
   last_run_changed_files: number | string | null;
+  last_run_agent_id: string | null;
+  last_run_agent_name: string | null;
   /** The parent task's title and team folder, from the file that owns its ID (the caller checks it may see it). */
   parent_title: string | null;
   parent_root_id: string | null;
@@ -171,6 +172,10 @@ export interface TaskQuery {
   statuses?: string[];
   /** "user:<id>", "agent:<id>", or "none". */
   assignee?: string;
+  /** "user:<id>". */
+  reviewer?: string;
+  /** YYYY-MM-DD: only tasks due on that day or before it, so none without a date. */
+  dueBy?: string;
   startedBy?: string;
   q?: string;
   /** A task ID: only the tasks whose front matter names it as `parent` (a task lead's helper tasks). */
@@ -206,7 +211,7 @@ const TASK_COLUMNS = `t.node_id, t.workspace_id, t.root_id, t.parent_id, t.path,
   CASE WHEN own.node_id IS DISTINCT FROM t.node_id AND ti.root_id = t.root_id THEN own.path END AS duplicate_of,
   ar.id AS running_run_id, ar.agent_name AS running_agent_name, ar.person_name AS running_person_name,
   ar.person_email AS running_person_email, ar.created_at AS running_created_at,
-  lr.status AS last_run_status, lr.changed_files AS last_run_changed_files,
+  lr.status AS last_run_status, lr.changed_files AS last_run_changed_files, lr.agent_id AS last_run_agent_id, lr.agent_name AS last_run_agent_name,
   pt.title AS parent_title, pt.root_id AS parent_root_id,
   hr.id AS helper_run_id, hr.swarm_id AS helper_swarm_id, hr.lead_agent AS helper_lead_agent, hr.lead_task_id AS helper_lead_task_id,
   hr.person_name AS helper_person_name, hr.person_email AS helper_person_email`;
@@ -236,7 +241,7 @@ const TASK_JOINS = `LEFT JOIN teams tm ON tm.root_id = t.root_id AND tm.workspac
     ORDER BY r.created_at DESC LIMIT 1
   ) ar ON true
   LEFT JOIN LATERAL (
-    SELECT r.status,
+    SELECT r.status, r.agent->>'id' AS agent_id, r.agent->>'name' AS agent_name,
       CASE WHEN jsonb_typeof(r.changed_files) = 'array' THEN jsonb_array_length(r.changed_files) ELSE 0 END AS changed_files
     FROM runs r
     WHERE own.node_id = t.node_id AND r.workspace_id = t.workspace_id AND r.task_id = t.task_id
@@ -260,10 +265,6 @@ const TASK_JOINS = `LEFT JOIN teams tm ON tm.root_id = t.root_id AND tm.workspac
 
 /** Runs a task's activity shows at most: the newest ones. */
 const ACTIVITY_RUNS = 200;
-
-/** The ID a project had when its row went (`forgetLeft`), by its project.md: `otterflo:task-index:project-id:<file>`, for a year. */
-const projectIdKey = (nodeId: string) => `otterflo:task-index:project-id:${nodeId}`;
-const PROJECT_ID_SECONDS = 365 * 24 * 60 * 60;
 
 const toAuthor = (author: Author | null | undefined): IndexedAuthor | null =>
   author ? { userId: author.userId, name: author.name, agent: author.agent ?? null } : null;
@@ -294,6 +295,10 @@ async function inBatches<T>(items: T[], size: number, work: (item: T) => Promise
 
 const isGone = (error: unknown) => error instanceof StorageError && (error.status === 404 || error.status === 403);
 
+/** Whether a file was made before what it is in came back. Null when that can't be told, or nothing came back. */
+const madeBefore = (createdAt: Date | string | null | undefined, backAt: string | null | undefined): boolean | null =>
+  createdAt && backAt ? new Date(createdAt) < new Date(backAt) : null;
+
 /** The workspace was deleted here while its events were still on their way. */
 const isMissingWorkspace = (error: unknown) =>
   error instanceof QueryFailedError && (error.driverError as { code?: string } | undefined)?.code === '23503';
@@ -315,7 +320,6 @@ export class TaskIndexService {
     private readonly teams: TeamsService,
     private readonly changeHooks: TaskChangeHooks,
     private readonly removals: TaskRemovals,
-    private readonly redis: RedisService,
   ) {}
 
   // --- writes --------------------------------------------------------------------------------
@@ -328,13 +332,15 @@ export class TaskIndexService {
    * file's own), and the file becomes its owner when it is there and the ID has none. Unless
    * `notify` is false (a reindex), a row that is new, or a newer version with another status
    * that the file gives (not one shown from the last good read), is reported to the task change
-   * listeners (TaskChangeHooks). A row that was away isn't new: the ID is the file's already.
+   * listeners (TaskChangeHooks). `backAt` is when something deleted came back: a file made
+   * before that came back with it and isn't new, one made since is. Else a row that was away
+   * isn't new: the ID is the file's already.
    */
   async writeTask(
     file: FileRef & { version: number },
     parsed: ParsedTaskFile,
     seq: number | null = null,
-    options: { notify?: boolean } = {},
+    options: { notify?: boolean; backAt?: string | null } = {},
   ): Promise<StoredTask | null> {
     const notify = options.notify !== false && this.changeHooks.listening;
     for (let attempt = 1; ; attempt++) {
@@ -343,7 +349,7 @@ export class TaskIndexService {
       const prev = before[0];
       const { view, lastGood } = showTask(parsed, file.version, prev ? lastGoodFrom(prev.last_good, prev.last_good_version) : null);
       const id = view.id ? parseTaskId(view.id) : null;
-      const wasAway = notify && !prev && id !== null && (await this.ownsId(file, id.id));
+      const wasAway = notify && !prev && (madeBefore(file.createdAt, options.backAt) ?? (id !== null && (await this.ownsId(file, id.id))));
       // The last good read used here must still be the row's when it is stored: another write
       // may have changed it meanwhile. The last attempt stores regardless.
       const checked = attempt < WRITE_ATTEMPTS;
@@ -469,14 +475,17 @@ export class TaskIndexService {
     });
   }
 
-  /** Stores a parsed project.md and returns the project's id: a new one, or the one it had before its row went. */
+  /**
+   * Stores a parsed project.md and returns the project's id: the one it had, for a file whose row
+   * went and that is back.
+   */
   async writeProject(file: FileRef & { version: number }, parsed: ParsedProjectFile, seq: number | null = null): Promise<string | null> {
     const folder = dirname(file.path);
-    const before = await this.redis.client.get(projectIdKey(file.nodeId)).catch(() => null);
     const rows: Array<{ id: string }> = await this.dataSource.query(
-      `INSERT INTO project_index (workspace_id, root_id, file_node_id, folder_node_id, path, folder_key, version, name,
-         status, lead, target_date, error, updated_at, updated_by, indexed_at, event_seq, icon, id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now(), $15::bigint, $16::text, COALESCE($17::uuid, gen_random_uuid()))
+      `INSERT INTO project_index (id, workspace_id, root_id, file_node_id, folder_node_id, path, folder_key, version, name,
+         status, lead, target_date, error, updated_at, updated_by, indexed_at, event_seq, icon)
+       VALUES (COALESCE((SELECT project_id FROM project_ids WHERE file_node_id = $3 AND workspace_id = $1), gen_random_uuid()),
+         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now(), $15::bigint, $16::text)
        ON CONFLICT (file_node_id) DO UPDATE SET
          root_id = EXCLUDED.root_id, folder_node_id = EXCLUDED.folder_node_id, path = EXCLUDED.path,
          folder_key = EXCLUDED.folder_key, version = EXCLUDED.version, name = EXCLUDED.name, status = EXCLUDED.status,
@@ -502,7 +511,6 @@ export class TaskIndexService {
         authorJson(file.updatedBy),
         seq,
         parsed.icon,
-        before,
       ],
     );
     if (rows[0]) return rows[0].id;
@@ -532,7 +540,23 @@ export class TaskIndexService {
   private async removeFiles(nodeIds: string[]): Promise<void> {
     if (!nodeIds.length) return;
     await this.dataSource.query(`DELETE FROM task_index WHERE node_id = ANY($1::uuid[])`, [nodeIds]);
-    await this.dataSource.query(`DELETE FROM project_index WHERE file_node_id = ANY($1::uuid[])`, [nodeIds]);
+    await this.dropProjects('file_node_id = ANY($1::uuid[])', [nodeIds]);
+  }
+
+  /**
+   * Forgets projects, by a condition on their rows, and keeps the id each had: a project.md that is
+   * brought back is the project it was, so its routines, links and favorites find it. How many went.
+   */
+  private async dropProjects(where: string, params: unknown[]): Promise<number> {
+    const rows: Array<{ count: number }> = await this.dataSource.query(
+      `WITH gone AS (DELETE FROM project_index WHERE ${where} RETURNING id, file_node_id, workspace_id),
+         kept AS (
+           INSERT INTO project_ids (file_node_id, workspace_id, project_id) SELECT file_node_id, workspace_id, id FROM gone
+           ON CONFLICT (file_node_id) DO UPDATE SET project_id = EXCLUDED.project_id)
+       SELECT count(*)::int AS count FROM gone`,
+      params,
+    );
+    return rows[0]?.count ?? 0;
   }
 
   /**
@@ -636,8 +660,10 @@ export class TaskIndexService {
    * (the file was only renamed or moved). A file that is gone is forgotten; one over
    * MAX_TASK_FILE_BYTES is listed with an error, unread.
    */
-  async indexFile(storage: TaskStorage, file: FileRef, options: { force?: boolean; seq?: number | null } = {}): Promise<void> {
+  async indexFile(storage: TaskStorage, file: FileRef, options: { force?: boolean; seq?: number | null; backAt?: string | null } = {}): Promise<void> {
     const seq = options.seq ?? null;
+    // A reindex rebuilds rows: it reports no changes.
+    const report = { notify: !options.force, backAt: options.backAt };
     const task = isTaskPath(file.path);
     const project = !task && isProjectFilePath(file.path);
     if (!task && !project) {
@@ -669,9 +695,7 @@ export class TaskIndexService {
       if (!(error instanceof FileTooLargeError)) throw error;
       const unread = { ...file, version: file.version ?? 1 };
       if (task) {
-        await this.writeTask(unread, unreadableTask(basename(file.path), tooLargeMessage('This task file')), seq, {
-          notify: !options.force,
-        });
+        await this.writeTask(unread, unreadableTask(basename(file.path), tooLargeMessage('This task file')), seq, report);
       }
       else await this.writeProject(unread, { ...binaryProject(), error: tooLargeMessage('project.md') }, seq);
       return;
@@ -683,8 +707,7 @@ export class TaskIndexService {
         { ...file, version, createdAt: created?.at ?? file.createdAt, createdBy: created?.by ?? file.createdBy },
         parsed,
         seq,
-        // A reindex rebuilds rows: it reports no changes.
-        { notify: !options.force },
+        report,
       );
     } else {
       const parsed = text === null ? binaryProject() : parseProjectFile(text);
@@ -694,7 +717,8 @@ export class TaskIndexService {
 
   /** Forgets a file's row of the kind it no longer is: its project row when it is a task file, and back. */
   private async removeOtherKind(nodeId: string, task: boolean): Promise<void> {
-    await this.dataSource.query(task ? `DELETE FROM project_index WHERE file_node_id = $1` : `DELETE FROM task_index WHERE node_id = $1`, [nodeId]);
+    if (task) await this.dropProjects('file_node_id = $1', [nodeId]);
+    else await this.dataSource.query(`DELETE FROM task_index WHERE node_id = $1`, [nodeId]);
   }
 
   private async knownVersion(nodeId: string, task: boolean): Promise<number | null> {
@@ -737,12 +761,14 @@ export class TaskIndexService {
   async applyEvent(event: StorageChangeEvent): Promise<void> {
     if (!isUuid(event.nodeId) || typeof event.path !== 'string') return;
     const seq = Number.isSafeInteger(event.seq) ? event.seq : null;
+    // Something deleted that came back isn't new (contracts/change-events.md, "Restores").
+    const backAt = event.kind === 'restore' ? (event.at ?? null) : null;
     try {
       if (event.nodeKind === 'folder') {
         // A folder's files move, go or come back with it, without events of their own.
         if (event.kind === 'rename' || event.kind === 'move' || event.kind === 'restore') {
           try {
-            await this.reconcile(event.workspaceId, event.rootId, event.nodeId, seq);
+            await this.reconcile(event.workspaceId, event.rootId, event.nodeId, seq, backAt);
           } finally {
             // Also when it had gone on from there: the change that took it on is read next.
             await this.forgetLeft(event.workspaceId, event.fromRootId, seq);
@@ -772,7 +798,7 @@ export class TaskIndexService {
           ...fileRefOf(event.workspaceId, node),
           ...(event.kind === 'create' ? { createdAt: event.at ?? node.createdAt ?? null, createdBy: event.by ?? null } : {}),
         },
-        { seq },
+        { seq, backAt },
       );
     } catch (error) {
       // The workspace or file is gone: nothing to index.
@@ -785,9 +811,9 @@ export class TaskIndexService {
    * Brings the rows of a folder's files in line after the folder was renamed, moved or restored:
    * new paths, rows for files that are no longer tasks or projects, and files that now are. Only
    * that folder's subtree is read, with a token for its team folder alone; paths change in one
-   * statement.
+   * statement. `backAt` is when a deleted folder came back (see writeTask).
    */
-  async reconcile(workspaceId: string, rootId: string, folderId: string, seq: number | null = null): Promise<string[]> {
+  async reconcile(workspaceId: string, rootId: string, folderId: string, seq: number | null = null, backAt: string | null = null): Promise<string[]> {
     // The index can't list a private root, and its tasks aren't the workspace's (contracts/access-token.md, "Private roots").
     if (isPrivateRootId(rootId)) return [];
     const storage = await this.storage.forIndex(workspaceId, rootId);
@@ -825,7 +851,7 @@ export class TaskIndexService {
     ]);
     // The others have no row: not yet, or not any more, when `forgetLeft` took it meanwhile.
     const unread = files.filter((node) => isIndexedPath(node.path) && !kept.has(node.id));
-    await inBatches(unread, READ_CONCURRENCY, (node) => this.indexFile(storage, fileRefOf(workspaceId, node), { seq }));
+    await inBatches(unread, READ_CONCURRENCY, (node) => this.indexFile(storage, fileRefOf(workspaceId, node), { seq, backAt }));
     return files.map((node) => node.id);
   }
 
@@ -862,8 +888,8 @@ export class TaskIndexService {
          AND NOT (node_id = ANY($5::uuid[]))`,
       params,
     );
-    await this.dataSource.query(
-      `DELETE FROM project_index WHERE workspace_id = $1 AND root_id = $2 AND (lower(path) = $3 OR starts_with(lower(path), $3 || '/')) AND ${older}
+    await this.dropProjects(
+      `workspace_id = $1 AND root_id = $2 AND (lower(path) = $3 OR starts_with(lower(path), $3 || '/')) AND ${older}
          AND NOT (file_node_id = ANY($5::uuid[]))`,
       params,
     );
@@ -887,11 +913,7 @@ export class TaskIndexService {
     const older = '($4::bigint IS NULL OR event_seq IS NULL OR event_seq < $4::bigint) AND indexed_at < $5';
     const params = [workspaceId, fromRootId, live, seq, since];
     await this.dataSource.query(`DELETE FROM task_index WHERE workspace_id = $1 AND root_id = $2 AND NOT (node_id = ANY($3::uuid[])) AND ${older}`, params);
-    // A project that comes back is the one it was: links, favorites and routines know it by its ID.
-    const projects = `project_index WHERE workspace_id = $1 AND root_id = $2 AND NOT (file_node_id = ANY($3::uuid[])) AND ${older}`;
-    const leaving: Array<{ id: string; file_node_id: string }> = await this.dataSource.query(`SELECT id, file_node_id FROM ${projects}`, params);
-    for (const project of leaving) await this.redis.client.set(projectIdKey(project.file_node_id), project.id, 'EX', PROJECT_ID_SECONDS);
-    await this.dataSource.query(`DELETE FROM ${projects}`, params);
+    await this.dropProjects(`workspace_id = $1 AND root_id = $2 AND NOT (file_node_id = ANY($3::uuid[])) AND ${older}`, params);
   }
 
   /**
@@ -941,12 +963,9 @@ export class TaskIndexService {
         `DELETE FROM task_index WHERE workspace_id = $1 AND NOT (node_id = ANY($2::uuid[]))`,
         [workspaceId, keep],
       );
-      const removedProjects = await this.dataSource.query(
-        `DELETE FROM project_index WHERE workspace_id = $1 AND NOT (file_node_id = ANY($2::uuid[]))`,
-        [workspaceId, keep],
-      );
+      const removedProjects = await this.dropProjects('workspace_id = $1 AND NOT (file_node_id = ANY($2::uuid[]))', [workspaceId, keep]);
       const tasks = files.filter((node) => isTaskPath(node.path)).length;
-      const removed = Number(removedTasks[1] ?? 0) + Number(removedProjects[1] ?? 0);
+      const removed = Number(removedTasks[1] ?? 0) + removedProjects;
       this.logger.log(
         `Reindexed workspace ${workspaceId}: ${tasks} tasks, ${files.length - tasks} projects, ${removed} rows removed, ${failed} files failed`,
       );
@@ -972,6 +991,9 @@ export class TaskIndexService {
     if (query.statuses?.length) add('t.status = ANY($1::text[])', query.statuses);
     if (query.assignee === 'none') add('t.assignee IS NULL');
     else if (query.assignee) add('t.assignee = $1', query.assignee);
+    if (query.reviewer) add('t.reviewer = $1', query.reviewer);
+    // Stored as the file has it, YYYY-MM-DD: in text order the days are in order too.
+    if (query.dueBy) add('t.due COLLATE "C" <= $1', query.dueBy);
     if (query.startedBy) add('t.started_by = $1', query.startedBy);
     if (query.parent) add('t.parent = $1', query.parent);
     if (query.ownsId) add('own.node_id = t.node_id');
@@ -1007,6 +1029,33 @@ export class TaskIndexService {
       [workspaceId, taskId, rootIds],
     );
     return rows[0] ?? null;
+  }
+
+  /** The team folder of the file that owns each of these IDs (see TASK_JOINS); one whose file is gone is left out. */
+  async ownerRoots(workspaceId: string, taskIds: readonly string[]): Promise<Map<string, string>> {
+    const rows: Array<{ task_id: string; root_id: string }> = await this.dataSource.query(
+      `SELECT ti.task_id, ti.root_id FROM task_ids ti
+       WHERE ti.workspace_id = $1 AND ti.task_id = ANY($2::text[])
+         AND EXISTS (SELECT 1 FROM task_index o WHERE o.workspace_id = ti.workspace_id AND o.task_id = ti.task_id AND o.root_id = ti.root_id)`,
+      [workspaceId, [...new Set(taskIds)]],
+    );
+    return new Map(rows.map((row) => [row.task_id, row.root_id]));
+  }
+
+  /** The titles of these tasks, each by the file that owns its ID (the copy that claimed it first, when that file is gone from its folder). */
+  async ownerTitles(workspaceId: string, taskIds: readonly string[]): Promise<Map<string, string>> {
+    const rows: Array<{ task_id: string; title: string }> = await this.dataSource.query(
+      `SELECT ti.task_id, own.title FROM task_ids ti
+         JOIN LATERAL (
+           SELECT o.title FROM task_index o
+            WHERE o.workspace_id = ti.workspace_id AND o.task_id = ti.task_id AND o.root_id = ti.root_id
+            ORDER BY (o.node_id = ti.node_id) DESC NULLS LAST, o.id_claimed_at NULLS LAST, o.node_id
+            LIMIT 1
+         ) own ON true
+        WHERE ti.workspace_id = $1 AND ti.task_id = ANY($2::text[])`,
+      [workspaceId, [...new Set(taskIds)]],
+    );
+    return new Map(rows.map((row) => [row.task_id, row.title]));
   }
 
   /** A task file's row, by its node, with its last good read. */

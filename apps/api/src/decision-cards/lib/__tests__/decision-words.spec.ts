@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerText, askDetails, chosenAnswer, mergeAnswer, mergeKey, typedCard } from '../decision-words.js';
+import { answerText, askDetails, chosenAnswer, mergeAnswer, mergeKey, questionAbout, typedCard } from '../decision-words.js';
 
 const card = { options: [{ label: 'Publish' }, { label: 'Hold for Monday', primary: true }], other: false };
 
@@ -38,5 +38,14 @@ describe('decision cards\' answers (contracts/agent-swarms.md, "Asking the perso
   it("words a card's details from its summary, else who asks what", () => {
     expect(askDetails('Claude Code', { title: 'Publish the Orbit post?', summary: 'It reads well.' })).toBe('It reads well.');
     expect(askDetails('Claude Code', { title: 'Publish the Orbit post?' })).toBe('Claude Code asks: Publish the Orbit post?');
+  });
+
+  it("puts a question's place in the shape of what a message is about", () => {
+    const node = { id: 'n-1', name: 'offer.md', rootId: 'r-1' };
+    expect(questionAbout(node)).toEqual({ kind: 'node', id: 'n-1', name: 'offer.md', nodeId: 'n-1', parts: [] });
+    expect(questionAbout(node, 'Two\n lines')).toEqual({ kind: 'node', id: 'n-1', name: 'offer.md', nodeId: 'n-1', parts: [{ kind: 'passage', label: 'Two lines', text: 'Two\n lines' }] });
+    expect(questionAbout(node, 'x'.repeat(2_000))).toMatchObject({ parts: [{ label: `${'x'.repeat(199)}…`, text: 'x'.repeat(2_000) }] });
+    // Nothing anyone could read is no quote.
+    expect(questionAbout(node, '\u0001\u0002')).toMatchObject({ parts: [] });
   });
 });

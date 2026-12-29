@@ -91,12 +91,7 @@ export function numericColumns(row: (index: number) => readonly string[] | undef
 }
 
 /** Wide enough for the longest of the first 200 cells: about 8.6px a character at 14px (capitals and digits run wide), 9.2px in the bold header row, plus padding. */
-export function columnWidth(
-  row: (index: number) => readonly string[] | undefined,
-  rowCount: number,
-  column: number,
-  marked: boolean,
-): number {
+export function columnWidth(row: (index: number) => readonly string[] | undefined, rowCount: number, column: number): number {
   let width = 0;
   for (let index = 0; index < Math.min(rowCount, 200); index++) {
     const text = row(index)?.[column] ?? "";
@@ -105,6 +100,5 @@ export function columnWidth(
     const length = newline === -1 ? text.length : newline;
     width = Math.max(width, length * (index === 0 ? 9.2 : 8.6));
   }
-  // The changed column's header also holds the agent's 16px face.
-  return Math.round(Math.min(280, Math.max(60, width + 28 + (marked ? 22 : 0))));
+  return Math.round(Math.min(280, Math.max(60, width + 28)));
 }

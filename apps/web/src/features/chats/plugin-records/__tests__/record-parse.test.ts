@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEAL_RECORD, emailRecord, manyRows, RFI_RECORDS } from "../fixtures";
-import { parseRecord, RECORD_LIMITS, ROWS_KEPT, safeUrl, type RecordSet, type SingleRecord } from "../record-parse";
+import { endsInRecord, parseRecord, RECORD_LIMITS, ROWS_KEPT, safeUrl, type RecordSet, type SingleRecord } from "../record-parse";
 
 /*
  * The `record` block's contract: what a valid block reads as, what is dropped (unknown keys, bad
@@ -41,6 +41,13 @@ describe("a single record", () => {
     expect(record).not.toHaveProperty("extra");
     expect(record.source).toEqual({ plugin: "Calendar", account: null, url: null });
     expect(record.when).toBe("Thu 10:00");
+  });
+
+  it("keeps a day a day, whatever the time zone", () => {
+    const at = (when: string) => (parse({ source: { plugin: "Calendar" }, title: "Site walk", when }) as SingleRecord).when;
+    expect(at("2026-12-14")).toBe("2026-12-14");
+    expect(at("2026-12-14T09:12:00+01:00")).toBe("2026-12-14T08:12:00.000Z");
+    expect(at("2026-14-41")).toBeNull();
   });
 
   it("reads numbers as text and drops tones it doesn't know", () => {
@@ -128,6 +135,20 @@ describe("many records", () => {
     const set = parse({ source: { plugin: "DB" }, title: "Wide", columns: Array.from({ length: 12 }, (_, index) => `C${index}`), rows: [{ cells: ["x"] }] }) as RecordSet;
     expect(set.columns).toHaveLength(RECORD_LIMITS.columns);
     expect(set.rows[0]!.cells).toHaveLength(RECORD_LIMITS.columns);
+  });
+});
+
+describe("an answer that ends inside a record", () => {
+  it.each([
+    ["a block that isn't closed", 'Dana replied:\n\n```record\n{"source":{', true],
+    ["a block that just began", "```record", true],
+    ["a closed block", "```record\n{}\n```", false],
+    ["a closed block, then another that isn't", "```record\n{}\n```\n\nAnd:\n\n```record\n{", true],
+    ["code of another kind", '```json\n{"record":', false],
+    ["a fence inside other code", "````md\n```record\n{", false],
+    ["no block", "Nothing yet", false],
+  ])("%s", (_, text, coming) => {
+    expect(endsInRecord(text)).toBe(coming);
   });
 });
 

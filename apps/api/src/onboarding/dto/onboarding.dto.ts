@@ -1,3 +1,4 @@
+import { applyDecorators } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -22,13 +23,9 @@ import { TEAM_NAME_REGEX } from '../../teams/dto/teams.dto.js';
 import { TEAM_COLORS, type TeamColor } from '../../teams/lib/team-colors.js';
 import { TEAM_ICONS, type TeamIcon } from '../../teams/lib/team-icons.js';
 import { SLUG_PATTERN, SLUG_REGEX, SLUG_RULES_MESSAGE } from '../../workspaces/lib/slug.js';
+import { LOGO_UPLOAD_BYTES, LOGO_UPLOAD_TYPES, type LogoUploadType } from '../lib/logo-file.js';
 import { BUSINESS_TYPES, type BusinessType, STEPS, type Step } from '../lib/onboarding-types.js';
 import { STARTER_PATTERN } from '../lib/team-suggestions.js';
-
-/** Images a person may drop as their logo (contracts/onboarding.md, "Company"). */
-export const LOGO_UPLOAD_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml'] as const;
-/** A dropped logo, base64: at most 1 MB once decoded. */
-export const LOGO_UPLOAD_BYTES = 1024 * 1024;
 
 // --- lookups -------------------------------------------------------------------------------
 
@@ -50,6 +47,15 @@ export class StartLookupDto {
 
 // --- company -------------------------------------------------------------------------------
 
+// The rules of its fields, the same when it is confirmed and when it is changed.
+const ONE_LINE = /^[^\u0000-\u001f\u007f]+$/;
+const NameRules = () => applyDecorators(Trim(), IsString(), Length(1, 100), Matches(ONE_LINE, { message: "name can't contain control characters" }));
+const ShortNameRules = () => applyDecorators(Trim(), IsString(), Length(1, 64), Matches(ONE_LINE, { message: "shortName can't contain control characters" }));
+const DescriptionRules = () => applyDecorators(Trim(), IsString(), Length(1, 300));
+const ColorsRules = () => applyDecorators(IsArray(), ArrayMaxSize(6), Matches(/^#[0-9a-fA-F]{6}$/, { each: true, message: 'each color must be #RRGGBB' }));
+const SlugRules = () => applyDecorators(Trim(), IsString(), Matches(SLUG_REGEX, { message: SLUG_RULES_MESSAGE }));
+const LogoDataRules = () => applyDecorators(IsString(), MaxLength(Math.ceil((LOGO_UPLOAD_BYTES * 4) / 3) + 8));
+
 export class LogoInputDto {
   @ApiPropertyOptional({ enum: ['lookup'], description: 'The lookup’s pick.' })
   @IsOptional()
@@ -64,14 +70,13 @@ export class LogoInputDto {
 
   @ApiPropertyOptional({ description: 'A dropped file, base64, at most 1 MB decoded.' })
   @IsOptional()
-  @IsString()
-  @MaxLength(Math.ceil((LOGO_UPLOAD_BYTES * 4) / 3) + 8)
+  @LogoDataRules()
   data?: string;
 
   @ApiPropertyOptional({ enum: LOGO_UPLOAD_TYPES })
   @IsOptional()
   @IsIn(LOGO_UPLOAD_TYPES)
-  mediaType?: (typeof LOGO_UPLOAD_TYPES)[number];
+  mediaType?: LogoUploadType;
 }
 
 export class ConfirmCompanyDto {
@@ -81,26 +86,17 @@ export class ConfirmCompanyDto {
   lookupId?: string;
 
   @ApiProperty({ example: 'Acme Software', maxLength: 100 })
-  @Trim()
-  @IsString()
-  @Length(1, 100)
-  @Matches(/^[^\u0000-\u001f\u007f]+$/, { message: "name can't contain control characters" })
+  @NameRules()
   name: string;
 
   @ApiPropertyOptional({ example: 'Acme', maxLength: 64, description: 'The workspace’s name.' })
   @IsOptional()
-  @Trim()
-  @IsString()
-  @Length(1, 64)
-  @Matches(/^[^\u0000-\u001f\u007f]+$/, { message: "shortName can't contain control characters" })
+  @ShortNameRules()
   shortName?: string;
 
   @ApiPropertyOptional({ type: String, nullable: true, maxLength: 300 })
   @IsOptional()
-  @ValidateIf((_, value) => value !== null)
-  @Trim()
-  @IsString()
-  @Length(1, 300)
+  @DescriptionRules()
   description?: string | null;
 
   @ApiPropertyOptional({ enum: BUSINESS_TYPES, default: 'other' })
@@ -110,9 +106,7 @@ export class ConfirmCompanyDto {
 
   @ApiPropertyOptional({ type: String, isArray: true, example: ['#1F7A4D'], description: 'At most 6, the accent first.' })
   @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(6)
-  @Matches(/^#[0-9a-fA-F]{6}$/, { each: true, message: 'each color must be #RRGGBB' })
+  @ColorsRules()
   colors?: string[];
 
   @ApiPropertyOptional({ type: LogoInputDto, nullable: true })
@@ -143,10 +137,55 @@ export class ConfirmCompanyDto {
       '409 when another workspace has or had it. Made from the name when omitted.',
   })
   @IsOptional()
-  @Trim()
-  @IsString()
-  @Matches(SLUG_REGEX, { message: SLUG_RULES_MESSAGE })
+  @SlugRules()
   slug?: string;
+}
+
+/** A field a change may leave out; null isn't leaving it out. */
+const LeftOutOr = (rules: PropertyDecorator) => applyDecorators(ValidateIf((_, value) => value !== undefined), rules);
+
+export class LogoFileDto {
+  @ApiProperty({ description: 'The file, base64, at most 1 MB decoded.' })
+  @LogoDataRules()
+  data: string;
+
+  @ApiProperty({ enum: LOGO_UPLOAD_TYPES })
+  @IsIn(LOGO_UPLOAD_TYPES)
+  mediaType: LogoUploadType;
+}
+
+/** What changes of the company during setup, at least one of them: what is left out stays as it is. */
+export class ChangeCompanyDto {
+  @ApiPropertyOptional({ example: 'Acme Software', maxLength: 100 })
+  @LeftOutOr(NameRules())
+  name?: string;
+
+  @ApiPropertyOptional({ example: 'Acme', maxLength: 64, description: 'The workspace’s name.' })
+  @LeftOutOr(ShortNameRules())
+  shortName?: string;
+
+  @ApiPropertyOptional({ example: 'acme', pattern: SLUG_PATTERN, description: 'The workspace’s address, as in PATCH /v1/workspaces/{id}. The old one keeps opening it.' })
+  @LeftOutOr(SlugRules())
+  slug?: string;
+
+  @ApiPropertyOptional({ type: String, nullable: true, maxLength: 300, description: 'Null takes the line away.' })
+  @IsOptional()
+  @DescriptionRules()
+  description?: string | null;
+
+  @ApiPropertyOptional({ enum: BUSINESS_TYPES })
+  @LeftOutOr(IsIn(BUSINESS_TYPES))
+  businessType?: BusinessType;
+
+  @ApiPropertyOptional({ type: String, isArray: true, example: ['#1F7A4D'], description: 'All of them, at most 6, the main one first. Empty takes them away.' })
+  @LeftOutOr(ColorsRules())
+  colors?: string[];
+
+  @ApiPropertyOptional({ type: LogoFileDto, nullable: true, description: 'Null takes the logo away.' })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => LogoFileDto)
+  logo?: LogoFileDto | null;
 }
 
 // --- steps ---------------------------------------------------------------------------------

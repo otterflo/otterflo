@@ -11,11 +11,19 @@ function listGroup(kind: SearchKind, pages: readonly SearchPage[]): ResultGroup[
 /** Results a kind shows on its own, per page ("Load more" asks for the next). */
 const PAGE = 20;
 
+/** Without a connection it is asked all the same and fails at once, so the palette can say so, and again when the connection is back. */
+const ASKED = { staleTime: 15_000, retry: false, networkMode: "always", refetchOnReconnect: true } as const;
+
 export interface SearchView {
   /** The query can't be searched: empty, or without a letter or digit. */
   idle: boolean;
   loading: boolean;
+  /** What is shown was found for the query before this one: it stays until this one's answer is there. */
+  stale: boolean;
+  /** Why some of it couldn't be read; null while everything was. */
   error: unknown;
+  /** Asks again for what couldn't be read. */
+  retry: () => void;
   /** Everything: a group per kind. One kind: a single group with every page loaded. */
   groups: ResultGroup[];
   /** One kind: there are more pages. */
@@ -39,8 +47,7 @@ export function useSearchResults(workspaceId: string, q: string, kind: SearchKin
       queryFn: () => searchApi.search(workspaceId, { q: query, kind: each, team: team ?? undefined, limit: PER_GROUP + 1 }),
       enabled: enabled && kind === null,
       placeholderData: keepPreviousData,
-      staleTime: 15_000,
-      retry: false,
+      ...ASKED,
     })),
   });
 
@@ -52,8 +59,7 @@ export function useSearchResults(workspaceId: string, q: string, kind: SearchKin
     getNextPageParam: (page) => page.nextCursor,
     enabled: enabled && kind !== null,
     placeholderData: keepPreviousData,
-    staleTime: 15_000,
-    retry: false,
+    ...ASKED,
   });
 
   // Cheap enough to work out on each render: a few dozen results at most.
@@ -70,7 +76,9 @@ export function useSearchResults(workspaceId: string, q: string, kind: SearchKin
     return {
       idle: !enabled,
       loading: enabled && single.isPending,
-      error: single.error,
+      stale: single.isPlaceholderData,
+      error: enabled ? single.error : null,
+      retry: () => void single.refetch(),
       groups,
       hasMore: enabled && single.hasNextPage,
       loadingMore: single.isFetchingNextPage,
@@ -80,7 +88,11 @@ export function useSearchResults(workspaceId: string, q: string, kind: SearchKin
   return {
     idle: !enabled,
     loading: enabled && grouped.some((result) => result.isPending),
-    error: grouped.find((result) => result.error)?.error ?? null,
+    stale: grouped.some((result) => result.isPlaceholderData),
+    error: enabled ? (grouped.find((result) => result.error)?.error ?? null) : null,
+    retry: () => {
+      for (const result of grouped) if (result.error) void result.refetch();
+    },
     groups,
     hasMore: false,
     loadingMore: false,

@@ -4,25 +4,31 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import type { WorkspaceSummary } from "@/lib/api/types";
 import { ActiveWorkspaceContext } from "@/lib/api/use-workspace";
-import { Markdown } from "@/lib/markdown";
+import { Markdown, type MarkdownSize } from "@/lib/markdown";
 import { useOpenItem } from "@/shell/use-open-item";
 import { chatItemParts, itemPlugins } from "./item-cards/chat-items";
 import { type ChatItems, ChatItemsChatContext, ChatItemsContext, useChatItems } from "./item-cards/item-context";
 import { useItems, useTree } from "./item-cards/item-resolve";
-import { recordParts, withRecordParts } from "./plugin-records/record-parts";
+import { endsInRecord } from "./plugin-records/record-parse";
+import { RecordComingContext, recordParts, withRecordParts } from "./plugin-records/record-parts";
 
 /**
- * An agent's answer (W04, W05) through the app's safe Markdown renderer (lib/markdown): no raw
+ * An agent's answer through the app's safe Markdown renderer (lib/markdown): no raw
  * HTML, links that open in a new tab, and no image that loads from outside the app. Links to this
  * workspace's tasks, projects, designs, files, chats, routines and plugins show as cards or chips
  * that open in the app (./item-cards), and so do task keys and paths the agent didn't link.
  * Records an agent read from a plugin (```record blocks) show as record cards (./plugin-records).
+ *
+ * `size`: `chat` as it stands in the chat (15 on 24), `reading` for the same answer on a page of its
+ * own (`reading` is short for it), `compact` in a list or on a card. `writing`: more of it is on its way,
+ * so a record that isn't all there yet doesn't show as code first.
  */
-export function ChatMarkdown({ text, className, reading = false }: { text: string; className?: string; reading?: boolean }) {
+export function ChatMarkdown({ text, className, size, reading = false, writing = false }: { text: string; className?: string; size?: MarkdownSize; reading?: boolean; writing?: boolean }) {
   const active = useContext(ActiveWorkspaceContext);
   const prose = cn("wrap-anywhere", className);
-  if (!active) return <Markdown text={text} className={prose} components={recordParts} reading={reading} />;
-  return <ItemsMarkdown text={text} className={prose} workspace={active.workspace} reading={reading} />;
+  const reads = size ?? (reading ? "reading" : "compact");
+  const answer = active ? <ItemsMarkdown text={text} className={prose} workspace={active.workspace} size={reads} /> : <Markdown text={text} className={prose} components={recordParts} size={reads} />;
+  return <RecordComingContext value={writing && endsInRecord(text)}>{answer}</RecordComingContext>;
 }
 
 /**
@@ -80,7 +86,7 @@ function MentionsMarkdown({ text, className, workspaceId }: { text: string; clas
   return <Markdown text={text} className={className} components={chatItemParts} rehypePlugins={plugins} />;
 }
 
-function ItemsMarkdown({ text, className, workspace, reading }: { text: string; className?: string; workspace: WorkspaceSummary; reading: boolean }) {
+function ItemsMarkdown({ text, className, workspace, size }: { text: string; className?: string; workspace: WorkspaceSummary; size: MarkdownSize }) {
   const outer = useChatItems();
   const own = useOwnChatItems(workspace);
   const items = outer ?? own;
@@ -89,7 +95,7 @@ function ItemsMarkdown({ text, className, workspace, reading }: { text: string; 
   const parts = useMemo(() => withRecordParts(chatItemParts, plugins), [plugins]);
   return (
     <ChatItemsContext value={items}>
-      <Markdown text={text} className={className} components={parts} rehypePlugins={plugins} reading={reading} />
+      <Markdown text={text} className={className} components={parts} rehypePlugins={plugins} size={size} />
     </ChatItemsContext>
   );
 }

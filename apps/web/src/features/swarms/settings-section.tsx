@@ -23,8 +23,9 @@ export function numberChoices(most: number, current: number, least = 1): number[
   return [...new Set([...steps, current])].sort((a, b) => a - b);
 }
 
-function NumberSelect({ label, value, choices, disabled, onChange, zero }: { label: string; value: number; choices: readonly number[]; disabled: boolean; onChange: (value: number) => void; zero?: string }) {
+function NumberSelect({ label, value, choices, manage, disabled, onChange, zero }: { label: string; value: number; choices: readonly number[]; manage: boolean; disabled: boolean; onChange: (value: number) => void; zero?: string }) {
   const text = (choice: number) => (choice === 0 && zero ? zero : String(choice));
+  if (!manage) return <span className="text-sm tabular-nums">{text(value)}</span>;
   return (
     <Select
       value={String(value)}
@@ -46,6 +47,11 @@ function NumberSelect({ label, value, choices, disabled, onChange, zero }: { lab
   );
 }
 
+function OnOff({ labeledBy, on, manage, disabled, onChange }: { labeledBy: string; on: boolean; manage: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
+  if (!manage) return <span className="text-sm">{on ? "On" : "Off"}</span>;
+  return <Switch aria-labelledby={labeledBy} checked={on} disabled={disabled} onCheckedChange={(checked) => onChange(Boolean(checked))} />;
+}
+
 export interface HelpersSettingsViewProps {
   settings: HelpersSettings;
   manage: boolean;
@@ -54,26 +60,28 @@ export interface HelpersSettingsViewProps {
 }
 
 export function HelpersSettingsView({ settings, manage, saving, onChange }: HelpersSettingsViewProps) {
-  const off = !manage || saving;
+  const who = { manage, disabled: saving };
+  // A number to read is no field: it stands at the right, as "On" does.
+  const controlWidth = manage ? 300 : "auto";
   return (
     <SettingsSection title="Subagents" aside={manage ? undefined : "Owners and admins change these"}>
       <SettingsCard>
         <SettingsRow label="Runs can start subagents" labelId="helpers-enabled-label" description="A run splits its work into tasks and starts subagents on them, from its own budget." controlWidth="auto">
-          <Switch aria-labelledby="helpers-enabled-label" checked={settings.enabled} disabled={off} onCheckedChange={(checked) => onChange({ enabled: Boolean(checked) })} />
+          <OnOff labeledBy="helpers-enabled-label" on={settings.enabled} {...who} onChange={(enabled) => onChange({ enabled })} />
         </SettingsRow>
         {settings.enabled ? (
           <>
-            <SettingsRow label="Subagents one run may start" description="Tries again and follow-ups count too.">
-              <NumberSelect label="Subagents one run may start" value={settings.maxPerLead} choices={numberChoices(HELPERS_MOST.maxPerLead, settings.maxPerLead)} disabled={off} onChange={(maxPerLead) => onChange({ maxPerLead })} />
+            <SettingsRow label="Subagents one run may start" description="Tries again and follow-ups count too." controlWidth={controlWidth}>
+              <NumberSelect label="Subagents one run may start" value={settings.maxPerLead} choices={numberChoices(HELPERS_MOST.maxPerLead, settings.maxPerLead)} {...who} onChange={(maxPerLead) => onChange({ maxPerLead })} />
             </SettingsRow>
-            <SettingsRow label="Working at once" description="More wait for a place, and start as one ends.">
-              <NumberSelect label="Working at once" value={settings.maxAtOnce} choices={numberChoices(HELPERS_MOST.maxAtOnce, settings.maxAtOnce)} disabled={off} onChange={(maxAtOnce) => onChange({ maxAtOnce })} />
+            <SettingsRow label="Working at once" description="More wait for a place, and start as one ends." controlWidth={controlWidth}>
+              <NumberSelect label="Working at once" value={settings.maxAtOnce} choices={numberChoices(HELPERS_MOST.maxAtOnce, settings.maxAtOnce)} {...who} onChange={(maxAtOnce) => onChange({ maxAtOnce })} />
             </SettingsRow>
-            <SettingsRow label="Tries after the first" description="How often a run may start a subagent again on the same task.">
-              <NumberSelect label="Tries after the first" value={settings.retries} choices={numberChoices(HELPERS_MOST.retries, settings.retries, 0)} disabled={off} onChange={(retries) => onChange({ retries })} zero="None" />
+            <SettingsRow label="Tries after the first" description="How often a run may start a subagent again on the same task." controlWidth={controlWidth}>
+              <NumberSelect label="Tries after the first" value={settings.retries} choices={numberChoices(HELPERS_MOST.retries, settings.retries, 0)} {...who} onChange={(retries) => onChange({ retries })} zero="None" />
             </SettingsRow>
             <SettingsRow label="Subagents can start subagents" labelId="helpers-depth-label" description="One level more. Limits count the whole tree." controlWidth="auto">
-              <Switch aria-labelledby="helpers-depth-label" checked={settings.maxDepth >= 2} disabled={off} onCheckedChange={(checked) => onChange({ maxDepth: checked ? 2 : 1 })} />
+              <OnOff labeledBy="helpers-depth-label" on={settings.maxDepth >= 2} {...who} onChange={(on) => onChange({ maxDepth: on ? 2 : 1 })} />
             </SettingsRow>
           </>
         ) : null}
@@ -81,18 +89,18 @@ export function HelpersSettingsView({ settings, manage, saving, onChange }: Help
       {settings.enabled ? (
         <>
           <SettingsCard>
-            <SettingsRow label="Subagents a routine's run may start" description="The most each routine's owner can set. Routines start none until their owner says how many.">
+            <SettingsRow label="Subagents a routine's run may start" description="The most each routine's owner can set. Routines start none until their owner says how many." controlWidth={controlWidth}>
               <NumberSelect
                 label="Subagents a routine's run may start"
                 value={settings.routines.maxPerLead}
                 choices={numberChoices(settings.maxPerLead, settings.routines.maxPerLead, 0)}
-                disabled={off}
+                {...who}
                 onChange={(maxPerLead) => onChange({ routines: { maxPerLead } })}
                 zero="None"
               />
             </SettingsRow>
-            <SettingsRow label="Working at once, for a routine">
-              <NumberSelect label="Working at once, for a routine" value={settings.routines.maxAtOnce} choices={numberChoices(settings.maxAtOnce, settings.routines.maxAtOnce)} disabled={off} onChange={(maxAtOnce) => onChange({ routines: { maxAtOnce } })} />
+            <SettingsRow label="Working at once, for a routine" controlWidth={controlWidth}>
+              <NumberSelect label="Working at once, for a routine" value={settings.routines.maxAtOnce} choices={numberChoices(settings.maxAtOnce, settings.routines.maxAtOnce)} {...who} onChange={(maxAtOnce) => onChange({ routines: { maxAtOnce } })} />
             </SettingsRow>
           </SettingsCard>
           <SettingsCard>
@@ -102,7 +110,7 @@ export function HelpersSettingsView({ settings, manage, saving, onChange }: Help
               description="Only for runs a person started themselves, on the same computer or cloud machine, after they say yes each time. Never for routines."
               controlWidth="auto"
             >
-              <Switch aria-labelledby="helpers-plans-label" checked={settings.plans === "allowed"} disabled={off} onCheckedChange={(checked) => onChange({ plans: checked ? "allowed" : "off" })} />
+              <OnOff labeledBy="helpers-plans-label" on={settings.plans === "allowed"} {...who} onChange={(on) => onChange({ plans: on ? "allowed" : "off" })} />
             </SettingsRow>
           </SettingsCard>
         </>

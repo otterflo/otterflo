@@ -1,11 +1,12 @@
 import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@otterflo/ui/components/button";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Switch } from "@otterflo/ui/components/switch";
-import { Add01Icon, Alert02Icon, Cancel01Icon, ComputerIcon, HugeiconsIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, Alert02Icon, Cancel01Icon, HugeiconsIcon, InformationCircleIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { bridgeErrorMessage } from "@/features/desktop/bridge";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -13,15 +14,15 @@ import { bridgeErrorField, desktopLocalServers, localServerKeys, type LocalProbe
 import { checkForm, emptyForm, formEnvIndex, formFromServer, inputFromForm, newEnvRow, probeLine, type EnvRow, type FormProblem, type LocalForm } from "./local-model";
 
 /*
- * "On this computer" (Paper P21, a1E5G): one of the person's own MCP servers, started by the
+ * "On this computer": one of the person's own MCP servers, started by the
  * desktop app for agents on this computer only. Name, the command, its arguments, and its
  * environment with a secret switch per value (secret values stay in the computer's keychain).
  * Test starts it, lists its tools and stops it. Outside the desktop app there is nothing to start
  * it with: the form says to open the app.
  */
 
-const label = "text-[13px] font-medium text-foreground";
-const mono = "font-mono text-[13px]";
+const label = "text-sm font-medium text-foreground";
+const mono = "font-mono text-xs";
 
 /** The view of the workspace's servers on this computer, read from the app; null data outside it. */
 export function useLocalServers(workspaceId: string, userId: string) {
@@ -37,7 +38,7 @@ export function useLocalServers(workspaceId: string, userId: string) {
 export function OpenDesktopHint({ className }: { className?: string }) {
   return (
     <p className={cn("flex items-center gap-2 text-xs text-muted-foreground", className)}>
-      <HugeiconsIcon icon={ComputerIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+      <ColorIcon name="computer" size={14} />
       Open the desktop app to add one.
     </p>
   );
@@ -118,9 +119,9 @@ function DesktopForm({ server, onSaved, onCancel, className }: { server: LocalSe
   return (
     <form aria-label="An MCP server on this computer" className={cn("flex flex-col gap-4", className)} onSubmit={submit} noValidate>
       {blocked ? (
-        <p role="status" className="flex items-start gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2.5 text-xs text-muted-foreground">
-          <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0 text-warning" />
-          {workspace.name} doesn’t allow MCP servers on people’s computers. An owner or admin can allow them in the workspace’s plugin policy.
+        <p role="status" className="flex items-start gap-2.5 rounded-xl bg-muted px-4 py-3 text-sm text-muted-foreground">
+          <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-4 shrink-0" />
+          {workspace.name} doesn’t allow MCP servers on people’s computers. An owner or admin can allow them in the workspace’s policy for plugins.
         </p>
       ) : null}
       <Field>
@@ -146,8 +147,7 @@ function DesktopForm({ server, onSaved, onCancel, className }: { server: LocalSe
             aria-invalid={errorOf("command") ? true : undefined}
             onChange={(event) => change({ command: event.target.value })}
           />
-          <Button type="button" variant="outline" size="lg" className="shrink-0" disabled={test.isPending || form.command.trim() === ""} onClick={runTest}>
-            {test.isPending ? <Spinner data-icon="inline-start" /> : null}
+          <Button type="button" variant="outline" size="lg" className="shrink-0" loading={test.isPending} disabled={form.command.trim() === ""} onClick={runTest}>
             Test
           </Button>
         </div>
@@ -183,12 +183,11 @@ function DesktopForm({ server, onSaved, onCancel, className }: { server: LocalSe
       <div className="flex items-center gap-3 pt-1">
         <p className="min-w-0 flex-1 text-xs text-muted-foreground">Only agents on this computer see it. Its command and values stay on this computer.</p>
         {onCancel ? (
-          <Button type="button" variant="outline" size="lg" onClick={onCancel}>
+          <Button type="button" variant="ghost" size="page" onClick={onCancel}>
             Cancel
           </Button>
         ) : null}
-        <Button type="submit" size="lg" disabled={save.isPending || blocked}>
-          {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+        <Button type="submit" size="page" loading={save.isPending} disabled={blocked}>
           {server ? "Save" : name ? `Add ${name.length > 32 ? "it" : name}` : "Add"}
         </Button>
       </div>
@@ -220,9 +219,9 @@ function EnvironmentField({
         <span className="text-xs text-muted-foreground">Secret values stay in this computer’s keychain</span>
       </div>
       {rows.length > 0 ? (
-        <ul className="flex flex-col rounded-lg border border-border">
+        <ul className="flex flex-col rounded-xl border border-line-raised">
           {rows.map((row, index) => (
-            <li key={row.key} className={cn("flex flex-col gap-1 px-2.5 py-2", index > 0 && "border-t border-border")}>
+            <li key={row.key} className={cn("flex flex-col gap-1 px-2.5 py-2", index > 0 && "border-t border-line-subtle")}>
               <div className="flex items-center gap-2">
                 <Input
                   aria-label="Name"
@@ -265,7 +264,7 @@ function EnvironmentField({
         </ul>
       ) : null}
       {problem?.field === "env" ? <FieldError>{problem.message}</FieldError> : null}
-      <Button type="button" variant="ghost" size="sm" className="self-start text-link" onClick={onAdd}>
+      <Button type="button" variant="ghost" size="sm" className="-ml-1.5 self-start px-1.5 text-muted-foreground" onClick={onAdd}>
         <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" aria-hidden />
         Add a variable
       </Button>
@@ -278,11 +277,11 @@ export function ProbeResultView({ result }: { result: LocalProbeResult }) {
   if (!result.ok) {
     return (
       <div role="alert" className="flex flex-col gap-2">
-        <p className="flex items-center gap-2 text-[13px] font-medium text-warning">
+        <p className="flex items-center gap-2 text-sm font-medium text-destructive">
           <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
           {probeLine(result)}
         </p>
-        {result.log ? <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-muted/50 px-3 py-2 font-mono text-xs whitespace-pre-wrap text-muted-foreground">{result.log}</pre> : null}
+        {result.log ? <pre className="max-h-40 overflow-auto rounded-xl bg-muted px-4 py-3 font-mono text-xs whitespace-pre-wrap text-muted-foreground">{result.log}</pre> : null}
       </div>
     );
   }
@@ -290,14 +289,14 @@ export function ProbeResultView({ result }: { result: LocalProbeResult }) {
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
         <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.2} aria-hidden className="size-3.5 shrink-0 text-success" />
-        <p className="min-w-0 flex-1 text-[13px] font-medium text-foreground">{probeLine(result)}</p>
+        <p className="min-w-0 flex-1 text-sm font-medium text-foreground">{probeLine(result)}</p>
         <span className="text-xs text-muted-foreground">Agents here call these tools directly</span>
       </div>
       {result.tools.length > 0 ? (
-        <ul className="flex flex-col rounded-lg border border-border">
+        <ul className="flex flex-col rounded-xl border border-line-raised">
           {result.tools.map((tool, index) => (
-            <li key={tool.name} className={cn("flex min-w-0 flex-col gap-0.5 px-3.5 py-2.5", index > 0 && "border-t border-border")}>
-              <span className="truncate font-mono text-[13px] text-foreground">{tool.name}</span>
+            <li key={tool.name} className={cn("flex min-w-0 flex-col gap-0.5 px-3.5 py-2.5", index > 0 && "border-t border-line-subtle")}>
+              <span className="truncate text-sm text-foreground">{tool.name}</span>
               {tool.description || tool.title ? <span className="line-clamp-2 text-xs text-muted-foreground">{tool.description ?? tool.title}</span> : null}
             </li>
           ))}

@@ -46,6 +46,8 @@ export class LocalToolGate implements ToolGate {
       session: LocalSession;
       /** The person's rules now, with the connection's mode applied (a key's: the default, Auto). */
       rules: Record<string, ToolRuleValue>;
+      /** Those rules read again, once a card was answered: a tool turned off while it waited stays off. */
+      rulesNow?: () => Promise<Record<string, ToolRuleValue>>;
       approvals: McpApprovalsService;
       /** Aborts when the agent hangs up. */
       signal: AbortSignal;
@@ -61,13 +63,21 @@ export class LocalToolGate implements ToolGate {
        * the person may not delete), as there is nothing to ask the person.
        */
       describe?: (tool: string, args: Record<string, unknown>) => Promise<CardText | 'refused' | null>;
-      /** Calls whose rule isn't their tool's plain rule (CallRule): the helper tools'. */
+      /** Calls whose rule isn't their tool's plain rule (CallRule): the helper tools', a routine's raise. */
       callRules?: CallRules;
+      /** Hears which card let a call through, with the call's own arguments: a routine's raise goes as far as its card said. */
+      onAnswered?: (args: Record<string, unknown>, answered: { by: string; approvalId: string }) => void;
     },
   ) {}
 
   isOff(tool: string): boolean {
     return offUnder(this.options.rules, tool);
+  }
+
+  /** The refusal of a tool that is off by now, for a call its card let through: Off holds over a yes from before it. */
+  async offByNow(tool: string): Promise<CallToolResult | null> {
+    const { rules, rulesNow } = this.options;
+    return offUnder(rulesNow ? await rulesNow() : rules, tool) ? toolError(localOffMessage(tool)) : null;
   }
 
   async check(tool: string, readOnly: boolean, args: Record<string, unknown>, call?: ServerContext): Promise<CallToolResult | InputRequiredResult | null> {
@@ -81,7 +91,7 @@ export class LocalToolGate implements ToolGate {
     const { session, approvals } = this.options;
     const digest = callDigest(tool, args);
     const state = (call?.mcpReq.requestState?.() ?? null) as CardState | null;
-    if (state) return this.answered(tool, digest, state, call!);
+    if (state) return this.passed(tool, args, state.approvalId, await this.answered(tool, digest, state, call!, special?.alwaysAsk === true));
 
     const text = special?.card ?? (await this.options.describe?.(tool, args)) ?? null;
     // Nothing to ask about (delete_chat on a chat that isn't there, or isn't theirs to delete): the tool refuses it itself.
@@ -101,18 +111,29 @@ export class LocalToolGate implements ToolGate {
         requestState: await this.options.codec.mint({ approvalId: card.approvalId, digest, expiresAt: card.expiresAt.getTime() }, call),
       });
     }
-    return this.hold(tool, card.approvalId, card.expiresAt, call);
+    return this.passed(tool, args, card.approvalId, await this.hold(tool, card.approvalId, card.expiresAt, call));
   }
 
-  /** A 2026-07-28 retry: the terminal's answer to the form, or "I opened the card" for the link. */
-  private async answered(tool: string, digest: string, state: CardState, call: ServerContext): Promise<CallToolResult | null> {
+  /** What a card's answer comes to: null lets the call through, once whoever needs it heard on which card. */
+  private async passed(tool: string, args: Record<string, unknown>, approvalId: string, answer: CallToolResult | null): Promise<CallToolResult | null> {
+    const refused = answer ?? (await this.offByNow(tool));
+    if (!refused) this.options.onAnswered?.(args, { by: this.options.session.userId, approvalId });
+    return refused;
+  }
+
+  /**
+   * A 2026-07-28 retry: the terminal's answer to the form, or "I opened the card" for the link. On a
+   * call that asks every time, Always allow counts as Allow once and saves no rule.
+   */
+  private async answered(tool: string, digest: string, state: CardState, call: ServerContext, everyTime: boolean): Promise<CallToolResult | null> {
     // The SDK checked the signature; the answer lets exactly the call it was made for through.
     if (state.digest !== digest) return toolError(`That answer was for another call. Call ${tool} again as it was asked, or without the answer to ask again.`);
     const form = inputResponse(call.mcpReq.inputResponses, 'approval');
     if (form.kind === 'elicit') {
       const decision = decisionFrom(form as { action?: unknown; content?: unknown });
       if (!decision) return toolError('That answer said neither allow nor deny. Call the tool again to ask again.');
-      return this.result(tool, await this.options.approvals.answerLocal(this.options.session, state.approvalId, decision), call);
+      const answer = everyTime && decision.decision === 'always_allow' ? { ...decision, decision: 'allow_once' as const } : decision;
+      return this.result(tool, await this.options.approvals.answerLocal(this.options.session, state.approvalId, answer), call);
     }
     // The page was opened, or the client didn't answer at all: wait for the card.
     return this.hold(tool, state.approvalId, new Date(state.expiresAt), call);

@@ -25,10 +25,14 @@ export function runnersPlaceOf(rest: string): RunnersPlace {
   return rest === "/plugins/runners" || rest.startsWith("/plugins/runners/") ? "plugins" : "settings";
 }
 
+/** The place the current page is in. */
+export function useRunnersPlace(): RunnersPlace {
+  return useRouterState({ select: (state) => runnersPlaceOf(workspaceRelativePath(state.location.pathname)) });
+}
+
 /** Runners' addresses in the place the current page is in. */
 export function useRunnersAt() {
-  const place = useRouterState({ select: (state) => runnersPlaceOf(workspaceRelativePath(state.location.pathname)) });
-  return runnersAt(place);
+  return runnersAt(useRunnersPlace());
 }
 
 /** The Plugins activity's copies of Runners' pages. */

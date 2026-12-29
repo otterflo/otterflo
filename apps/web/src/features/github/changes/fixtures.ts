@@ -3,8 +3,8 @@ import type { ChatBranch, TaskBranch } from "../types";
 import type { BranchCommit, ChangeSet, TurnInfo, TurnRepoChanges, TurnUndo } from "./types";
 
 /*
- * Made-up changes for the dev gallery (`/dev/github`) and the tests: boards G1 and G2's rate
- * limiter, on acme/api. Never real data.
+ * Made-up changes for the dev gallery (`/dev/github`) and the tests: a rate limiter on acme/api. Never
+ * real data.
  */
 
 const sha = (char: string) => char.repeat(40);
@@ -128,14 +128,14 @@ const LOCK: DiffFile = {
 
 const LOGO: DiffFile = { ...LOCK, path: "public/logo.png", additions: 0, deletions: 0, binary: true, generated: false, omitted: "binary" };
 
-/** This turn's files (G1): the middleware's new hunks, the new test, the changelog. */
+/** This turn's files: the middleware's new hunks, the new test, the changelog. */
 export const TURN_FILES: DiffFile[] = [
   ...parsePatch(`diff --git a/src/middleware/rate-limit.ts b/src/middleware/rate-limit.ts\nindex ${sha("a")}..${sha("2")} 100644\n--- a/src/middleware/rate-limit.ts\n+++ b/src/middleware/rate-limit.ts\n${RATE_LIMIT_TURN}`),
   ...parsePatch(SPEC),
   ...parsePatch(CHANGELOG),
 ];
 
-/** The whole branch's files (G2): the turn's, the import fix, the docs, a lock file and a picture. */
+/** The whole branch's files: the turn's, the import fix, the docs, a lock file and a picture. */
 export const BRANCH_FILES: DiffFile[] = [
   ...parsePatch(DOCS),
   ...parsePatch(RATE_LIMIT_HEAD + RATE_LIMIT_TURN),
@@ -246,7 +246,7 @@ export const TURN_REPO: TurnRepoChanges = {
   canUndo: TURN_INFO.canUndo,
 };
 
-/** A chat's branch for G1's strip: pushed, two commits ahead, checks running. */
+/** A chat's branch for its strip: pushed, two commits ahead, checks running. */
 export const CHAT_BRANCH: ChatBranch = {
   mountId: TURN_SET.mountId,
   repo: TURN_SET.repo,
@@ -263,7 +263,7 @@ export const CHAT_BRANCH: ChatBranch = {
   waitingPush: false,
 };
 
-/** A task's branch for G2's row: pull request #318 open, two checks passed and one failed. */
+/** A task's branch for its card: pull request #318 open, two checks passed and one failed. */
 export const TASK_BRANCH: TaskBranch = {
   mountId: TURN_SET.mountId,
   repo: TURN_SET.repo,

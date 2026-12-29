@@ -1,48 +1,12 @@
 import type { ReactNode } from "react";
-import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { cn } from "@otterflo/ui/lib/utils";
+import { SHEET, SHEET_PADDING, SheetHead } from "./guest-frame";
 
-/**
- * Sign-in and onboarding pages (W01, W02): centered on white, the app icon on the brand blend,
- * a 22px heading, then the card. Pages own their `ShortcutScope`.
- */
-export function AuthLayout({
-  title,
-  children,
-  footer,
-  width = 380,
-  markSize = 40,
-  top = 176,
-}: {
-  title: string;
-  children: ReactNode;
-  footer?: ReactNode;
-  width?: number;
-  markSize?: number;
-  top?: number;
-}) {
-  return (
-    <main
-      className="flex min-h-svh flex-col items-center bg-background px-4 pb-16"
-      // The boards place the icon 176px down a 900px window; shorter windows scale it.
-      style={{ paddingTop: `clamp(32px, ${((top / 900) * 100).toFixed(1)}vh, ${top}px)` }}
-    >
-      <div className="flex w-full flex-col items-center" style={{ maxWidth: width }}>
-        <OtterMark size={markSize} title="Otterflo" />
-        <h1 className={cn("pb-7 text-[22px] leading-7 font-semibold tracking-[-0.015em]", markSize >= 40 ? "pt-5" : "pt-[18px]")}>
-          {title}
-        </h1>
-        {children}
-        {footer ? <div className="pt-5 text-xs text-muted-foreground">{footer}</div> : null}
-      </div>
-    </main>
-  );
-}
-
-/** The card under the heading: radius 12 with a 10% ink line, no shadow. */
+/** What a sign-in page's sheet is made of (./guest-frame.tsx is the page around it): the page's title, and its fields one under the other. */
 export function AuthCard({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <div className={cn("flex w-full flex-col gap-3.5 rounded-xl border border-foreground/10 bg-background p-5", className)}>
+    <div className={cn(SHEET, SHEET_PADDING, "gap-[18px]", className)}>
+      <SheetHead />
       {children}
     </div>
   );

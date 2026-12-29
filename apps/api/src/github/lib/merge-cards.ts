@@ -25,8 +25,8 @@ export interface MergeCardPull {
   fromFork: boolean;
 }
 
-/** Whether a pull request's head is in another repo than its base: a fork's (a deleted fork's head repo is gone). */
-export function fromFork(pull: Pick<PullState, 'headRepo' | 'baseRepo'>): boolean {
+/** Whether a pull request's head is in another repo than its base: a fork's (a deleted fork's head repo is gone). Anyone can give a branch there any name. */
+export function fromFork(pull: Partial<Pick<PullState, 'headRepo' | 'baseRepo'>>): boolean {
   return !pull.headRepo || !pull.baseRepo || pull.headRepo.toLowerCase() !== pull.baseRepo.toLowerCase();
 }
 

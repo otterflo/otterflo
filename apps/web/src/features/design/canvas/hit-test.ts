@@ -4,6 +4,7 @@
  * - A click picks the artboard's direct child under the pointer, or the artboard itself.
  * - Once something is selected, a click inside its parent picks among its siblings at that
  *   depth, so after double-clicking into a frame, clicks stay at that level.
+ * - An artboard that is picked is dragged from anywhere on it, but a click still picks the layer there.
  * - A double-click goes one level deeper than the selection (into a frame, or into text to edit it).
  * - ⌘-click (Ctrl elsewhere) picks the deepest layer.
  *
@@ -30,6 +31,11 @@ export function pickTarget(chain: readonly string[], selected: readonly string[]
   }
   if (best !== null) return chain[best]!;
   return chain[Math.min(1, chain.length - 1)]!;
+}
+
+/** What a press that didn't become a drag picks, and a right click: the artboard being picked doesn't stand in the way. */
+export function pickThrough(chain: readonly string[], selected: readonly string[], parentOf: ParentOf, deep = false): string | null {
+  return pickTarget(chain, selected.filter((oid) => oid !== chain[0]), parentOf, deep);
 }
 
 /** A double-click: one level below the selected layer under the pointer, else what a click picks. */

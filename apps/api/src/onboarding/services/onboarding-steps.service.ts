@@ -58,8 +58,8 @@ export class OnboardingStepsService {
   }
 
   /**
-   * Creates the chosen teams through the teams code, with their starter folders and files, as the
-   * caller. A team whose name exists already is kept as it is, so a retry is safe.
+   * Creates the chosen teams through the teams code, with their starter folders and files, as
+   * Otterflo for the caller. A team whose name exists already is kept as it is, so a retry is safe.
    */
   async confirmTeams(actor: Actor, workspaceId: string, input: ConfirmTeamsDto): Promise<ConfirmedTeamsDto> {
     const record = await this.onboarding.record(actor, workspaceId, { open: true });
@@ -86,7 +86,7 @@ export class OnboardingStepsService {
     }
     if (made.some(({ starters }) => starters.length)) {
       await this.files.guard(async () => {
-        const files = await this.files.as(actor, workspaceId);
+        const files = await this.files.asOtterflo(actor, workspaceId);
         for (const { team, starters } of made) {
           for (const starter of starters) {
             if (starter.endsWith('/')) await files.folder(`/${team.name}/${starter.slice(0, -1)}`);
@@ -95,8 +95,8 @@ export class OnboardingStepsService {
         }
       });
     }
-    record.choices = { ...record.choices, teams: [...new Set([...(record.choices.teams ?? []), ...confirmed.filter((team) => !team.isGeneral).map((team) => team.id)])] };
-    const saved = await this.onboarding.settle(record, 'teams', 'done');
+    const ids = confirmed.filter((team) => !team.isGeneral).map((team) => team.id);
+    const saved = await this.onboarding.settle(record, 'teams', 'done', ({ teams }) => ({ teams: [...new Set([...(teams ?? []), ...ids])] }));
     return { teams: confirmed, onboarding: await this.onboarding.view(saved) };
   }
 
@@ -140,8 +140,7 @@ export class OnboardingStepsService {
       connection: input.connection,
       ...(input.schemas ? { schemas: input.schemas } : {}),
     });
-    record.choices = { ...record.choices, sourceId: created.id };
-    await this.onboarding.save(record);
+    await this.onboarding.write(record, ({ choices }) => ({ choices: { ...choices, sourceId: created.id } }));
     // No runner answering keeps the source, untested: the screen offers to test it again.
     const tested = await this.sources.test(actor, created.id).catch((error: unknown) => {
       if (error instanceof AppError && error.code === 'unavailable') return null;
@@ -199,8 +198,7 @@ export class OnboardingStepsService {
     const unknown = [...overrides.keys()].find((key) => !known.has(key));
     if (unknown) throw invalid(`The last introspection found no column ${unknown.split('\u0000').join('.')}. Test the connection first.`);
     const rules = columns.length ? await this.sources.patchRules(actor, sourceId, { columns }) : current;
-    record.choices = { ...record.choices, sourceId };
-    await this.onboarding.save(record);
+    await this.onboarding.write(record, ({ choices }) => ({ choices: { ...choices, sourceId } }));
     return rules;
   }
 
@@ -211,8 +209,7 @@ export class OnboardingStepsService {
     const team = teamId ? teams.find((candidate) => candidate.id === teamId) : teams.find((candidate) => candidate.isGeneral);
     if (!team) throw invalid('That team folder is not in this workspace.');
     const folder = await this.files.guard(async () => (await this.files.as(actor, workspaceId)).folder(`/${team.name}/${UPLOADS_FOLDER}`));
-    record.choices = { ...record.choices, uploads: { id: folder.id, path: folder.path } };
-    await this.onboarding.save(record);
+    await this.onboarding.write(record, ({ choices }) => ({ choices: { ...choices, uploads: { id: folder.id, path: folder.path } } }));
     return { folder: { id: folder.id, path: folder.path } };
   }
 

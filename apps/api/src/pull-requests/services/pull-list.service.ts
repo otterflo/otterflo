@@ -41,7 +41,6 @@ import {
 } from '../lib/pull-list.js';
 import { errorLines, fieldError, lookupVariables, markBlanks, REPO_PULL_REQUEST_COUNTS, REPO_PULL_REQUESTS, rowsMissing } from '../lib/pull-list-operation.js';
 import {
-  installationSettingsUrl,
   type ListTrouble,
   listTrouble,
   permissionsText,
@@ -50,6 +49,7 @@ import {
   troubleHoldMs,
   troubleText,
   troubleUrl,
+  troubleWhere,
   type TroubleWhere,
 } from '../lib/pull-list-trouble.js';
 
@@ -338,16 +338,11 @@ export class PullListService {
     const calls = callsOf(this.provider);
     if (!calls) throw unavailable(`The ${this.provider.id} GitHub provider can't list pull requests yet.`);
     const account = await this.accounts.linkOf(actor.userId);
-    const owner = installation!.accountLogin || mount.repo.split('/')[0]!;
     return {
       mount,
       link: linkOf(installation!),
       calls,
-      where: {
-        repo: mount.repo,
-        owner,
-        settingsUrl: installation!.accountLogin ? installationSettingsUrl(this.env.GITHUB_URL ?? 'https://github.com', installation!) : null,
-      },
+      where: troubleWhere(this.env.GITHUB_URL ?? 'https://github.com', mount.repo, installation),
       login: account?.login ?? null,
       needsReconnect: !!account && account.status !== 'active',
       appSlug: appSlugOf(this.provider.id, this.env.GITHUB_APP_SLUG),

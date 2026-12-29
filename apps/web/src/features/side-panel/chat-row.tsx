@@ -1,122 +1,164 @@
-import { useState } from "react";
+import { useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from "react";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@otterflo/ui/components/context-menu";
-import { TREE_ROW_HEIGHT } from "@otterflo/ui/components/tree";
-import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
-import { IconBadge, PinBadgeGlyph } from "@otterflo/ui/components/icon-badge";
-import { HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
-import type { ChatAction } from "@/features/chats/chat-actions";
-import { ChatMenuItems, ChatRowMenu } from "@/features/chats/chat-menu";
-import { shortTimeAgo } from "@/features/chats/format";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { PanelItem } from "@otterflo/ui/components/panel-item";
+import { RowButton } from "@otterflo/ui/components/panel-row";
+import { TreeRowInput } from "@otterflo/ui/components/tree";
+import { Edit02Icon, HugeiconsIcon, Link01Icon } from "@otterflo/ui/lib/icons";
+import { renameChange } from "@/features/chats/api";
+import { chatName, type ChatAction } from "@/features/chats/chat-actions";
+import { ChatMenuItems } from "@/features/chats/chat-menu";
+import { opensHere } from "@/features/chats/item-cards/item-links";
 import type { Chat } from "@/lib/api/types";
+import { composing } from "@/lib/composing";
 
 /**
- * A chat in the side panel's Chats section, as in the Chats side panel: the halftone sea while an agent works, and
- * still while it waits for someone, with "Waiting" in amber. With `onAction`, the chat's menu is on
- * a … button that shows on hover, and on a right click.
+ * A plain click opens the chat here. Any other is the browser's, which opens a tab of its own. The Otterflo
+ * app has no tabs, so there it opens behind the chat on screen.
+ */
+export function clickChat(event: MouseEvent<HTMLAnchorElement>, onOpen: () => void, onOpenBehind?: () => void): void {
+  const open = opensHere(event) ? onOpen : onOpenBehind;
+  if (!open) return;
+  event.preventDefault();
+  open();
+}
+
+type Drawn = Pick<ComponentProps<typeof PanelItem>, "face" | "time" | "working" | "unread" | "pinned" | "line" | "endIcon" | "className">;
+
+/**
+ * A chat in a side panel: a link with its title and the time, and under them what it is about and how
+ * it stands. Its menu is on ··· and on a right click. ./chat-rows.tsx finds out what it says; this only
+ * draws it, so a gallery and a test can say anything.
  */
 export function ChatRow({
   chat,
-  selected,
+  href,
+  selected = false,
+  tip,
   onOpen,
   onOpenBehind,
-  onKeep,
   onAction,
-  meta,
-  unread = false,
-  title,
-}: {
+  onCopyLink,
+  onRename,
+  ...drawn
+}: Drawn & {
   chat: Chat;
-  selected: boolean;
+  /** Where a new browser tab goes. Without one the row is a button. */
+  href?: string;
+  selected?: boolean;
+  /** The row's tooltip while its title isn't cut: "Weekly report · shared by Sam Taylor". */
+  tip?: string;
   onOpen: () => void;
-  /** ⌘-click or a middle click: open it in a chat tab behind the one in view. */
+  /** What a ⌘-click or a middle click does in the Otterflo app. Left out in a browser. */
   onOpenBehind?: () => void;
-  /** Double click: its tab sticks (no longer the preview). */
-  onKeep?: () => void;
+  /** Pin, archive and delete. Without it the row has no menu. */
   onAction?: (action: ChatAction, chat: Chat) => void;
-  /** In place of the time: a lead that stays says its state ("Waiting on 2 of 5"; features/swarms). */
-  meta?: string | null;
-  /** Something new since the person last read it in its tab: a small dot before the time. */
-  unread?: boolean;
-  /** The row's tooltip, past its title: "Shared by Sam Taylor". */
-  title?: string;
+  onCopyLink?: () => void;
+  /** Saves another title (null: back to "New chat"), for who may give one. */
+  onRename?: (title: string | null) => Promise<void>;
 }) {
-  const run = chat.activeRun;
-  const waiting = run?.status === "waiting_approval";
-  const [menuOpen, setMenuOpen] = useState(false);
-  const row = (
+  const [renaming, setRenaming] = useState(false);
+  // The new title while it is saved, so the old one doesn't come back for a moment.
+  const [saving, setSaving] = useState<{ title: string | null } | null>(null);
+  // Closing the menu would give the focus back to what opened it. The field needs it.
+  const toField = useRef(false);
+  const row = useRef<HTMLDivElement>(null);
+  const name = chatName(saving ?? chat);
+
+  const startRenaming = () => {
+    toField.current = true;
+    setRenaming(true);
+  };
+  const stopRenaming = (typed: string | null, byKey: boolean) => {
+    toField.current = false;
+    setRenaming(false);
+    if (byKey) requestAnimationFrame(() => row.current?.querySelector<HTMLElement>("[data-slot=row-control]")?.focus());
+    const change = typed === null ? null : renameChange(chat.title, typed);
+    if (!change || !onRename) return;
+    setSaving(change);
+    void onRename(change.title).finally(() => setSaving(null));
+  };
+
+  const items = onAction ? (
     <>
-      <button
-        type="button"
-        onClick={(event) => {
-          if (onOpenBehind && (event.metaKey || event.ctrlKey)) onOpenBehind();
-          else onOpen();
-        }}
-        onDoubleClick={onKeep}
-        onAuxClick={(event) => {
-          if (event.button !== 1 || !onOpenBehind) return;
-          event.preventDefault();
-          onOpenBehind();
-        }}
-        aria-current={selected ? "true" : undefined}
-        title={title}
-        className={cn(
-          TREE_ROW_HEIGHT,
-          "flex w-full min-w-0 items-center gap-1.5 rounded-sm pr-1.5 pl-[26px] text-left text-sm text-sidebar-foreground outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
-          // The pin badge's ring takes the row's color as it changes.
-          "[--icon-badge-ring:var(--sidebar)] hover:[--icon-badge-ring:var(--sidebar-accent)] focus-visible:[--icon-badge-ring:var(--sidebar-accent)]",
-          // Selected keeps its weight (docs/design.md, "Type"): the tint and color say it.
-          selected &&
-            "bg-tint text-selected-foreground [--icon-badge-ring:var(--tint)] hover:bg-tint hover:[--icon-badge-ring:var(--tint)] focus-visible:bg-tint-hover focus-visible:[--icon-badge-ring:var(--tint-hover)]",
-        )}
-      >
-        {run ? (
-          <HalftoneSea
-            state={run.status === "queued" ? "done" : "working"}
-            size="glyph"
-            label={waiting ? "An agent is waiting for you" : run.status === "queued" ? "Queued" : "An agent is working"}
-          />
-        ) : chat.pinned ? (
-          // Pinned: a small pin on the chat icon's corner.
-          <IconBadge label="Pinned" badge={<PinBadgeGlyph className={cn("text-muted-foreground", selected && "dark:text-foreground")} />}>
-            <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          </IconBadge>
-        ) : (
-          <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        )}
-        <span className="min-w-0 flex-1 truncate">{chat.title ?? "New chat"}</span>
-        {unread ? <span role="img" aria-label="New in this chat" className="size-1.5 shrink-0 rounded-full bg-primary" /> : null}
-        <span
-          className={cn(
-            "shrink-0 text-xs tabular-nums",
-            waiting ? "font-medium text-warning" : run ? "text-tint-foreground" : "text-muted-foreground",
-            // The … button sits where the time is: the time steps aside while it shows.
-            onAction && "group-hover/chat-row:invisible group-focus-within/chat-row:invisible",
-            onAction && menuOpen && "invisible",
-          )}
-        >
-          {meta ?? (waiting ? "Waiting" : run ? "now" : shortTimeAgo(chat.updatedAt))}
-        </span>
-      </button>
-      {onAction ? (
-        <ChatRowMenu
-          chat={chat}
-          onAction={onAction}
-          onOpenChange={setMenuOpen}
-          className="absolute top-1/2 right-1 -translate-y-1/2 opacity-0 group-hover/chat-row:opacity-100 group-focus-within/chat-row:opacity-100 aria-expanded:opacity-100"
-        />
+      {onRename ? (
+        <DropdownMenuItem onClick={startRenaming}>
+          <HugeiconsIcon icon={Edit02Icon} strokeWidth={1.5} />
+          Rename
+        </DropdownMenuItem>
       ) : null}
+      {onCopyLink ? (
+        <DropdownMenuItem onClick={onCopyLink}>
+          <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
+          Copy link
+        </DropdownMenuItem>
+      ) : null}
+      {onRename || onCopyLink ? <DropdownMenuSeparator /> : null}
+      <ChatMenuItems chat={chat} onAction={onAction} />
     </>
+  ) : null;
+  const finalFocus = () => !toField.current;
+  const click = (event: MouseEvent<HTMLAnchorElement>) => clickChat(event, onOpen, onOpenBehind);
+
+  const item = (
+    <PanelItem
+      ref={row}
+      title={name}
+      pinned={chat.pinned}
+      selected={selected}
+      render={href ? <a href={href} onClick={click} onAuxClick={(event) => event.button === 1 && click(event)} /> : undefined}
+      onClick={href ? undefined : onOpen}
+      field={renaming ? <ChatNameField title={chat.title} onDone={stopRenaming} /> : undefined}
+      menu={
+        items && !renaming ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<RowButton label={`More for ${name}`} />} />
+            <DropdownMenuContent align="start" side="right" className="w-44" finalFocus={finalFocus}>
+              {items}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : undefined
+      }
+      {...drawn}
+    />
   );
-  if (!onAction) return <li>{row}</li>;
+  if (!items) return <li title={tip}>{item}</li>;
   return (
-    <ContextMenu>
-      <ContextMenuTrigger className="group/chat-row relative" render={<li />}>
-        {row}
-      </ContextMenuTrigger>
-      <ContextMenuContent className="w-44">
-        <ChatMenuItems chat={chat} onAction={onAction} />
-      </ContextMenuContent>
-    </ContextMenu>
+    <li title={tip}>
+      <ContextMenu>
+        <ContextMenuTrigger render={item} />
+        <ContextMenuContent className="w-44" finalFocus={finalFocus}>
+          {items}
+        </ContextMenuContent>
+      </ContextMenu>
+    </li>
+  );
+}
+
+/** The title as a field: ↵ and a click elsewhere save, Esc keeps the old one. */
+export function ChatNameField({ title, onDone }: { title: string | null; onDone: (typed: string | null, byKey: boolean) => void }): ReactNode {
+  const done = useRef(false);
+  const finish = (typed: string | null, byKey: boolean) => {
+    // ↵ or Esc settled it. The field losing the focus as it goes changes nothing.
+    if (done.current) return;
+    done.current = true;
+    onDone(typed, byKey);
+  };
+  return (
+    <TreeRowInput
+      aria-label="Chat name"
+      autoFocus
+      defaultValue={title ?? ""}
+      placeholder="New chat"
+      maxLength={200}
+      onFocus={(event) => event.currentTarget.select()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (composing(event.nativeEvent) || (event.key !== "Enter" && event.key !== "Escape")) return;
+        event.preventDefault();
+        finish(event.key === "Enter" ? event.currentTarget.value : null, true);
+      }}
+      onBlur={(event) => finish(event.currentTarget.value, false)}
+    />
   );
 }

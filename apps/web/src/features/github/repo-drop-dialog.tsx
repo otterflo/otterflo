@@ -1,19 +1,19 @@
 import { useState, useSyncExternalStore } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
+import { RadioCard, RadioCardIndicator, RadioGroup } from "@otterflo/ui/components/radio-group";
 import { toast } from "@otterflo/ui/components/sonner";
-import { ArrowRight01Icon, GitBranchIcon, GitPullRequestIcon, HistoryIcon, HugeiconsIcon, Tick02Icon, Upload04Icon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { Tag } from "@otterflo/ui/components/tag";
+import { ArrowRight01Icon, CheckmarkSquare02Icon, GitBranchIcon, GitPullRequestIcon, HistoryIcon, HugeiconsIcon, Tick02Icon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useOpenItem } from "@/shell/use-open-item";
 import { tasksApi } from "@/features/tasks/api";
-import { RepoFolderIcon } from "./github-bits";
 import type { RepoMount } from "./types";
 
 /*
- * A document dropped on a repo folder (W114c). Git owns what is inside one, so nothing uploads
- * until the person picks: beside the repo (the approved default) or into the repo, which goes
- * through a task's branch, a push (Allowed by default: contracts/github.md, "The push rule"), and
- * a pull request.
+ * A document dropped on a repo folder. Git owns what is inside one, so nothing uploads
+ * until the person picks: beside the repo, which is picked already, or into the repo, which goes
+ * through a task: an agent adds it on the task's branch, and a pull request brings it in.
  */
 
 export interface RepoDrop {
@@ -25,8 +25,6 @@ export interface RepoDrop {
   besideName: string;
   /** "Q4 roadmap.md", or "3 files". */
   label: string;
-  /** Where the drop happened, for the card's place: next to the row. */
-  at: { x: number; y: number } | null;
   /** Puts the files (or the dragged file) beside the repo; false when that failed. */
   putBeside: () => Promise<boolean>;
 }
@@ -72,11 +70,7 @@ export function RepoDropHost() {
   return (
     <Dialog open={drop !== null} onOpenChange={(open) => !open && set(null)}>
       {drop ? (
-        <DialogContent
-          showCloseButton={false}
-          className={cn("gap-0 p-0 sm:max-w-[440px]", drop.at && "translate-x-0 translate-y-0")}
-          style={drop.at ? { left: drop.at.x, top: drop.at.y } : undefined}
-        >
+        <DialogContent>
           <RepoDropForm key={`${drop.mount.id}:${drop.label}`} drop={drop} onDone={() => set(null)} />
         </DialogContent>
       ) : null}
@@ -111,96 +105,73 @@ export function RepoDropForm({ drop, onDone }: { drop: RepoDrop; onDone: () => v
     }
   };
   return (
-    <form
-      className="flex flex-col gap-3 p-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void go();
-      }}
-    >
-      <div className="flex flex-col gap-1">
-        <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-          <RepoFolderIcon className="size-4.5 text-tint-foreground" />
-          {drop.folderName} is a code repo
-        </DialogTitle>
-        <DialogDescription className="text-sm text-muted-foreground">Git keeps everything inside it. Where should {drop.label} go?</DialogDescription>
-      </div>
-      <div role="radiogroup" aria-label={`Where ${drop.label} goes`} className="flex flex-col gap-2">
-        <Choice
-          checked={choice === "beside"}
-          onCheck={() => setChoice("beside")}
-          title={`Put it beside the repo, in ${drop.besideName}`}
-          chips={[
-            { icon: HistoryIcon, label: "Versions and Rewind" },
-            { icon: Tick02Icon, label: "Saved right away" },
-          ]}
-        />
-        <Choice
-          checked={choice === "repo"}
-          onCheck={() => setChoice("repo")}
-          title="Add it to the repo"
-          chips={[
-            { icon: GitBranchIcon, label: "New branch" },
-            { icon: Upload04Icon, label: "Your OK to push" },
-            { icon: GitPullRequestIcon, label: "Pull request" },
-          ]}
-          arrows
-        />
-      </div>
-      <div className="flex items-center justify-end gap-2 pt-1">
-        <DialogClose render={<Button variant="outline" type="button" shortcut="escape" />}>Cancel</DialogClose>
-        <Button type="submit" shortcut="enter" loading={busy}>
+    <>
+      <DialogHeader>
+        <DialogTitle className="wrap-anywhere">{drop.folderName} is a code repo</DialogTitle>
+        <DialogDescription className="wrap-anywhere">Git keeps everything inside it. Where should {drop.label} go?</DialogDescription>
+      </DialogHeader>
+      <form
+        id={FORM}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void go();
+        }}
+      >
+        <RadioGroup value={choice} onValueChange={(value) => setChoice(value === "repo" ? "repo" : "beside")} aria-label={`Where ${drop.label} goes`} className="gap-2">
+          <Choice
+            value="beside"
+            checked={choice === "beside"}
+            title={`Put it beside the repo, in ${drop.besideName}`}
+            tags={[
+              { icon: HistoryIcon, label: "Versions" },
+              { icon: Tick02Icon, label: "Saved right away" },
+            ]}
+          />
+          <Choice
+            value="repo"
+            checked={choice === "repo"}
+            title="Add it to the repo"
+            tags={[
+              { icon: CheckmarkSquare02Icon, label: "New task" },
+              { icon: GitBranchIcon, label: "New branch" },
+              { icon: GitPullRequestIcon, label: "Pull request" },
+            ]}
+            inOrder
+          />
+        </RadioGroup>
+      </form>
+      <DialogFooter>
+        <DialogClose render={<Button variant="outline" shortcut="escape" />}>Cancel</DialogClose>
+        <Button type="submit" form={FORM} shortcut="enter" loading={busy}>
           {choice === "beside" ? `Put in ${drop.besideName}` : "Add to the repo"}
         </Button>
-      </div>
-    </form>
+      </DialogFooter>
+    </>
   );
 }
 
-function Choice({
-  checked,
-  onCheck,
-  title,
-  chips,
-  arrows = false,
-}: {
-  checked: boolean;
-  onCheck: () => void;
-  title: string;
-  chips: Array<{ icon: IconSvgElement; label: string }>;
-  arrows?: boolean;
-}) {
+const FORM = "repo-drop";
+
+/** One of the two places, with what it means there: what a file has, or the steps to it in their order. */
+function Choice({ value, checked, title, tags, inOrder = false }: { value: RepoDropChoice; checked: boolean; title: string; tags: ReadonlyArray<{ icon: IconSvgElement; label: string }>; inOrder?: boolean }) {
   return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={checked}
-      onClick={onCheck}
-      className={cn(
-        "flex items-start gap-2.5 rounded-lg border px-3.5 py-3 text-left outline-none focus-visible:border-border-focus",
-        checked ? "border-primary bg-tint ring-1 ring-primary" : "border-border hover:bg-accent",
-      )}
-    >
-      <span
-        aria-hidden
-        className={cn("mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border", checked ? "border-primary" : "border-muted-foreground")}
-      >
-        {checked ? <span className="size-2 rounded-full bg-primary" /> : null}
+    <RadioCard value={value} className={cn("flex-row items-start gap-2.5 rounded-[10px] px-3.5 py-3", checked && "bg-primary/8 hover:bg-primary/14 focus-visible:bg-primary/14")}>
+      <span aria-hidden className={cn("mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border", checked ? "border-primary bg-primary" : "border-border-focus bg-field")}>
+        <RadioCardIndicator className="size-1.5 rounded-full bg-primary-foreground" />
       </span>
       <span className="flex min-w-0 flex-col gap-2">
-        <span className="text-sm font-medium text-foreground">{title}</span>
+        <span className="text-sm font-medium wrap-anywhere text-foreground">{title}</span>
         <span className="flex flex-wrap items-center gap-1">
-          {chips.map((chip, index) => (
-            <span key={chip.label} className="flex items-center gap-1">
-              {arrows && index > 0 ? <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-2.5 text-muted-foreground" /> : null}
-              <span className="flex h-5 items-center gap-1 rounded-sm border border-border bg-background px-1.5 text-[11px] whitespace-nowrap text-foreground">
-                <HugeiconsIcon icon={chip.icon} strokeWidth={1.75} aria-hidden className="size-3 text-muted-foreground" />
-                {chip.label}
-              </span>
+          {tags.map((tag, index) => (
+            <span key={tag.label} className="flex items-center gap-1">
+              {inOrder && index > 0 ? <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3 text-muted-foreground" /> : null}
+              <Tag tone="gray" icon={tag.icon}>
+                {tag.label}
+              </Tag>
             </span>
           ))}
         </span>
       </span>
-    </button>
+    </RadioCard>
   );
 }

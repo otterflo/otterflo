@@ -1,69 +1,63 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
-import { PRESETS, TEMPLATES, type BrandKit, type Preset, type Template } from "@otterflo/design";
+import { PRESETS, TEMPLATES, type BrandKit, type Preset } from "@otterflo/design";
 import { Button } from "@otterflo/ui/components/button";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
-import { Dialog, DialogContent, DialogTitle } from "@otterflo/ui/components/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "@otterflo/ui/components/dropdown-menu";
+import { ChoiceButton } from "@otterflo/ui/components/choice-button";
+import { ColorIcon } from "@otterflo/ui/components/color-icon";
+import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
+import { Face } from "@otterflo/ui/components/face";
+import { Input } from "@otterflo/ui/components/input";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { initials } from "@otterflo/ui/lib/tasks";
+import { Tag } from "@otterflo/ui/components/tag";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
-import {
-  Add01Icon,
-  ArrowDown01Icon,
-  ArrowRight01Icon,
-  Cancel01Icon,
-  HugeiconsIcon,
-  KanbanIcon,
-  Message01Icon,
-  Tick02Icon,
-} from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
+import { ArrowRight01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { taskStatusLabels } from "@otterflo/ui/lib/tasks";
-import { agentDisplayName, AgentLogo, type AgentEntry } from "@/lib/agents";
-import { membersQuery } from "@/lib/api/queries";
-import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { isApiError } from "@/lib/http/errors";
-import { useOpenItem } from "@/shell/use-open-item";
-import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { childrenOf, getNode, nodeAtPath, pathOf, type TreeState } from "@/lib/tree/tree-state";
-import { chatAgents } from "@/features/chats/picker";
+import { cn } from "@otterflo/ui/lib/utils";
 import { postChatMessage } from "@/features/chats/send";
 import { useRunsStore } from "@/features/chats/use-runs";
-import { FileIcon } from "@/features/files/file-icon";
 import { useFilesState } from "@/features/files/files-store";
 import { targetFolderId } from "@/features/files/tree-ops";
 import { useFileActions } from "@/features/files/use-file-actions";
 import { useCanWrite, useTeamsByRoot } from "@/features/files/use-teams";
+import { PersonMenu } from "@/features/people/person-menu";
 import { errorMessage, tasksApi } from "@/features/tasks/api";
-import { budgetChoices, budgetKey, initialPickerState, pickerAgents, startRunInput, type PickerContext } from "@/features/tasks/picker-state";
-import { pickerQueries, useCreateTask } from "@/features/tasks/queries";
+import { initialPickerState, startRunInput } from "@/features/tasks/picker-state";
+import { useCreateTask } from "@/features/tasks/queries";
+import { TasksIcon } from "@/features/tasks/work-icons";
+import { agentDisplayName } from "@/lib/agents";
+import { membersQuery } from "@/lib/api/queries";
+import type { Team } from "@/lib/api/types";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { isApiError } from "@/lib/http/errors";
+import { workspaceRelativePath } from "@/lib/links";
+import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
+import { childrenOf, getNode, nodeAtPath, pathOf, type TreeState } from "@/lib/tree/tree-state";
+import { useOpenItem } from "@/shell/use-open-item";
+import { whyAgentsCant } from "../agents-can";
 import { nearestKitPath, TOKENS_FILE } from "../brand-kit/kit-folder";
 import { useBrandKit } from "../brand-kit/kit-data";
 import { KitMark } from "../brand-kit/kit-mark";
+import { useWritableTeams } from "../designs/to-team";
+import { isKindId, type DesignKindId } from "../kinds/registry";
 import { createDesign } from "./api";
+import { FillChoice, useFillAgents } from "./fill-choice";
+import { KindChoice, KindStarter } from "./kind-choice";
 import { designName, designNameProblem, suggestedDesignName } from "./names";
-import { fillInstruction, folderTrail, requestStatus, requestTaskInput, requestTitle, suggestedSources, type SourceFile } from "./request";
+import { PlaceChoice } from "./place-choice";
+import { placesForNew, useNewDesignStart } from "./places";
+import { fillInstruction, requestStatus, requestTaskInput, requestTitle, suggestedSources, type SourceFile } from "./request";
 import { closeNewDesign, NEW_DESIGN_SHORTCUT, openNewDesign, useNewDesign, type NewDesignKind } from "./store";
-import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
-import { designKind, isKindId, KIND_IDS, kindBasics, type DesignKindId } from "../kinds/registry";
 import { TemplateCard } from "./template-card";
 
 /*
- * The New design dialog (W111): pick a template (drawn in the brand kit's colors), name the
- * design, and optionally track it as a design request in the folder's team Work, with a
- * reviewer, and have an agent fill it from files. Create (⌘↵) makes the design and opens it.
+ * The New design window: where the design goes, a template (drawn in the colors of the kit it gets there)
+ * and its name. In a team folder it can be tracked as a design request in the team's tasks, with a
+ * reviewer, and an agent can fill it from files. Create (⌘↵) makes the design and opens it.
  */
 
-/** Mounted once by the Files side panel: the dialog, and ⌥⌘D for the selected folder. */
+/** The window, and ⌥⌘D for it. */
 export function NewDesignHost() {
   // Several screens keep a host (Home's and Design's side panels, the Designs page): the first one mounted draws the dialog.
   return useFirstHost() ? <NewDesignDialogHost /> : null;
@@ -98,35 +92,31 @@ function NewDesignDialogHost() {
   const state = useTreeState();
   const files = useFilesState(workspace.id);
   const { folderId, kind } = useNewDesign();
+  const start = useNewDesignStart();
+  const onDesigns = useRouterState({ select: (router) => /^\/design(\/|$)/.test(workspaceRelativePath(router.location.pathname)) });
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || !matchesShortcut(event, NEW_DESIGN_SHORTCUT)) return;
-      const folder = targetFolderId(state, files.selectedId ?? files.tabs.active) ?? null;
+      // In the folder picked in the tree, where there is a tree.
+      const folder = (onDesigns ? null : targetFolderId(state, files.selectedId ?? files.tabs.active)) ?? start;
       if (!folder) return;
       event.preventDefault();
       openNewDesign(folder);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [state, files.selectedId, files.tabs.active]);
+  }, [state, files.selectedId, files.tabs.active, onDesigns, start]);
 
   const folder = folderId ? getNode(state, folderId) : undefined;
   return (
     <Dialog open={Boolean(folder)} onOpenChange={(open) => !open && closeNewDesign()}>
-      {folder ? <NewDesignDialog key={folder.id} folderId={folder.id} initialKind={kind} /> : null}
+      {folder ? <NewDesignDialog key={folder.id} openedFor={folder.id} initialKind={kind} /> : null}
     </Dialog>
   );
 }
 
 const PRESET_LIST: readonly Preset[] = Object.values(PRESETS);
-
-interface AgentChoice {
-  id: string;
-  name: string;
-  entry: AgentEntry;
-  kind: "runner" | "assistant";
-}
 
 /** The files in a folder that a design can be filled from: files, not designs. */
 function folderFiles(state: TreeState, folderId: string): Array<SourceFile & { updatedAt: string }> {
@@ -135,12 +125,10 @@ function folderFiles(state: TreeState, folderId: string): Array<SourceFile & { u
     .map((node) => ({ nodeId: node.id, name: node.name, path: pathOf(state, node.id) ?? node.path, updatedAt: node.updatedAt }));
 }
 
-/** A CAD model's or a PCB's files before its package says (the Code view's tabs, once registered). */
-const KIND_FILES: Record<DesignKindId, string[]> = { cad: ["model.js", "params.json"], pcb: ["circuit.js", "layout.json"] };
 /** The name a new CAD model or PCB suggests. */
 const KIND_NAMES: Record<DesignKindId, string> = { cad: "Untitled model", pcb: "Untitled board" };
 
-function NewDesignDialog({ folderId, initialKind = "ui" }: { folderId: string; initialKind?: NewDesignKind }) {
+function NewDesignDialog({ openedFor, initialKind = "ui" }: { openedFor: string; initialKind?: NewDesignKind }) {
   const { me, workspace } = useActiveWorkspace();
   const state = useTreeState();
   const session = useWorkspaceStorage();
@@ -153,89 +141,76 @@ function NewDesignDialog({ folderId, initialKind = "ui" }: { folderId: string; i
   const canWrite = useCanWrite();
   const createTask = useCreateTask(workspace.id);
 
+  // Where it goes. All the rest follows from it: the names that are taken, the kit, the team, and what an agent can do.
+  const teams = useWritableTeams();
+  const places = useMemo(() => placesForNew(state, openedFor, teams), [state, openedFor, teams]);
+  const [pickedPlace, setPickedPlace] = useState(openedFor);
+  const [placeOpen, setPlaceOpen] = useState(false);
+  const place = places.find(({ id }) => id === pickedPlace) ?? places[0]!;
+  const folderId = place.id;
   const folder = getNode(state, folderId)!;
   const folderPath = pathOf(state, folderId) ?? folder.path;
   const team = byRoot.get(folder.rootId) ?? null;
-  const writable = canWrite(folder.rootId);
-  // The kit the API gives the design: its project's or teamspace's, else the workspace's.
-  const kit = useBrandKit(nearestKitPath(folderPath, (kitPath) => nodeAtPath(state, `${kitPath}/${TOKENS_FILE}`)?.kind === "file"));
+  const writable = canWrite(folder.rootId, folder.id);
+  const whyNot = whyAgentsCant(state, folder.rootId);
+
+  // The kit the API gives the design: its project's or team folder's, else the workspace's.
+  const read = useBrandKit(nearestKitPath(folderPath, (kitPath) => nodeAtPath(state, `${kitPath}/${TOKENS_FILE}`)?.kind === "file"));
+  // The templates keep the last kit's colors until another folder's kit is read.
+  const lastKit = useRef<BrandKit | null>(null);
+  if (!read.loading) lastKit.current = read.kit;
+  const kit = lastKit.current;
 
   const taken = useMemo(() => new Set(childrenOf(state, folderId).map((node) => node.name.normalize("NFC").toLowerCase())), [state, folderId]);
   const isTaken = (name: string) => taken.has(name.normalize("NFC").toLowerCase());
 
   // What it makes (contracts/design.md, "Kinds"): a design of artboards, a CAD model or a PCB.
   const [kind, setKind] = useState<NewDesignKind>(initialKind);
-  const templates: readonly Template[] = TEMPLATES;
-  const [templateId, setTemplateId] = useState(templates[0]?.id ?? "blank");
-  const template = templates.find((candidate) => candidate.id === templateId) ?? templates[0];
-  const suggestion = (forKind: NewDesignKind, id: string) => suggestedDesignName(isKindId(forKind) ? KIND_NAMES[forKind] : id, isTaken);
-  const [typed, setTyped] = useState(() => suggestion(initialKind, templateId));
-  const [nameTouched, setNameTouched] = useState(false);
+  const [templateId, setTemplateId] = useState(TEMPLATES[0]?.id ?? "blank");
+  const template = TEMPLATES.find((candidate) => candidate.id === templateId) ?? TEMPLATES[0];
+  /** What the person typed. Until then the name is the one suggested for what is picked. */
+  const [typed, setTyped] = useState<string | null>(null);
+  const name = typed ?? suggestedDesignName(isKindId(kind) ? KIND_NAMES[kind] : templateId, isTaken);
   const [nameError, setNameError] = useState<string | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
 
-  function pickTemplate(id: string) {
-    setTemplateId(id);
-    if (!nameTouched) setTyped(suggestion(kind, id));
-    setNameError(null);
-  }
-
-  function pickKind(next: NewDesignKind) {
-    setKind(next);
-    if (!nameTouched) setTyped(suggestion(next, templateId));
-    setNameError(null);
-  }
-
-  // Design request: tracked in the folder's team Work, with a reviewer.
-  const [track, setTrack] = useState(Boolean(team));
+  // Design request: tracked in the team's tasks, with a reviewer.
+  const [track, setTrack] = useState(true);
+  const tracking = track && team !== null;
   const members = useQuery({ ...membersQuery(workspace.id), staleTime: 60_000 });
   const [reviewerId, setReviewerId] = useState<string>(me.user.id);
-  const reviewer = members.data?.find((member) => member.userId === reviewerId) ?? { userId: me.user.id, name: me.user.name };
+  const reviewer = members.data?.find((member) => member.userId === reviewerId) ?? { userId: me.user.id, name: me.user.name, image: me.user.image };
 
   // The agent that fills it, and from which files.
-  const queries = pickerQueries(workspace.id);
-  const agentsQuery = useQuery({ ...queries.agents, staleTime: 60_000 });
-  const settingsQuery = useQuery({ ...queries.settings, staleTime: 60_000 });
-  const providersQuery = useQuery({ ...queries.providers, staleTime: 60_000 });
-  const pickerContext = useMemo<PickerContext | null>(() => {
-    if (!agentsQuery.data || !settingsQuery.data) return null;
-    const { runners, assistants } = pickerAgents(agentsQuery.data, { defaultModel: settingsQuery.data.defaultModel, providers: providersQuery.data });
-    return {
-      agents: [...runners, ...assistants],
-      budgets: budgetChoices(settingsQuery.data.defaultBudget),
-      maxRunMode: settingsQuery.data.maxRunMode,
-      defaultAgent: settingsQuery.data.defaultAgent,
-      defaultBudgetKey: budgetKey(settingsQuery.data.defaultBudget),
-    };
-  }, [agentsQuery.data, settingsQuery.data, providersQuery.data]);
-  const agentChoices = useMemo<AgentChoice[]>(() => {
-    if (!pickerContext || !agentsQuery.data) return [];
-    const runnable = new Set(chatAgents(agentsQuery.data).map((agent) => agent.id));
-    return pickerContext.agents
-      .filter((agent) => agent.available)
-      .map((agent) => {
-        const entry = agentsQuery.data!.find((candidate) => candidate.id === agent.id)!;
-        return { id: agent.id, name: agent.name, entry, kind: agent.kind === "mcp" ? "assistant" : "runner" } as AgentChoice;
-      })
-      .filter((agent) => agent.entry && (agent.kind === "assistant" || runnable.has(agent.id)));
-  }, [pickerContext, agentsQuery.data]);
+  const fillAgents = useFillAgents(workspace.id);
   const [agentId, setAgentId] = useState<string | null>(null);
-  const defaultAgentId = pickerContext ? initialPickerState(pickerContext).agentId : null;
   // An assistant works through a task, so without one the choice falls back to an agent that runs.
-  const offered = track ? agentChoices : agentChoices.filter((agent) => agent.kind === "runner");
-  const agent = offered.find((choice) => choice.id === (agentId ?? defaultAgentId)) ?? offered[0] ?? null;
-
-  const candidates = useMemo(() => folderFiles(state, folderId), [state, folderId]);
-  const [sources, setSources] = useState<SourceFile[]>(() => suggestedSources(folderPath, folderFiles(state, folderId), files.tabs.active));
-  const [fill, setFill] = useState(sources.length > 0);
-  const filling = fill && agent !== null;
+  const offered = tracking ? fillAgents.agents : fillAgents.agents.filter((agent) => agent.kind === "runner");
+  const agent = offered.find((choice) => choice.id === (agentId ?? fillAgents.defaultId)) ?? offered[0] ?? null;
+  const suggest = (id: string) => suggestedSources(pathOf(state, id) ?? "", folderFiles(state, id), files.tabs.active);
+  const [sources, setSources] = useState<SourceFile[]>(() => suggest(folderId));
+  /** Whether the person said so. Until then an agent fills it when there is a file to fill it from. */
+  const [fill, setFill] = useState<boolean | null>(null);
+  const filling = !whyNot && agent !== null && (fill ?? sources.length > 0);
+  const others = folderFiles(state, folderId).filter((file) => !sources.some((source) => source.nodeId === file.nodeId));
 
   const [busy, setBusy] = useState(false);
   const status = requestStatus(filling ? { id: agent.id, kind: agent.kind } : null);
 
+  function pickPlace(id: string) {
+    setPickedPlace(id);
+    setSources(suggest(id));
+    setNameError(null);
+  }
+
+  function pickTemplate(id: string) {
+    setTemplateId(id);
+    setNameError(null);
+  }
+
   async function create() {
     if (busy || !template) return;
-    const problem = designNameProblem(typed, isTaken);
+    const problem = designNameProblem(name, isTaken);
     if (problem) {
       setNameError(problem);
       nameInput.current?.focus();
@@ -245,15 +220,15 @@ function NewDesignDialog({ folderId, initialKind = "ui" }: { folderId: string; i
       setNameError("You can read this folder, not change it.");
       return;
     }
-    const name = designName(typed);
+    const chosen = designName(name);
     setBusy(true);
     let created: Awaited<ReturnType<typeof createDesign>>;
     try {
-      created = await createDesign(workspace.id, isKindId(kind) ? { folder: folderPath, name, kind } : { folder: folderPath, name, template: template.id });
+      created = await createDesign(workspace.id, isKindId(kind) ? { folder: folderPath, name: chosen, kind } : { folder: folderPath, name: chosen, template: template.id });
     } catch (error) {
       setBusy(false);
       if (isApiError(error) && error.status === 409) {
-        setNameError(`Something named “${name}” is already here.`);
+        setNameError(`Something named “${chosen}” is already here.`);
         nameInput.current?.focus();
       } else {
         toast.error("Couldn't make the design", { description: errorMessage(error, "Try again.") });
@@ -270,20 +245,20 @@ function NewDesignDialog({ folderId, initialKind = "ui" }: { folderId: string; i
     }
 
     let chatId: string | null = null;
-    if (track && team) {
+    if (tracking) {
       try {
         const task = await createTask.mutateAsync(
           requestTaskInput({
             teamId: team.id,
-            designName: name,
+            designName: chosen,
             designPath: created.path,
             reviewerId: reviewer.userId,
             agent: filling ? { id: agent.id, kind: agent.kind } : null,
             sources: filling ? sources : [],
           }),
         );
-        if (filling && agent.kind === "runner" && task.id && pickerContext) {
-          const input = startRunInput(initialPickerState(pickerContext, { agentId: agent.id }), pickerContext);
+        if (filling && agent.kind === "runner" && task.id && fillAgents.context) {
+          const input = startRunInput(initialPickerState(fillAgents.context, { agentId: agent.id }), fillAgents.context);
           if (input) {
             await tasksApi.startRun(workspace.id, task.id, input).catch((error: unknown) => {
               toast.error(`${agent.name} couldn't start`, { description: `The design request ${task.id} is in ${team.name} tasks. ${errorMessage(error, "")}`.trim() });
@@ -312,45 +287,57 @@ function NewDesignDialog({ folderId, initialKind = "ui" }: { folderId: string; i
 
     setBusy(false);
     closeNewDesign();
-    // It opens where the dialog was opened (shell/open-item.ts): in its editor in Files, beside the
-    // chat of the agent filling it, or full width in Design; the agent shows on the canvas. Files
+    // It opens where the window was opened (shell/open-item.ts): in its editor in Files, beside the
+    // chat of the agent filling it, or full width in Designs; the agent shows on the canvas. Files
     // keeps it in a tab, selected.
     actions.show(created.nodeId);
-    opener.open({ kind: "design", design: { id: created.nodeId, name } }, { chat: chatId });
+    opener.open({ kind: "design", design: { id: created.nodeId, name: chosen } }, { chat: chatId });
   }
 
   function onGridKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : event.key === "ArrowDown" ? 3 : event.key === "ArrowUp" ? -3 : 0;
+    const cards = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-template]")];
+    const across = cards.filter((card) => card.offsetTop === cards[0]!.offsetTop).length;
+    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : event.key === "ArrowDown" ? across : event.key === "ArrowUp" ? -across : 0;
     if (!step) return;
     event.preventDefault();
-    const index = templates.findIndex((candidate) => candidate.id === templateId);
-    const next = templates[Math.min(templates.length - 1, Math.max(0, index + step))];
-    if (!next) return;
-    pickTemplate(next.id);
-    event.currentTarget.querySelector<HTMLElement>(`[data-template="${CSS.escape(next.id)}"]`)?.focus();
+    const index = TEMPLATES.findIndex((candidate) => candidate.id === templateId);
+    const next = Math.min(TEMPLATES.length - 1, Math.max(0, index + step));
+    pickTemplate(TEMPLATES[next]!.id);
+    cards[next]?.focus();
   }
 
-  const otherFiles = candidates.filter((file) => !sources.some((source) => source.nodeId === file.nodeId));
-
   return (
-    <DialogContent showCloseButton={false} className="w-[620px] gap-0 p-0 sm:max-w-[620px]" initialFocus={nameInput}>
-      <div className="flex items-center gap-2 px-4 pt-3.5 pb-2.5">
-        <DialogTitle className="text-[15px] leading-[22px]">New design</DialogTitle>
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">in {folderTrail(folderPath)}</span>
-        {kind === "ui" ? <KitChip kit={kit.kit} loading={kit.loading} /> : null}
-        <KindChoice kind={kind} onPick={pickKind} />
+    <DialogContent className="gap-4 sm:max-w-[636px]" initialFocus={nameInput}>
+      <DialogHeader>
+        <DialogTitle>New design</DialogTitle>
+      </DialogHeader>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+        <PlaceChoice places={places} place={place} onPick={pickPlace} open={placeOpen} onOpenChange={setPlaceOpen} />
+        {kind === "ui" && !read.loading ? (
+          <Tag tone="gray" icon={<KitMark className="size-3" />}>
+            {kit ? (kit.name ? `${kit.name} brand kit` : "Brand kit") : "No brand kit yet"}
+          </Tag>
+        ) : null}
+        <span className="flex-1" />
+        <KindChoice
+          kind={kind}
+          onPick={(next) => {
+            setKind(next);
+            setNameError(null);
+          }}
+        />
       </div>
 
       {isKindId(kind) ? (
         <KindStarter kind={kind} />
       ) : (
-      <div role="radiogroup" aria-label="Templates" className="flex flex-wrap gap-2.5 px-4" onKeyDown={onGridKeyDown}>
-        {templates.map((candidate) => (
-          <div key={candidate.id} data-template={candidate.id} className="contents">
+        <div role="radiogroup" aria-label="Templates" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3" onKeyDown={onGridKeyDown}>
+          {TEMPLATES.map((candidate) => (
             <TemplateCard
+              key={candidate.id}
               template={candidate}
               presets={PRESET_LIST}
-              kit={kit.kit}
+              kit={kit}
               selected={candidate.id === templateId}
               onSelect={() => pickTemplate(candidate.id)}
               onConfirm={() => {
@@ -358,315 +345,112 @@ function NewDesignDialog({ folderId, initialKind = "ui" }: { folderId: string; i
                 void create();
               }}
             />
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
       )}
 
       <form
-        className="flex flex-col gap-2 px-4 py-3.5"
+        className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-5 gap-y-2"
         onSubmit={(event) => {
           event.preventDefault();
           void create();
         }}
       >
-        <div className="flex items-center gap-2">
-          <label htmlFor="new-design-name" className="w-16 shrink-0 text-xs text-muted-foreground">
-            Name
-          </label>
-          <div
-            className={cn(
-              "flex h-[30px] min-w-0 flex-1 cursor-text items-center rounded-md border border-input bg-field px-2.5 transition-colors focus-within:border-border-focus",
-              nameError && "border-destructive focus-within:border-destructive",
-            )}
-            onClick={() => nameInput.current?.focus()}
-          >
-            <input
-              ref={nameInput}
-              id="new-design-name"
-              value={typed}
-              spellCheck={false}
-              autoComplete="off"
-              aria-invalid={Boolean(nameError)}
-              aria-describedby={nameError ? "new-design-name-error" : undefined}
-              onChange={(event) => {
-                setTyped(event.target.value);
-                setNameTouched(true);
-                setNameError(null);
-              }}
-              onFocus={(event) => event.currentTarget.select()}
-              className="w-full min-w-0 bg-transparent text-sm text-foreground outline-none"
-            />
-          </div>
-        </div>
-        {nameError ? (
-          <p id="new-design-name-error" role="alert" className="-mt-1 pl-[72px] text-xs text-destructive">
-            {nameError}
-          </p>
-        ) : null}
-
-        {team ? (
-          <div className="flex h-7 shrink-0 items-center gap-2">
-            <span className="w-16 shrink-0" />
-            <Checkbox id="new-design-track" checked={track} onCheckedChange={(checked) => setTrack(Boolean(checked))} />
-            <HugeiconsIcon icon={KanbanIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-            <label htmlFor="new-design-track" className="cursor-pointer text-sm text-foreground select-none">
-              Track as a design request
-            </label>
-            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{team.name} tasks</span>
-            {track ? <ReviewerPicker reviewer={reviewer} members={members.data ?? []} onPick={setReviewerId} /> : null}
-          </div>
-        ) : null}
-
-        <div className="flex h-7 shrink-0 items-center gap-2">
-          <span className="w-16 shrink-0" />
-          <Checkbox
-            id="new-design-fill"
-            checked={filling}
-            disabled={!agent}
-            onCheckedChange={(checked) => setFill(Boolean(checked))}
+        <label htmlFor="new-design-name" className="text-sm leading-8 text-muted-foreground">
+          Name
+        </label>
+        <div className="flex min-w-0 flex-col gap-1">
+          <Input
+            ref={nameInput}
+            id="new-design-name"
+            size="lg"
+            value={name}
+            spellCheck={false}
+            autoComplete="off"
+            aria-invalid={Boolean(nameError)}
+            aria-describedby={nameError ? "new-design-name-error" : undefined}
+            onChange={(event) => {
+              setTyped(event.target.value);
+              setNameError(null);
+            }}
+            onFocus={(event) => event.currentTarget.select()}
           />
-          {agent ? (
-            <AgentPicker agent={agent} choices={offered} onPick={setAgentId} />
-          ) : (
-            <span className="text-sm text-muted-foreground">{agentsQuery.isPending ? "Loading the agents…" : "No agent can fill it here"}</span>
-          )}
-          {agent ? (
-            <label htmlFor="new-design-fill" className="shrink-0 cursor-pointer text-sm text-foreground select-none">
-              fills it from
-            </label>
+          {nameError ? (
+            <p id="new-design-name-error" role="alert" className="text-xs text-destructive">
+              {nameError}
+            </p>
           ) : null}
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
-            {sources.map((source) => (
-              <SourceChip key={source.nodeId} file={source} onRemove={() => setSources((list) => list.filter((item) => item.nodeId !== source.nodeId))} />
-            ))}
-            <AddSource
-              files={otherFiles}
-              onAdd={(file) => {
-                setSources((list) => [...list, file]);
-                setFill(true);
-              }}
-            />
-          </div>
+        </div>
+        <div className="col-start-2 flex min-w-0 flex-col gap-2">
+          {team ? (
+            <div className="flex min-h-7 items-center gap-2">
+              <Checkbox id="new-design-track" checked={track} onCheckedChange={(checked) => setTrack(Boolean(checked))} />
+              <TasksIcon className="size-4 shrink-0" />
+              <label htmlFor="new-design-track" className="cursor-default text-sm text-foreground select-none">
+                Track as a design request
+              </label>
+              <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{team.name} tasks</span>
+              {track ? <ReviewerChoice reviewer={reviewer} isMe={reviewer.userId === me.user.id} onPick={setReviewerId} /> : null}
+            </div>
+          ) : null}
+          <FillChoice
+            agent={agent}
+            agents={offered}
+            isLoading={fillAgents.isLoading}
+            onAgent={setAgentId}
+            filling={filling}
+            onFill={setFill}
+            sources={sources}
+            others={others}
+            onSources={setSources}
+            whyNot={whyNot?.reason}
+            onPickTeam={teams.length > 0 ? () => setPlaceOpen(true) : undefined}
+          />
         </div>
       </form>
 
-      <div className="flex items-center gap-2 border-t border-border bg-sidebar py-2.5 pr-3 pl-4">
-        {track && team ? (
-          <>
-            <HugeiconsIcon icon={KanbanIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="shrink-0 text-xs text-muted-foreground">Also in Tasks</span>
-            <Trail parts={[team.name, taskStatusLabels[status], requestTitle(designName(typed) || templateId)]} />
-          </>
-        ) : filling ? (
-          <>
-            <HugeiconsIcon icon={Message01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="shrink-0 text-xs text-muted-foreground">Also in Chats</span>
-            <Trail parts={[agent.name, "New chat"]} />
-          </>
-        ) : null}
-        <span className="flex-1" />
-        <Button variant="ghost" onClick={() => closeNewDesign()}>
-          Cancel
-        </Button>
+      <DialogFooter>
+        <AlsoIn team={tracking ? team : null} status={taskStatusLabels[status]} title={requestTitle(designName(name) || templateId)} agent={filling ? agent.name : null} />
+        <DialogClose render={<Button variant="outline" shortcut="escape" />}>Cancel</DialogClose>
         <Button shortcut="mod+enter" loading={busy} disabled={!writable} onClick={() => void create()}>
           Create
         </Button>
-      </div>
+      </DialogFooter>
     </DialogContent>
   );
 }
 
-/** Design, CAD model or PCB: what the dialog makes, as the kit's 24px segmented tabs. */
-export function KindChoice({ kind, onPick }: { kind: NewDesignKind; onPick: (kind: NewDesignKind) => void }) {
+/** Where else it shows once it is made: "Also in Tasks: Marketing › Todo › Design social-posts", or the chat of the agent that fills it. */
+function AlsoIn({ team, status, title, agent }: { team: Team | null; status: string; title: string; agent: string | null }) {
+  if (!team && !agent) return null;
+  const parts = team ? [team.name, status, title] : [agent!, "New chat"];
   return (
-    <Tabs value={kind} onValueChange={(next) => onPick(next as NewDesignKind)} className="shrink-0 gap-0">
-      <TabsList size="sm" aria-label="What to make">
-        <TabsTrigger value="ui">Design</TabsTrigger>
-        {KIND_IDS.map((id) => (
-          <TabsTrigger key={id} value={id}>
-            {kindBasics(id).label}
-          </TabsTrigger>
-        ))}
-      </TabsList>
-    </Tabs>
-  );
-}
-
-/** What a new CAD model or PCB starts as: its mark, and the files it gets. */
-export function KindStarter({ kind }: { kind: DesignKindId }) {
-  const basics = kindBasics(kind);
-  const files = ["design.json", ...(designKind(kind)?.sourceFiles ?? KIND_FILES[kind])];
-  return (
-    <div className="mx-4 flex items-center gap-4 rounded-xl border border-border p-3">
-      <span className="flex size-[104px] shrink-0 items-center justify-center rounded-[10px] border border-border bg-sidebar">
-        <HugeiconsIcon icon={basics.icon} strokeWidth={1.25} aria-hidden className="size-10 text-file-design" />
-      </span>
-      <div className="flex min-w-0 flex-col gap-2">
-        <span className="text-sm font-medium text-foreground">{basics.label}</span>
-        <ul aria-label="Its files" className="flex flex-wrap gap-1">
-          {files.map((file) => (
-            <li key={file} className="flex h-5 items-center gap-1 rounded-sm border border-border bg-muted px-1.5">
-              <FileIcon name={file} className="size-3 shrink-0" />
-              <span className="text-xs text-foreground">{file}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </div>
-  );
-}
-
-/** "Marketing › Todo › Design social-posts". */
-function Trail({ parts }: { parts: string[] }) {
-  return (
-    <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+    <span className="mr-auto flex min-w-0 items-center gap-1.5 text-xs">
+      {team ? <TasksIcon className="size-4 shrink-0" /> : <ColorIcon name="chats" size={16} className="shrink-0" />}
+      <span className="shrink-0 text-muted-foreground">Also in {team ? "Tasks" : "Chats"}</span>
       {parts.map((part, index) => (
         <span key={index} className={cn("flex items-center gap-1", index === parts.length - 1 ? "min-w-0" : "shrink-0")}>
           {index > 0 ? <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3 shrink-0 text-muted-foreground" /> : null}
-          <span className="truncate text-xs font-medium text-foreground">{part}</span>
+          <span className="truncate text-foreground">{part}</span>
         </span>
       ))}
     </span>
   );
 }
 
-/** "Acme brand kit", in green: the kit the design's templates are drawn with. */
-function KitChip({ kit, loading }: { kit: BrandKit | null; loading: boolean }) {
-  if (loading) return null;
-  if (!kit) {
-    return (
-      <span className="flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-border px-2 text-xs text-muted-foreground">
-        <KitMark className="size-3" />
-        No brand kit yet
-      </span>
-    );
-  }
+function ReviewerChoice({ reviewer, isMe, onPick }: { reviewer: { userId: string; name: string; image?: string | null }; isMe: boolean; onPick: (userId: string) => void }) {
   return (
-    <span className="flex h-6 shrink-0 items-center gap-[5px] rounded-full border border-success/30 bg-success/10 px-2 text-xs font-medium text-success">
-      <KitMark className="size-3" />
-      {kit.name ? `${kit.name} brand kit` : "Brand kit"}
-    </span>
-  );
-}
-
-function ReviewerPicker({
-  reviewer,
-  members,
-  onPick,
-}: {
-  reviewer: { userId: string; name: string };
-  members: ReadonlyArray<{ userId: string; name: string; email: string }>;
-  onPick: (userId: string) => void;
-}) {
-  return (
-    <DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <DropdownMenuTrigger
-              render={
-                <button
-                  type="button"
-                  className="flex h-6 shrink-0 items-center gap-[5px] rounded-sm px-1 text-xs text-muted-foreground outline-none hover:bg-accent focus-visible:bg-accent aria-expanded:bg-accent"
-                />
-              }
-            />
-          }
-        >
-          Reviewer
-          <PersonDot name={reviewer.name} />
-        </TooltipTrigger>
-        <TooltipContent>{reviewer.name} approves it</TooltipContent>
-      </Tooltip>
-      <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Who approves</DropdownMenuLabel>
-          {members.map((member) => (
-            <DropdownMenuItem key={member.userId} onClick={() => onPick(member.userId)}>
-              <PersonDot name={member.name} />
-              <span className="min-w-0 flex-1 truncate">{member.name}</span>
-              {member.userId === reviewer.userId ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-4" /> : null}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-/** A person's initials on an 18px tint circle. */
-function PersonDot({ name }: { name: string }) {
-  return (
-    <span aria-hidden className="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-tint text-[8px] leading-2.5 font-bold text-tint-foreground">
-      {initials(name)}
-    </span>
-  );
-}
-
-function AgentPicker({ agent, choices, onPick }: { agent: AgentChoice; choices: readonly AgentChoice[]; onPick: (id: string) => void }) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <button
-            type="button"
-            className="flex h-6 shrink-0 items-center gap-1.5 rounded-sm px-1 text-sm text-foreground outline-none hover:bg-accent focus-visible:bg-accent aria-expanded:bg-accent"
-          />
-        }
-      >
-        <AgentLogo agent={agent.entry} size={16} />
-        {agent.name}
-        <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} aria-hidden className="size-3 text-muted-foreground" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56">
-        {choices.map((choice) => (
-          <DropdownMenuItem key={choice.id} onClick={() => onPick(choice.id)}>
-            <AgentLogo agent={choice.entry} size={16} />
-            <span className="min-w-0 flex-1 truncate">{choice.name}</span>
-            {choice.id === agent.id ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-4" /> : null}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-function SourceChip({ file, onRemove }: { file: SourceFile; onRemove: () => void }) {
-  return (
-    <span className="group/source flex h-5 min-w-0 shrink items-center gap-1 rounded-sm border border-border bg-muted pr-0.5 pl-1.5">
-      <FileIcon name={file.name} className="size-3 shrink-0 text-foreground" strokeWidth={2} />
-      <span className="truncate text-xs text-foreground">{file.name}</span>
-      <button
-        type="button"
-        aria-label={`Don't fill from ${file.name}`}
-        onClick={onRemove}
-        className="flex size-4 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent"
-      >
-        <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} aria-hidden className="size-2.5" />
-      </button>
-    </span>
-  );
-}
-
-function AddSource({ files, onAdd }: { files: ReadonlyArray<SourceFile>; onAdd: (file: SourceFile) => void }) {
-  if (files.length === 0) return null;
-  return (
-    <DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Fill from another file" className="size-5" />} />}>
-          <HugeiconsIcon icon={Add01Icon} strokeWidth={2} className="size-3" />
-        </TooltipTrigger>
-        <TooltipContent>Fill from another file</TooltipContent>
-      </Tooltip>
-      <DropdownMenuContent align="start" className="max-h-64 w-60">
-        {files.map((file) => (
-          <DropdownMenuItem key={file.nodeId} onClick={() => onAdd({ nodeId: file.nodeId, name: file.name, path: file.path })}>
-            <FileIcon name={file.name} />
-            <span className="min-w-0 flex-1 truncate">{file.name}</span>
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <PersonMenu
+      value={{ type: "user", id: reviewer.userId, name: reviewer.name }}
+      noOne={false}
+      label="Who approves"
+      align="end"
+      onPick={(who) => who && onPick(who.id)}
+      trigger={
+        <ChoiceButton variant="ghost" icon={<Face name={reviewer.name} picture={reviewer.image} size={20} aria-hidden />} aria-label={`Reviewer: ${isMe ? "You" : reviewer.name}`} className="shrink-0">
+          {isMe ? "You approve" : `${reviewer.name} approves`}
+        </ChoiceButton>
+      }
+    />
   );
 }

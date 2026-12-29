@@ -21,9 +21,9 @@ export class StorageSession {
   }
 
   /** A node by id, or null when there is none (or the token can't see it). */
-  async node(nodeId: string): Promise<StorageNode | null> {
+  async node(nodeId: string, options: { timeoutMs?: number } = {}): Promise<StorageNode | null> {
     try {
-      return await storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${idSegment(nodeId)}`, { token: this.token });
+      return await storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${idSegment(nodeId)}`, { token: this.token, timeoutMs: options.timeoutMs });
     } catch (error) {
       if (error instanceof StorageError && error.status === 404) return null;
       throw error;

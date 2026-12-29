@@ -1,13 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
+import { ShortcutScope } from "@otterflo/ui/components/kbd";
+import { SectionTitle } from "@otterflo/ui/components/page-title";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
@@ -15,73 +16,52 @@ import { Alert02Icon, ArrowDown01Icon, ArrowUp02Icon, HugeiconsIcon } from "@ott
 import { TASK_STATUSES, taskStatusLabels } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { fitField, onWidthChange } from "@/features/chats/auto-grow";
-import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { getNode } from "@/lib/tree/tree-state";
-import { DesignReviewFooter } from "@/features/design/review/design-review";
-import { projectsQuery, taskQuery, useUpdateTask } from "@/features/tasks/queries";
-import { TaskActivity, useActivityFeed, type ActivityFeed } from "@/features/tasks/task-activity";
-import { useNow, useTaskTeams } from "@/features/tasks/task-bits";
-import { reviewRunOf, TaskOwnParts, TaskPageTabs, TaskRunReview, type TaskPageTab } from "@/features/tasks/task-sections";
-import { gitPreview } from "@/features/github/git-preview";
-import { CodeTab, useCodeTabCount } from "@/features/github/changes/code-tab";
-import { useSyncTaskNode, useTaskFiles } from "@/features/tasks/task-files";
+import { TaskRunGithub } from "@/features/github/task-code";
+import { projectsQuery, taskKeys, taskQuery, useStartRun } from "@/features/tasks/queries";
+import { TaskActivity, useActivityFeed } from "@/features/tasks/task-activity";
+import { TaskAction } from "@/features/tasks/task-action";
+import { backToTodo, canStart } from "@/features/tasks/task-display";
+import { TaskFacts } from "@/features/tasks/task-facts";
+import { TASK_COLUMN } from "@/features/tasks/task-layout";
+import { partsToFinish, useMarkDone } from "@/features/tasks/mark-done";
+import { isTold, runNow } from "@/features/tasks/run-facts";
+import { TaskOwnParts } from "@/features/tasks/task-sections";
+import { useCanChangeTask, useTaskFiles } from "@/features/tasks/task-files";
 import { TaskProblemBanner } from "@/features/tasks/task-problem";
-import { TaskProperties, TaskPropertyRows } from "@/features/tasks/task-properties";
-import { TaskPropertiesPanel } from "@/features/tasks/task-properties-panel";
-import { clampTaskPropertiesWidth, resizeTaskProperties, TASK_PROPERTIES_WIDTH, TASK_PROPERTIES_WIDTH_KEY } from "@/features/tasks/properties-width";
-import { isNumber, useStoredState } from "@/lib/local-storage";
+import { TaskRun } from "@/features/tasks/task-run";
+import { withDetails, wholeTask } from "@/features/tasks/task-saves";
+import { TitleInput } from "@/features/tasks/title-input";
+import { useTaskChanges } from "@/features/tasks/use-task-changes";
+import { finishedRun } from "@/features/tasks/what-changed";
+import { WorkDone } from "@/features/tasks/work-done";
+import { startAgainInput } from "@/features/runners/run-wait";
+import { runSwarmFields } from "@/features/swarms/parse";
+import { useTaskTeams } from "@/lib/api/use-teams";
+import { useNow } from "@/lib/use-now";
+import { errorMessage } from "@/features/tasks/api";
 import type { TaskSaveHold } from "@/features/tasks/task-save-guard";
 import { descriptionOf, setFieldLine, splitTaskText, withDescription, type TaskTextParts } from "@/features/tasks/task-text";
-import type { TaskSummary, UpdateTaskInput } from "@/features/tasks/types";
+import type { Project, Run, StartRunInput, Task, TaskSummary, UpdateTaskInput } from "@/features/tasks/types";
 import { pageStem } from "../display-name";
 import { filesStore } from "../files-store";
-import type { AgentReview } from "./use-review";
 import type { BodyMode, FileBodyProps } from "./file-body";
 import { MarkdownBody } from "./markdown-body";
 
 /*
- * A task file opened from Files is the task (Paper "Web app · Editing in place", W71a–c). The
- * task's page in Tasks is this page too, in the same editor (features/tasks/task-page.tsx), under
- * Tasks' header with the agent picker (`TaskPageSlots`):
+ * A task's file is the task, wherever it opens: from Tasks (features/tasks/task-page.tsx), from a chat
+ * and from Files.
  *
- * - The page (W71a): an editable title and the description in the page editor, an agent's work in
- *   review above it, the task's own parts under it (features/tasks/task-sections.tsx: agents it
- *   started, code, a design request, linked designs, the folder agents work in), then the task's
- *   activity with the comment box at its end. The properties are a panel at the right (rows
- *   under the title in a narrow pane). No YAML anywhere. Properties change through the tasks
- *   API; the description is the file's text after its front matter, saved by the panel.
- * - Markdown in the bar's Task | Markdown switch (W71b): the properties stay above in one line,
- *   and the front matter in the raw text is grayed under "Properties are edited above".
- * - A raw-text edit that would break the task (W71c) is held by the panel's save guard; the
- *   problem shows in the front matter with its fix.
- *
- * Saving order: a property change first saves a waiting description draft (the panel's
- * `onSaveNow`) and waits for it to land, with the description read-only meanwhile, then sends
- * the change with the version that save made. The tree takes the file's new version right away,
- * so the description is never based on a version the property change replaced.
+ * - Its page: the title, edited in place, with the one thing to do at its right, what is known of it in
+ *   one line, then its description in the page editor. Above that stands the agent at work on it or the
+ *   work someone looks at now (features/tasks/task-run.tsx), under it the task's own parts
+ *   (features/tasks/task-sections.tsx) and its activity. No front matter anywhere. Facts change through
+ *   the tasks API; the description is the file's text after its front matter, saved by the panel.
+ * - Its Markdown, from ···: the facts stay above in one line, and the front matter in the raw text is
+ *   grayed under "Properties are edited above". An edit there that would break the task is held by the
+ *   panel's save guard, and the problem shows in the front matter with its fix.
  */
 
 export type SaveState = "saved" | "saving" | "unsaved";
-
-/**
- * What the task page in Tasks gives this page (features/tasks/task-page.tsx). The page is the same
- * in Home and in Tasks; Tasks' header has the agent picker (Start, Stop), so the activity's
- * actions that open it come from there, and the run it follows already.
- */
-export interface TaskPageSlots {
-  /** The task's activity and the run it follows, when the page around follows them already (one stream per run). */
-  feed?: ActivityFeed;
-  /** The activity's actions that need the page around: try again (the agent picker), move back, start again. */
-  activityActions?: Pick<ComponentProps<typeof TaskActivity>, "onRetry" | "onMoveBack" | "onStartAgain" | "starting">;
-  /** The page around has a button on ⌘↵ (Start with an agent): the design review's buttons go without keys. */
-  enterKeyTaken?: boolean;
-  /** Under the task's own parts, above the activity (Tasks: the task file's place). */
-  below?: ReactNode;
-}
-
-/** The column the title, the description and the activity share (the page editor's, page-editor.tsx). */
-export const TASK_FILE_COLUMN = "mx-auto w-full max-w-[880px] pr-16 pl-18";
 
 export interface TaskFileBodyProps extends FileBodyProps {
   mode: BodyMode;
@@ -94,8 +74,6 @@ export interface TaskFileBodyProps extends FileBodyProps {
   sourceLocked?: boolean;
   /** What says so, above the raw text. */
   sourceNotice?: ReactNode;
-  /** What the task page in Tasks adds to the page; none in Home. */
-  slots?: TaskPageSlots;
 }
 
 /** "MKT-12 Draft launch emails.md" → "Draft launch emails", for a file the API hasn't read yet. */
@@ -104,81 +82,21 @@ function titleFromName(name: string): string {
   return /^[A-Za-z]{2,5}-\d{1,9}\s+(.+)$/.exec(stem)?.[1]?.trim() || stem;
 }
 
-/** An agent's changed lines, moved from the whole file to the description (lines in the front matter drop out). */
-export function descriptionReview(review: AgentReview | null, parts: TaskTextParts): AgentReview | null {
-  if (!review) return null;
-  const lead = /^(?:[ \t]*\r?\n)*/.exec(parts.body)![0];
-  const offset = (parts.head.match(/\n/g)?.length ?? 0) + (lead.match(/\n/g)?.length ?? 0);
-  if (offset === 0) return review;
-  const hunks = review.hunks
-    .filter((hunk) => hunk.start + Math.max(hunk.lines, 1) - 1 > offset)
-    .map((hunk) => ({ ...hunk, start: Math.max(1, hunk.start - offset) }));
-  return { ...review, hunks };
-}
-
-/**
- * Property changes that never race a description draft: save what waits, then change the task
- * with the version that save made, then show the file's new version.
- */
-function usePropertyChanges(node: FileBodyProps["node"], workspaceId: string, task: TaskSummary | undefined, saveState: SaveState, onSaveNow: () => void) {
-  const session = useWorkspaceStorage();
-  const update = useUpdateTask(workspaceId);
-  const syncNode = useSyncTaskNode();
-  const [busy, setBusy] = useState(false);
-  const state = useRef(saveState);
-  state.current = saveState;
-  const waiting = useRef<Array<(saved: boolean) => void>>([]);
-
-  useEffect(() => {
-    if (saveState === "saving") return;
-    for (const resolve of waiting.current.splice(0)) resolve(saveState === "saved");
-  }, [saveState]);
-
-  /** Saves a waiting draft and resolves once it landed: false when it couldn't (held, a conflict, offline). */
-  const flush = useCallback((): Promise<boolean> => {
-    if (state.current === "saved") return Promise.resolve(true);
-    if (state.current === "unsaved") return Promise.resolve(false);
-    onSaveNow();
-    return new Promise((resolve) => waiting.current.push(resolve));
-  }, [onSaveNow]);
-
-  /** Changes the task; true once it's changed. */
-  const change = useCallback(
-    async (input: UpdateTaskInput): Promise<boolean> => {
-      if (!task?.id || busy) return false;
-      setBusy(true);
-      try {
-        if (!(await flush())) {
-          toast.error("Your edits aren't saved yet", { description: "Save them, then change the task." });
-          return false;
-        }
-        const tree = session?.tree.getState();
-        const baseVersion = (tree ? getNode(tree, node.id)?.version : null) ?? node.version ?? undefined;
-        const saved = await update.mutateAsync({ task, input, baseVersion }).catch(() => null);
-        if (saved) await syncNode(node.id);
-        return Boolean(saved);
-      } finally {
-        setBusy(false);
-      }
-    },
-    [task, busy, flush, session, node.id, node.version, update, syncNode],
-  );
-
-  return { busy, flush, change };
-}
-
 export function TaskFileBody(props: TaskFileBodyProps) {
-  const { node, value, onChange, onSaveNow, editable, review, reviewing, mode, workspaceId, saveState, hold, sourceLocked = false, sourceNotice } = props;
+  const { node, value, onChange, onSaveNow, editable, mode, workspaceId, saveState, hold, sourceLocked = false, sourceNotice } = props;
   const { taskOf, loading, failed, sharesId } = useTaskFiles();
-  const task = taskOf(node);
-  const { busy, flush, change } = usePropertyChanges(node, workspaceId, task, saveState, onSaveNow);
+  const row = taskOf(node);
   // A change to a file that needs fixing rewrites it cleanly. But `PATCH /v1/tasks/:id` changes
   // the file that owns the ID, so a file that shares its ID with another can't be changed here,
   // and the ID's activity isn't this file's.
-  const ownsId = Boolean(task?.id) && !(task && sharesId(task));
-  const canChange = editable && ownsId;
+  const taskId = row?.id && !sharesId(row) ? row.id : null;
+  const canChange = editable && taskId !== null;
+  const asked = useQuery({ ...taskQuery(workspaceId, taskId ?? ""), enabled: taskId !== null });
+  const { task, change, flush, saving } = useTaskChanges({ node, workspaceId, task: row && withDetails(row, asked.data), saveState, onSaveNow });
+  const projects = useQuery(projectsQuery(workspaceId));
+  const project = task?.projectId ? projects.data?.find((item) => item.id === task.projectId) : undefined;
 
-  // Fix it and Rewind replace the file: a held draft is dropped, any other one is saved first.
+  // Fix it and going back to a version replace the file: a held draft is dropped, any other one is saved first.
   const beforeFix = useCallback(async () => {
     if (hold) {
       filesStore(workspaceId).setDraft(node.id, null);
@@ -188,22 +106,20 @@ export function TaskFileBody(props: TaskFileBodyProps) {
   }, [hold, flush, workspaceId, node.id]);
 
   const banner = task?.error ? <TaskProblemBanner task={task} beforeChange={beforeFix} /> : null;
+  const facts = (leading?: ReactNode) =>
+    task ? (
+      <TaskFacts task={task} project={project} canChange={canChange} onChange={(input) => void change(input)} leading={leading} />
+    ) : (
+      <FactsPlaceholder loading={loading} failed={failed} />
+    );
 
   if (mode === "source") {
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        {banner ? <div className="px-10 pt-3.5">{banner}</div> : null}
-        {task ? (
-          <TaskProperties
-            task={task}
-            disabled={!canChange || busy}
-            onChange={(input) => void change(input)}
-            className="px-10 pt-3.5 pb-3"
-            leading={task.id ? <span className="pr-1 text-sm font-medium text-muted-foreground">{task.id}</span> : null}
-          />
-        ) : (
-          <PropertiesPlaceholder loading={loading} failed={failed} className="px-10 pt-3.5 pb-3" />
-        )}
+      <div className="@container/page flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className={cn(TASK_COLUMN, "flex flex-col gap-3.5 pt-3.5 pb-3")}>
+          {banner}
+          {facts(task?.id ? <span className="text-sm text-muted-foreground tabular-nums">{task.id}</span> : null)}
+        </div>
         <TaskSource value={value} onChange={onChange} onSaveNow={onSaveNow} editable={editable && !sourceLocked} hold={hold} notice={sourceNotice} />
       </div>
     );
@@ -212,44 +128,39 @@ export function TaskFileBody(props: TaskFileBodyProps) {
   return (
     <TaskPage
       {...props}
-      task={task}
-      loading={loading}
-      failed={failed}
-      busy={busy}
+      title={task?.title ?? titleFromName(node.name)}
+      task={asked.data && task ? wholeTask(asked.data, task) : null}
+      onReload={asked.isError && !asked.data ? () => void asked.refetch() : undefined}
+      facts={facts()}
+      project={project}
+      saving={saving}
       canChange={canChange}
-      ownsId={ownsId}
+      taskId={taskId}
       banner={banner}
-      onPropertyChange={change}
-      review={review}
-      reviewing={reviewing}
+      onTaskChange={change}
     />
   );
 }
 
-function PropertiesPlaceholder({ loading, failed, className }: { loading: boolean; failed: boolean; className?: string }) {
+function FactsPlaceholder({ loading, failed }: { loading: boolean; failed: boolean }) {
   if (loading) {
     return (
-      <div className={cn("flex items-center gap-1.5", className)} aria-busy="true" aria-label="Loading the task">
-        <Skeleton className="h-7 w-24 rounded-md" />
-        <Skeleton className="h-7 w-20 rounded-md" />
-        <Skeleton className="h-7 w-28 rounded-md" />
+      <div className="flex h-6 items-center gap-[18px]" aria-busy="true" aria-label="Loading the task">
+        <Skeleton className="h-5 w-20" />
+        <Skeleton className="h-3.5 w-24" />
+        <Skeleton className="h-3.5 w-20" />
       </div>
     );
   }
   return (
-    <p className={cn("text-xs text-muted-foreground", className)}>
-      {failed ? "Couldn't read the task's properties. The description still saves." : "Otterflo hasn't read this task yet."}
+    <p className="flex min-h-6 items-center text-sm text-muted-foreground">
+      {failed ? "Can't read what is set on this task. The description still saves." : "Otterflo hasn't read this task yet."}
     </p>
   );
 }
 
-// The page (W71a) ---------------------------------------------------------------------------
+// The page ----------------------------------------------------------------------------------
 
-/**
- * A task file as a page, as on the task page: the title, the description and the activity under
- * it, and the properties in their own column on the right. A pane narrower than 48rem (a split
- * view) keeps the properties as rows under the title instead.
- */
 function TaskPage({
   node,
   workspaceId,
@@ -257,33 +168,35 @@ function TaskPage({
   onChange,
   onSaveNow,
   editable,
-  review,
-  reviewing,
-  reviewControls,
   live,
+  title,
   task,
-  loading,
-  failed,
-  busy,
+  onReload,
+  taskId,
+  facts,
+  project,
+  saving,
   canChange,
-  ownsId,
   banner,
-  onPropertyChange,
-  slots,
+  onTaskChange,
 }: TaskFileBodyProps & {
-  task: TaskSummary | undefined;
-  loading: boolean;
-  failed: boolean;
-  busy: boolean;
+  title: string;
+  /** All of it, once it is known. */
+  task: Task | null;
+  /** Asks for it once more, when it couldn't be read. */
+  onReload?: () => void;
+  /** Its ID, when this file owns it: only then its activity and its agents are this file's. */
+  taskId: string | null;
+  /** The line under the title. */
+  facts: ReactNode;
+  project: Project | undefined;
+  /** A change to it is on its way: the description waits for the version that makes. */
+  saving: boolean;
   canChange: boolean;
-  /** The file owns its task's ID: the task's activity is this file's. */
-  ownsId: boolean;
   banner: ReactNode;
-  onPropertyChange: (input: UpdateTaskInput) => Promise<boolean>;
+  onTaskChange: (input: UpdateTaskInput) => Promise<boolean>;
 }) {
   const { me } = useActiveWorkspace();
-  const [storedPropertiesWidth, setPropertiesWidth] = useStoredState(TASK_PROPERTIES_WIDTH_KEY, TASK_PROPERTIES_WIDTH.default, isNumber);
-  const propertiesWidth = clampTaskPropertiesWidth(storedPropertiesWidth);
   const parts = useMemo(() => splitTaskText(value), [value]);
   // The description the editor last reported, so its own spelling (a newline at the end) comes back unchanged.
   const reported = useRef<string | null>(null);
@@ -297,203 +210,137 @@ function TaskPage({
     latest.current.onChange(withDescription(latest.current.value, next));
   }, []);
 
-  const shownReview = useMemo(() => descriptionReview(review, parts), [review, parts]);
-  const projects = useQuery(projectsQuery(workspaceId));
-  const project = task?.projectId ? projects.data?.find((item) => item.id === task.projectId) : undefined;
   const { byId } = useTaskTeams();
   const team = task?.teamId ? byId.get(task.teamId) : undefined;
+  // Where an agent works: the project's folder, or the team folder.
   const folderPath = project?.path ?? (team ? `/${team.name}` : null);
-  const scroller = useRef<HTMLDivElement>(null);
-  const taskId = ownsId && task?.id ? task.id : null;
+  const place = project?.name ?? team?.name ?? "this team folder";
 
-  // The task itself (its design request, reviewer, who started it) and its activity: followed here,
-  // unless the page around follows it already (Tasks' header), so a run is streamed once.
-  const full = useQuery({ ...taskQuery(workspaceId, taskId ?? ""), enabled: Boolean(taskId) });
-  const ownFeed = useActivityFeed(workspaceId, slots?.feed ? null : taskId, slots?.feed ? null : (task?.running?.runId ?? null));
-  const feed = slots?.feed ?? ownFeed;
+  const { activity, run, live: view, cards, above } = useActivityFeed(workspaceId, taskId, task);
   const now = useNow(15_000);
-  const facts = taskId && full.data ? full.data : null;
-  const reviewRun = facts ? reviewRunOf(facts, feed.latest) : null;
-  const markDone = async () => {
-    const done = await onPropertyChange({ status: "done" });
-    if (done) toast.success(`${taskId} is done`);
-    return done;
+
+  const startRun = useStartRun(workspaceId, taskId ?? "");
+  const [picking, setPicking] = useState(false);
+  const startable = canChange && task !== null && canStart(task);
+  const back = canChange && task ? backToTodo(task) : null;
+  // A run its remote runner ended starts again the same way, on the same runner.
+  const startAgain = (run: Run) =>
+    startRun.mutate(startAgainInput(run) as StartRunInput, {
+      onError: (error) => toast.error("The agent couldn't start again", { description: errorMessage(error, "Try again, or start it elsewhere.") }),
+    });
+  // The parts its subagents finished are done with it, where the reader can change them.
+  const queryClient = useQueryClient();
+  const canChangeTask = useCanChangeTask();
+  const finish = useMarkDone(workspaceId);
+  const markDone = async (says?: string) => {
+    if (!task) return;
+    const all = queryClient.getQueryData<TaskSummary[]>(taskKeys.list(workspaceId, {})) ?? [];
+    await finish([task, ...partsToFinish(all, task.id!).filter(canChangeTask)], task.id!, { change: onTaskChange, says });
   };
-  // Overview / Code / Activity (contracts/git-changes.md, G2), while git parity is built (development only):
-  // Overview is the page as it was, Code the branch's diff, Activity the activity alone.
-  const tabbed = gitPreview() && Boolean(taskId);
-  const [tab, setTab] = useState<TaskPageTab>("overview");
-  const shownTab: TaskPageTab = tabbed ? tab : "overview";
-  const coding = shownTab === "code";
+  // What the newest finished run left: open above while someone looks at it, one line under the description afterwards.
+  const done = above === "review" ? run : finishedRun(activity.data);
+  const work = (shown: boolean) =>
+    done && task?.id ? (
+      <WorkDone key={done.id} task={task} run={done} paths={done === run ? runNow(done, view).changedFiles : undefined} shown={shown} own={node.id} canChange={canChange} me={me.user.id} workspaceId={workspaceId} />
+    ) : null;
+  // What GitHub says of the newest run's work belongs to that run where it stands, else to the task's code.
+  const github = run && taskId ? <TaskRunGithub workspaceId={workspaceId} taskId={taskId} run={run} live={view} now={now} /> : null;
+  const activityFailed = activity.isError && !activity.data;
 
   return (
-    <div className="@container flex min-h-0 flex-1">
-      <div ref={scroller} className={cn("flex min-h-0 min-w-0 flex-1 flex-col", coding ? "overflow-hidden" : "overflow-y-auto")}>
-        {/* The description's own column (page-editor.tsx), so the title lines up with it. */}
-        <div className={cn(TASK_FILE_COLUMN, "flex shrink-0 flex-col pt-8")}>
+    // ⌘↵ presses the page's button and ⌘. stops its agent, with the cursor on the page or nowhere.
+    <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="@container/page flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+        <div className={cn(TASK_COLUMN, "flex flex-col pt-5")}>
           {banner ? <div className="pb-4">{banner}</div> : null}
-          <div className="flex pb-3">
-            <TitleInput
-              title={task?.title ?? titleFromName(node.name)}
-              disabled={!canChange || busy}
-              onSave={(title) => void onPropertyChange({ title })}
-            />
-          </div>
-          <div className="border-b border-border pb-3.5 @3xl:hidden">
+          <div className="flex flex-col items-start gap-x-3 gap-y-2.5 @min-[560px]/page:flex-row">
+            <div className="w-full min-w-0 py-0.5 @min-[560px]/page:flex-1">
+              <TitleInput title={title} disabled={!canChange} onSave={(title) => void onTaskChange({ title })} />
+            </div>
             {task ? (
-              <TaskPropertyRows task={task} disabled={!canChange || busy} onChange={onPropertyChange} />
-            ) : (
-              <PropertiesPlaceholder loading={loading} failed={failed} className="py-2" />
-            )}
+              <TaskAction task={task} place={place} canChange={canChange} me={me.user.id} leads={Boolean(task.running && run && runSwarmFields(run).swarm)} picking={picking} onPicking={setPicking} onChange={onTaskChange} onDone={markDone} />
+            ) : null}
           </div>
-          {/* An agent's work waiting for review comes first (W18). */}
-          {reviewRun && !coding ? (
-            <div className="flex flex-col gap-4 pt-2 pb-4">
-              <TaskRunReview run={reviewRun} now={now} onMarkDone={markDone} marking={busy} />
+          <div className="pt-2">{facts}</div>
+          {above && run && taskId ? (
+            <div className="flex min-w-0 flex-col gap-[18px] pt-6">
+              <TaskRun
+                why={above}
+                run={run}
+                view={view}
+                cards={cards}
+                me={me.user.id}
+                workspaceId={workspaceId}
+                taskId={taskId}
+                now={now}
+                onStart={startable ? () => setPicking(true) : undefined}
+                onStartAgain={startable ? () => startAgain(run) : undefined}
+                starting={startRun.isPending}
+                onMoveBack={back ? () => void onTaskChange(back) : undefined}
+              >
+                {isTold(above) ? github : null}
+              </TaskRun>
+              {above === "review" ? work(true) : null}
             </div>
           ) : null}
+          {above && (editable || description.trim()) ? <SectionTitle className="pt-[26px]">What was asked</SectionTitle> : null}
         </div>
-        {tabbed && taskId ? <TaskTabsBar workspaceId={workspaceId} taskId={taskId} value={tab} onChange={setTab} /> : null}
-        {coding && taskId ? <CodeTab workspaceId={workspaceId} taskId={taskId} latestRun={feed.latest ?? null} /> : null}
         {/* With the activity under it, the description is as tall as its text. */}
-        <div className={cn("flex shrink-0 flex-col", !taskId && "grow", shownTab !== "overview" && "hidden")}>
+        <div className={cn("flex shrink-0 flex-col", taskId ? (above ? "pt-1" : "pt-[22px]") : "grow")}>
           <MarkdownBody
             node={node}
             value={description}
             onChange={onDescription}
             onSaveNow={onSaveNow}
-            editable={editable && !busy}
-            review={shownReview}
-            reviewing={reviewing}
-            reviewControls={reviewControls}
+            editable={editable && !saving}
             live={live}
             followed={Boolean(taskId)}
           />
         </div>
-        {(facts || slots?.below) && shownTab === "overview" ? (
-          <div className={cn(TASK_FILE_COLUMN, "flex shrink-0 flex-col gap-4 pb-6")}>
-            {facts ? <TaskOwnParts task={facts} live={feed.live} folderPath={folderPath} reviewing={Boolean(reviewRun)} /> : null}
-            {slots?.below}
+        {task ? (
+          <div className={cn(TASK_COLUMN, "flex flex-col gap-6 pt-6 empty:hidden")}>
+            {above === "review" ? null : work(false)}
+            <TaskOwnParts task={task} live={view} folderPath={folderPath} canChange={canChange}>
+              {isTold(above) ? null : github}
+            </TaskOwnParts>
           </div>
+        ) : onReload && !activityFailed ? (
+          <p role="status" className={cn(TASK_COLUMN, "pt-6 text-sm text-muted-foreground")}>
+            Couldn't load the rest of this task.{" "}
+            <Button variant="link" size="sm" className="h-auto px-0" onClick={onReload}>
+              Try again
+            </Button>
+          </p>
         ) : null}
-        {taskId && !coding ? (
-          <div className={cn(TASK_FILE_COLUMN, "shrink-0 pb-16")}>
+        {taskId ? (
+          <div className={cn(TASK_COLUMN, above ? "pt-6" : "pt-7", "pb-16")}>
             <TaskActivity
-              items={feed.activity.data}
-              loading={feed.activity.isPending}
+              items={activity.data}
+              loading={activity.isPending}
+              failed={activityFailed}
+              onTryAgain={() => {
+                void activity.refetch();
+                onReload?.();
+              }}
               taskId={taskId}
               workspaceId={workspaceId}
               me={me.user.id}
-              live={feed.followId ? feed.live : null}
-              liveRunId={feed.followId}
+              reviewer={task?.reviewer ?? null}
+              run={run}
+              view={view}
+              cards={cards}
+              above={above}
+              own={node.id}
               now={now}
-              scroller={scroller}
-              {...slots?.activityActions}
-              className="mt-2 border-t border-border pt-6"
             />
           </div>
         ) : null}
-        {/* A design request's Approve and Request changes, for its reviewer (W109). ⌘↵ stays with Start, Mark done or Keep when one shows. */}
-        {facts ? <DesignReviewFooter task={facts} shortcuts={!reviewRun && !(reviewing && review?.mine) && !slots?.enterKeyTaken} className={TASK_FILE_COLUMN} /> : null}
       </div>
-      {/* Properties, resized by its left edge like the side panel (one width for every task, kept per person). */}
-      <div className={cn("hidden shrink-0", !coding && "@3xl:flex")}>
-        <ResizeHandle
-          label="Resize Properties"
-          value={propertiesWidth}
-          min={TASK_PROPERTIES_WIDTH.min}
-          max={TASK_PROPERTIES_WIDTH.max}
-          onResize={(delta) => setPropertiesWidth((previous) => resizeTaskProperties(previous, delta))}
-          onReset={() => setPropertiesWidth(TASK_PROPERTIES_WIDTH.default)}
-        />
-        <div className="min-h-0 overflow-y-auto pt-6" style={{ width: propertiesWidth }}>
-          {task ? (
-            <TaskPropertiesPanel task={task} project={project} disabled={!canChange || busy} onChange={onPropertyChange} />
-          ) : (
-            <PropertiesPlaceholder loading={loading} failed={failed} className="px-4 py-2" />
-          )}
-        </div>
-      </div>
-    </div>
+    </ShortcutScope>
   );
 }
 
-/**
- * A page's title, 28 bold, edited in place: ↵ or leaving saves (a task's title renames its file,
- * a project's name its folder), Esc puts it back. A long title wraps, so all of it shows; it is still
- * one line of text. `className` sets another size (a project's header).
- */
-export function TitleInput({
-  title,
-  disabled,
-  onSave,
-  label = "Title",
-  maxLength = 200,
-  className,
-}: {
-  title: string;
-  disabled: boolean;
-  onSave: (title: string) => void;
-  label?: string;
-  maxLength?: number;
-  className?: string;
-}) {
-  const [draft, setDraft] = useState(title);
-  const editing = useRef(false);
-  const field = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (!editing.current) setDraft(title);
-  }, [title]);
-  useLayoutEffect(() => {
-    if (field.current) fitField(field.current, Infinity);
-  }, [draft]);
-  useEffect(() => {
-    const element = field.current;
-    return element ? onWidthChange(element, () => fitField(element, Infinity)) : undefined;
-  }, []);
-
-  const commit = () => {
-    editing.current = false;
-    const next = draft.trim();
-    if (next && next !== title) onSave(next);
-    else setDraft(title);
-  };
-
-  return (
-    <textarea
-      ref={field}
-      rows={1}
-      aria-label={label}
-      value={draft}
-      readOnly={disabled}
-      maxLength={maxLength}
-      onFocus={() => {
-        editing.current = true;
-      }}
-      onChange={(event) => setDraft(event.target.value.replace(/\s*\n\s*/g, " "))}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        // ↵ that picks a word in an input method (Japanese, Chinese) isn't a save.
-        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          event.currentTarget.blur();
-        } else if (event.key === "Escape") {
-          event.preventDefault();
-          editing.current = false;
-          setDraft(title);
-          requestAnimationFrame(() => (event.target as HTMLTextAreaElement).blur());
-        }
-      }}
-      className={cn(
-        "block w-full min-w-0 resize-none overflow-hidden rounded-md bg-transparent text-[28px] leading-9 break-words font-bold tracking-[-0.02em] text-foreground outline-none placeholder:text-muted-foreground read-only:cursor-default",
-        className,
-      )}
-      placeholder="Untitled"
-    />
-  );
-}
-
-// The raw text (W71b, W71c) -----------------------------------------------------------------
+// Its Markdown -----------------------------------------------------------------------------
 
 const LINE_PX = 21;
 
@@ -553,7 +400,7 @@ function GrowingTextarea({
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
       className={cn(
-        "block w-full resize-none overflow-hidden bg-transparent font-mono text-sm leading-[21px] outline-none selection:bg-primary/25 dark:selection:bg-primary/60 [tab-size:4]",
+        "block w-full resize-none overflow-hidden bg-transparent font-mono text-sm leading-[21px] outline-none selection:bg-primary/18 [tab-size:4]",
         !wrap && "overflow-x-auto whitespace-pre",
         className,
       )}
@@ -595,60 +442,62 @@ function TaskSource({
   const badStatus = hold?.status ? valueOfKey(head, "status") : null;
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto border-t border-border px-10 pt-3.5 pb-24">
-      {notice}
-      {head ? (
-        <div className="mb-3.5 overflow-hidden rounded-md border border-border bg-sidebar">
-          <div className="flex h-7 items-center gap-1.5 border-b border-border bg-muted px-2.5 text-xs font-medium text-muted-foreground">
-            <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={2} aria-hidden className="size-[13px]" />
-            Properties are edited above
-          </div>
-          <div className="relative pt-2 pb-2.5">
-            {statusLine >= 0 ? (
-              <div
-                aria-hidden
-                className="pointer-events-none absolute inset-x-0 border-l-2 border-warning bg-warning/10"
-                style={{ top: 8 + statusLine * LINE_PX, height: LINE_PX }}
+    <div className="min-h-0 flex-1 overflow-y-auto border-t border-border">
+      <div className={cn(TASK_COLUMN, "pt-3.5 pb-24")}>
+        {notice}
+        {head ? (
+          <div className="mb-3.5 overflow-hidden rounded-md border border-border bg-muted">
+            <div className="flex h-7 items-center gap-1.5 border-b border-border bg-muted px-2.5 text-xs font-medium text-muted-foreground">
+              <HugeiconsIcon icon={ArrowUp02Icon} strokeWidth={2} aria-hidden className="size-[13px]" />
+              Properties are edited above
+            </div>
+            <div className="relative pt-2 pb-2.5">
+              {statusLine >= 0 ? (
+                <div
+                  aria-hidden
+                  className="pointer-events-none absolute inset-x-0 border-l-2 border-destructive bg-destructive/8"
+                  style={{ top: 8 + statusLine * LINE_PX, height: LINE_PX }}
+                />
+              ) : null}
+              <GrowingTextarea
+                label="Front matter"
+                value={head.slice(0, head.length - headEnd.length)}
+                onChange={(next) => edit({ head: next + headEnd, body })}
+                onSaveNow={onSaveNow}
+                readOnly={!editable}
+                wrap={false}
+                className="relative px-3 text-muted-foreground"
               />
-            ) : null}
-            <GrowingTextarea
-              label="Front matter"
-              value={head.slice(0, head.length - headEnd.length)}
-              onChange={(next) => edit({ head: next + headEnd, body })}
-              onSaveNow={onSaveNow}
-              readOnly={!editable}
-              wrap={false}
-              className="relative px-3 text-muted-foreground/80"
-            />
-            {hold ? (
-              <HoldStrip
-                hold={hold}
-                badStatus={badStatus}
-                onPickStatus={(status) => onChange(setFieldLine(value, "status", status))}
-                onUndo={() => onChange(hold.lastGood)}
-              />
-            ) : null}
+              {hold ? (
+                <HoldStrip
+                  hold={hold}
+                  badStatus={badStatus}
+                  onPickStatus={(status) => onChange(setFieldLine(value, "status", status))}
+                  onUndo={() => onChange(hold.lastGood)}
+                />
+              ) : null}
+            </div>
           </div>
-        </div>
-      ) : hold ? (
-        <div className="mb-3.5 overflow-hidden rounded-md border border-border">
-          <HoldStrip hold={hold} badStatus={null} onPickStatus={() => {}} onUndo={() => onChange(hold.lastGood)} />
-        </div>
-      ) : null}
-      <GrowingTextarea
-        label="Description"
-        value={body.slice(bodyLead.length)}
-        onChange={(next) => edit({ head, body: bodyLead + next })}
-        onSaveNow={onSaveNow}
-        readOnly={!editable}
-        wrap
-        className="text-foreground"
-      />
+        ) : hold ? (
+          <div className="mb-3.5 overflow-hidden rounded-md border border-border">
+            <HoldStrip hold={hold} badStatus={null} onPickStatus={() => {}} onUndo={() => onChange(hold.lastGood)} />
+          </div>
+        ) : null}
+        <GrowingTextarea
+          label="Description"
+          value={body.slice(bodyLead.length)}
+          onChange={(next) => edit({ head, body: bodyLead + next })}
+          onSaveNow={onSaveNow}
+          readOnly={!editable}
+          wrap
+          className="text-foreground"
+        />
+      </div>
     </div>
   );
 }
 
-/** W71c: what's wrong, not saved yet, with the fix. */
+/** What's wrong, not saved yet, with the fix. */
 function HoldStrip({
   hold,
   badStatus,
@@ -662,9 +511,9 @@ function HoldStrip({
 }) {
   const message = hold.status && badStatus ? `“${badStatus}” isn’t a status` : hold.error.replace(/\.\s*$/, "");
   return (
-    <div role="alert" className="flex items-center gap-2 border-l-2 border-warning bg-warning/10 py-1.5 pr-2 pl-3">
-      <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-warning" />
-      <span className="min-w-0 flex-1 text-xs font-medium text-warning">{message} · not saved yet</span>
+    <div role="alert" className="flex items-center gap-2 border-l-2 border-destructive bg-destructive/8 py-1.5 pr-2 pl-3">
+      <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-destructive" />
+      <span className="min-w-0 flex-1 text-xs font-medium text-destructive">{message} · not saved yet</span>
       {hold.status ? (
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button size="sm" variant="outline" />}>
@@ -686,10 +535,4 @@ function HoldStrip({
       </Button>
     </div>
   );
-}
-
-/** The task page's tabs (G2), with the Code tab's file count once the branch is read. */
-function TaskTabsBar({ workspaceId, taskId, value, onChange }: { workspaceId: string; taskId: string; value: TaskPageTab; onChange: (tab: TaskPageTab) => void }) {
-  const codeCount = useCodeTabCount(workspaceId, taskId);
-  return <TaskPageTabs value={value} onChange={onChange} codeCount={codeCount} />;
 }

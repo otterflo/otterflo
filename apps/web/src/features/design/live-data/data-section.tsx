@@ -29,13 +29,14 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { sourcesQuery, type Source } from "@/features/sources/api";
+import { DatabaseTile } from "@/features/sources/source-bits";
 import { PersonMark } from "@/features/tasks/task-bits";
 import type { DesignApi } from "../extensions";
 import { useDesignData, useRefreshData, useViewAs } from "./api";
 import { audienceRows, audiencesFor, type Access } from "./audiences";
 import { BindDialog } from "./bind-dialog";
 import { labelFieldName, lastRunLabel, REFRESH_OPTIONS, refreshLabel, type Refresh } from "./labels";
-import { MaskedIcon, SourceTile, sourceKindLabel, useSelectedLayer } from "./live-bits";
+import { MaskedIcon, sourceKindLabel, useSelectedLayer } from "./live-bits";
 import { liveState } from "./results";
 import { useCanPreviewAs, ViewAsMenu } from "./view-as-menu";
 
@@ -160,7 +161,7 @@ function BoundData({
           disabled={api.readOnly}
           className="flex h-7 shrink-0 items-center gap-2 rounded-sm bg-muted px-2 text-left outline-none transition-colors hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none"
         >
-          <SourceTile kind={source?.kind ?? "postgres"} />
+          <DatabaseTile />
           <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{source?.name ?? "A source you can't open"}</span>
           {source ? <span className="shrink-0 text-2xs text-muted-foreground">{sourceKindLabel(source.kind)}</span> : null}
           {!api.readOnly ? <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} className="size-3 shrink-0 text-muted-foreground" /> : null}

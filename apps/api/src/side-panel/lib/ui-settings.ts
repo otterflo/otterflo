@@ -8,33 +8,42 @@ import { invalid } from '../../common/lib/errors.js';
 
 export type ChatSide = 'center' | 'right';
 
+/** The sections a person can take out of their menu, by the ids the web app gives them. Every other section always shows. */
+export const MENU_APPS = ['tasks', 'design', 'code'] as const;
+export type MenuApp = (typeof MENU_APPS)[number];
+
 export interface UiSettings {
   sidePanel: { order: string[]; collapsed: string[] };
-  layout: { chatSide: ChatSide; filePanelWidth: number | null };
+  layout: { chatSide: ChatSide; filePanelWidth: number | null; chatWidth: number | null };
 }
 
 /** What a PATCH may say: each field a value, or `null` for its default; each group, or `null` to reset it. */
 export interface UiSettingsPatch {
   sidePanel?: { order?: string[] | null; collapsed?: string[] | null } | null;
-  layout?: { chatSide?: ChatSide | null; filePanelWidth?: number | null } | null;
+  layout?: { chatSide?: ChatSide | null; filePanelWidth?: number | null; chatWidth?: number | null } | null;
+  menu?: { hidden?: MenuApp[] | null } | null;
 }
 
-/** What the row keeps: the fields that were set, by group. */
+/** What the row's document keeps: the fields that were set, by group. The menu has a column of its own. */
 export interface StoredUiSettings {
   sidePanel?: { order?: string[]; collapsed?: string[] };
-  layout?: { chatSide?: ChatSide; filePanelWidth?: number };
+  layout?: { chatSide?: ChatSide; filePanelWidth?: number; chatWidth?: number };
 }
 
 export const SECTION_ID = /^[a-z][a-z0-9-]*$/;
 export const SECTION_ID_MAX = 40;
 export const SECTION_IDS_MAX = 64;
 export const FILE_PANEL_WIDTH = { min: 240, max: 1600 } as const;
+/** The chat beside a page: narrower than this its messages don't read, wider the page has no room. */
+export const CHAT_WIDTH = { min: 320, max: 720 } as const;
 const CHAT_SIDES: readonly ChatSide[] = ['center', 'right'];
 
 const GROUPS = {
   sidePanel: ['order', 'collapsed'],
-  layout: ['chatSide', 'filePanelWidth'],
+  layout: ['chatSide', 'filePanelWidth', 'chatWidth'],
 } as const;
+
+const MENU = ['hidden'] as const;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -52,6 +61,25 @@ function sectionIds(value: unknown, field: string): string[] {
   return [...value] as string[];
 }
 
+const isMenuApp = (value: unknown): value is MenuApp => MENU_APPS.includes(value as MenuApp);
+
+function menuApps(value: unknown): MenuApp[] {
+  if (!Array.isArray(value)) throw invalid('menu.hidden must be a list of sections: tasks, design or code.');
+  if (value.length > MENU_APPS.length) throw invalid(`menu.hidden can name at most ${MENU_APPS.length} sections.`);
+  if (!value.every(isMenuApp)) throw invalid('Only tasks, design and code can be taken out of the menu.');
+  const twice = value.find((app, at) => value.indexOf(app) !== at);
+  if (twice) throw invalid(`menu.hidden names "${twice}" twice.`);
+  return [...value];
+}
+
+const isWidth = (value: unknown, { min, max }: { min: number; max: number }): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+
+function width(value: unknown, field: string, range: { min: number; max: number }): number | null {
+  if (value !== null && !isWidth(value, range)) throw invalid(`${field} must be a whole number of pixels from ${range.min} to ${range.max}, or null.`);
+  return value;
+}
+
 function unknownFields(value: Record<string, unknown>, known: readonly string[], where: string): void {
   const extra = Object.keys(value).filter((key) => !known.includes(key));
   if (extra.length) throw invalid(`${where} has no ${extra.map((key) => `"${key}"`).join(', ')}.`);
@@ -61,7 +89,7 @@ function unknownFields(value: Record<string, unknown>, known: readonly string[],
 export function parseUiSettingsPatch(body: unknown): UiSettingsPatch {
   if (body === undefined || body === null) return {};
   if (!isObject(body)) throw invalid('The body must be an object.');
-  unknownFields(body, Object.keys(GROUPS), 'UI settings');
+  unknownFields(body, [...Object.keys(GROUPS), 'menu'], 'UI settings');
   const patch: UiSettingsPatch = {};
 
   if ('sidePanel' in body) {
@@ -92,17 +120,19 @@ export function parseUiSettingsPatch(body: unknown): UiSettingsPatch {
         if (value !== null && !CHAT_SIDES.includes(value as ChatSide)) throw invalid('layout.chatSide must be "center" or "right".');
         out.chatSide = value as ChatSide | null;
       }
-      if ('filePanelWidth' in group) {
-        const value = group.filePanelWidth;
-        if (
-          value !== null &&
-          (typeof value !== 'number' || !Number.isInteger(value) || value < FILE_PANEL_WIDTH.min || value > FILE_PANEL_WIDTH.max)
-        ) {
-          throw invalid(`layout.filePanelWidth must be a whole number of pixels from ${FILE_PANEL_WIDTH.min} to ${FILE_PANEL_WIDTH.max}, or null.`);
-        }
-        out.filePanelWidth = value as number | null;
-      }
+      if ('filePanelWidth' in group) out.filePanelWidth = width(group.filePanelWidth, 'layout.filePanelWidth', FILE_PANEL_WIDTH);
+      if ('chatWidth' in group) out.chatWidth = width(group.chatWidth, 'layout.chatWidth', CHAT_WIDTH);
       patch.layout = out;
+    }
+  }
+
+  if ('menu' in body) {
+    const group = body.menu;
+    if (group === null) patch.menu = null;
+    else {
+      if (!isObject(group)) throw invalid('menu must be an object or null.');
+      unknownFields(group, MENU, 'menu');
+      patch.menu = 'hidden' in group ? { hidden: group.hidden === null ? null : menuApps(group.hidden) } : {};
     }
   }
   return patch;
@@ -110,7 +140,7 @@ export function parseUiSettingsPatch(body: unknown): UiSettingsPatch {
 
 /** Whether a patch changes nothing (`{}`, or groups that name no field). */
 export function isEmptyPatch(patch: UiSettingsPatch): boolean {
-  const groups = [patch.sidePanel, patch.layout];
+  const groups = [patch.sidePanel, patch.layout, patch.menu];
   return groups.every((group) => group === undefined || (group !== null && Object.keys(group).length === 0));
 }
 
@@ -123,6 +153,19 @@ export function groupMerges(patch: UiSettingsPatch): Record<keyof typeof GROUPS,
     group === null ? { reset: true, merge: {} } : { reset: false, merge: { ...(group ?? {}) } };
   return { sidePanel: of(patch.sidePanel), layout: of(patch.layout) };
 }
+
+/**
+ * What a patch makes of the menu's column: `named` when it says anything about it. Nothing taken out
+ * is null there, however it's said, so a row holds one word for "all of them show".
+ */
+export function menuChange(patch: UiSettingsPatch): { named: boolean; hidden: MenuApp[] | null } {
+  if (patch.menu === undefined || (patch.menu !== null && patch.menu.hidden === undefined)) return { named: false, hidden: null };
+  const hidden = patch.menu?.hidden;
+  return { named: true, hidden: hidden?.length ? hidden : null };
+}
+
+/** The sections taken out of the menu, as the column has them. One that a later version added is left out. */
+export const hiddenApps = (column: unknown): MenuApp[] => (Array.isArray(column) ? column.filter(isMenuApp) : []);
 
 /** The same change in plain code: a stored document with a patch laid over it (for the first row, and tests). */
 export function applyPatch(stored: StoredUiSettings, patch: UiSettingsPatch): StoredUiSettings {
@@ -151,6 +194,7 @@ export function withDefaults(stored: unknown): UiSettings {
     layout: {
       chatSide: layout.chatSide === 'right' ? 'right' : 'center',
       filePanelWidth: typeof layout.filePanelWidth === 'number' ? layout.filePanelWidth : null,
+      chatWidth: isWidth(layout.chatWidth, CHAT_WIDTH) ? layout.chatWidth : null,
     },
   };
 }

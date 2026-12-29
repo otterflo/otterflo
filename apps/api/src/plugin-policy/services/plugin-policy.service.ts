@@ -58,6 +58,20 @@ export interface PolicyKeySource {
   requestKey?(actor: Actor, workspaceId: string, requestId: string): Promise<string | null>;
   /** After a request of this source is approved and its key allowed: what the source itself marks (a custom plugin goes active). */
   approved?(actor: Actor, workspaceId: string, key: string, requestId: string): Promise<void>;
+  /** After an app's locks and floors changed, in their transaction: what that changed for each of its plugins is kept with them ("What changed"). */
+  toolsChanged?(manager: EntityManager, change: PolicyToolsChange): Promise<void>;
+}
+
+/** What `PUT …/plugin-policy/apps/:key` changed of an app's locks and floors. */
+export interface PolicyToolsChange {
+  workspaceId: string;
+  key: string;
+  before: PolicyTools;
+  after: PolicyTools;
+  /** The app's tools; null when they can't be listed now. */
+  tools: PolicyTool[] | null;
+  /** The owner or admin who changed them. */
+  userId: string;
 }
 
 /** An app on the policy page (`GET …/plugin-policy`, `PUT …/plugin-policy/apps/:key`). */
@@ -143,6 +157,11 @@ export class PluginPolicyService {
 
   async toolPolicy(workspaceId: string, key: string, api: string): Promise<ToolPolicy | null> {
     return policyOf((await this.row(workspaceId, key))?.tools, api);
+  }
+
+  /** An app's locks and floors, by tool. */
+  async tools(workspaceId: string, key: string, manager?: EntityManager): Promise<PolicyTools> {
+    return (await this.row(workspaceId, key, manager))?.tools ?? {};
   }
 
   /** A call's rule under the policy: a lock's rule, or the stricter of the account's and a floor's (then settleRule as before). */
@@ -271,6 +290,7 @@ export class PluginPolicyService {
          ON CONFLICT ("workspace_id", "key") DO UPDATE SET "allowed" = EXCLUDED."allowed", "tools" = EXCLUDED."tools", "updated_by" = EXCLUDED."updated_by", "updated_at" = now()`,
         [ws, key, allowed, JSON.stringify(tools), actor.userId],
       );
+      if (input.tools !== undefined) await source?.toolsChanged?.(manager, { workspaceId: ws, key, before: row?.tools ?? {}, after: tools, tools: described.tools, userId: actor.userId });
     });
     await this.agentFiles.touch(ws, 'everyone', 'plugin_changed');
     return this.app(actor, ws, key);

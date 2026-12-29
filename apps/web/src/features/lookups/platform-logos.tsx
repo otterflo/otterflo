@@ -22,8 +22,8 @@ export function glyphFor(platform: Pick<LookupPlatform, "logo" | "name">): Platf
 }
 
 /**
- * One platform's logo tile (P9 18px, P10's chips 16px, its rows 14px): a rounded square in the
- * brand's color with its mark in white, a crafted symbol for a kind of source, or a letter.
+ * One platform's logo: a rounded square in the brand's color with its mark in white, a crafted symbol for
+ * a kind of source, or a letter.
  */
 export function PlatformLogo({ platform, size = 18, className }: { platform: Pick<LookupPlatform, "logo" | "name">; size?: number; className?: string }) {
   const glyph = glyphFor(platform);
@@ -62,42 +62,28 @@ export function PlatformLogo({ platform, size = 18, className }: { platform: Pic
   );
 }
 
-/** A row of logos, at most `max`, then "+n" (P9's cards, P10's rows). */
-export function PlatformLogos({
-  platforms,
-  max = 6,
-  size = 18,
-  gap = 4,
-  dim = false,
-  className,
-}: {
-  platforms: readonly LookupPlatform[];
-  max?: number;
-  size?: number;
-  gap?: number;
-  dim?: boolean;
-  className?: string;
-}) {
+/** The sites a lookup reads, as logos: at most `max`, then "+n". Whoever can't see them hears their names. */
+export function PlatformLogos({ platforms, max = 6, size = 16, className }: { platforms: readonly LookupPlatform[]; max?: number; size?: number; className?: string }) {
   const { shown, more } = platformsShown(platforms, max);
+  const names = platforms.map((platform) => platform.name).join(", ");
   return (
-    <span className={cn("inline-flex min-w-0 items-center", dim && "opacity-40", className)} style={{ gap }} title={platforms.map((platform) => platform.name).join(", ")}>
+    <span className={cn("inline-flex min-w-0 shrink-0 items-center gap-1", className)} title={names}>
       {shown.map((platform) => (
         <PlatformLogo key={platform.id} platform={platform} size={size} />
       ))}
-      {more ? (
-        <span className={cn("shrink-0 pl-0.5 text-muted-foreground", size >= 18 ? "rounded-sm bg-muted px-1 text-[11px] leading-[18px]" : "text-[11px] leading-[14px]")}>{`+${more}`}</span>
-      ) : null}
+      {more ? <span aria-hidden className="pl-0.5 text-[12px] leading-4 text-muted-foreground">+{more}</span> : null}
+      <span className="sr-only">{names}</span>
     </span>
   );
 }
 
-/** P10's chips: each platform's logo and name. */
-export function PlatformChips({ platforms }: { platforms: readonly LookupPlatform[] }) {
+/** Each site by its logo and its name. */
+export function PlatformNames({ platforms, className }: { platforms: readonly LookupPlatform[]; className?: string }) {
   return (
-    <ul className="flex flex-wrap items-center gap-1.5" aria-label="Platforms">
+    <ul className={cn("flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-xs text-muted-foreground", className)} aria-label="Where it looks">
       {platforms.map((platform) => (
-        <li key={platform.id} className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border pr-2.5 pl-1.5 text-[13px] leading-[18px] text-foreground">
-          <PlatformLogo platform={platform} size={16} />
+        <li key={platform.id} className="inline-flex items-center gap-1.5">
+          <PlatformLogo platform={platform} size={14} />
           {platform.name}
         </li>
       ))}

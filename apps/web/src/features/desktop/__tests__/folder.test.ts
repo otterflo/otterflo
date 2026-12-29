@@ -93,15 +93,18 @@ describe("D18a's preview tree", () => {
 });
 
 describe("D18b's words", () => {
-  it("sums the folder up in one line", () => {
+  it("sums the folder up in a tag and a line", () => {
     expect(folderSummary({ state: "synced", pending: 0, spaceUsed: 2_400_000_000, repos: { total: 3, copying: 1 } })).toEqual({
-      text: "Documents up to date · 2.4 GB · 1 repo still copying",
-      tone: "ok",
+      text: "Documents up to date",
+      tone: "green",
+      line: "2.4 GB · 1 repo still copying",
     });
-    expect(folderSummary({ state: "syncing", pending: 3, spaceUsed: null, repos: { total: 0, copying: 0 } })).toEqual({ text: "Syncing 3 files", tone: "busy" });
-    expect(folderSummary({ state: "offline", pending: 0, spaceUsed: null, repos: { total: 2, copying: 2 } }).text).toBe(
-      "Offline, waiting to sync · 2 repos still copying",
-    );
+    expect(folderSummary({ state: "syncing", pending: 3, spaceUsed: null, repos: { total: 0, copying: 0 } })).toEqual({ text: "Syncing 3 files", tone: "blue", line: null });
+    expect(folderSummary({ state: "offline", pending: 0, spaceUsed: null, repos: { total: 2, copying: 2 } })).toEqual({
+      text: "Offline, waiting to sync",
+      tone: "gray",
+      line: "2 repos still copying",
+    });
   });
 
   it("says who keeps each row", () => {

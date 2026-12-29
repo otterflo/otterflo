@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import type { DataSource, EntityManager, Repository } from 'typeorm';
+import { type DataSource, type EntityManager, In, type Repository } from 'typeorm';
 import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { isSignedIn, KEY_CANT_LOOSEN, requireSignedIn } from '../../auth/lib/looser.js';
@@ -73,6 +73,12 @@ export interface Viewer {
   teamIds: Set<string>;
 }
 
+/** A source as someone who may query it sees it: its team folder, and its tables with a column they see. */
+export interface SeenSource {
+  rootId: string;
+  tables: Array<{ schema: string; name: string }>;
+}
+
 /** The team a task run is kept to, if any (src/mcp/lib/run-scope.ts). */
 export interface SourceScope {
   rootId: string;
@@ -116,11 +122,15 @@ export class SourcesService {
   /** The caller's role and teams in a workspace; 404 when they aren't in it. */
   async viewer(actor: Actor, workspaceId: string): Promise<Viewer> {
     const { role } = await this.access.membership(actor, workspaceId);
+    return this.viewerAs(workspaceId, actor.userId, role);
+  }
+
+  private async viewerAs(workspaceId: string, userId: string, role: WorkspaceRole): Promise<Viewer> {
     const rows: Array<{ id: string; name: string; root_id: string; key: string; is_general: boolean; member: boolean }> = await this.dataSource.query(
       `SELECT t.id, t.name, t.root_id, t.key, t.is_general,
               (t.is_general OR EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = t.id AND tm.user_id = $2)) AS member
        FROM teams t WHERE t.workspace_id = $1`,
-      [workspaceId, actor.userId],
+      [workspaceId, userId],
     );
     const teams = new Map<string, TeamRow>();
     for (const row of rows) {
@@ -153,6 +163,23 @@ export class SourcesService {
       throw forbidden(`You can't open the ${folder} folder, so you can't query sources in it.`);
     }
     return loaded;
+  }
+
+  /**
+   * Of these sources, the ones a person may query now, by id, each with its team folder and the
+   * tables their audience sees: `readable`'s rule and `schema`'s tables, in one look for them all.
+   */
+  async seen(workspaceId: string, userId: string, sourceIds: readonly string[]): Promise<Map<string, SeenSource>> {
+    const seen = new Map<string, SeenSource>();
+    const ids = [...new Set(sourceIds.filter(isUuid))];
+    const role = ids.length ? await this.access.roleOf(workspaceId, userId) : null;
+    if (!role) return seen;
+    const [viewer, rows] = await Promise.all([this.viewerAs(workspaceId, userId, role), this.sources.findBy({ id: In(ids), workspaceId })]);
+    for (const row of rows) {
+      const team = viewer.teams.get(row.teamId);
+      if (team && canRead(viewer, row.teamId)) seen.set(row.id, { rootId: team.rootId, tables: this.describe(row, this.audienceOf(row, viewer)).tables });
+    }
+    return seen;
   }
 
   /** A source the caller manages: 403 for members. */

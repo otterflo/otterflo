@@ -1,6 +1,11 @@
 // Decision cards' words (contracts/agent-swarms.md, "Asking the person: decision cards"): what goes
-// back to the agent as the person's message, which answers a card takes, and which open card a typed
-// message answers. These go to agents and into the chat as the person's own words. Framework-free.
+// back to the agent as the person's message, which answers a card takes, which open card a typed
+// message answers, and the place a question is about. Answers go to agents and into the chat as the
+// person's own words. Framework-free.
+import { type AboutView, aboutFor, MAX_ABOUT_LABEL, storedAbout } from '../../chats/lib/message-about.js';
+import { oneLine } from '../../common/lib/quoted-text.js';
+import { clipText } from '../../common/lib/safe-text.js';
+import type { StorageNode } from '../../storage/lib/storage.types.js';
 
 /** A card asks with 1 to 5 answers. */
 export const MAX_OPTIONS = 5;
@@ -19,6 +24,13 @@ export interface AskPersonInput {
   options: Array<{ label: string; primary?: boolean }>;
   other?: boolean;
   images?: Array<{ path: string; alt?: string }>;
+  about?: AskAbout;
+}
+
+/** The place a question is about: a file or folder, and the words in it. */
+export interface AskAbout {
+  path: string;
+  quote?: string;
 }
 
 /** `ask_to_merge`'s input: the repo (`owner/name`) or its folder, the pull request, and the head it was asked about. */
@@ -33,6 +45,20 @@ export interface AskToMergeInput {
 /** What goes back as the person's message: "Publish (on orbit-post)". */
 export function answerText(answer: string, key: string): string {
   return `${answer.trim()} (on ${key})`;
+}
+
+/** Enough of a message's end to hold " (on <key>)": a merge card's key has its repo's full name in it. */
+const KEY_END_CHARS = 400;
+
+/**
+ * In SQL: the keys of the cards a message may be the answer to, as `answerText` writes one: what
+ * follows each " (on " of it, without the last character. An answer, or a key, can have those words
+ * in it too, so there may be several; the cards say which one is a key.
+ */
+export function answeredKeysSql(content: string): string {
+  // Cut before the last space of each " (on ": it may begin the next one.
+  const parts = `regexp_split_to_array(right(${content}, ${KEY_END_CHARS}), ' \\(on(?= )')`;
+  return `SELECT substr(left(array_to_string(e."parts"[n:], ' (on'), -1), 2) AS "key" FROM (SELECT ${parts} AS "parts") e, generate_subscripts(e."parts", 1) n WHERE n > 1`;
 }
 
 /** A merge card's key in its conversation: `acme/web#12`. */
@@ -52,6 +78,16 @@ export function chosenAnswer(card: Pick<AskPersonInput, 'options' | 'other'>, de
   if (option) return { answer: option.label.trim() };
   if (card.other) return { answer: said };
   return { problem: `Pick one of the card's answers: ${card.options.map((choice) => choice.label.trim()).join(', ')}.` };
+}
+
+/**
+ * A question's place as its card keeps it (`input.about`): the file or folder and the words quoted from
+ * it, as a page reads what a message is about (contracts/product-api.md, "What a message is about").
+ */
+export function questionAbout(node: Pick<StorageNode, 'id' | 'name' | 'rootId'>, quote = ''): AboutView {
+  const label = clipText(oneLine(quote).replace(/\s+/g, ' ').trim(), MAX_ABOUT_LABEL);
+  const file = { nodeId: node.id, rootId: node.rootId };
+  return aboutFor(storedAbout('node', { id: node.id, name: node.name, file }, label ? [{ kind: 'passage', label, text: quote }] : []), true, true)!;
 }
 
 /** What a merge card's answer says back: Merged, or Not yet. */

@@ -1,7 +1,7 @@
 /**
  * Built-in lookups through the product API (contracts/lookups.md, "REST for the Lookups pages"):
- * P9's overview, a category's page, P11's answerers, and the switches and settings. Switches
- * change the screen at once and roll back when the server refuses.
+ * all of them by category, a category's page, who could answer one, and the switches and settings.
+ * Switches change the screen at once and roll back when the server refuses.
  *
  * Until the API serves these, a development build can answer them from fixtures: set
  * `localStorage["otterflo.lookups.fixtures"] = "1"` and reload (dev-fixtures.ts).
@@ -9,7 +9,7 @@
 import { mutationOptions, queryOptions, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { refreshRoleOnForbidden } from "@/features/settings/api";
-import { navCount, overviewWithLookup, pageWithCategoryOn, pageWithLookup, pageWithTeam, withCategoryOn, type Actor } from "./model";
+import { overviewWithLookup, pageWithCategoryOn, pageWithLookup, pageWithTeam, navCount, withCategoryOn, type Actor } from "./model";
 import type { LookupAnswerers, LookupCategoryPage, LookupPatch, LookupRow, LookupSettings, LookupsOverview, TeamLookupRow } from "./types";
 
 /** What a request needs: the app's client by default, a fake in tests and with the dev flag. */
@@ -90,7 +90,7 @@ function restore(queryClient: QueryClient, saved: Snapshot | undefined) {
   for (const [key, data] of saved ?? []) queryClient.setQueryData(key, data);
 }
 
-/** A category's switch (owners and admins): P9's Turn on, P10's header switch. */
+/** A category's switch (owners and admins). */
 export function useSetCategory(workspaceId: string, actor: Actor | null) {
   return useMutation(setCategoryOptions(useQueryClient(), workspaceId, actor));
 }
@@ -115,7 +115,7 @@ export function setCategoryOptions(queryClient: QueryClient, workspaceId: string
   });
 }
 
-/** A lookup's switch and what answers it instead (P10, P11). */
+/** A lookup's switch and what answers it instead. */
 export function useSetLookup(workspaceId: string, category: string) {
   return useMutation(setLookupOptions(useQueryClient(), workspaceId, category));
 }
@@ -148,7 +148,7 @@ export function setLookupOptions(queryClient: QueryClient, workspaceId: string, 
   });
 }
 
-/** A team folder's switch for a category (P10's Team folders). */
+/** A team folder's switch for a category. */
 export function useSetTeamCategory(workspaceId: string, category: string) {
   return useMutation(setTeamCategoryOptions(useQueryClient(), workspaceId, category));
 }
@@ -207,7 +207,7 @@ export function lookupSettingsOptions(queryClient: QueryClient, workspaceId: str
   });
 }
 
-/** The side panel's Lookups row count: lookups on and available (null while loading or without lookups). */
+/** How many lookups agents can use here now, for the side panel (null while it loads, or without lookups). */
 export function useLookupsNavCount(workspaceId: string): number | null {
   const overview = useQuery({ ...lookupsQuery(workspaceId), staleTime: 60_000, retry: false });
   return overview.data ? navCount(overview.data) : null;

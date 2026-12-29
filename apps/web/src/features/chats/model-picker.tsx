@@ -4,13 +4,16 @@ import { Button } from "@otterflo/ui/components/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@otterflo/ui/components/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { Slider } from "@otterflo/ui/components/slider";
-import { ArrowDown01Icon, HugeiconsIcon, Settings01Icon, StarIcon, StarOffIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { HugeiconsIcon, Settings01Icon, StarIcon, StarOffIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName } from "@/lib/agents";
 import { EFFORTS, effortHints, effortLabels, type Effort } from "@/lib/effort";
 import { ProviderLogo } from "@/features/settings/provider-logo";
+import { BoxChevron, boxTrigger, useMenuPlace } from "./box-trigger";
 import { isFavorite } from "./favorites";
 import {
+  boxModelName,
   contextLabel,
   dollars,
   keyOfValue,
@@ -23,8 +26,9 @@ import {
 } from "./model-list";
 
 /*
- * The composer's model picker (./model-list.ts has the list's rules): one searchable list of agents
- * and models, with a panel beside it for the highlighted row: what it is, its price per million
+ * The model in the message box: its name, on a ground of its own where the box is wide, and without a
+ * logo. It opens one searchable list of agents and models (./model-list.ts has the list's rules), with
+ * their logos, and a panel beside it for the highlighted row: what it is, its price per million
  * tokens, the built-in agent's effort, and favorites. The picked row has the check, never another
  * weight. On narrow screens the panel folds under the list. ↑ ↓ move, ↵ picks and puts the focus
  * back in the message; ⇥ reaches the panel.
@@ -47,7 +51,6 @@ export function ModelPicker({
   onManage,
   open,
   onOpenChange,
-  disabled,
   returnFocus,
 }: {
   rows: readonly PickerRow[];
@@ -63,7 +66,6 @@ export function ModelPicker({
   onManage: () => void;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  disabled?: boolean;
   returnFocus?: RefObject<HTMLElement | null>;
 }) {
   const [query, setQuery] = useState("");
@@ -72,6 +74,7 @@ export function ModelPicker({
   const [ownOpen, setOwnOpen] = useState(false);
   const isOpen = open ?? ownOpen;
   const input = useRef<HTMLInputElement>(null);
+  const menu = useMenuPlace(isOpen);
   const groups = useMemo(() => pickerGroups(rows, favorites, query), [rows, favorites, query]);
   const byKey = useMemo(() => new Map(rows.map((row) => [row.key, row])), [rows]);
   const pickedRow = picked ? (byKey.get(picked) ?? null) : null;
@@ -85,7 +88,6 @@ export function ModelPicker({
     const at = favoriteAt >= 0 ? favoriteAt : values.indexOf(picked);
     return new Set(at > 0 ? values.slice(0, at) : []);
   }, [groups, picked, query]);
-  const trigger = pickedRow ?? rows[0] ?? null;
 
   const changeOpen = (next: boolean) => {
     if (next) setQuery("");
@@ -99,25 +101,38 @@ export function ModelPicker({
 
   return (
     <Popover open={isOpen} onOpenChange={changeOpen}>
-      <PopoverTrigger
-        disabled={disabled}
-        aria-label={label.aria}
-        className="flex h-7 max-w-64 min-w-14 shrink items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-foreground transition-colors outline-none hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-accent"
-      >
-        {trigger ? <RowLogo row={trigger} size={18} /> : null}
-        <span className="truncate">{label.name}</span>
-        {label.detail ? <span className="shrink-0 font-normal text-muted-foreground @max-[14rem]/model:hidden">{label.detail}</span> : null}
-        <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-      </PopoverTrigger>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <PopoverTrigger
+              ref={menu.trigger}
+              aria-label={label.aria}
+              className={cn(
+                boxTrigger,
+                "gap-2 px-1 font-medium text-foreground",
+                "@min-[600px]/composer:gap-[5px] @min-[600px]/composer:bg-chip @min-[600px]/composer:px-[11px] @min-[600px]/composer:hover:bg-secondary-hover @min-[600px]/composer:focus-visible:bg-secondary-hover @min-[600px]/composer:aria-expanded:bg-secondary-hover",
+                // The name is cut only once the rest gave up its room.
+                "group-data-[hide~=effort]/box-row:min-w-0 group-data-[hide~=effort]/box-row:shrink",
+              )}
+            />
+          }
+        >
+          <span className="max-w-[200px] min-w-0 truncate">{boxModelName(label)}</span>
+          <BoxChevron />
+        </TooltipTrigger>
+        {/* The whole name, and the effort, which may have gone from the row. */}
+        <TooltipContent>{label.text}</TooltipContent>
+      </Tooltip>
       <PopoverContent
-        side="top"
-        align="start"
+        side={menu.side}
+        align="end"
         initialFocus={input}
         finalFocus={returnFocus}
+        style={menu.style}
         className="w-[min(40rem,calc(100vw-1.5rem))] overflow-hidden p-0"
       >
-        <div className="flex max-h-[min(30rem,var(--available-height))] min-h-0 flex-col sm:flex-row">
-          <Command resetKey={query} onActiveChange={setActive} className="min-h-0 min-w-0 sm:w-[21rem] sm:shrink-0 sm:border-r sm:border-border">
+        <div className="flex min-h-0 flex-col sm:flex-row">
+          <Command resetKey={query} onActiveChange={setActive} className="min-w-0 sm:w-[21rem] sm:flex-none sm:border-r sm:border-border">
             <CommandInput ref={input} aria-label="Search models and agents" placeholder="Search models and agents" value={query} onChange={(event) => setQuery(event.target.value)} />
             <CommandList aria-label="Models and agents" className="max-h-80 sm:max-h-none">
               {groups.length === 0 ? <CommandEmpty>No models or agents match “{query.trim()}”</CommandEmpty> : null}
@@ -189,6 +204,8 @@ function Group({
               passive={before.has(value)}
               disabled={row.unavailable !== null}
               title={row.unavailable?.full}
+              // "Included" and the price side by side take more than a row's note gets elsewhere.
+              className="[&>span:last-child]:max-w-[55%]"
               icon={<RowLogo row={row} />}
               aria-current={selected || undefined}
               meta={
@@ -210,7 +227,7 @@ function Group({
               }
               onSelect={() => onPick(row)}
             >
-              <span className={cn(selected && "text-tint-foreground")}>{row.label}</span>
+              <span>{row.label}</span>
             </CommandItem>
           );
         })}
@@ -220,9 +237,9 @@ function Group({
 }
 
 /** A row's mark: the built-in agent's otter for Auto and agents, the provider's logo for a model. */
-export function RowLogo({ row, size = 16 }: { row: PickerRow; size?: 16 | 18 | 20 }) {
+function RowLogo({ row, size = 16 }: { row: PickerRow; size?: 16 | 20 }) {
   if (row.provider) return <ProviderLogo provider={row.provider} size={size} />;
-  return <AgentLogo agent={row.agent} size={size} builtInMark="sparkle" />;
+  return <AgentLogo agent={row.agent} size={size} />;
 }
 
 function Details({ row, effort, favorite, onToggleFavorite }: { row: PickerRow; effort: EffortChoice | null; favorite: boolean; onToggleFavorite: () => void }) {

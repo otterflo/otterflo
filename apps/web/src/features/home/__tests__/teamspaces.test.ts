@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Team } from "@/lib/api/types";
 import { emptyTree, loadTree, type TreeNode } from "@/lib/tree/tree-state";
 import type { Project } from "@/features/tasks/types";
-import { progressLine, progressShare, statusLine, teamProjects, teamspaceCards } from "../teamspaces";
+import { leftText, progressShare, teamProjects } from "../teamspaces";
 
 const NOW = new Date(2026, 11, 8, 15, 0);
 const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
@@ -39,41 +39,11 @@ describe("a teamspace's projects", () => {
   });
 
   it("say their progress plainly", () => {
-    expect(progressLine({ done: 5, total: 12 })).toBe("12 tasks · 5 done");
-    expect(progressLine({ done: 0, total: 0 })).toBe("No tasks yet");
+    expect(leftText({ done: 5, total: 12 })).toBe("7 left");
+    expect(leftText({ done: 12, total: 12 })).toBe("All done");
+    expect(leftText({ done: 0, total: 0 })).toBe("No tasks yet");
+    expect(leftText(null)).toBe("No tasks yet");
     expect(progressShare({ done: 6, total: 8 })).toBe(0.75);
     expect(progressShare(null)).toBe(0);
-  });
-});
-
-describe("a teamspace card's status", () => {
-  const change = (minutes: number, byMe = false) => ({ rootId: "r-sales", path: "/Sales/Projects/Q1 outreach/plan.md", at: ago(minutes), byMe });
-  it("says what waits first, then today's updates, then comments, then the last change", () => {
-    expect(statusLine({ waiting: 1, activity: [change(5)], comments: [], now: NOW })).toBe("Waiting on your OK");
-    expect(statusLine({ waiting: 0, activity: [change(5), change(30), change(60, true)], comments: [], now: NOW })).toBe("2 updates today");
-    expect(statusLine({ waiting: 0, activity: [], comments: [{ rootId: "r-sales", author: "Sam Taylor", byMe: false, at: ago(5) }, { rootId: "r-sales", author: "Sam Taylor", byMe: false, at: ago(9) }], now: NOW })).toBe("2 comments from Sam");
-    expect(statusLine({ waiting: 0, activity: [change(60, true)], comments: [], now: NOW })).toBe("Last change 1h ago");
-    expect(statusLine({ waiting: 0, activity: [], comments: [], now: NOW })).toBe("Nothing new this week");
-  });
-
-  it("shows the person's teamspaces but General, busiest first, with the project that moved last", () => {
-    const cards = teamspaceCards({
-      teams: [GENERAL, SALES, OPS, team({ id: "t-x", name: "Legal", rootId: "r-x", isMember: false })],
-      state: STATE,
-      projects: [PROJECT],
-      activity: [change(5)],
-      comments: [],
-      waitingByKey: new Map([["SAL", 1]]),
-      now: NOW,
-    });
-    expect(cards.map((card) => card.team.name)).toEqual(["Sales", "Ops"]);
-    expect(cards[0]!.project?.name).toBe("Q1 outreach");
-    expect(cards[0]!.status).toBe("Waiting on your OK");
-    expect(cards[1]!.project).toBeNull();
-  });
-
-  it("shows General when it is the only one", () => {
-    const cards = teamspaceCards({ teams: [GENERAL], state: STATE, projects: [], activity: [], comments: [], waitingByKey: new Map(), now: NOW });
-    expect(cards.map((card) => card.team.name)).toEqual(["General"]);
   });
 });

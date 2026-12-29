@@ -2,15 +2,15 @@ import type { ExportFormat, ExportResult } from "@otterflo/cad";
 import type { KindExportContext } from "../registry";
 
 /*
- * Export (the header's one action, a menu): STL for any printer, 3MF with each part and its color,
+ * What Share makes: STL for any printer, 3MF with each part and its color,
  * GLB for viewers and the web. The design's runner builds the model as its files are now and
  * makes the file; it's saved into the design's exports/ folder and handed to the person.
  */
 
-export const EXPORT_FORMATS: { id: ExportFormat; label: string }[] = [
-  { id: "stl", label: "STL" },
-  { id: "3mf", label: "3MF" },
-  { id: "glb", label: "GLB" },
+export const EXPORT_FORMATS: { id: ExportFormat; label: string; note: string }[] = [
+  { id: "stl", label: "STL", note: "For any 3D printer" },
+  { id: "3mf", label: "3MF", note: "Each part with its color" },
+  { id: "glb", label: "GLB", note: "For viewers and the web" },
 ];
 
 export const EXPORT_MEDIA_TYPES: Record<ExportFormat, string> = {

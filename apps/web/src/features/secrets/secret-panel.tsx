@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -11,7 +11,8 @@ import {
   AlertDialogTitle,
 } from "@otterflo/ui/components/alert-dialog";
 import { Button } from "@otterflo/ui/components/button";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
+import { HeaderButton } from "@otterflo/ui/components/page-header";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
   ArrowRight02Icon,
@@ -24,6 +25,7 @@ import {
   VaultIcon,
   ViewOffSlashIcon,
 } from "@otterflo/ui/lib/icons";
+import { PageDrawer } from "@/features/settings/settings-page";
 import { useDeleteSecret, useUpdateSecret } from "./api";
 import { cleanValue, scopeText, usesSummary, valueProblem } from "./format";
 import { ValueField } from "./secret-dialog";
@@ -61,35 +63,25 @@ export function SecretPanel({
 }) {
   const [replacing, setReplacing] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === "Escape" && !event.defaultPrevented) {
-      event.preventDefault();
-      onClose();
-    }
-  };
   return (
     <>
-      <aside
-        aria-label={`Secret ${secret.name}`}
-        onKeyDown={onKeyDown}
-        className="fixed top-[38px] right-0 bottom-0 z-30 flex w-[440px] max-w-[calc(100%-3rem)] flex-col border-l border-border bg-background shadow-[-12px_0_32px_rgb(14_15_18/0.08)]"
-      >
-        <header className="flex h-13 shrink-0 items-center gap-2.5 border-b border-border pr-3 pl-5">
-          <h2 className="min-w-0 flex-1 truncate text-sm leading-5 font-medium text-foreground">{secret.name}</h2>
+      <PageDrawer label={`Secret ${secret.name}`} onClose={onClose}>
+        <header className="flex h-12 shrink-0 items-center gap-2.5 border-b border-border pr-3 pl-5">
+          <h2 title={secret.name} className="min-w-0 flex-1 truncate text-md font-semibold text-foreground">
+            {secret.name}
+          </h2>
           {justSaved ? (
-            <span role="status" className="flex h-[22px] shrink-0 items-center gap-1 rounded-[5px] bg-success/12 px-[7px] text-xs font-medium text-success">
+            <span role="status" className="flex h-[22px] shrink-0 items-center gap-1 rounded-[5px] bg-tag-green px-[7px] text-xs font-medium text-success">
               <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.5} aria-hidden className="size-3" />
               Saved
             </span>
           ) : null}
-          <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose} className="size-7">
-            <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
-          </Button>
+          <HeaderButton label="Close" icon={Cancel01Icon} onClick={onClose} />
         </header>
         <div className="flex min-h-0 flex-1 flex-col gap-[22px] overflow-y-auto p-5">
           <HiddenValueCard manage={manage} onReplace={() => setReplacing(true)} />
           <WhereItGoes />
-          <div className="flex flex-col rounded-lg border border-border">
+          <div className="flex flex-col rounded-xl border border-line-raised">
             <FactRow label="Works in" action={manage ? () => onChange("scope") : undefined} actionLabel={`Change where ${secret.name} works`}>
               {scopeText(secret.scope)}
             </FactRow>
@@ -108,7 +100,7 @@ export function SecretPanel({
             </button>
           ) : null}
         </div>
-      </aside>
+      </PageDrawer>
       {manage ? (
         <>
           <ReplaceValueDialog open={replacing} onOpenChange={setReplacing} secret={secret} workspaceId={workspaceId} onSaved={onSaved} />
@@ -119,10 +111,10 @@ export function SecretPanel({
   );
 }
 
-/** "The value is hidden for good", on the sidebar gray, with Replace value for owners and admins. */
+/** "The value is hidden for good", on the quiet gray, with Replace value for owners and admins. */
 export function HiddenValueCard({ manage, onReplace }: { manage: boolean; onReplace: () => void }) {
   return (
-    <section aria-label="The value" className="flex flex-col items-center gap-3 rounded-xl border border-border bg-sidebar px-5 py-[22px] text-center">
+    <section aria-label="The value" className="flex flex-col items-center gap-3 rounded-xl bg-muted px-5 py-[22px] text-center">
       <span aria-hidden className="flex size-12 shrink-0 items-center justify-center rounded-[14px] bg-foreground">
         <HugeiconsIcon icon={VaultIcon} strokeWidth={1.5} className="size-6 text-background" />
       </span>
@@ -131,8 +123,8 @@ export function HiddenValueCard({ manage, onReplace }: { manage: boolean; onRepl
         {manage ? "Nobody can see it again, you included. To change it, put in a new one." : "Nobody can see it again. Owners and admins can put in a new one."}
       </p>
       {manage ? (
-        <Button variant="outline" onClick={onReplace} className="h-[30px]">
-          <HugeiconsIcon icon={RepeatIcon} strokeWidth={2} data-icon="inline-start" className="size-[13px]" />
+        <Button variant="outline" onClick={onReplace}>
+          <HugeiconsIcon icon={RepeatIcon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
           Replace value
         </Button>
       ) : null}
@@ -147,7 +139,7 @@ export function WhereItGoes() {
       <h3 id="secret-where" className="text-sm font-semibold text-foreground">
         Where it goes
       </h3>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Stop icon={<HugeiconsIcon icon={VaultIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />}>Vault</Stop>
         <HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={1.75} aria-label="goes to" className="size-[18px] text-success" />
         <Stop icon={<HugeiconsIcon icon={HexagonIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />}>The run, while it runs</Stop>
@@ -166,7 +158,7 @@ export function WhereItGoes() {
 
 function Stop({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
-    <span className="flex h-8 items-center gap-1.5 rounded-md border border-border px-[9px] text-xs font-medium text-foreground">
+    <span className="flex h-8 items-center gap-1.5 rounded-md border border-line-raised px-[9px] text-xs font-medium text-foreground">
       {icon}
       {children}
     </span>
@@ -175,7 +167,7 @@ function Stop({ icon, children }: { icon: ReactNode; children: ReactNode }) {
 
 function FactRow({ label, children, action, actionLabel }: { label: string; children: ReactNode; action?: () => void; actionLabel: string }) {
   return (
-    <div className="flex items-center gap-2.5 border-b border-border px-3 py-2.5 last:border-b-0">
+    <div className="flex items-center gap-2.5 border-b border-border px-4 py-2.5 last:border-b-0">
       <span className="w-21 shrink-0 text-xs text-muted-foreground">{label}</span>
       <span className="min-w-0 flex-1 text-sm text-foreground">{children}</span>
       {action ? (
@@ -183,7 +175,7 @@ function FactRow({ label, children, action, actionLabel }: { label: string; chil
           type="button"
           aria-label={actionLabel}
           onClick={action}
-          className="shrink-0 rounded-sm text-xs font-medium text-primary outline-none hover:underline focus-visible:underline"
+          className="shrink-0 rounded-sm text-xs font-medium text-link outline-none hover:underline focus-visible:underline"
         >
           Change
         </button>
@@ -232,13 +224,13 @@ function ReplaceValueDialog({
   }
   return (
     <Dialog open={open} onOpenChange={reset}>
-      <DialogContent className="gap-0 p-0 sm:max-w-[480px]">
-        <div className="flex flex-col gap-1 px-5 pt-5 pr-12 pb-1">
-          <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">Replace the value</DialogTitle>
-          <DialogDescription className="text-sm text-muted-foreground">
+      <DialogContent className="sm:max-w-[480px]">
+        <DialogHeader>
+          <DialogTitle>Replace the value</DialogTitle>
+          <DialogDescription className="wrap-anywhere">
             Runs that start after this get the new value of <span className="text-foreground">{secret.name}</span>.
           </DialogDescription>
-        </div>
+        </DialogHeader>
         <form
           id="secret-value-form"
           noValidate
@@ -246,7 +238,7 @@ function ReplaceValueDialog({
             event.preventDefault();
             void submit();
           }}
-          className="flex px-5 pt-4 pb-1"
+          className="flex"
         >
           {open ? (
             <ValueField
@@ -261,14 +253,16 @@ function ReplaceValueDialog({
             />
           ) : null}
         </form>
-        <div className="mt-4 flex items-center gap-2 rounded-b-xl border-t border-border bg-sidebar px-5 py-3">
-          <HugeiconsIcon icon={ViewOffSlashIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 text-xs text-muted-foreground">After saving, the value is hidden for good.</span>
+        <DialogFooter>
+          <span className="mr-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+            <HugeiconsIcon icon={ViewOffSlashIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+            After saving, the value is hidden for good.
+          </span>
           <DialogClose render={<Button variant="outline" disabled={update.isPending} />}>Cancel</DialogClose>
           <Button type="submit" form="secret-value-form" shortcut="mod+enter" loading={update.isPending}>
             Replace value
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -296,15 +290,11 @@ function DeleteSecretDialog({
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent className="data-[size=default]:sm:max-w-[440px]">
-        <AlertDialogHeader className="place-items-start text-left">
-          <div className="flex items-center gap-3">
-            <AlertDialogMedia className="mb-0 bg-destructive/10 text-destructive">
-              <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
-            </AlertDialogMedia>
-            <AlertDialogTitle>
-              Delete {current.name}?
-            </AlertDialogTitle>
-          </div>
+        <AlertDialogHeader>
+          <AlertDialogMedia className="text-destructive">
+            <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
+          </AlertDialogMedia>
+          <AlertDialogTitle className="wrap-anywhere">Delete {current.name}?</AlertDialogTitle>
           <AlertDialogDescription>
             Runs that start after this won’t get it. Runs going now keep it until they end. Its value is deleted with it; the record of which runs used it stays.
           </AlertDialogDescription>

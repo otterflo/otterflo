@@ -3,24 +3,28 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { Canvas, type CanvasProps } from "../canvas";
 import { CanvasController } from "../canvas-controller";
+import { canvasIn } from "./canvas-element";
 
 /** Whether the browser may hand the keyboard to what this press is on: it does unless the canvas says no. */
 function keyboardMoves({ on, editing = null }: { on: string; editing?: CanvasProps["editing"] }): boolean {
   let element: ReactElement<HTMLAttributes<HTMLDivElement>> | null = null;
   const Page = () => {
-    element = Canvas({
-      controller: new CanvasController(),
-      artboards: [],
-      view: { x: 0, y: 0, zoom: 1 },
-      selection: { artboard: null, oids: [] },
-      tool: "move",
-      readOnly: false,
-      editing,
-      canvasClicks: [],
-      overlays: [],
-      agents: [],
-      badges: new Map(),
-    } as unknown as CanvasProps);
+    element = canvasIn(
+      Canvas({
+        controller: new CanvasController(),
+        artboards: [],
+        view: { x: 0, y: 0, zoom: 1 },
+        selection: { artboard: null, oids: [] },
+        tool: "move",
+        readOnly: false,
+        editing,
+        canvasClicks: [],
+        overlays: [],
+        menu: { ask: "Ask", byHand: true, onAction: vi.fn() },
+        agents: [],
+        badges: new Map(),
+      } as unknown as CanvasProps),
+    );
     return null;
   };
   renderToStaticMarkup(createElement(Page));

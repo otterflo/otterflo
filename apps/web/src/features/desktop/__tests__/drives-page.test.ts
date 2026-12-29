@@ -68,7 +68,8 @@ describe("a drive's repos not on this computer, on the Drives page", () => {
 
   it("keeps Try again from a second click while it goes", () => {
     const html = render([repo({ state: "failed", message: "fatal: early EOF" })], "/Development/web");
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Try again<\/button>/);
+    // It keeps the cursor meanwhile, so it says so without the `disabled` attribute.
+    expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*aria-busy="true"[^>]*>.*Try again<\/button>/);
   });
 
   it("shows nothing when every repo is here", () => {
@@ -103,7 +104,6 @@ describe("the Drives page's account card", () => {
       createElement(AccountCard, {
         account: undefined,
         email: "alex@acme.example",
-        index: 0,
         current: true,
         drives,
         sync,

@@ -68,14 +68,26 @@ export function leavesView(nodes: ReadonlyMap<string, TreeNode>, event: FeedEven
 }
 
 /**
- * Whether a move brings a node this tree hasn't seen into view, from a share root it can't list.
- * What's inside it isn't in the tree yet: load what changed since the cursor before the event.
+ * Whether an event brings in nodes this tree doesn't have and the event doesn't name: a move out
+ * of a share root it can't list, or a deleted folder that came back with everything in it (the only
+ * `restore` of a folder). Load what changed since the cursor before the event.
  */
 export function comesIntoView(state: TreeState, event: FeedEvent): boolean {
+  if (event.kind === "restore") return event.nodeKind === "folder";
   if (event.kind !== "move" || leavesView(state.nodes, event)) return false;
   if (!state.nodes.has(event.nodeId)) return true;
   const from = event.fromRootId;
   return Boolean(from && from !== event.rootId && state.nodes.get(from)?.parentId !== null);
+}
+
+/**
+ * Whether a `restore` brought back something that was deleted. The other kind, a rewind, gives a
+ * file a newer version than this tree has.
+ */
+export function cameBack(state: TreeState, event: FeedEvent): boolean {
+  if (event.kind !== "restore") return false;
+  const known = state.nodes.get(event.nodeId)?.version ?? null;
+  return event.nodeKind === "folder" || known === null || known === event.version;
 }
 
 /** Whether `seq` comes after `cursor`. Cursors are sequence numbers as strings. */
@@ -201,17 +213,31 @@ export function descendantIds(state: TreeState, id: string): string[] {
 }
 
 /** Names are unique within a folder, compared case-insensitively. */
+const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
+
 export function sameName(a: string, b: string): boolean {
-  return a.normalize("NFC").toLowerCase() === b.normalize("NFC").toLowerCase();
+  return nameKey(a) === nameKey(b);
 }
 
-/** The child of a folder with this name, if any (case-insensitive, like the server). */
+const namesCache = new WeakMap<TreeState, Map<string | null, Map<string, TreeNode>>>();
+
+/** The child of a folder with this name, if any (case-insensitive, like the server). A folder is read once: Home and History ask for every change in it. */
 export function findChild(state: TreeState, parentId: string | null, name: string): TreeNode | undefined {
-  for (const id of state.children.get(parentId) ?? []) {
-    const node = state.nodes.get(id);
-    if (node && sameName(node.name, name)) return node;
+  let cache = namesCache.get(state);
+  if (!cache) {
+    cache = new Map();
+    namesCache.set(state, cache);
   }
-  return undefined;
+  let byName = cache.get(parentId);
+  if (!byName) {
+    byName = new Map();
+    for (const id of state.children.get(parentId) ?? []) {
+      const node = state.nodes.get(id);
+      if (node && !byName.has(nameKey(node.name))) byName.set(nameKey(node.name), node);
+    }
+    cache.set(parentId, byName);
+  }
+  return byName.get(nameKey(name));
 }
 
 /** A private root's id: a version-8 UUID (contracts/access-token.md, "Private roots"). */
@@ -228,15 +254,34 @@ function privateRootByAlias(state: TreeState, name: string): TreeNode | undefine
   return root && PRIVATE_ROOT_ID.test(root.id) ? root : undefined;
 }
 
-/** The node at a path such as `/Marketing/plan.md` (`/My files/…` finds the person's own root, now "Private"). */
+/**
+ * An item others shared with the person, by the name it has for them (contracts/person-shares.md).
+ * The folder it is in is its owner's and isn't in this tree, so the item is found by the path the
+ * server gives it.
+ */
+function sharedItem(state: TreeState, name: string): TreeNode | undefined {
+  for (const [parentId, ids] of state.children) {
+    if (parentId === null || state.nodes.has(parentId)) continue;
+    for (const id of ids) {
+      const node = state.nodes.get(id);
+      if (node && sameName(node.path, `/Shared with you/${name}`)) return node;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The node at a path such as `/Marketing/plan.md` (`/My files/…` finds the person's own root, now
+ * "Private", and `/Shared with you/…` what others shared with them).
+ */
 export function nodeAtPath(state: TreeState, path: string): TreeNode | undefined {
-  const names = path.split("/").filter(Boolean);
-  let parentId: string | null = null;
-  let node: TreeNode | undefined;
+  const [first, ...names] = path.split("/").filter(Boolean);
+  if (first === undefined) return undefined;
+  let node = findChild(state, null, first) ?? privateRootByAlias(state, first);
+  if (!node && names.length && sameName(first, "Shared with you")) node = sharedItem(state, names.shift()!);
   for (const name of names) {
-    node = findChild(state, parentId, name) ?? (parentId === null ? privateRootByAlias(state, name) : undefined);
     if (!node) return undefined;
-    parentId = node.id;
+    node = findChild(state, node.id, name);
   }
   return node;
 }
@@ -361,7 +406,8 @@ function nodeFromEvent(event: FeedEvent & { name: string; path: string }, previo
     size: event.size !== undefined ? event.size : keptSize,
     contentHash: contentChanged || !previous ? null : (previous.contentHash ?? null),
     mediaType: event.mediaType !== undefined ? event.mediaType : (previous?.mediaType ?? null),
-    createdAt: previous?.createdAt ?? event.at,
+    // A deleted file that comes back was made before; the event doesn't say when.
+    createdAt: previous?.createdAt ?? (event.kind === "restore" ? undefined : event.at),
     updatedAt: event.at,
     updatedBy: event.by,
   };

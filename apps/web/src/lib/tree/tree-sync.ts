@@ -1,7 +1,7 @@
 import type { StorageClient } from "@/lib/storage/client";
 import type { FeedStatus } from "@/lib/storage/feed";
 import type { ChangeEvent, FeedEvent } from "@/lib/storage/types";
-import { comesIntoView, isAfter, leavesView, pathOf, type TreeState } from "./tree-state";
+import { cameBack, comesIntoView, isAfter, leavesView, pathOf, type TreeState } from "./tree-state";
 import type { TreeStore } from "./tree-store";
 
 export type TreeSyncStatus = "idle" | "loading" | "ready" | "error";
@@ -97,7 +97,7 @@ export class TreeSync {
   #loadAttempt = 0;
   #retryTimer: ReturnType<typeof setTimeout> | null = null;
   #detailTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The cursor before the first content change that still needs details. */
+  /** The cursor before the first change that still has to be asked for. */
   #detailSince: string | null | undefined = undefined;
   /** Events from the feed waiting for the next frame, in order. */
   #pending: FeedEvent[] = [];
@@ -171,7 +171,11 @@ export class TreeSync {
     if (!this.#store.getState().loaded) return;
     const generation = this.#generation;
     const response = await this.#storage.getTree(since);
-    if (generation === this.#generation) this.#store.load(response);
+    if (generation !== this.#generation) return;
+    const { cursor } = this.#store.getState();
+    this.#store.load(response);
+    // Events went into the tree while the answer was on its way, and its older rows went over them.
+    if (this.#running && cursor !== null && isAfter(Number(cursor), response.cursor)) this.#scheduleDetails(response.cursor);
   }
 
   /** Skips waiting, for example when the browser comes back online. */
@@ -272,7 +276,7 @@ export class TreeSync {
     if (fresh.length === 0) return;
     this.#store.applyEvents(fresh.map((item) => item.event));
 
-    // A move into view brings nodes this client hasn't seen: load what changed since just before it.
+    // An event that brings nodes it doesn't name: load what changed since just before it.
     const intoView = fresh.find((item) => comesIntoView(before, item.event));
     if (intoView) {
       const since = intoView.since;
@@ -280,11 +284,16 @@ export class TreeSync {
     }
 
     const seen = new Map<string, { name: string; path: string }>();
+    const deleted = new Set<string>();
     for (const { event, since } of fresh) {
+      if (event.kind === "delete") deleted.add(event.nodeId);
       const contentChanged =
         event.nodeKind === "file" && (event.kind === "create" || event.kind === "update" || event.kind === "restore");
-      // Events carry the size and media type; only older servers need a fetch for the details.
-      if (contentChanged && event.size === undefined) this.#scheduleDetails(since);
+      // Events carry the size and media type; only older servers need a fetch for the details. And
+      // a deleted file that came back does: it has the author and times of its last version. It may
+      // have been saved, deleted and brought back since the last frame.
+      const isBack = cameBack(before, event) || (event.kind === "restore" && deleted.has(event.nodeId));
+      if (contentChanged && (event.size === undefined || isBack)) this.#scheduleDetails(since);
       const told = this.#told(event, before, seen);
       if (told) this.#tell(told);
     }
@@ -317,14 +326,16 @@ export class TreeSync {
     }
   }
 
+  /** Asks in a moment what changed since `before`, or since an earlier cursor that waits already (`null`: everything). */
   #scheduleDetails(before: string | null): void {
-    if (this.#detailSince === undefined) this.#detailSince = before;
+    const waiting = this.#detailSince;
+    if (waiting === undefined || (waiting !== null && (before === null || isAfter(Number(waiting), before)))) this.#detailSince = before;
     if (this.#detailTimer) clearTimeout(this.#detailTimer);
     this.#detailTimer = setTimeout(() => {
       this.#detailTimer = null;
       const since = this.#detailSince ?? null;
       this.#detailSince = undefined;
-      // Best effort: the tree is already right; this only fills in sizes and hashes.
+      // Best effort: names and places are right already, unless an answer came too late (`refresh`).
       this.refresh(since).catch(() => {});
     }, this.#detailRefreshMs);
   }

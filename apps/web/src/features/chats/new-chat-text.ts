@@ -1,54 +1,50 @@
 /*
- * Words another screen starts a new chat with. Two ways:
- *
- * - `startNewChatWith`: for the person to finish and send, the Plugins activity's "Use in a chat"
- *   (contracts/plugins.md, "A plugin's page", Q6). The next new chat's composer takes them once.
- * - `sendInNewChat`: already asked, sent as a new chat's first message: Home's and a teamspace's
- *   ask box (features/home), which makes the chat and opens it in Home. The chat panel showing that
- *   chat sends it with the agent, model and place it would pick for a message typed there, with
- *   the attachments that scope it (a teamspace's folder).
+ * Words another screen starts a new chat with, for the person to finish and send: "Use in a chat" on a
+ * plugin's, an account's or a database's page (contracts/plugins.md, "A plugin's page", Q6). The chat
+ * panel's own box takes them, after what is typed there; until it shows a new chat they wait.
  */
 
 let pending: string | null = null;
+const listeners = new Set<() => void>();
 
-/** A message another screen asked to send as a new chat's first one. */
-export interface NewChatSend {
-  /** The chat it goes to, made for it; null: the next new chat's first message. */
-  chatId: string | null;
-  text: string;
-  /** Files or folders the message attaches: a teamspace's folder scopes it to the teamspace. */
-  attachments: string[];
-}
-
-let pendingSend: NewChatSend | null = null;
-
-/** Starts the next new chat with these words in its composer. */
+/** Leaves these words for the next new chat. */
 export function startNewChatWith(text: string): void {
   pending = text;
+  for (const listener of [...listeners]) listener();
 }
 
-/** The words a new chat starts with, once; null when nobody asked. */
+/** Whether words wait for a new chat. */
+export const newChatTextWaits = (): boolean => pending !== null;
+
+/** The words that wait, once; null when nobody left any. */
 export function takeNewChatText(): string | null {
   const text = pending;
   pending = null;
   return text;
 }
 
-/** Sends this as the next new chat's first message. */
-export function sendInNewChat(message: NewChatSend): void {
-  pendingSend = { chatId: message.chatId, text: message.text, attachments: [...message.attachments] };
-}
-
-/** The message the chat `chatId` (null: a new chat) sends first, once; null when nobody asked it to. */
-export function takeNewChatSend(chatId: string | null): NewChatSend | null {
-  const message = pendingSend;
-  if (!message || message.chatId !== chatId) return null;
-  pendingSend = null;
-  return message;
+/**
+ * Gives a message box the words left for a new chat: those that wait as it comes to the chat `chatId`
+ * (null: a new one), and any that come while it is there. Only the chat panel's own box takes them
+ * (`inPanel`): the screen that leaves them sends the person to the chat, so that is the field they look
+ * at next, and Home's box, or a small one at a thing on a page, would swallow them out of sight.
+ * Answers how to stop.
+ */
+export function hearNewChatText({ chatId, inPanel }: { chatId: string | null; inPanel: boolean }, put: (text: string) => void): () => void {
+  if (!inPanel || chatId) return () => undefined;
+  const take = () => {
+    const text = takeNewChatText();
+    if (text) put(text);
+  };
+  take();
+  listeners.add(take);
+  return () => {
+    listeners.delete(take);
+  };
 }
 
 /** For tests. */
 export function resetNewChatText(): void {
   pending = null;
-  pendingSend = null;
+  listeners.clear();
 }

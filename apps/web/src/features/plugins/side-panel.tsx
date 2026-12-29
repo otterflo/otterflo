@@ -1,47 +1,47 @@
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { type ReactNode, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
+import { useMemo, type ReactNode } from "react";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
-import { SidebarMenuSkeleton } from "@otterflo/ui/components/sidebar";
-import { ArrowReloadHorizontalIcon, HugeiconsIcon, MagicWand01Icon, Plug01Icon, ServerStack01Icon, Settings02Icon, UserGroupIcon } from "@otterflo/ui/lib/icons";
+import { PanelRow } from "@otterflo/ui/components/panel-row";
+import { Tag } from "@otterflo/ui/components/tag";
+import { BookOpen01Icon, ComputerIcon, ConnectIcon, GridViewIcon, HugeiconsIcon, SecurityCheckIcon, Settings02Icon, SquareLock02Icon, ZoomInAreaIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at, type Target, workspaceRelativePath } from "@/lib/links";
-import { TeamFolderSquare } from "@/features/files/file-icon";
+import { at, workspaceRelativePath } from "@/lib/links";
+import { mountsQuery } from "@/features/github/api";
 import { useLookupsNavCount } from "@/features/lookups/api";
 import { lookupsAt } from "@/features/lookups/routes";
 import { useRunners } from "@/features/runners/api";
 import { runnersAt, runnersPlaceOf } from "@/features/runners/routes";
-import { ActivitySidePanel, MetaCount, NewRow, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
+import { ActivitySidePanel, NewRow, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
+import { PanelError, PanelLoading } from "@/features/side-panel/panel-state";
 import type { SidePanelSection } from "@/features/side-panel/registry";
-import { NOTHING_YET } from "@/features/side-panel/teamspace-tree";
+import { useTeamFilter, type TeamFilter, type TeamFilterLink } from "@/features/side-panel/team-filter";
+import { TeamFolders, useHasTeamFolders } from "@/features/side-panel/team-folders";
 import { skillCatalogQuery, skillPartsQuery } from "@/features/skills/api";
 import { skillsCount } from "@/features/skills/catalog";
 import { skillsAt } from "@/features/skills/routes";
-import { useTaskTeams } from "@/features/tasks/task-bits";
-import { catalogQuery, connectedQuery, pluginsQuery, teamPluginsQuery } from "./api";
-import { mcpServersQuery } from "./custom/api";
-import { liveServers, sharedServers, teamServers } from "./custom/tools";
-import { CategoryIcon } from "./discover/category-icon";
-import { discoverAt } from "./discover/routes";
-import { folderOrder, fraction, groupTitle, iconStrip, sharedWithEveryone, type StripPlugin, stripTitle, teamPluginRows } from "./panel-groups";
+import { RefreshMenuItem } from "@/shell/refresh-menu-item";
+import { connectedApps, type ConnectedItem, itemTag, itemTarget, openItemKey, ownItems, sharedWithEveryone, teamLogos, teamsWithRepos } from "./connected";
+import { type DiscoverSearch, discoverAt } from "./discover/routes";
+import { iconStrip, stripTitle } from "./panel-groups";
 import { ProviderTile } from "./provider-tile";
+import { useConnected } from "./use-connected";
 
 /**
- * The Plugins side panel (P16, the founder, 2026-12-19; the frame every activity has): pinned,
- * + Add a custom plugin (the add flow: what the person may connect), Built-in Lookups (how many
- * are on), Plugins (the Plugins page, Discover renamed: connected / every app), Skills (added /
- * added and verified) and Runners (online / all; owners and admins). Then Team Folders, one row
- * per folder with its plugins as icons, and Workspace, one row for what is shared with everyone.
- * Home, Installed, Connections and the per-account rows left the panel; their pages keep their
- * addresses.
+ * Plugins' side panel: + Add a custom plugin, then what agents have to work with, each with how much of
+ * it there is: what is connected, lookups, skills, and for owners and admins the runners. Under it the team
+ * folders with the logos of what only they have, what everyone can use, and this person's own. A click on
+ * a team folder shows what it can use on the Connected page.
  */
 export function PluginsSidePanel() {
   const { workspace } = useActiveWorkspace();
   const navigate = useNavigate();
   const manage = workspace.role !== "member";
-  const queryClient = useQueryClient();
   const rest = useRouterState({ select: (state) => workspaceRelativePath(state.location.pathname) });
+  const search = useSearch({ strict: false }) as DiscoverSearch;
   const counts = usePanelCounts();
+  const opened = useOpened();
+  const { chosen } = usePluginTeams();
 
   return (
     <ActivitySidePanel
@@ -49,46 +49,58 @@ export function PluginsSidePanel() {
       title={<span className="truncate">Plugins</span>}
       menu={(sectionItems) => (
         <>
-          {sectionItems}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => void queryClient.invalidateQueries({ queryKey: ["workspaces", workspace.id, "plugins"] })}>
-            <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={1.5} />
-            Refresh
+          <DropdownMenuItem onClick={() => void navigate(BROWSE_ALL)}>
+            <HugeiconsIcon icon={GridViewIcon} strokeWidth={1.5} />
+            Browse all apps
           </DropdownMenuItem>
           {manage ? (
-            <DropdownMenuItem onClick={() => void navigate(at.settings("plugins"))}>
-              <HugeiconsIcon icon={Settings02Icon} strokeWidth={1.5} />
-              Plugin settings
-            </DropdownMenuItem>
+            <>
+              <DropdownMenuItem onClick={() => void navigate(discoverAt.policy())}>
+                <HugeiconsIcon icon={SecurityCheckIcon} strokeWidth={1.5} />
+                Workspace policy
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void navigate(at.settings("plugins"))}>
+                <HugeiconsIcon icon={Settings02Icon} strokeWidth={1.5} />
+                Plugin settings
+              </DropdownMenuItem>
+            </>
           ) : null}
+          <DropdownMenuSeparator />
+          {sectionItems}
+          <DropdownMenuSeparator />
+          <RefreshMenuItem />
         </>
       )}
       pinned={
         <PinnedRows>
-          {/* + Add a custom plugin (P21): a server on the web, or one on this computer. Catalog apps connect from their own pages. */}
-          <NewRow label="Add a custom plugin" selected={rest.startsWith("/plugins/custom/new")} onOpen={() => void navigate(at.newCustomPlugin())} />
+          {/* A server on the web, or one on this computer. The apps of the catalog connect from their own pages. */}
+          <NewRow label="Add a custom plugin" selected={rest.startsWith("/plugins/custom/new")} onOpen={() => void navigate(at.newCustomPlugin())} className="mb-2.5" />
+          <PinnedRow
+            label="Connected"
+            note="Apps you signed in to"
+            icon={ConnectIcon}
+            trailing={counts.connected}
+            selected={isConnectedList(rest, search) ? !chosen : opened.elsewhere}
+            // With a team folder on, the folder is the place you are at, and not this.
+            render={<Link {...discoverAt.discover()} search={CONNECTED} activeOptions={{ exact: true, includeSearch: true }} />}
+          />
           <PinnedRow
             label="Built-in Lookups"
-            icon={<CategoryIcon category="lookups" className="size-4" />}
+            note="Prices, places, companies, social"
+            icon={ZoomInAreaIcon}
+            trailing={counts.lookups}
             selected={rest.startsWith("/plugins/lookups")}
-            trailing={<MetaCount value={counts.lookups} />}
-            onOpen={() => void navigate(lookupsAt.page())}
+            render={<Link {...lookupsAt.page()} search={{}} />}
           />
-          <PinnedRow label="Plugins" icon={Plug01Icon} selected={isPluginsPage(rest)} trailing={<MetaCount value={counts.plugins} />} onOpen={() => void navigate(BROWSE_ALL)} />
-          <PinnedRow
-            label="Skills"
-            icon={MagicWand01Icon}
-            selected={rest.startsWith("/plugins/skills")}
-            trailing={<MetaCount value={counts.skills} />}
-            onOpen={() => void navigate({ ...skillsAt.page(), search: {} })}
-          />
-          {counts.runners !== undefined ? (
+          <PinnedRow label="Skills" note="How-tos your agents follow" icon={BookOpen01Icon} trailing={counts.skills} selected={rest.startsWith("/plugins/skills")} render={<Link {...skillsAt.page()} search={{}} />} />
+          {counts.runners ? (
             <PinnedRow
               label="Runners"
-              icon={ServerStack01Icon}
+              note={counts.runners.off ? `${counts.runners.online} of ${counts.runners.all} online` : "Computers your agents work on"}
+              icon={ComputerIcon}
+              trailing={counts.runners.all}
               selected={runnersPlaceOf(rest) === "plugins"}
-              trailing={<MetaCount value={counts.runners} />}
-              onOpen={() => void navigate(runnersAt("plugins").list())}
+              render={<Link {...runnersAt("plugins").list()} />}
             />
           ) : null}
         </PinnedRows>
@@ -98,147 +110,145 @@ export function PluginsSidePanel() {
   );
 }
 
-/** The Plugins page, with nothing filtered. */
+/** Every app there is, with nothing filtered. */
 export const BROWSE_ALL = { ...discoverAt.discover(), search: {} };
 
-/** The Plugins row is selected on the Plugins page, an app's page (its old Discover addresses) and a custom plugin's page. */
-export function isPluginsPage(rest: string): boolean {
-  return rest === "/plugins" || rest === "/plugins/" || rest.startsWith("/plugins/discover") || (rest.startsWith("/plugins/custom/") && !rest.startsWith("/plugins/custom/new"));
+const CONNECTED: DiscoverSearch = { tab: "connected" };
+
+const isConnectedList = (rest: string, search: DiscoverSearch) => rest.replace(/\/$/, "") === "/plugins" && search.tab === "connected";
+
+/** The team folders filter what is connected, from every page of the section. */
+export function usePluginTeams(): TeamFilter {
+  const navigate = useNavigate();
+  const filter = useTeamFilter({ page: discoverAt.discover() });
+  // Among all apps there is nothing to filter, so none is on there.
+  const listed = (useSearch({ strict: false }) as DiscoverSearch).tab === "connected";
+  const chosen = listed ? filter.chosen : null;
+  const link = (value: string | null): TeamFilterLink => {
+    const to = filter.link(value);
+    const search = (): DiscoverSearch => ({ ...CONNECTED, team: value === null || value === chosen ? undefined : value });
+    return { ...to, search: search as typeof to.search };
+  };
+  return { chosen, team: chosen ? filter.team : null, link, choose: (value) => void navigate(link(value)) };
 }
 
-/**
- * The pinned rows' counts: lookups on; connected plugins of every app, the workspace's custom
- * plugins on both sides; skills added of added and
- * verified; runners online of all. Null while loading; `runners` undefined for members, who don't
- * see runners (W99).
- */
-function usePanelCounts(): { lookups: number | null; plugins: string | null; skills: string | null; runners: string | null | undefined } {
+/** What the open page is about: a row of its own here, or only the list it is in. */
+function useOpened(): { key: string | null; elsewhere: boolean } {
+  const { me } = useActiveWorkspace();
+  const rest = useRouterState({ select: (state) => workspaceRelativePath(state.location.pathname) });
+  const search = useSearch({ strict: false }) as { account?: string };
+  const items = useConnected().items;
+  return useMemo(() => {
+    if (!items) return { key: null, elsewhere: false };
+    const key = openItemKey(rest, search, items, me.user.id);
+    return { key, elsewhere: key !== null && ![...sharedWithEveryone(items), ...ownItems(items)].some((item) => item.key === key) };
+  }, [items, rest, search.account, me.user.id]);
+}
+
+/** How much there is of each. Null while it loads, so that nothing says 0 for a moment. */
+function usePanelCounts(): { connected: number | null; lookups: number | null; skills: number | null; runners: { online: number; all: number; off: boolean } | null } {
   const { workspace } = useActiveWorkspace();
   const lookups = useLookupsNavCount(workspace.id);
-  const catalog = useQuery(catalogQuery(workspace.id));
-  const connected = useQuery({ ...connectedQuery(workspace.id), retry: false });
-  // None until they load (an older server without custom plugins answers 404).
-  const custom = useQuery({ ...mcpServersQuery(workspace.id), retry: false });
-  const customs = liveServers(custom.data ?? []).length;
-  const parts = useQuery({ ...skillPartsQuery(workspace.id), retry: false });
-  const verified = useQuery(skillCatalogQuery(workspace.id));
+  const { items, complete } = useConnected();
+  const parts = useQuery({ ...skillPartsQuery(workspace.id), retry: false }).data;
+  const verified = useQuery(skillCatalogQuery(workspace.id)).data;
+  // Only owners and admins may ask for them: a member has no row for runners.
   const runners = useRunners(workspace.id, workspace.role);
-  const skills = useMemo(() => {
-    if (!parts.data) return null;
-    const list = parts.data.parts.flatMap((part) => part.skills);
-    const count = skillsCount(list, verified.data?.skills ?? []);
-    return fraction(count.added, count.total);
-  }, [parts.data, verified.data]);
+  const online = runners.runners.filter((runner) => runner.status === "online").length;
+  const all = runners.runners.length;
   return {
+    connected: items && complete ? connectedApps(items) : null,
     lookups,
-    plugins: fraction(connected.data === undefined ? undefined : connected.data.length + customs, catalog.data === undefined ? undefined : catalog.data.entries.length + customs),
-    skills,
-    runners: runners.allowed ? (runners.query.data ? fraction(runners.runners.filter((runner) => runner.status === "online").length, runners.runners.length) : null) : undefined,
+    skills: useMemo(() => {
+      return parts ? skillsCount(parts.parts.flatMap((part) => part.skills), verified?.skills ?? []).added : null;
+    }, [parts, verified]),
+    runners: runners.allowed ? { online, all, off: online < all } : null,
   };
 }
 
-/** Each team folder: its icon, name and how many plugins it has, with their icons under the name. A click opens its page at its plugins. */
-function TeamFolderRows() {
+/** The team folders, each with the logos of what it has and not everyone. */
+function PluginTeamFolders() {
   const { workspace } = useActiveWorkspace();
-  const { teams, loading } = useTaskTeams();
-  const plugins = useQuery(pluginsQuery(workspace.id));
-  const custom = useQuery({ ...mcpServersQuery(workspace.id), retry: false });
-  const perTeam = useQueries({ queries: teams.map((team) => ({ ...teamPluginsQuery(workspace.id, team.id), retry: false, staleTime: 30_000 })) });
-  const rows = useMemo(
-    () =>
-      folderOrder(teams).map((team) => {
-        const index = teams.indexOf(team);
-        return { team, plugins: [...teamPluginRows(team.id, perTeam[index]?.data, plugins.data ?? []), ...teamServers(team.id, custom.data ?? [])] };
-      }),
-    [teams, perTeam.map((query) => query.dataUpdatedAt).join(","), plugins.data, custom.data],
-  );
-  if (loading) return <RowsLoading label="Loading team folders" />;
-  if (rows.length === 0) return <p className="px-3.5 py-1 text-sm text-muted-foreground/60">{NOTHING_YET}</p>;
-  return (
-    <ul aria-label="Team Folders" className="flex flex-col px-2">
-      {rows.map(({ team, plugins: list }) => (
-        <PanelGroupRow
-          key={team.id}
-          icon={<TeamFolderSquare team={team} size={16} />}
-          name={team.name}
-          plugins={list}
-          target={{ ...at.teamspace(team), hash: "plugins" }}
-          title={groupTitle(`${team.name}: its plugins`, list)}
-        />
-      ))}
-    </ul>
-  );
+  const { items } = useConnected();
+  // The folders with a repository in them: Home's tree asks for the same list.
+  const mounts = useQuery({ ...mountsQuery(workspace.id), retry: false }).data;
+  const repoTeams = useMemo(() => teamsWithRepos(mounts ?? []), [mounts]);
+  const { chosen, link } = usePluginTeams();
+  return <TeamFolders filter={{ chosen, link }} logos={(team) => <TeamLogos list={iconStrip(teamLogos(team.id, items ?? [], repoTeams))} />} />;
 }
 
-/** Workspace: one row, "Shared with everyone", the plugins connected for the whole workspace. Opens the Plugins page's Connected tab. */
-function WorkspaceRow() {
-  const { workspace } = useActiveWorkspace();
-  const plugins = useQuery(pluginsQuery(workspace.id));
-  const custom = useQuery({ ...mcpServersQuery(workspace.id), retry: false });
-  const shared = useMemo(() => [...sharedWithEveryone(plugins.data ?? []), ...sharedServers(custom.data ?? [])], [plugins.data, custom.data]);
-  if (plugins.isPending) return <RowsLoading label="Loading plugins" count={1} />;
+function TeamLogos({ list: { shown, more } }: { list: ReturnType<typeof iconStrip> }): ReactNode {
   return (
-    <ul aria-label="Workspace plugins" className="flex flex-col px-2">
-      <PanelGroupRow
-        icon={<HugeiconsIcon icon={UserGroupIcon} strokeWidth={1.5} aria-hidden className="size-4 text-muted-foreground" />}
-        name="Shared with everyone"
-        plugins={shared}
-        target={{ ...discoverAt.discover(), search: { tab: "connected" } }}
-        title={groupTitle("The plugins connected for the whole workspace", shared)}
-      />
-    </ul>
-  );
-}
-
-/**
- * A row of the panel's groups (P16): its icon, its name (medium) and how many plugins at the right,
- * then their 16px icons under the name, six at most and "+N". The whole row is the link; its
- * tooltip and each icon's name the accounts by their own names, handles second.
- */
-function PanelGroupRow({ icon, name, plugins, target, title }: { icon: ReactNode; name: string; plugins: readonly StripPlugin[]; target: Target & { hash?: string; search?: Record<string, unknown> }; title: string }) {
-  const strip = iconStrip(plugins);
-  const count = strip.shown.length + strip.more;
-  return (
-    <li data-panel-group={name}>
-      <Link
-        {...target}
-        title={title}
-        className="group/tree-row flex min-w-0 flex-col gap-1.5 rounded-sm py-1.5 pr-1.5 pl-1 text-sm text-sidebar-foreground outline-none select-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent"
-      >
-        <span className="flex h-5 min-w-0 items-center gap-1.5">
-          <span aria-hidden className="w-4 shrink-0" />
-          <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
-          <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
-          <MetaCount value={count} />
+    <>
+      {shown.map((plugin) => (
+        <span key={plugin.provider} className="inline-flex">
+          <ProviderTile provider={plugin.provider} group={plugin.group} size={16} />
+          {/* Which accounts they are is a click away. Who can't see the logo hears it here. */}
+          <span className="sr-only">{stripTitle(plugin)}</span>
         </span>
-        {count > 0 ? (
-          <span data-strip="" className="flex min-w-0 items-center gap-1 pl-[44px]">
-            {strip.shown.map((plugin) => (
-              <span key={plugin.provider} title={stripTitle(plugin)} className="inline-flex">
-                <ProviderTile provider={plugin.provider} name={plugin.providerName} group={plugin.group} size={16} />
-              </span>
-            ))}
-            {strip.more > 0 ? <span className="pl-0.5 text-xs leading-4 text-muted-foreground tabular-nums">+{strip.more}</span> : null}
-          </span>
-        ) : (
-          <span className="pl-[44px] text-xs leading-4 text-muted-foreground/70">No plugins yet</span>
-        )}
-      </Link>
-    </li>
+      ))}
+      {more > 0 ? <span className="text-xs text-muted-foreground">+{more}</span> : null}
+    </>
   );
 }
 
-function RowsLoading({ label, count = 3 }: { label: string; count?: number }) {
+function SharedAccounts() {
+  const { items, failed, retry } = useConnected();
+  if (failed) return <PanelError what="what is connected" onRetry={retry} />;
+  if (!items) return <PanelLoading rows={2} label="Loading what is connected" />;
+  return <AccountRows label="Shared with everyone" items={sharedWithEveryone(items)} />;
+}
+
+function OwnAccounts() {
+  return <AccountRows label="Private" items={ownItems(useConnected().items ?? [])} />;
+}
+
+/** Accounts by their own names, each leading to its page. */
+function AccountRows({ label, items }: { label: string; items: readonly ConnectedItem[] }) {
+  const manage = useActiveWorkspace().workspace.role !== "member";
+  const opened = useOpened();
   return (
-    <div aria-busy="true" aria-label={label} className="px-2">
-      {Array.from({ length: count }, (_, index) => (
-        <SidebarMenuSkeleton key={index} showIcon />
-      ))}
-    </div>
+    <ul aria-label={label} className="flex flex-col px-2">
+      {items.map((item) => {
+        const tag = itemTag(item, manage);
+        return (
+          <li key={item.key}>
+            <PanelRow
+              label={item.name}
+              icon={<ProviderTile provider={item.provider} group={item.group} connectedDatabase={item.kind === "database"} size={16} />}
+              count={
+                tag ? (
+                  <Tag tone={tag.tone} size="row">
+                    {tag.label}
+                  </Tag>
+                ) : null
+              }
+              selected={item.key === opened.key}
+              render={<Link {...itemTarget(item)} />}
+            />
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
 const PLUGINS_SECTIONS: readonly SidePanelSection[] = [
-  { id: "teamspaces", label: "Team Folders", Body: TeamFolderRows },
-  { id: "workspace", label: "Workspace", Body: WorkspaceRow },
+  { id: "teamspaces", label: "Team Folders", Body: PluginTeamFolders, useVisible: useHasTeamFolders },
+  {
+    id: "workspace",
+    label: "Shared with everyone",
+    Body: SharedAccounts,
+    useVisible: () => {
+      const { items } = useConnected();
+      return !items || sharedWithEveryone(items).length > 0;
+    },
+  },
+  {
+    id: "yours",
+    label: "Private",
+    labelIcon: <HugeiconsIcon icon={SquareLock02Icon} strokeWidth={2} aria-label="Only you" className="size-3 shrink-0" />,
+    Body: OwnAccounts,
+    useVisible: () => ownItems(useConnected().items ?? []).length > 0,
+  },
 ];

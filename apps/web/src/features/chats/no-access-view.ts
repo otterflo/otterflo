@@ -29,6 +29,8 @@ export interface ChatQueryState {
   isSuccess: boolean;
   isFetching: boolean;
   error: unknown;
+  /** The chat as it loaded last: it stays when asking again fails. */
+  data?: unknown;
 }
 
 /**
@@ -36,6 +38,9 @@ export interface ChatQueryState {
  * cleared, each time it asks again (the 15-second check while a request waits), so while that
  * check runs the last refusal for the same chat stays: the screen, the form being filled in and
  * the request just sent don't flash away and start over.
+ *
+ * A chat that has loaded only gives way to being refused or gone (403, 404). When asking for it
+ * again fails for another reason, a lost connection, it stays as it is.
  */
 export function shownRefusal(
   query: ChatQueryState,
@@ -43,7 +48,10 @@ export function shownRefusal(
   last: { chatId: string; error: unknown } | null,
 ): { error: unknown } | null {
   if (!chatId) return null;
-  if (query.isError) return { error: query.error };
+  if (query.isError) {
+    const refused = isApiError(query.error) && (query.error.status === 403 || query.error.status === 404);
+    return query.data === undefined || refused ? { error: query.error } : null;
+  }
   if (!query.isSuccess && query.isFetching && last?.chatId === chatId) return { error: last.error };
   return null;
 }
@@ -86,22 +94,4 @@ export function noAccessView(error: unknown, local: { request: AccessRequest | n
     title,
     line: admins ? "Owners and admins can let you in." : `Only the people ${creator} adds can open it.`,
   };
-}
-
-/** The bar in place of the composer for someone who can view a chat, not reply (W32). */
-export interface ViewOnlyBar {
-  title: string;
-  line: string;
-  /** "Ask Dana to let you reply", or the request they sent, waiting. */
-  action: { kind: "ask"; label: string } | { kind: "pending"; label: string; request: AccessRequest };
-}
-
-export function viewOnlyBar(creatorName: string | null | undefined, request: AccessRequest | null): ViewOnlyBar {
-  const creator = creatorName?.trim() ? firstName(creatorName) : null;
-  const who = creator ?? "Its creator";
-  const line = `${who} shared it to read, not to reply. Only ${creator ?? "they"} can change that.`;
-  if (request && request.status === "open") {
-    return { title: "You can view this chat", line, action: { kind: "pending", label: `Asked ${creator ?? "them"} to let you reply`, request } };
-  }
-  return { title: "You can view this chat", line, action: { kind: "ask", label: `Ask ${creator ?? "them"} to let you reply` } };
 }

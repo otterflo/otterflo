@@ -1,6 +1,7 @@
 // Routines with lanes and a keeper end to end (contracts/routines.md, "Lanes", "Keeper", "Results"
 // and "Combining copies"), with the test playing the runner: it reads a run's context and writes its
 // events to otterflo:run-events. The scheduler's clock is driven with tick(now), never by waiting.
+import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -166,6 +167,12 @@ describe('routines with lanes (e2e)', () => {
     );
     await refused(alex, reportBody({ lanes: [{ name: 'Hearth', folder: { teamId: hearth.id }, keeperId: jordan.userId }] }), 400, "Jordan Carter can't open /Hearth, so they can't keep the Hearth lane.");
     await refused(alex, reportBody({ keeper: { userId: sam.userId, backupUserId: dana.userId } }), 400, "Dana Brooks can't open /Fernway, so they can't be the backup.");
+    // A lane, a routine and one combined from copies each need a folder.
+    for (const folder of [undefined, null]) {
+      await refused(alex, reportBody({ lanes: [{ name: 'Hearth', folder }] }), 400, /folder/);
+      await refused(alex, reportBody({ folder }), 400, /folder/);
+      await alex.agent.post(`/v1/workspaces/${ws}/routines/combine`).send({ routineIds: [randomUUID(), randomUUID()], folder }).expect(400);
+    }
     // A lane is a folder its owner opens.
     await refused(sam, reportBody({ lanes: [{ name: 'Coppervale', folder: { teamId: coppervale.id } }], keeper: null }), 403, "You can't open /Coppervale, so it can't be a lane of a routine of yours.");
     // A keeper reviews tasks: a chat routine can't have one.

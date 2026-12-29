@@ -55,6 +55,17 @@ describe("seaDots", () => {
     expect(seaDots(W, H, P, 0, { flat: true, progress: 1 })).toEqual(flat)
   })
 
+  it("fills the smallest seas nearly to the top: four columns of three dots, whose top row comes and goes", () => {
+    const { width, height, pitch, air } = SEA_SIZES.dots
+    const counts = [0, 0.4, 0.8, 1.2, 1.6].map((time) => seaDots(width * 2, height * 2, pitch * 2, time, { air }).length)
+    expect(Math.max(...counts)).toBeGreaterThan(9)
+    expect(Math.max(...counts)).toBeLessThanOrEqual(12)
+    // The lower two rows never dry out.
+    expect(Math.min(...counts)).toBeGreaterThanOrEqual(8)
+    // Real progress sets the water by itself.
+    expect(seaDots(W, H, P, 1.2, { progress: 0.5, air: 0.1 })).toEqual(seaDots(W, H, P, 1.2, { progress: 0.5 }))
+  })
+
   it("draws nothing in an element with no size", () => {
     expect(seaDots(0, H, P, 0)).toEqual([])
     expect(seaDots(W, H, 0, 0)).toEqual([])
@@ -62,8 +73,9 @@ describe("seaDots", () => {
 
   it("keeps each size's pitch, and the pixel ratio at most 2", () => {
     expect(SEA_SIZES).toEqual({
+      dots: { width: 14, height: 12, pitch: 3.5, air: 0.1 },
+      "dots-lg": { width: 20, height: 17, pitch: 5, air: 0.1 },
       glyph: { width: 16, height: 12, pitch: 2.2 },
-      icon: { width: 22, height: 16, pitch: 2.4 },
       row: { width: 22, height: 12, pitch: 2.2 },
       header: { width: 34, height: 18, pitch: 2.8 },
       frame: { width: 64, height: 28, pitch: 3.4 },
