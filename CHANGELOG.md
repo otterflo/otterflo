@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.33.3](https://github.com/otterflo/otterflo/compare/v0.33.2...v0.33.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* a double click edits a text in a design, and comments and exports work in Private ([0e50d38](https://github.com/otterflo/otterflo/commit/0e50d38f5c800ebc11843a4178d94aa994fa7255))
+* **api:** an email or a change whose answer got lost isn't sent a second time ([0e50d38](https://github.com/otterflo/otterflo/commit/0e50d38f5c800ebc11843a4178d94aa994fa7255))
+* **api:** people see everything their own agent did when others shared files with them ([0e50d38](https://github.com/otterflo/otterflo/commit/0e50d38f5c800ebc11843a4178d94aa994fa7255))
+* **api:** the rules a workspace sets for a plugin's tools count at every step ([0e50d38](https://github.com/otterflo/otterflo/commit/0e50d38f5c800ebc11843a4178d94aa994fa7255))
+
 ## [0.33.2](https://github.com/otterflo/otterflo/compare/v0.33.1...v0.33.2) (2026-12-29)
 
 
