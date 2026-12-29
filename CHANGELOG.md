@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.34.1](https://github.com/otterflo/otterflo/compare/v0.34.0...v0.34.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** fixed versions of eight packages with known vulnerabilities ([119df52](https://github.com/otterflo/otterflo/commit/119df52fe212dba08761f721855454ca5a327236))
+* **sandbox:** the hosted agents' images with those versions, and the built-in agent as it is in this release ([119df52](https://github.com/otterflo/otterflo/commit/119df52fe212dba08761f721855454ca5a327236))
+
 ## [0.34.0](https://github.com/otterflo/otterflo/compare/v0.33.3...v0.34.0) (2026-12-29)
 
 
