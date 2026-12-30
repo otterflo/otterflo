@@ -429,8 +429,10 @@ export interface DesktopMacRuns {
   setAntigravityPath?(workspaceId: string, path: string | null, options?: AccountOption): Promise<MacRuns>;
 }
 
-/** The menu bar extra's own actions (not part of the bridge). */
+/** What the app's own window needs of a page, and the menu bar extra's actions (not part of the bridge). */
 export interface OtterfloDesktopShell {
+  /** How high a page's top row is, for the Mac's traffic lights to stand in its middle. Missing in apps before 0.35: 48. */
+  readonly topRow?: number;
   openWindow(page?: DesktopPage | null): Promise<void>;
   hideMenuBar(): Promise<void>;
   /** Fits the menu bar extra's window to its panel. */

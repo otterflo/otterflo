@@ -44,8 +44,8 @@ Chats comes first by default, just below New. You can rearrange the sections. Yo
 
 A chat has the same row wherever a side panel lists it, with its title and what it's about:
 
-- **At the right of the title** is its time, or moving dots while an agent works on it. **Queued** means the agent hasn't started yet. A pinned chat has a small pin there. A small dot before the title means something is new since you last had the chat open on this device.
-- **The second line** is what the chat is about, a repo, a file, a project or a team folder, and what changed there: lines added and removed (**+38**, **−12**), **14 files**, **Changed**, or **Merged** once its pull request is in. The icon at the end is the team folder it belongs to. A chat that isn't about anything yet has only its title.
+- **At the right of the title** is its time, or moving dots while an agent works on it. **Queued** means the agent hasn't started yet. A pinned chat has a small pin there. A small dot before the time means something is new since you last had the chat open on this device.
+- **The second line** is what the chat is about, a repo, a file, a project or a team folder, and what changed there: lines added and removed (**+38**, **−12**), **14 files**, **Changed**, or **Merged** once its pull request is in. The icon at the end is the team folder it belongs to. Point at it to see the name. A chat that isn't about anything yet has only its title.
 - **Waiting for you**, in amber, means an agent needs an answer from you before it can go on. When it needs someone else's, the row says whose: **Waiting for Riley**.
 
 In a narrow side panel the row keeps the title, the icons and the numbers, and lets the rest go.

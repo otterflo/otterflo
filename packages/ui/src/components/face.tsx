@@ -8,6 +8,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@otterflo/ui/components/ava
 import { initials } from "@otterflo/ui/lib/tasks"
 
 const SIZES = {
+  14: ["size-3.5", "text-[7px] tracking-[-0.02em]"],
   20: ["size-5", "text-[9px]"],
   22: ["size-[22px]", "text-[9px]"],
   24: ["size-6", "text-[9px]"],

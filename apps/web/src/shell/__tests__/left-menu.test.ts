@@ -286,6 +286,23 @@ describe("the left menu's first row", () => {
     vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "Macintosh" });
     const row = head(draw("files"));
     expect(row).not.toContain("<svg");
-    expect(row).toMatch(/<div data-tauri-drag-region="deep" class="[^"]*\bh-12\b[^"]*"><\/div>/);
+    expect(row).toMatch(/<div data-tauri-drag-region="deep" class="[^"]*\bh-\(--top-row\)[^"]*"><\/div>/);
+  });
+
+  it("has as much room over its first section and under its last one as at their sides", () => {
+    const markup = draw("files");
+    expect(markup).toContain("--edge:6px");
+    expect(markup).toMatch(/class="[^"]*\bpb-\(--edge\)/);
+    expect(markup).toMatch(/class="[^"]*\bpt-\(--edge\)/);
+  });
+
+  it("draws no line beside the window's own buttons: the menu's edge starts under them", () => {
+    const edge = () => /<div class="([^"]*w-\[70px\][^"]*)"/.exec(draw("files"))![1]!.split(" ");
+    expect(edge()).toContain("border-border");
+    desktop.value = true;
+    vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "Macintosh" });
+    // Its width stays, so the sections don't move.
+    expect(edge()).toEqual(expect.arrayContaining(["border-r", "border-transparent", "after:top-(--top-row)"]));
+    expect(edge()).not.toContain("border-border");
   });
 });

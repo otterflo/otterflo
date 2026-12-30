@@ -16,7 +16,7 @@ import { ArrowLeft01Icon, HugeiconsIcon, Logout01Icon } from "@otterflo/ui/lib/i
 import { cn } from "@otterflo/ui/lib/utils";
 import { meQuery } from "@/lib/api/queries";
 import { signOutHere } from "@/lib/auth/sign-out";
-import { DevTrafficLights, hasTrafficLights, TRAFFIC_LIGHTS, windowDragRegion } from "@/shell/window-chrome";
+import { DevTrafficLights, hasTrafficLights, topRowStyle, TRAFFIC_LIGHTS, windowDragRegion } from "@/shell/window-chrome";
 
 /*
  * The page of everyone who isn't in a workspace yet, or not in this one: signing in, an invitation, a
@@ -96,11 +96,15 @@ export function SheetHead({ className }: { className?: string }) {
   );
 }
 
-/** The way back and who is signed in, along the top. In the Mac app this strip moves the window, and the way back stands clear of the window's three buttons. */
+/** The way back and who is signed in, along the top. In the Mac app this strip moves the window, is as high as a page's top row, and the way back stands beside the window's three buttons, clear of them. */
 function GuestHeader({ account, back }: Pick<GuestFrameProps, "account" | "back">) {
   const lights = hasTrafficLights();
   return (
-    <header {...windowDragRegion()} className="absolute inset-x-0 top-0 z-10 flex h-14 items-center justify-between px-4 sm:h-16 sm:px-6">
+    <header
+      {...windowDragRegion()}
+      style={lights ? topRowStyle() : undefined}
+      className={cn("absolute inset-x-0 top-0 z-10 flex items-center justify-between px-4 sm:px-6", lights ? "h-(--top-row)" : "h-14 sm:h-16")}
+    >
       {back ? (
         <button
           type="button"

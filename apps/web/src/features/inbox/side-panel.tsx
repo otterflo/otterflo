@@ -36,7 +36,7 @@ import { rowTime } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
 import { useOwnChat } from "@/features/chats/beside/use-chat-beside";
 import { errorText } from "@/features/chats/format";
-import { TeamFolderSquare } from "@/features/files/file-icon";
+import { TeamMark } from "@/features/files/team-mark";
 import { ActivitySidePanel } from "@/features/side-panel/activity-side-panel";
 import { MoreRow } from "@/features/side-panel/chats-section";
 import { PanelError, PanelLoading, PanelNote } from "@/features/side-panel/panel-state";
@@ -183,7 +183,7 @@ function Narrowed({ words }: { words: string }) {
 function Waiting() {
   const { list, narrowed, openKey } = usePanel();
   const { waiting, came, loaded, failed } = list;
-  if (!came || (!loaded && !waiting.length)) return <PanelLoading rows={3} tall label="Loading what waits for you" />;
+  if (!came || (!loaded && !waiting.length)) return <PanelLoading rows={3} tall faces label="Loading what waits for you" />;
   return (
     <>
       {waiting.length ? (
@@ -204,7 +204,7 @@ function Waiting() {
 function Done() {
   const { list, search, openKey } = usePanel();
   const { handled, handledLoaded } = list;
-  if (!handled.length) return handledLoaded ? <PanelNote>Nothing yet</PanelNote> : <PanelLoading rows={2} tall label="Loading what is done" />;
+  if (!handled.length) return handledLoaded ? <PanelNote>Nothing yet</PanelNote> : <PanelLoading rows={2} tall faces label="Loading what is done" />;
   return <Rows label="Done" entries={doneShown(handled, search)} openKey={openKey} />;
 }
 
@@ -262,7 +262,7 @@ function Rows({ label, entries, openKey }: { label: string; entries: readonly In
                 </Tag>
               ) : null,
             }}
-            endIcon={team ? <TeamFolderSquare team={team} size={11} /> : undefined}
+            endIcon={team ? <TeamMark team={team} /> : undefined}
             onDoubleClick={place ? () => leads(place) : undefined}
             render={
               <Link

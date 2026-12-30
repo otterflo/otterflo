@@ -467,6 +467,11 @@
   --segment-shadow: 0 0 0 1px #ffffff14;
 }
 
+/* How high a page's top row is. The Mac app's window sets its own (apps/web/src/shell/window-chrome.tsx, `topRow`). */
+:root {
+  --top-row: 48px;
+}
+
 /* VS Code's defaults on the Mac: 12px on 18px lines (1.5). `data-platform` is set at start (apps/web/src/lib/platform.ts). */
 :root[data-platform="mac"] {
   --code-size: 12px;

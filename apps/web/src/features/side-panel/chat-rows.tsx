@@ -18,6 +18,7 @@ import { saveChatTitle } from "@/features/chats/use-chat-sharing";
 import { useNow } from "@/features/chats/use-now";
 import { isDesktop } from "@/features/desktop/bridge";
 import { TeamFolderSquare } from "@/features/files/file-icon";
+import { TeamMark } from "@/features/files/team-mark";
 import { NodeIcon } from "@/features/files/node-icon";
 import { ItemIcon } from "@/features/icons";
 import { useRunning } from "@/features/runs/use-running";
@@ -109,17 +110,17 @@ export function ChatRows({
               unread={hasNews(recent, chat.id, chat.updatedAt, onScreen)}
               working={stands.working}
               time={stands.queued ? "Queued" : rowTime(chat.updatedAt, now ?? new Date(tick))}
-              face={line?.said ? <Face aria-hidden size={20} name={line.said.authorName} picture={members?.find((member) => member.userId === line.said!.authorId)?.image} /> : undefined}
               line={
                 line === null
                   ? undefined
                   : {
+                      face: line?.said ? <Face aria-hidden size={14} name={line.said.authorName} picture={members?.find((member) => member.userId === line.said!.authorId)?.image} /> : undefined,
                       icon: about ? <AboutIcon about={about} team={teams?.find((each) => each.id === line?.about?.teamId)} /> : undefined,
                       text: line?.said ? `${firstName(line.said.authorName)}: ${line.said.text}` : about?.name,
                       tags: line ? <ChangeTags size="row" tags={line.tags} /> : undefined,
                     }
               }
-              endIcon={team ? <TeamFolderSquare team={team} size={11} /> : undefined}
+              endIcon={team ? <TeamMark team={team} /> : undefined}
               onOpen={() => items.open({ kind: "chat", chat })}
               onOpenBehind={isDesktop() ? () => openBehind(chat, workspace.slug) : undefined}
               onAction={actions.run}

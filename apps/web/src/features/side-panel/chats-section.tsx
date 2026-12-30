@@ -89,7 +89,7 @@ export function useNewChat(): () => void {
   }, [askOnHome, onWorkbench, workspace.id]);
 }
 
-/** Show more or Show less: quiet, its chevron where a folder's is, its words where the chats' titles start. */
+/** Show more or Show less: quiet, its chevron where a folder's is. */
 export function MoreRow({ label, icon, onClick }: { label: string; icon: IconSvgElement; onClick: (event: MouseEvent<HTMLElement>) => void }) {
   return (
     <li>

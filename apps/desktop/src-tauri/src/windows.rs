@@ -16,6 +16,16 @@ pub const MENU_BAR: &str = "menu-bar";
 /// The menu bar extra's panel, in points (D12: 360 wide; the page sizes its height).
 pub const MENU_BAR_SIZE: (f64, f64) = (360.0, 420.0);
 
+/// How high a page's top row is in the Mac app, in points. The page hears it from here
+/// (`window.otterfloDesktopShell.topRow`, src/bridge.js), because the web app and this app are updated
+/// at different times: a page draws the row this app's traffic lights stand in the middle of.
+pub const TOP_ROW: u32 = 40;
+
+/// How far the traffic lights' middle is under the y they are placed at: that y is where AppKit's
+/// title bar container ends below the buttons, not their middle (measured 2026-12-04).
+#[cfg(target_os = "macos")]
+const LIGHTS_CENTER: f64 = 2.5;
+
 /// Opens a link in the person's default browser.
 ///
 /// Debug builds only: `OTTERFLO_OPEN_WITH=<program>` runs that program with the link instead, so
@@ -74,8 +84,8 @@ fn guarded<'a, R: Runtime>(builder: WebviewWindowBuilder<'a, R, AppHandle<R>>, c
         })
 }
 
-/// The workbench: the web app with the Mac's traffic lights over the top of its activity bar, on the
-/// 40 px row of the panes' headers (D11; the web app has no title bar since 2026-12-08). On Windows
+/// The workbench: the web app with the Mac's traffic lights over the top of its left menu, in the
+/// middle of the row of the panes' headers (D11; the web app has no title bar since 2026-12-08). On Windows
 /// and Linux, the OS's own title bar above the web app.
 pub fn create_main<R: Runtime>(app: &AppHandle<R>, config: &Config, path: &str) -> tauri::Result<WebviewWindow<R>> {
     create_main_shown(app, config, path, true)
@@ -94,12 +104,9 @@ pub fn create_main_shown<R: Runtime>(app: &AppHandle<R>, config: &Config, path: 
     let builder = builder
         .title_bar_style(TitleBarStyle::Overlay)
         .hidden_title(true)
-        // Centered on the 48 px top row (the side panel's header, the chat header, the tab bar), 14 px
-        // from the left edge (D11; apps/web/src/shell/window-chrome.tsx, TRAFFIC_LIGHTS). The inset's
-        // y is where AppKit's title bar container ends below the buttons, not their center: 16.5
-        // centered them on the old 38 px title bar (measured 2026-12-04, center = y + 2.5), so 21.5
-        // centers them at 24.
-        .traffic_light_position(LogicalPosition::new(14.0, 21.5));
+        // In the middle of the page's top row, 14 px from the left edge (D11;
+        // apps/web/src/shell/window-chrome.tsx, TRAFFIC_LIGHTS).
+        .traffic_light_position(LogicalPosition::new(14.0, f64::from(TOP_ROW) / 2.0 - LIGHTS_CENTER));
     let window = guarded(builder, config).build()?;
     zoom_as_set(app, &window);
     Ok(window)

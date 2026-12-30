@@ -33,7 +33,7 @@ import { LeftMenu } from "@/shell/left-menu";
 import { menu } from "@/shell/registry";
 import { LeadingPanelToggle, SidePanelControlContext, SidePanelHeader } from "@/shell/side-panel-header";
 import { SIDE_PANEL_WIDTH } from "@/shell/side-panel-width";
-import { DevTrafficLights, PaneEdgesProvider, PaneSide, useLeadingPadding, useLeadingToggle, windowDragRegion } from "@/shell/window-chrome";
+import { DevTrafficLights, PaneEdgesProvider, PaneSide, useLeadingPadding, useLeadingToggle, windowDragRegion, WindowRows } from "@/shell/window-chrome";
 import { RowSigns, WorkspaceRow } from "@/shell/workspace-row";
 
 /** /dev/shell?view=split&chrome=desktop&theme=light. Use fixture counts instead of live Inbox badges. */
@@ -332,44 +332,46 @@ export function ShellGallery() {
     <div data-shot="shell" className={cn(theme, "flex h-svh min-h-[600px] min-w-[960px] overflow-hidden bg-background text-sm text-foreground")}>
       <DevTrafficLights />
       <HomeGalleryProviders>
-        <div className={cn("flex shrink-0 flex-col bg-sidebar", open && "border-r border-border")}>
-          <div className="flex min-h-0 flex-1">
-            <LeftMenu
-              menu={sampleMenu}
-              targetFor={({ id }) => id === "files"
-                ? { to: "/dev/shell", search: true }
-                : { to: "/dev/first-light", hash: examples[id], disabled: !examples[id] }}
-              // Settings is in the workspace menu, so nothing is marked while it is open.
-              openId={view === "settings" ? "settings" : "files"}
-              hidden={[]}
-              onOpenAgain={() => {
-                panel.toggle();
-                return "panel";
-              }}
-              footer={open ? null : signs}
-            />
-            {!open ? null : view === "settings" ? <SettingsPanel control={panel} /> : <SidePanel control={panel} view={view} />}
+        <WindowRows>
+          <div className={cn("flex shrink-0 flex-col bg-sidebar", open && "border-r border-border")}>
+            <div className="flex min-h-0 flex-1">
+              <LeftMenu
+                menu={sampleMenu}
+                targetFor={({ id }) => id === "files"
+                  ? { to: "/dev/shell", search: true }
+                  : { to: "/dev/first-light", hash: examples[id], disabled: !examples[id] }}
+                // Settings is in the workspace menu, so nothing is marked while it is open.
+                openId={view === "settings" ? "settings" : "files"}
+                hidden={[]}
+                onOpenAgain={() => {
+                  panel.toggle();
+                  return "panel";
+                }}
+                footer={open ? null : signs}
+              />
+              {!open ? null : view === "settings" ? <SettingsPanel control={panel} /> : <SidePanel control={panel} view={view} />}
+            </div>
+            <WorkspaceRow place={place}>{open ? signs : null}</WorkspaceRow>
           </div>
-          <WorkspaceRow place={place}>{open ? signs : null}</WorkspaceRow>
-        </div>
-        <SidePanelControlContext value={panel}>
-          <PaneEdgesProvider left={!open} right>
-            {view === "settings" ? (
-              <Settings />
-            ) : view === "split" ? (
-              <>
-                <PaneSide side="left"><Chat /></PaneSide>
-                <PaneSide side="right"><Doc /></PaneSide>
-              </>
-            ) : view === "doc" ? (
-              <Doc />
-            ) : (
-              <div className="flex min-w-0 flex-1 [&>div]:w-full! [&>div]:rounded-none! [&>div]:border-0!">
-                <HomeBoard height="100%" />
-              </div>
-            )}
-          </PaneEdgesProvider>
-        </SidePanelControlContext>
+          <SidePanelControlContext value={panel}>
+            <PaneEdgesProvider left={!open} right>
+              {view === "settings" ? (
+                <Settings />
+              ) : view === "split" ? (
+                <>
+                  <PaneSide side="left"><Chat /></PaneSide>
+                  <PaneSide side="right"><Doc /></PaneSide>
+                </>
+              ) : view === "doc" ? (
+                <Doc />
+              ) : (
+                <div className="flex min-w-0 flex-1 [&>div]:w-full! [&>div]:rounded-none! [&>div]:border-0!">
+                  <HomeBoard height="100%" />
+                </div>
+              )}
+            </PaneEdgesProvider>
+          </SidePanelControlContext>
+        </WindowRows>
         <HelpDialogs />
       </HomeGalleryProviders>
     </div>

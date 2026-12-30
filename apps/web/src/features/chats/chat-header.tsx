@@ -121,7 +121,7 @@ export function ChatHeader({ chatId, chat, title, rename, owns, members, sharedB
 export function HeaderRow({ children }: { children: ReactNode }) {
   const paddingLeft = useLeadingPadding(16);
   return (
-    <header {...windowDragRegion()} className="flex h-12 shrink-0 items-center gap-2 pr-2.5" style={{ paddingLeft }}>
+    <header {...windowDragRegion()} className="flex h-(--top-row) shrink-0 items-center gap-2 pr-2.5" style={{ paddingLeft }}>
       <LeadingPanelToggle />
       {children}
     </header>

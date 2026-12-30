@@ -282,6 +282,7 @@ export function PinnedRow({
   selected,
   trailing,
   onOpen,
+  className,
   ...props
 }: Omit<ComponentProps<typeof PanelRow>, "count" | "onClick" | "selected"> & {
   selected: boolean;
@@ -290,7 +291,7 @@ export function PinnedRow({
   /** What it opens. Left out on a row that is a link or a menu's trigger (`render`). */
   onOpen?: () => void;
 }) {
-  return <PanelRow aria-current={selected ? "page" : undefined} {...props} selected={selected} count={trailing} onClick={onOpen} />;
+  return <PanelRow aria-current={selected ? "page" : undefined} {...props} selected={selected} count={trailing} onClick={onOpen} className={cn("pl-1.5", className)} />;
 }
 
 /**
