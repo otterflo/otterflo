@@ -330,7 +330,7 @@ export function IconsGallery() {
       <Part title="The left menu" note="Each section's icon, with the logo.">
         <Menu />
       </Part>
-      <Part title="The otter" note="The logo has its smile from 40 pixels on. With the name, it is a page's own heading. On its navy tile it is the app, beside another app or a computer.">
+      <Part title="The otter" note="The logo has its smile from 40 pixels on. With the name, it is a page's own heading. On its light tile it is the app, beside another app or a computer.">
         <Otter />
       </Part>
       <Part title="Agents" note="Where people have their picture. A plain face stands for an agent without a logo of its own, and for agents in general.">
