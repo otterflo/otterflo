@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.35.0](https://github.com/otterflo/otterflo/compare/v0.34.1...v0.35.0) (2026-12-30)
+
+
+### Features
+
+* **brand:** the app's icon stands on a light tile ([#215](https://github.com/otterflo/otterflo/issues/215)) ([d3244a8](https://github.com/otterflo/otterflo/commit/d3244a82ca88e55d70e361d9962c54f0b2d0a5dc))
+* **web:** one line under a lower top row in the Mac app, and chats that start at the left ([#217](https://github.com/otterflo/otterflo/issues/217)) ([46da458](https://github.com/otterflo/otterflo/commit/46da458a90f264349d1048f579a654c1c74156d4))
+
 ## [0.34.1](https://github.com/otterflo/otterflo/compare/v0.34.0...v0.34.1) (2026-12-29)
 
 
