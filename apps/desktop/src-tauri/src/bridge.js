@@ -85,8 +85,10 @@
     notify: (notice) => call("notify", notice ?? null),
   });
 
-  // The menu bar extra's own actions: not part of the bridge.
+  // What the app's own window needs of a page, and the menu bar extra's actions: not part of the bridge.
   const shell = Object.freeze({
+    // How high a page's top row is, for the Mac's traffic lights to stand in its middle (src/windows.rs).
+    topRow: __OTTERFLO_TOP_ROW__,
     openWindow: (page) => call("shell.openWindow", page ?? null),
     hideMenuBar: () => call("shell.hideMenuBar"),
     resize: (height) => call("shell.resize", height),

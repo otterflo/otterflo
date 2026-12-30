@@ -1,6 +1,6 @@
-import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { cn } from "@otterflo/ui/lib/utils";
-import { isDesktop } from "@/features/desktop/bridge";
+import { desktopShell, isDesktop } from "@/features/desktop/bridge";
 import { ShellSlotsContext } from "./slots";
 import { useKeepFocus } from "./keep-focus";
 import { PanelToggle } from "./layout-controls";
@@ -13,14 +13,18 @@ import type { PanelControl } from "./layout-store";
  * are drag regions (`data-tauri-drag-region="deep"`: their empty space and text drag, their buttons
  * and tabs still click, and a double-click zooms). On the Mac the traffic lights stand in the left
  * menu's first row, which has no logo there, and end just before its edge, so the header beside
- * them leaves a little room. On Windows and Linux the window's own buttons go at the right end of
+ * them leaves a little room. One line runs under all of those rows there, across the window
+ * (`WindowRows`), and the menu's own edge starts below it: nothing crosses the lights. On Windows and Linux the window's own buttons go at the right end of
  * the rightmost pane's top row (`WindowControlsSlot`).
  */
 
 /** Where the app runs: a browser tab, the Mac app (traffic lights at the top left), or the app on Windows or Linux. */
 export type WindowChrome = "browser" | "mac" | "desktop";
 
-/** Development only: `localStorage["otterflo.dev.window-chrome"] = "mac"` draws the Mac app's chrome in a browser, for screenshots. */
+/**
+ * Development only: `?chrome=mac` on any address draws the Mac app's chrome in that browser tab until
+ * `?chrome=browser`, and `localStorage["otterflo.dev.window-chrome"] = "mac"` in every tab, for screenshots.
+ */
 export const DEV_CHROME_KEY = "otterflo.dev.window-chrome";
 
 function devChrome(): WindowChrome | null {
@@ -31,7 +35,10 @@ function devChrome(): WindowChrome | null {
     if (preview === "desktop" || preview === "mac" || preview === "browser") return preview;
   }
   try {
-    return globalThis.localStorage?.getItem(DEV_CHROME_KEY) === "mac" ? "mac" : null;
+    const asked = new URLSearchParams(globalThis.location?.search).get("chrome");
+    // Kept for the tab, because the pages opened from here don't have it in their address.
+    if (asked === "mac" || asked === "browser") globalThis.sessionStorage?.setItem(DEV_CHROME_KEY, asked);
+    return (globalThis.sessionStorage?.getItem(DEV_CHROME_KEY) ?? globalThis.localStorage?.getItem(DEV_CHROME_KEY)) === "mac" ? "mac" : null;
   } catch {
     return null;
   }
@@ -58,10 +65,44 @@ export function hasTrafficLights(): boolean {
 
 /**
  * The Mac's traffic lights (apps/desktop/src-tauri/src/windows.rs): three 12 px buttons 8 apart,
- * 14 px from the window's left edge, their middle 24 px under its top. They end 66 px in; a header
- * keeps 12 px clear of them, so its text starts 78 px in.
+ * 14 px from the window's left edge, their middle that of the top row (`topRow`). They end 66 px in;
+ * a header keeps 12 px clear of them, so its text starts 78 px in.
  */
-export const TRAFFIC_LIGHTS = { left: 14, end: 66, clear: 78, centerY: 24 } as const;
+export const TRAFFIC_LIGHTS = { left: 14, end: 66, clear: 78 } as const;
+
+/** How high the top row of every pane is, in a browser and in the app on Windows and Linux. */
+const TOP_ROW = 48;
+/** On the Mac, its line included. */
+const MAC_TOP_ROW = 40;
+
+/**
+ * How high the top row of every pane is here. The Mac app puts its traffic lights in the middle of
+ * it and says for which height (`otterfloDesktopShell.topRow`): one from before 0.35 has them in the
+ * middle of 48, and keeps that row until it is updated.
+ */
+export function topRow(): number {
+  if (!hasTrafficLights()) return TOP_ROW;
+  return devChrome() === "mac" || desktopShell()?.topRow === MAC_TOP_ROW ? MAC_TOP_ROW : TOP_ROW;
+}
+
+/** `--top-row`, the height every top row reads (packages/ui/src/styles/globals.css has the browser's). */
+export function topRowStyle(): CSSProperties {
+  return { "--top-row": `${topRow()}px` } as CSSProperties;
+}
+
+/**
+ * What stands side by side in the window: the left menu, the side panel and the page. In the Mac app
+ * one line runs across all of them under their top rows. It is one line and not each row's own, so
+ * it can't break between two panes, whatever page is open.
+ */
+export function WindowRows({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <div className={cn("relative flex min-h-0 flex-1 overflow-clip", className)} style={topRowStyle()}>
+      {children}
+      {hasTrafficLights() ? <div aria-hidden data-slot="top-line" className="pointer-events-none absolute inset-x-0 top-[calc(var(--top-row)-1px)] z-30 h-px bg-border" /> : null}
+    </div>
+  );
+}
 
 /** The left menu's width, its line included (./left-menu.tsx). */
 export const LEFT_MENU_WIDTH = 70;
@@ -215,7 +256,7 @@ export function WindowDragRow({ className }: { className?: string }) {
   return (
     <div
       {...windowDragRegion()}
-      className={cn("flex h-12 shrink-0 items-center gap-2 bg-background pr-2.5 select-none", className)}
+      className={cn("flex h-(--top-row) shrink-0 items-center gap-2 bg-background pr-2.5 select-none", className)}
       style={{ paddingLeft }}
     >
       <LeadingPanelToggle />
@@ -229,7 +270,7 @@ export function WindowDragRow({ className }: { className?: string }) {
 export function DevTrafficLights() {
   if (devChrome() !== "mac") return null;
   return (
-    <div aria-hidden className="pointer-events-none fixed z-50 flex gap-2" style={{ left: TRAFFIC_LIGHTS.left, top: TRAFFIC_LIGHTS.centerY - 6 }}>
+    <div aria-hidden className="pointer-events-none fixed z-50 flex gap-2" style={{ left: TRAFFIC_LIGHTS.left, top: topRow() / 2 - 6 }}>
       <span className="size-3 rounded-full bg-[#ff5f57]" />
       <span className="size-3 rounded-full bg-[#febc2e]" />
       <span className="size-3 rounded-full bg-[#28c840]" />

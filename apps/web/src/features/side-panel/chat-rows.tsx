@@ -109,11 +109,11 @@ export function ChatRows({
               unread={hasNews(recent, chat.id, chat.updatedAt, onScreen)}
               working={stands.working}
               time={stands.queued ? "Queued" : rowTime(chat.updatedAt, now ?? new Date(tick))}
-              face={line?.said ? <Face aria-hidden size={20} name={line.said.authorName} picture={members?.find((member) => member.userId === line.said!.authorId)?.image} /> : undefined}
               line={
                 line === null
                   ? undefined
                   : {
+                      face: line?.said ? <Face aria-hidden size={14} name={line.said.authorName} picture={members?.find((member) => member.userId === line.said!.authorId)?.image} /> : undefined,
                       icon: about ? <AboutIcon about={about} team={teams?.find((each) => each.id === line?.about?.teamId)} /> : undefined,
                       text: line?.said ? `${firstName(line.said.authorName)}: ${line.said.text}` : about?.name,
                       tags: line ? <ChangeTags size="row" tags={line.tags} /> : undefined,

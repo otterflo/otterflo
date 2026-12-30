@@ -147,8 +147,9 @@ describe("its second line", () => {
     const chats = [chat("c1", { memberCount: 1 })];
     const facts = { work: [work("c1", { lastMessage: { authorId: "u-riley", authorName: "Riley Moore", text: "Looks good", at: "2026-12-26T09:00:00Z" } })] };
     const [inChats] = await drawn({ chats, people: true }, facts);
-    expect(line(inChats!)!.textContent).toBe("Riley: Looks good");
-    expect(inChats!.querySelector("[data-slot=avatar]")).not.toBeNull();
+    // The face stands before the words it goes with, so the title starts where every other one does.
+    expect(line(inChats!)!.textContent).toBe("RMRiley: Looks good");
+    expect(line(inChats!)!.querySelector("[data-slot=avatar]")!.getAttribute("aria-hidden")).toBe("true");
     const [onHome] = await drawn({ chats }, facts);
     expect(line(onHome!)!.textContent).toBe("web");
     expect(onHome!.querySelector("[data-slot=avatar]")).toBeNull();
@@ -198,12 +199,10 @@ describe("a row drawn by hand", () => {
     expect(says(row({ unread: true }))).toBe("New, Chat c1");
   });
 
-  it("has the dot at its title, also when that is its only line", () => {
-    const dot = (props: Partial<ComponentProps<typeof ChatRow>>) => row({ unread: true, ...props }).querySelector("[data-slot=unread]")!.getAttribute("class")!;
-    // The title is in the middle of a row with one line.
-    expect(dot({})).toContain("top-[18px]");
-    expect(dot({ line: { text: "web" } })).toContain("top-[11px]");
-    // The second line's room is kept while it loads.
-    expect(dot({ line: {} })).toContain("top-[11px]");
+  it("has the dot for something new beside the time, with one line and with two", () => {
+    for (const props of [{}, { line: {} }, { line: { text: "web" } }]) {
+      const html = row({ unread: true, time: "9:00 AM", ...props });
+      expect(html.querySelector("[data-slot=row-trailing]")!.querySelector("[data-slot=unread]")).not.toBeNull();
+    }
   });
 });

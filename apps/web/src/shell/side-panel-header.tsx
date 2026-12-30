@@ -8,16 +8,17 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@otterfl
 import { ariaKeyShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useCommandPalette } from "./command-palette-state";
-import { panelToggleInset, SidePanelControlContext, SidePanelToggle, TRAFFIC_LIGHTS_INSET, windowChrome, windowDragRegion } from "./window-chrome";
+import { hasTrafficLights, panelToggleInset, SidePanelControlContext, SidePanelToggle, TRAFFIC_LIGHTS_INSET, windowChrome, windowDragRegion } from "./window-chrome";
 
 // The panel's control and its reopen button live with the window chrome (WindowDragRow uses them).
 export { LeadingPanelToggle, SidePanelControlContext } from "./window-chrome";
 
 /**
- * A side panel's header, 48 high like the top row of the page beside it: the panel's button, the
+ * A side panel's header, as high as the top row of the page beside it: the panel's button, the
  * section's name and its own actions, then ··· with the panel's view actions (`menu`: expand,
  * collapse, refresh…; left out when it has none), then search (⌘K) at the right edge. Empty space in
- * the row moves the window in the desktop app.
+ * the row moves the window in the desktop app. On the Mac the window's line is under it (WindowRows),
+ * and the first row keeps off that line.
  */
 export function SidePanelHeader({ children, menu, className }: { children: ReactNode; menu?: ReactNode; className?: string }) {
   const desktop = windowChrome() !== "browser";
@@ -26,11 +27,11 @@ export function SidePanelHeader({ children, menu, className }: { children: React
   return (
     <SidebarHeader
       {...windowDragRegion()}
-      className={cn("group/panel-header", desktop && "select-none", className)}
+      className={cn("group/panel-header", desktop && "select-none", hasTrafficLights() && "mb-2", className)}
       style={{ paddingLeft: toggle ? panelToggleInset() : TRAFFIC_LIGHTS_INSET }}
     >
       {/* The button where a closed panel's reopen button is too (panelToggleInset), so it never moves. */}
-      <SidebarTitle className={cn("h-12 gap-1.5", toggle && "pl-0")}>
+      <SidebarTitle className={cn("h-(--top-row) gap-1.5", toggle && "pl-0")}>
         {toggle ? <SidePanelToggle control={control} /> : null}
         <div className="flex min-w-0 flex-1 items-center justify-between gap-2">{children}</div>
         {menu ? <ViewMenu>{menu}</ViewMenu> : null}

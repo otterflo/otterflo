@@ -55,9 +55,24 @@ describe("a row of the side panel with two lines", () => {
     expect(box(item({ line }))).not.toContain("pointer-coarse:min-h-11")
   })
 
-  it("has the dot for something new at its title, which stands lower with nothing under it", () => {
-    const dot = (props: Partial<Parameters<typeof PanelItem>[0]>) => /data-slot="unread" class="[^"]*(top-\S+)/.exec(item({ unread: true, ...props }))?.[1]
-    expect([dot({ line }), dot({ line: {} }), dot({ endIcon: createElement("i") }), dot({})]).toEqual(["top-[11px]", "top-[11px]", "top-[11px]", "top-[18px]"])
+  it("has the dot for something new before the time, so that every title starts at the same place", () => {
+    const html = item({ render: link, unread: true, time: "8:12 AM", line })
+    expect(html.indexOf("Slow customer list")).toBeLessThan(html.indexOf('data-slot="unread"'))
+    expect(html.indexOf('data-slot="unread"')).toBeLessThan(html.indexOf("8:12 AM"))
+    expect(item({ unread: true })).toContain('data-slot="unread"')
+  })
+
+  it("starts under its section's name, and behind its face in a list of faces", () => {
+    expect(box(item({ line }))).toMatch(/\bpl-1\.5\b/)
+    expect(box(item({ line, unread: true }))).toMatch(/\bpl-1\.5\b/)
+    expect(box(item({ line, face: createElement("i") }))).toMatch(/\bpl-7\b/)
+  })
+
+  it("has the face of who said the second line at its start", () => {
+    const html = item({ render: link, line: { text: "Avery: Good to go", face: createElement("i", null, "AC") } })
+    expect(html.indexOf("Slow customer list")).toBeLessThan(html.indexOf("AC</i>"))
+    expect(html.indexOf("AC</i>")).toBeLessThan(html.indexOf("Avery: Good to go"))
+    expect(box(html)).toMatch(/\bpl-1\.5\b/)
   })
 
   it("gives way in a narrow panel: the time, then the second line's words, never the title or a tag", () => {

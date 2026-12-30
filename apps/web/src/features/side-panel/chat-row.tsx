@@ -23,7 +23,7 @@ export function clickChat(event: MouseEvent<HTMLAnchorElement>, onOpen: () => vo
   open();
 }
 
-type Drawn = Pick<ComponentProps<typeof PanelItem>, "face" | "time" | "working" | "unread" | "pinned" | "line" | "endIcon" | "className">;
+type Drawn = Pick<ComponentProps<typeof PanelItem>, "time" | "working" | "unread" | "pinned" | "line" | "endIcon" | "className">;
 
 /**
  * A chat in a side panel: a link with its title and the time, and under them what it is about and how

@@ -12,13 +12,14 @@ const WIDTHS = ["72%", "54%", "64%", "46%", "68%", "58%"];
 
 /**
  * As high as the rows that come, so that nothing under them moves. `tall` is for rows with two lines,
- * `boxed` for those in a team folder's box, which gives the room around them.
+ * `faces` for those that begin with one, and `boxed` for those in a team folder's box, which gives the
+ * room around them.
  */
-export function PanelLoading({ rows, tall = false, boxed = false, label = "Loading" }: { rows: number; tall?: boolean; boxed?: boolean; label?: string }) {
+export function PanelLoading({ rows, tall = false, faces = false, boxed = false, label = "Loading" }: { rows: number; tall?: boolean; faces?: boolean; boxed?: boolean; label?: string }) {
   return (
     <div role="status" aria-label={label} className={cn("flex flex-col", !boxed && "px-2")}>
       {Array.from({ length: rows }, (_, index) => (
-        <div key={index} className={cn("flex flex-col justify-center gap-2.5 pr-2", boxed ? "pl-[25px]" : "pl-7", tall ? "h-12" : "h-7 pointer-coarse:h-11")}>
+        <div key={index} className={cn("flex flex-col justify-center gap-2.5 pr-2", boxed ? "pl-[25px]" : tall && !faces ? "pl-1.5" : "pl-7", tall ? "h-12" : "h-7 pointer-coarse:h-11")}>
           <Skeleton className="h-2" style={{ width: WIDTHS[index % WIDTHS.length] }} />
           {tall ? <Skeleton className="h-1.5" style={{ width: WIDTHS[(index + 1) % WIDTHS.length], opacity: 0.6 }} /> : null}
         </div>
@@ -52,7 +53,7 @@ export function PanelError({ what, onRetry, boxed }: { what: string; onRetry: ()
   );
 }
 
-/** A quiet sentence where rows would be, its words under the names of the rows around it. */
+/** A quiet sentence where rows would be, its words under the section's name, and in a box under the names of the rows. */
 export function PanelNote({ children, boxed = false, className }: { children: ReactNode; boxed?: boolean; className?: string }) {
-  return <p className={cn("py-1 pr-2 text-xs text-pretty text-muted-foreground", boxed ? "pl-[25px]" : "pl-9", className)}>{children}</p>;
+  return <p className={cn("py-1 pr-2 text-xs text-pretty text-muted-foreground", boxed ? "pl-[25px]" : "pl-3.5", className)}>{children}</p>;
 }

@@ -21,7 +21,9 @@ fn app_label(app: &AppHandle) -> String {
 
 /// The script that defines the bridge, for the configured web origin only.
 pub fn script(web_origin: &str) -> String {
-    let script = include_str!("bridge.js").replace("__OTTERFLO_WEB_ORIGIN__", &serde_json::to_string(web_origin).expect("a string"));
+    let script = include_str!("bridge.js")
+        .replace("__OTTERFLO_WEB_ORIGIN__", &serde_json::to_string(web_origin).expect("a string"))
+        .replace("__OTTERFLO_TOP_ROW__", &windows::TOP_ROW.to_string());
     if cfg!(debug_assertions) {
         // Debug builds send the page's errors to the app's log.
         return format!("{script}\n{}", include_str!("debug-errors.js"));
@@ -381,6 +383,14 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page draws its top row as high as the app says, with the traffic lights in the middle of it.
+    #[test]
+    fn the_page_hears_how_high_its_top_row_is() {
+        let script = script("https://app.acme.example");
+        assert!(script.contains(&format!("topRow: {}", windows::TOP_ROW)));
+        assert!(!script.contains("__OTTERFLO_"), "every name in bridge.js is filled in");
+    }
 
     #[test]
     fn a_clicked_notification_reaches_the_pages_with_its_id() {

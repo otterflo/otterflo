@@ -127,7 +127,7 @@ export function SessionPanelBody({
 
   return (
     <aside data-session-panel aria-label={`${agentName}'s steps`} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <header {...windowDragRegion()} className="flex h-12 shrink-0 items-center gap-1 pr-2.5 pl-4">
+      <header {...windowDragRegion()} className="flex h-(--top-row) shrink-0 items-center gap-1 pr-2.5 pl-4">
         <h2 className="text-sm font-medium text-foreground">Steps</h2>
         <span className="flex-1 pl-1 text-sm text-muted-foreground tabular-nums">{steps.length || ""}</span>
         <Tooltip>

@@ -26,7 +26,7 @@ How a screen joins the web app (`apps/web`). The shell draws the frame: the left
 | Workspace row: the workspace menu, then the statuses, the agents at work and help | `shell/workspace-row.tsx` (`WorkspaceRow`, `RowSigns`) |
 | The workspace menu | `shell/account-menu.tsx` in a browser and `features/desktop/account-menu.tsx` in the app. What both have, with "More detail" on top: `shell/workspace-menu.tsx`, `shell/more-detail.tsx` |
 | Show and hide buttons for panels, the Layout submenu | `shell/layout-controls.tsx`, from what pages register in `shell/layout-store.ts` |
-| Window chrome in the Otterflo app: drag regions, room for the Mac's traffic lights, Windows and Linux window buttons (`slots.windowControls`) | `shell/window-chrome.tsx` |
+| Window chrome in the Otterflo app: the top rows' height and the line under them on the Mac (`WindowRows`), drag regions, room for the Mac's traffic lights, Windows and Linux window buttons (`slots.windowControls`) | `shell/window-chrome.tsx` |
 | Main view | The open activity's routes. An address none of them has, and a page, a side panel or a chat that fails, change only their own place: the left menu and the rest stay (`shell/no-page.tsx`) |
 
 ## Settings

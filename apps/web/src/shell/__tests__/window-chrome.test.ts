@@ -4,9 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { blankPage } from "@/features/chats/beside/__tests__/blank-page";
 
 let desktop = false;
+let shell: { topRow?: number } | null = null;
 vi.mock("@/features/desktop/bridge", async (original) => ({
   ...(await original<typeof import("@/features/desktop/bridge")>()),
   isDesktop: () => desktop,
+  desktopShell: () => shell,
 }));
 
 const chrome = await import("../window-chrome");
@@ -22,6 +24,7 @@ function onPlatform(platform: string) {
 
 afterEach(() => {
   desktop = false;
+  shell = null;
   vi.unstubAllGlobals();
 });
 
@@ -55,6 +58,42 @@ describe("the window's chrome", () => {
     expect(html(createElement(chrome.DevTrafficLights)).includes("rounded-full")).toBe(mode === "mac");
     vi.stubGlobal("location", { pathname: "/w/acme", search });
     expect(chrome.windowChrome()).toBe("browser");
+  });
+
+  it("has a lower top row on the Mac, once the app there puts the traffic lights in the middle of it", () => {
+    expect(chrome.topRow()).toBe(48);
+    onPlatform("MacIntel");
+    // An app from before 0.35 says nothing, and has them in the middle of 48.
+    expect(chrome.topRow()).toBe(48);
+    shell = { topRow: 40 };
+    expect(chrome.topRow()).toBe(40);
+    expect(chrome.topRowStyle()).toEqual({ "--top-row": "40px" });
+    onPlatform("Win32");
+    expect(chrome.topRow()).toBe(48);
+  });
+
+  it("shows the Mac's window in a browser tab from one address, and keeps it for that tab (development only)", () => {
+    const kept = new Map<string, string>();
+    const tab = (search: string) => vi.stubGlobal("location", { pathname: "/w/acme", search });
+    vi.stubGlobal("sessionStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value) });
+    tab("");
+    expect(chrome.windowChrome()).toBe("browser");
+    tab("?chrome=mac");
+    expect(chrome.windowChrome()).toBe("mac");
+    tab("");
+    expect([chrome.windowChrome(), chrome.topRow()]).toEqual(["mac", 40]);
+    tab("?chrome=browser");
+    expect(chrome.windowChrome()).toBe("browser");
+  });
+
+  it("draws one line under the top rows on the Mac, across the window, and none elsewhere", () => {
+    const rows = () => html(createElement(chrome.WindowRows, { children: "rows" }));
+    expect(rows()).not.toContain("top-line");
+    onPlatform("Win32");
+    expect(rows()).not.toContain("top-line");
+    onPlatform("MacIntel");
+    expect(rows().match(/data-slot="top-line"/g)).toHaveLength(1);
+    expect(rows()).toMatch(/data-slot="top-line" class="[^"]*\binset-x-0 top-\[calc\(var\(--top-row\)-1px\)\]/);
   });
 
   it("makes drag regions only in the Otterflo app", () => {
@@ -177,11 +216,10 @@ describe("the side panel's header", () => {
       ),
     );
 
-  it("is as high as the top row of the page beside it, with no line under it", () => {
+  it("is as high as the top row of the page beside it, with no line of its own", () => {
     onPlatform("MacIntel");
-    const height = (markup: string) => markup.match(/\bh-(\d+)\b/)?.[1];
-    expect(height(header())).toBe("12");
-    expect(height(html(createElement(chrome.WindowDragRow)))).toBe("12");
+    for (const row of [header(), html(createElement(chrome.WindowDragRow))]) expect(row).toContain("h-(--top-row)");
+    // On the Mac one line runs under all of them (WindowRows).
     expect(header()).not.toMatch(/shadow-\[inset|border-b/);
   });
 

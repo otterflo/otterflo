@@ -87,7 +87,7 @@ function PageHeader({
       ref={setRef}
       data-slot="page-header"
       className={cn(
-        "group/page-header flex min-h-12 min-w-0 shrink-0 items-center gap-2 px-4 has-[>[data-slot=page-header-actions]>[data-header-button]]:pr-2.5",
+        "group/page-header flex min-h-(--top-row) min-w-0 shrink-0 items-center gap-2 px-4 has-[>[data-slot=page-header-actions]>[data-header-button]]:pr-2.5",
         className
       )}
       {...props}

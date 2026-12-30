@@ -387,7 +387,7 @@ function PanelNew({ icon = PlusSignIcon, className, children, render, ...props }
       {
         ...(render ? {} : { type: "button" as const }),
         className: cn(
-          "flex min-h-7 w-full min-w-0 items-center gap-[7px] rounded-md pr-2 pl-[25px] text-left text-sm text-action outline-none pointer-coarse:min-h-11 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent active:bg-selected-row disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-sidebar-accent",
+          "flex min-h-7 w-full min-w-0 items-center gap-[7px] rounded-md pr-2 pl-1.5 text-left text-sm text-action outline-none pointer-coarse:min-h-11 hover:bg-sidebar-accent focus-visible:bg-sidebar-accent active:bg-selected-row disabled:pointer-events-none disabled:opacity-50 aria-expanded:bg-sidebar-accent",
           className
         ),
         onPointerEnter: showCutText,

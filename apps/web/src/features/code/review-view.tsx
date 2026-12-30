@@ -295,7 +295,7 @@ function CommitList({ commits, commit, onCommit, now }: Omit<SideProps, "scope">
       {list.map((each) => (
         <li key={each.sha} className="min-w-0">
           <PanelItem
-            face={each.by ? each.by.agent ? <Face agent={{ harness: each.by.agent.id, name: each.by.agent.name }} size={20} aria-hidden /> : <Face name={each.by.name} size={20} aria-hidden /> : undefined}
+            face={each.by ? each.by.agent ? <Face agent={{ harness: each.by.agent.id, name: each.by.agent.name }} size={20} aria-hidden /> : <Face name={each.by.name} size={20} aria-hidden /> : <span className="size-5" />}
             title={each.subject}
             time={rowTime(each.at, now)}
             unread={each.newToYou}

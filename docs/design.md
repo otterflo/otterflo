@@ -244,9 +244,9 @@ Documents read at the side panel's scale, 14px, with a little more line (22px) t
 | Menu and select item | 30px | 14px | 6px |
 | Side panel, its line included | 270px wide by default (people resize it, 200–480) | | |
 | Table and list row | 34–36px | 14px | |
-| Page header (`PageHeader`) | 48px | 14px | |
-| Side panel header | 48px, with no line under it | 14px semibold | |
-| Top row of a chat (there's no title bar) | 48px | 14px medium | |
+| Page header (`PageHeader`) | 48px, 40px in the Mac app (`--top-row`) | 14px | |
+| Side panel header | As high as the page header, with no line of its own | 14px semibold | |
+| Top row of a chat (there's no title bar) | As high as the page header | 14px medium | |
 | The chat beside a page, its line included | 400px wide by default (people resize it, 320–720) | | |
 | Tab bar (tabs 42px, 6px below its top, side by side with no gap, rounded tops 8; the first tab starts at the pane's left edge, its left hairline on the pane's divider, or after the reopen button; the open tab a card in the content's color with a hairline on its top and sides) | 48px | | 8px top |
 | Left menu | 70px wide with its line; sections 58 × 60px, 10px apart, a 28px icon over the name | 11px medium | 12px |
@@ -266,7 +266,9 @@ Around every page stand the left menu, the open section's side panel, and the wo
 - **Agents at work** is a small button: the halftone sea and how many work, in amber when one waits for the person reading. With none at work it isn't there.
 - **"More detail"** is on top of the workspace menu and in Settings › Look, a switch for the person and not for the workspace. The menu stays open while it's flipped.
 - **A side panel's header** has the button that hides the panel, the section's name, what the section puts there, and search. Its ··· shows while the pointer or the keyboard is in the header, while its menu is open, and always on a touch screen.
-- **Nothing moves.** The panel's button stands 8px into the header, and a hidden panel's button stands at that same spot in the top row of the page beside the menu (`LeadingPanelToggle`: page headers, tab bars, the chat header, and a row of its own on pages with no header). The first 48px of the left menu hold the logo, or in the Mac app the window's three buttons with nothing drawn under them, so the sections start at the same place everywhere.
+- **Nothing moves.** The panel's button stands 8px into the header, and a hidden panel's button stands at that same spot in the top row of the page beside the menu (`LeadingPanelToggle`: page headers, tab bars, the chat header, and a row of its own on pages with no header). The top row of the left menu holds the logo, or in the Mac app the window's three buttons with nothing drawn under them.
+- **In the Mac app one line runs under the top rows,** across the whole window (`WindowRows` in `apps/web/src/shell/window-chrome.tsx`), and the left menu's own edge starts below it. So no line stands beside the window's three buttons, whether the side panel is open or hidden. A browser has no such line.
+- **The top row's height has one source,** `--top-row`: 48px, and in the Mac app what the app says (`topRow` in its bridge), because its three buttons stand in the middle of that row. Never write the number in a component.
 - **In the desktop app the first rows move the window:** the first row of the left menu, the side panel's header and the page's top row. The workspace row doesn't.
 
 ### A chat beside a page
@@ -386,7 +388,7 @@ Every page is put together from the same parts, so a row, a status or a title lo
 | For | Use |
 |---|---|
 | A row in a side panel, and the name of its section | `PanelRow`, `PanelHeading`; "+ New …" on top is `PanelNew` |
-| A chat, a card in the Inbox or a routine in a side panel, with a second line under its title | `PanelItem`; a list of chats is `ChatRows` in the web app (`features/side-panel`) |
+| A chat, a card in the Inbox or a routine in a side panel, with a second line under its title | `PanelItem`. Its title starts under the section's name, and only a list whose rows all have a face, such as the Inbox, starts them behind it. A list of chats is `ChatRows` in the web app (`features/side-panel`) |
 | A team folder in a side panel, as a tree or as a filter | `TeamBox` with `TeamBoxHead` and `TeamBoxRow`; the first files of an empty one go on `DropRow`. In the web app `TeamFolders` draws a panel's team folders in them, and `useTeamFilter` keeps the chosen one in the address (`features/side-panel`) |
 | What is out of the way until someone wants it: the backlog, what is done, details | `FoldRow` |
 | The row on top of a page: where you are, when it last changed, ··· and × | `PageHeader` with `Crumbs`, `HeaderTime` and `HeaderButton`. A place with a `menu` opens what else could stand there, such as the other accounts of an app |
@@ -475,7 +477,7 @@ A setting saves by itself, so its pages have no Save button and a few parts of t
 
 ## File header
 
-One row above every open file: in Home, on the design canvas, on a task's page and on a project's Overview. It is the page's top row (`PageHeader` through `PageTop`), 48px, with the same slots in the same order for every kind of file.
+One row above every open file: in Home, on the design canvas, on a task's page and on a project's Overview. It is the page's top row (`PageHeader` through `PageTop`), with the same slots in the same order for every kind of file.
 
 - **Left:** the team folder › its folders › the file's icon and its name. When the trail doesn't fit, the middle folders fold into "…" (a menu of them) first, then the name truncates. With two or more files open the name opens the list of them (`open-files-list.tsx`).
 - **Right, in this order:** who's here, how saving goes, the kind's own control, the time it last changed, and ···. A slot with nothing to show takes no room.

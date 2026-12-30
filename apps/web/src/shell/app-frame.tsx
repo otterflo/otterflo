@@ -38,7 +38,7 @@ import { CurrentActivityContext } from "./open-item";
 import { activities, commandSources, menu, paletteSearch, slots, statusItems } from "./registry";
 import { WorkspaceRuntimeProvider } from "./runtime/workspace-runtime";
 import { ShellSlotsContext } from "./slots";
-import { DevTrafficLights, PaneEdgesProvider } from "./window-chrome";
+import { DevTrafficLights, PaneEdgesProvider, WindowRows } from "./window-chrome";
 import { RowSigns, WorkspaceRow } from "./workspace-row";
 
 /**
@@ -213,7 +213,7 @@ export function ShellLayout() {
 
   return (
     <SidebarProvider open={sidePanelOpen} onOpenChange={setSidePanelOpen} className="min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 overflow-clip">
+      <WindowRows>
         {/* The left column: the left menu and the side panel, over the workspace row across both. */}
         <div className="relative flex min-h-0 shrink-0 flex-col bg-sidebar">
           <div className="flex min-h-0 flex-1">
@@ -257,7 +257,7 @@ export function ShellLayout() {
             </ChatBeside>
           </PaneEdgesProvider>
         </SidePanelControlContext>
-      </div>
+      </WindowRows>
     </SidebarProvider>
   );
 }
