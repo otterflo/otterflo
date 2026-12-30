@@ -13,12 +13,13 @@ type SectionTarget = Target & { hash?: string; search?: true; disabled?: boolean
 /**
  * What fits, from the menu's own height (`100cqh`) and how many sections it shows (`--sections`).
  * The gaps shrink first, from 10 to 2, then the sections, from 60 to 40 with their names kept, the icon
- * from 48 down; only then the top group scrolls, in a window lower than about 590 with every section in the
- * menu. Beside the logo's row (`--top-row`) there are 2 more under the last one.
+ * from 48 down; only then the top group scrolls, in a window lower than about 520 with every section in the
+ * menu. `--edge` is the room over the first section and under the last one, as much as at their sides.
  */
 const FIT = {
-  "--gap": "clamp(2px, (100cqh - var(--top-row) - 2px - 60px * var(--sections)) / (var(--sections) + 1), 10px)",
-  "--section": "clamp(40px, (100cqh - var(--top-row) - 2px - 2px * (var(--sections) + 1)) / var(--sections), 60px)",
+  "--edge": "6px",
+  "--gap": "clamp(2px, (100cqh - var(--top-row) - 2 * var(--edge) - 60px * var(--sections)) / (var(--sections) - 1), 10px)",
+  "--section": "clamp(40px, (100cqh - var(--top-row) - 2 * var(--edge) - 2px * (var(--sections) - 1)) / var(--sections), 60px)",
   "--menu-icon": "clamp(22px, var(--section) - 20px, 28px)",
   "--name-gap": "clamp(1px, var(--section) - 44px, 4px)",
 };
@@ -114,12 +115,12 @@ export function LeftMenu({
       )}
     >
       <nav aria-label="Main menu" className="min-h-0 flex-1 overflow-y-auto [container-type:size] [scrollbar-width:none]">
-        <div style={{ ...FIT, "--sections": top.length + bottom.length } as CSSProperties} className="flex h-full flex-col pb-[calc(var(--gap)+2px)]">
+        <div style={{ ...FIT, "--sections": top.length + bottom.length } as CSSProperties} className="flex h-full flex-col pb-(--edge)">
           <div {...windowDragRegion()} className="flex h-(--top-row) shrink-0 items-center justify-center select-none">
             {/* The Mac's traffic lights stand here (./window-chrome.tsx). */}
             {mac ? null : <OtterLogo size={30} className="pointer-events-none" />}
           </div>
-          <div ref={group} style={HIDDEN_EDGES} className="flex min-h-[98px] flex-col items-center gap-(--gap) overflow-y-auto pt-(--gap) [scrollbar-width:none]">
+          <div ref={group} style={HIDDEN_EDGES} className="flex min-h-[98px] flex-col items-center gap-(--gap) overflow-y-auto pt-(--edge) [scrollbar-width:none]">
             {top.map(row)}
           </div>
           <div className="mt-auto flex shrink-0 flex-col items-center gap-(--gap) pt-(--gap)">{bottom.map(row)}</div>

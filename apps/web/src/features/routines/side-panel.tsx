@@ -20,7 +20,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { useNow } from "@/lib/use-now";
 import { ChangeTags } from "@/features/changes/change-tags";
-import { TeamFolderSquare } from "@/features/files/file-icon";
+import { TeamMark } from "@/features/files/team-mark";
 import { ActivitySidePanel, NewRow, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
 import { useFavorites } from "@/features/side-panel/favorites";
 import { FavoritesRows } from "@/features/side-panel/favorites-section";
@@ -154,7 +154,7 @@ function RoutineRows({ label, routines }: { label: string; routines: readonly Ro
                     time={time}
                     working={working ? "Running" : false}
                     line={{ icon, text, tags: <ChangeTags size="row" tags={tags} /> }}
-                    endIcon={team ? <TeamFolderSquare team={team} size={11} /> : undefined}
+                    endIcon={team ? <TeamMark team={team} /> : undefined}
                     render={<Link {...targetOf(routine)} />}
                     menu={
                       <DropdownMenu>

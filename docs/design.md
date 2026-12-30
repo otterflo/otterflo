@@ -249,7 +249,7 @@ Documents read at the side panel's scale, 14px, with a little more line (22px) t
 | Top row of a chat (there's no title bar) | As high as the page header | 14px medium | |
 | The chat beside a page, its line included | 400px wide by default (people resize it, 320–720) | | |
 | Tab bar (tabs 42px, 6px below its top, side by side with no gap, rounded tops 8; the first tab starts at the pane's left edge, its left hairline on the pane's divider, or after the reopen button; the open tab a card in the content's color with a hairline on its top and sides) | 48px | | 8px top |
-| Left menu | 70px wide with its line; sections 58 × 60px, 10px apart, a 28px icon over the name | 11px medium | 12px |
+| Left menu | 70px wide with its line; sections 58 × 60px, 10px apart, 6px from the menu's edges on every side, a 28px icon over the name | 11px medium | 12px |
 | Workspace row, across the left menu and the side panel (there's no status bar) | 41px with the line above it | 14px medium | 8px |
 | Workspace menu, and help | 272px wide | 14px | 14px, 10px |
 | More detail, on top of the workspace menu | 54px | 14px medium over 12px | 6px |
@@ -259,7 +259,7 @@ Documents read at the side panel's scale, 14px, with a little more line (22px) t
 Around every page stand the left menu, the open section's side panel, and the workspace row under both. There's no title bar and no status bar: the top row of each part is the window's top. In development builds `/dev/frame` shows them in every state.
 
 - **The left menu** has every section in one order that never changes: Home, Inbox, Chats, Tasks, Designs, Code and Apps at the top, Routines, History and Plugins at the bottom. Each is its colorful icon over its name. The open one lies on the selection's gray, and its name keeps its weight. How many wait stands on a section's icon in the main color, 14px high with radius 5, and says "99+" over 99.
-- **It fits a low window by itself.** First the gaps shrink from 10px to 2, then the sections from 60px to 48 with their names kept, and only then does the top group scroll, with a line at the edge where it hides some. The open section stays in view, also when a status above the workspace's picture takes some of the room.
+- **It fits a low window by itself.** First the gaps shrink from 10px to 2, then the sections from 60px to 40 with their names kept, and only then does the top group scroll, with a line at the edge where it hides some. The open section stays in view, also when a status above the workspace's picture takes some of the room.
 - **A person can take Tasks, Designs and Code out of their own menu,** on Apps. The icon goes at once and the others close up. While such a section is open, Apps is the one with the selection's gray.
 - **A click on the open section** hides or shows its side panel. On Home with a file or a chat open, it goes to Home's own page first.
 - **The workspace row** has the workspace's picture and name, which open its menu, then only what has something to say: files that didn't sync, who else is here, agents at work. Help is always last. With the side panel hidden, or in a section without one, the picture stays in the 70px column and the rest stacks above it. A long name is cut and never makes the column wider.

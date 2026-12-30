@@ -36,7 +36,7 @@ import { rowTime } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
 import { useOwnChat } from "@/features/chats/beside/use-chat-beside";
 import { errorText } from "@/features/chats/format";
-import { TeamFolderSquare } from "@/features/files/file-icon";
+import { TeamMark } from "@/features/files/team-mark";
 import { ActivitySidePanel } from "@/features/side-panel/activity-side-panel";
 import { MoreRow } from "@/features/side-panel/chats-section";
 import { PanelError, PanelLoading, PanelNote } from "@/features/side-panel/panel-state";
@@ -262,7 +262,7 @@ function Rows({ label, entries, openKey }: { label: string; entries: readonly In
                 </Tag>
               ) : null,
             }}
-            endIcon={team ? <TeamFolderSquare team={team} size={11} /> : undefined}
+            endIcon={team ? <TeamMark team={team} /> : undefined}
             onDoubleClick={place ? () => leads(place) : undefined}
             render={
               <Link

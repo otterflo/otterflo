@@ -289,6 +289,13 @@ describe("the left menu's first row", () => {
     expect(row).toMatch(/<div data-tauri-drag-region="deep" class="[^"]*\bh-\(--top-row\)[^"]*"><\/div>/);
   });
 
+  it("has as much room over its first section and under its last one as at their sides", () => {
+    const markup = draw("files");
+    expect(markup).toContain("--edge:6px");
+    expect(markup).toMatch(/class="[^"]*\bpb-\(--edge\)/);
+    expect(markup).toMatch(/class="[^"]*\bpt-\(--edge\)/);
+  });
+
   it("draws no line beside the window's own buttons: the menu's edge starts under them", () => {
     const edge = () => /<div class="([^"]*w-\[70px\][^"]*)"/.exec(draw("files"))![1]!.split(" ");
     expect(edge()).toContain("border-border");

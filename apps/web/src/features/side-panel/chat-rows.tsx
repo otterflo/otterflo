@@ -18,6 +18,7 @@ import { saveChatTitle } from "@/features/chats/use-chat-sharing";
 import { useNow } from "@/features/chats/use-now";
 import { isDesktop } from "@/features/desktop/bridge";
 import { TeamFolderSquare } from "@/features/files/file-icon";
+import { TeamMark } from "@/features/files/team-mark";
 import { NodeIcon } from "@/features/files/node-icon";
 import { ItemIcon } from "@/features/icons";
 import { useRunning } from "@/features/runs/use-running";
@@ -119,7 +120,7 @@ export function ChatRows({
                       tags: line ? <ChangeTags size="row" tags={line.tags} /> : undefined,
                     }
               }
-              endIcon={team ? <TeamFolderSquare team={team} size={11} /> : undefined}
+              endIcon={team ? <TeamMark team={team} /> : undefined}
               onOpen={() => items.open({ kind: "chat", chat })}
               onOpenBehind={isDesktop() ? () => openBehind(chat, workspace.slug) : undefined}
               onAction={actions.run}
