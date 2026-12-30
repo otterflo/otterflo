@@ -21,10 +21,7 @@ import type { PanelControl } from "./layout-store";
 /** Where the app runs: a browser tab, the Mac app (traffic lights at the top left), or the app on Windows or Linux. */
 export type WindowChrome = "browser" | "mac" | "desktop";
 
-/**
- * Development only: `?chrome=mac` on any address draws the Mac app's chrome in that browser tab until
- * `?chrome=browser`, and `localStorage["otterflo.dev.window-chrome"] = "mac"` in every tab, for screenshots.
- */
+/** Development only: `localStorage["otterflo.dev.window-chrome"] = "mac"` draws the Mac app's chrome in a browser, for screenshots. */
 export const DEV_CHROME_KEY = "otterflo.dev.window-chrome";
 
 function devChrome(): WindowChrome | null {
@@ -35,10 +32,7 @@ function devChrome(): WindowChrome | null {
     if (preview === "desktop" || preview === "mac" || preview === "browser") return preview;
   }
   try {
-    const asked = new URLSearchParams(globalThis.location?.search).get("chrome");
-    // Kept for the tab, because the pages opened from here don't have it in their address.
-    if (asked === "mac" || asked === "browser") globalThis.sessionStorage?.setItem(DEV_CHROME_KEY, asked);
-    return (globalThis.sessionStorage?.getItem(DEV_CHROME_KEY) ?? globalThis.localStorage?.getItem(DEV_CHROME_KEY)) === "mac" ? "mac" : null;
+    return globalThis.localStorage?.getItem(DEV_CHROME_KEY) === "mac" ? "mac" : null;
   } catch {
     return null;
   }

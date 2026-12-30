@@ -72,20 +72,6 @@ describe("the window's chrome", () => {
     expect(chrome.topRow()).toBe(48);
   });
 
-  it("shows the Mac's window in a browser tab from one address, and keeps it for that tab (development only)", () => {
-    const kept = new Map<string, string>();
-    const tab = (search: string) => vi.stubGlobal("location", { pathname: "/w/acme", search });
-    vi.stubGlobal("sessionStorage", { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => kept.set(key, value) });
-    tab("");
-    expect(chrome.windowChrome()).toBe("browser");
-    tab("?chrome=mac");
-    expect(chrome.windowChrome()).toBe("mac");
-    tab("");
-    expect([chrome.windowChrome(), chrome.topRow()]).toEqual(["mac", 40]);
-    tab("?chrome=browser");
-    expect(chrome.windowChrome()).toBe("browser");
-  });
-
   it("draws one line under the top rows on the Mac, across the window, and none elsewhere", () => {
     const rows = () => html(createElement(chrome.WindowRows, { children: "rows" }));
     expect(rows()).not.toContain("top-line");
