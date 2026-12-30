@@ -7,7 +7,7 @@ import { paint } from "@otterflo/ui/lib/color-pair"
  * circle, which stands for Otterflo's agent where people have their picture. Both draw light and
  * dark by themselves. They have no ids inside, so a page can hold any number of them. Their size is
  * an inline style, so a parent's rule for the icons in it (`[&_svg]:size-4`) can't change it.
- * `OtterAppIcon` (otter-app-icon.tsx) draws the same otter on a navy tile.
+ * `OtterAppIcon` (otter-app-icon.tsx) draws the same otter on a light tile.
  */
 
 export type OtterProps = Omit<React.ComponentProps<"svg">, "children"> & {
@@ -28,18 +28,18 @@ const EYE_AND_NOSE = paint({ fill: ["#16306F", "#0B1B45"] })
 const MOUTH = paint({ stroke: ["#16306F", "#0B1B45"] })
 const CIRCLE = paint({ fill: ["#FFEDE2", "#213A7E"] })
 
-/** What the logo is drawn in: by itself, and on a navy ground, where it stays as it is in dark. */
+/** What the logo is drawn in: by itself, and on the app icon's light tile, where it stays as it is in light. */
 const BY_ITSELF = { fur: FUR, face: FACE, eye: EYE_AND_NOSE }
-const ON_NAVY = { fur: { fill: "#F8E4D8" }, face: { fill: "#FFFFFF" }, eye: { fill: "#0B1B45" } }
+const ON_TILE = { fur: { fill: "#16306F" }, face: { fill: "#FFC09C" }, eye: { fill: "#16306F" } }
 
 type ShapesProps = {
-  /** The ground is navy in both modes, as on the app's icon. */
-  onNavy?: boolean
+  /** The ground is light in both modes, as on the app's icon. */
+  onTile?: boolean
 }
 
 /** The otter with its smile, on a grid of 100 units. The lockup draws it beside the word. */
-function OtterShapes({ onNavy = false }: ShapesProps) {
-  const { fur, face, eye } = onNavy ? ON_NAVY : BY_ITSELF
+function OtterShapes({ onTile = false }: ShapesProps) {
+  const { fur, face, eye } = onTile ? ON_TILE : BY_ITSELF
   return (
     <g fillRule="evenodd">
       <path {...WATER} d="M93.05 69C84.54 83.97 68.45 94.04 50 94.04C31.12 94.04 14.71 83.49 6.33 67.97C11.67 66.81 17.16 65.91 23.22 65.91C39.84 65.91 52.23 72.75 68.85 72.75C77.69 72.75 85.33 70.81 93.05 69Z" />
@@ -53,8 +53,8 @@ function OtterShapes({ onNavy = false }: ShapesProps) {
 }
 
 /** The same otter for small sizes: a bigger eye, and no smile. */
-function SmallOtterShapes({ onNavy = false }: ShapesProps) {
-  const { fur, face, eye } = onNavy ? ON_NAVY : BY_ITSELF
+function SmallOtterShapes({ onTile = false }: ShapesProps) {
+  const { fur, face, eye } = onTile ? ON_TILE : BY_ITSELF
   return (
     <g fillRule="evenodd">
       <path {...WATER} d="M89.61 74.11C80.61 86.18 66.21 93.95 50 93.95C31.92 93.95 16.1 84.28 7.48 69.79C11.85 68.88 16.37 68.26 21.23 68.26C39.3 68.26 52.77 76.79 70.83 76.79C77.57 76.79 83.67 75.6 89.61 74.11Z" />

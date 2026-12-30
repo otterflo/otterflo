@@ -155,7 +155,7 @@ The logo is an otter floating on its back, and the agent's picture is the same o
 |---|---|---|
 | `OtterLogo` | The logo alone | 30px at the top of the left menu. 44px over a heading, in a tab that only says that something is done |
 | `OtterLockup` | The logo beside the word Otterflo | Over the sheet of the pages outside a workspace, 36px high. The word is outlines, never typed, and its O is two thirds of the height |
-| `OtterAppIcon` | The logo on a navy tile, the same in light and in dark | Otterflo as an app, beside another app, a computer or a person: the desktop app's pages and the page where another app asks for permission. 15 to 64px. A browser's tab and a phone's home screen show the same |
+| `OtterAppIcon` | The logo on a light tile, `#FFEDE2`, the same in light and in dark. A navy one sank into a dark Dock | Otterflo as an app, beside another app, a computer or a person: the desktop app's pages and the page where another app asks for permission. 15 to 64px. A browser's tab and a phone's home screen show the same |
 | `OtterFace` | The otter's face in a circle, like a person's picture | Otterflo's own agent, wherever it speaks or acts: messages, runs, activity, presence, the inbox and approvals. 16 to 20px in a row, 28px beside a message |
 
 - **Two drawings of the logo.** From 40px it has a smile. Below that the smile would blur, so a second drawing has none and a larger eye. `OtterLogo` picks one by its size, and so does `OtterAppIcon`, whose otter is three quarters of its tile, from 48px.

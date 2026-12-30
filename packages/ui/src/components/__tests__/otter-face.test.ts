@@ -40,11 +40,11 @@ describe("the otter", () => {
     expect(html.match(/stroke="#16306F"/g)).toHaveLength(1)
   })
 
-  it("stands on its navy tile in the same colors in light and in dark", () => {
+  it("stands on its light tile in the same colors in light and in dark", () => {
     const small = draw(OtterAppIcon, { size: 32 })
-    expect(small).toContain('<rect fill="#16306F" x="-12" y="-12" width="124.01" height="124.01" rx="29.14">')
+    expect(small).toContain('<rect fill="#FFEDE2" x="-12" y="-12" width="124.01" height="124.01" rx="29.14">')
     expect(small).not.toContain("light-dark")
-    expect(colors(small, "light")).toEqual(["#FFA574", "#F8E4D8", "#FFFFFF", "#0B1B45", "#0B1B45"])
+    expect(colors(small, "light")).toEqual(["#FFA574", "#16306F", "#FFC09C", "#16306F", "#16306F"])
     const shapes = (size: number) => draw(OtterAppIcon, { size }).match(/<path /g)!.length
     expect([16, 44, 47, 48, 180].map(shapes)).toEqual([5, 5, 5, 6, 6])
   })

@@ -2,8 +2,8 @@ import { cn } from "cn"
 import { named, OtterShapes, SmallOtterShapes, type OtterProps } from "@otterflo/ui/components/otter-face"
 
 /*
- * Otterflo as an app among other things: the logo on a navy tile, as it stands in the Dock and in a
- * browser's tab. It is the same in light and in dark. For Otterflo beside another app, a computer or a
+ * Otterflo as an app among other things: the logo on a light tile, as it stands in the Dock and in a
+ * browser's tab. It is the same in light and in dark: a dark tile sinks into a dark Dock. For Otterflo beside another app, a computer or a
  * person; a page's own heading has the lockup, and the agent its face.
  */
 
@@ -23,8 +23,8 @@ function OtterAppIcon({ size = 44, label, className, style, ...props }: OtterPro
       style={{ width: size, height: size, ...style }}
       {...props}
     >
-      <rect fill="#16306F" x={tile.start} y={tile.start} width={tile.side} height={tile.side} rx={tile.round} />
-      {smiles ? <OtterShapes onNavy /> : <SmallOtterShapes onNavy />}
+      <rect fill="#FFEDE2" x={tile.start} y={tile.start} width={tile.side} height={tile.side} rx={tile.round} />
+      {smiles ? <OtterShapes onTile /> : <SmallOtterShapes onTile />}
     </svg>
   )
 }
