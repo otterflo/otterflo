@@ -129,7 +129,7 @@ fn put(worktree: &Path, path: &str, bytes: &[u8]) -> Result<(), String> {
     }
     let file = at.join(name);
     match std::fs::symlink_metadata(&file) {
-        Ok(meta) if !meta.is_file() => return Err("something else is there".into()),
+        Ok(meta) if !meta.is_file() => Err("something else is there".into()),
         _ => crate::files::write_private(&file, bytes).map_err(|error| error.to_string()),
     }
 }

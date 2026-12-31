@@ -1049,7 +1049,7 @@ async fn finds_the_files_git_skips_that_hold_keys_and_adds_only_those() {
 
     let add = |path: &str| {
         let (git, own, store, path) = (Clone::clone(&place.git), own.clone(), store.clone(), path.to_string());
-        async move { private_files::add(&git, &own, &store, "u1.w1", "acme/app", &[path], true, false).await }
+        async move { private_files::add(&git, &own, &store, "u1.w1", "acme/app", vec![Added { path, tasks: true, chats: false }]).await }
     };
     add(".env.local").await.unwrap();
     let seen = see().await;

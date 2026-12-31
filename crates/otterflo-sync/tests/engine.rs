@@ -903,6 +903,50 @@ async fn the_never_synced_list_stays_local() {
     assert!(!engine.never_syncs(&account.marketing, "settings.local.json"));
     assert!(engine.never_syncs("an unseen folder", "._x"));
 
+    // A new file whose name says it holds keys stays here. One in Otterflo already goes on
+    // syncing under such a name, so a rename never takes it away from the others.
+    let keys = engine
+        .create_item(
+            &account.marketing,
+            ".env.local",
+            ItemKind::File,
+            Some(&junk),
+            None,
+            None,
+        )
+        .await;
+    assert!(matches!(keys, Err(SyncError::NeverSynced { .. })));
+    assert!(storage.resolve("/Marketing/.env.local").await.is_none());
+    assert!(!engine.never_syncs(&account.marketing, ".env.local"));
+    let named = engine
+        .modify_item(
+            &notes.id,
+            &notes.version,
+            &ItemChanges {
+                name: Some(".env.local".into()),
+                ..ItemChanges::default()
+            },
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .item;
+    assert!(storage.resolve("/Marketing/.env.local").await.is_some());
+    engine
+        .modify_item(
+            &named.id,
+            &named.version,
+            &ItemChanges {
+                name: Some("notes.md".into()),
+                ..ItemChanges::default()
+            },
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
     // Such files put in Otterflo some other way never show in the drive.
     let anchor = engine.current_anchor().await.unwrap();
     let stray = storage.upload(&account.marketing, ".DS_Store", b"x").await;

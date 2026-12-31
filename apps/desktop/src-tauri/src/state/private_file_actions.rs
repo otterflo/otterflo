@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::{AppState, BridgeError, BridgeResult, Change};
 use crate::api::RepoMount;
 use crate::folders::git::{self, Git};
-use crate::private_files::{self, Refused, Store, View};
+use crate::private_files::{self, Added, Refused, Store, View};
 
 /// A repo of a workspace, as it is on this computer.
 struct Here {
@@ -66,7 +66,8 @@ impl AppState {
     /// `addPrivateFiles()`: adds files, or changes which runs may use them.
     pub async fn add_private_files(&self, workspace_id: &str, path: &str, files: &[String], tasks: bool, chats: bool, user_id: Option<&str>) -> BridgeResult<View> {
         let (here, git, clone) = self.cloned_repo(workspace_id, path, user_id).await?;
-        private_files::add(&git, &clone, &self.private_store(), &here.place_id, &here.repo, files, tasks, chats).await.map_err(refused)?;
+        let files = files.iter().map(|path| Added { path: path.clone(), tasks, chats }).collect();
+        private_files::add(&git, &clone, &self.private_store(), &here.place_id, &here.repo, files).await.map_err(refused)?;
         self.notify(Change::PrivateFiles);
         self.private_files(workspace_id, path, user_id).await
     }

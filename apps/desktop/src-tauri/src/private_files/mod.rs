@@ -148,16 +148,17 @@ pub async fn view(git: Option<&Git>, clone: Option<&Path>, store: &Store, place_
     View { cloned: true, files, found: others, left_out: found.left_out, not_now: kept.not_now }
 }
 
-/// Adds `paths` to a repo's private files, or changes which runs may use them.
-pub async fn add(git: &Git, clone: &Path, store: &Store, place_id: &str, repo: &str, paths: &[String], tasks: bool, chats: bool) -> Result<(), Refused> {
+/// Adds `files` to a repo's private files, or changes which runs may use them. One that can't be
+/// used refuses all of them.
+pub async fn add(git: &Git, clone: &Path, store: &Store, place_id: &str, repo: &str, files: Vec<Added>) -> Result<(), Refused> {
     let mut added = Vec::new();
-    for path in paths {
-        let path = relative(path).ok_or_else(|| Refused(format!("{path} can't be used.")))?;
+    for file in files {
+        let path = relative(&file.path).ok_or_else(|| Refused(format!("{} can't be used.", file.path)))?;
         own_file(clone, &path)?;
         if !git_skips(git, clone, &path).await {
             return Err(not_skipped(&path));
         }
-        added.push(Added { path, tasks, chats });
+        added.push(Added { path, ..file });
     }
     store.add(place_id, repo, added);
     Ok(())

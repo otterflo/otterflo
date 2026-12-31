@@ -1311,6 +1311,9 @@ impl Engine {
     /// When the name is taken: the existing folder is used; a file with the same content is
     /// used; otherwise "Keep both" saves this content as `<name> (<device>).<ext>` and the
     /// outcome's item is that copy, with the conflict.
+    ///
+    /// A new file whose name says it holds keys never syncs ([`is_private_name`]). Only this asks:
+    /// one that is in Otterflo already can be changed, renamed and moved as any other.
     pub async fn create_item(
         &self,
         parent_id: &str,
@@ -1763,13 +1766,9 @@ impl Engine {
     /// app's link to the repo's clone (contracts/desktop.md, "Repo folders on a drive"). In a
     /// folder the engine hasn't seen, the name alone decides. The app's Favorites folder at the
     /// top never syncs either: nothing new is made there from a drive (only team folders, and
-    /// those are made in Otterflo). A new item whose name says it holds keys stays here too
-    /// ([`is_private_name`]).
+    /// those are made in Otterflo).
     pub fn never_syncs(&self, parent_id: &str, name: &str) -> bool {
         if parent_id == ROOT_ITEM_ID && name.eq_ignore_ascii_case(FAVORITES_FOLDER) {
-            return true;
-        }
-        if is_private_name(name) {
             return true;
         }
         let parent_path = if parent_id == ROOT_ITEM_ID {
