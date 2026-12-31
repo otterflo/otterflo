@@ -14,7 +14,7 @@ import { nodeAtPath, type TreeNode } from "@/lib/tree/tree-state";
 import { mountsQuery, treeQuery } from "./api";
 import { baseName, codeTabId, parseCodeTab, pathParts } from "./format";
 import { PrivateFilePage, PrivateIcon } from "./private-files/private-file";
-import { usePrivateFiles } from "./private-files/use-private-files";
+import { usePrivateFile, usePrivateFiles } from "./private-files/use-private-files";
 import { withPrivateFiles } from "./private-files/words";
 import { BranchMenu } from "./repo-branches";
 import { BranchLine, changeWord, RepoFileText, useReading } from "./repo-code";
@@ -160,13 +160,14 @@ function CodeAtBranch({ mount, branch, path }: { mount: RepoMount; branch: strin
   const id = codeTabId(mount.id, branch, path);
   const around = useFolderPlaces(state.loaded ? nodeAtPath(state, mount.path) : null);
   const places = [...(around.length ? around : pathParts(mount.path).map((label) => ({ label }))), ...pathParts(path).slice(0, -1).map((label) => ({ label }))];
-  const here = usePrivateFiles(mount);
-  const privately = here?.files.find((file) => file.path === path);
-  if (!here || !privately) return <GitFileAtBranch mount={mount} branch={branch} path={path} places={places} />;
+  const privately = usePrivateFile(mount, path);
+  if (privately === "reading") return <FileTop id={id} places={[...places, { label: baseName(path) }]} />;
+  if (!privately) return <GitFileAtBranch mount={mount} branch={branch} path={path} places={places} />;
+  const { here, file } = privately;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <FileTop id={id} places={[...places, { icon: <PrivateIcon />, label: baseName(path) }]} actions={<RepoMenu mount={mount} spot={{ branch }} inFiles />} />
-      <PrivateFilePage mount={mount} here={here} file={privately} onTakenOut={() => filesStore(workspace.id).closeFile(id)} />
+      <PrivateFilePage mount={mount} here={here} file={file} onTakenOut={() => filesStore(workspace.id).closeFile(id)} />
     </div>
   );
 }

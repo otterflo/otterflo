@@ -83,3 +83,17 @@ export function usePrivateFiles(mount: Pick<RepoMount, "path">): PrivateFilesHer
     show: (file) => bridge.showPrivateFile(workspace.id, path, file, who),
   };
 }
+
+/**
+ * A path of a repo that is a private file here. `reading` until the app has said so: nobody asks the server
+ * for a file before that, since only this computer has a private one.
+ */
+export function usePrivateFile(mount: Pick<RepoMount, "path">, path: string | null): { here: PrivateFilesHere; file: PrivateFile } | "reading" | null {
+  const { me, workspace } = useActiveWorkspace();
+  const here = usePrivateFiles(mount);
+  const { isLoading } = useQuery(privateFilesQuery(desktopPrivateFiles(), workspace.id, me.user.id, mount.path));
+  if (!path) return null;
+  if (isLoading) return "reading";
+  const file = here?.files.find((each) => each.path === path);
+  return here && file ? { here, file } : null;
+}

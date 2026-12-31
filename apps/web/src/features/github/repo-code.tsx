@@ -5,7 +5,7 @@ import { FileName } from "@otterflo/ui/components/file-name";
 import { Segmented } from "@otterflo/ui/components/segmented";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Add01Icon, HugeiconsIcon, LockKeyIcon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useNow } from "@/features/chats/use-now";
 import { useChangeChat } from "@/features/code/own-chat";
@@ -22,7 +22,7 @@ import { branchesQuery, fileQuery, treeQuery } from "./api";
 import { baseName, branchUrl, fileUrl, pathParts, plural } from "./format";
 import { GithubNote } from "./github-note";
 import { AddPrivateFiles } from "./private-files/add-dialog";
-import { PrivateIcon, PrivateTag } from "./private-files/private-file";
+import { PrivateIcon, PrivateNote, PrivateTag } from "./private-files/private-file";
 import { usePrivateFiles } from "./private-files/use-private-files";
 import { withPrivateFiles } from "./private-files/words";
 import { BranchMenu, branchTarget, branchTitle } from "./repo-branches";
@@ -204,12 +204,7 @@ function Folder({ mount, place }: { mount: RepoMount; place: RepoPlace }) {
           </li>
         ) : null}
       </ul>
-      {holdsPrivate ? (
-        <p className="flex items-center gap-2 text-xs text-muted-foreground">
-          <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-          Private files stay on this computer. They never go to GitHub.
-        </p>
-      ) : null}
+      {holdsPrivate ? <PrivateNote>Private files stay on this computer. They never go to GitHub.</PrivateNote> : null}
       {here ? <AddPrivateFiles mount={mount} here={here} open={adding} onClose={() => setAdding(false)} /> : null}
       {more > 0 ? <GithubNote message={`${plural(more, "more file")} in this folder.`} url={branchUrl(mount.repo, branch, folder)} linkLabel="See them on GitHub" /> : null}
       <Readme mount={mount} branch={branch} entries={entries} />

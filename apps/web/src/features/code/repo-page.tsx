@@ -7,7 +7,7 @@ import { TryAgain } from "@/features/files/home/home-section";
 import { mountsQuery } from "@/features/github/api";
 import { baseName } from "@/features/github/format";
 import { PrivateFilePage, PrivateIcon } from "@/features/github/private-files/private-file";
-import { usePrivateFiles } from "@/features/github/private-files/use-private-files";
+import { usePrivateFile } from "@/features/github/private-files/use-private-files";
 import { RepoContent } from "@/features/github/repo-content";
 import { RepoMenu } from "@/features/github/repo-menu";
 import { repoLink, useRepoInCode } from "@/features/github/repo-place";
@@ -49,9 +49,17 @@ export function RepoPage() {
 function Shown({ mount }: { mount: RepoMount }) {
   const place = useRepoInCode(mount);
   usePageAbout({ kind: "repo", id: mount.id, label: mount.name, placeholder: "What should change?" }, useTeamRoot(mount));
-  const here = usePrivateFiles(mount);
-  const privately = here?.files.find(({ path }) => path === place.file);
-  if (here && privately) {
+  const privately = usePrivateFile(mount, place.file);
+  if (privately === "reading") {
+    return (
+      <>
+        <Top title={mount.name} list="repositories" />
+        <Loading />
+      </>
+    );
+  }
+  if (privately) {
+    const { here, file } = privately;
     return (
       <>
         {/* GitHub doesn't have it, and nobody else could open a link to it: the menu is the repository's. */}
@@ -59,11 +67,12 @@ function Shown({ mount }: { mount: RepoMount }) {
           <Crumbs
             items={[
               { icon: <ColorIcon name="repo" size={16} />, label: mount.name, render: repoLink(mount, { branch: place.branch }) },
-              { icon: <PrivateIcon />, label: baseName(privately.path) },
+              { icon: <PrivateIcon />, label: baseName(file.path) },
             ]}
           />
         </PageTop>
-        <PrivateFilePage key={privately.path} mount={mount} here={here} file={privately} onTakenOut={() => place.go({ folder: place.folder })} />
+        {/* Its folder may be gone from the list with it: back to the repository's own files. */}
+        <PrivateFilePage key={file.path} mount={mount} here={here} file={file} onTakenOut={() => place.go({ folder: "" })} />
       </>
     );
   }

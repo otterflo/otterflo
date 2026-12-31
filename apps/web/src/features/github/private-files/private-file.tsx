@@ -32,6 +32,16 @@ export const PrivateTag = ({ missing = false }: { missing?: boolean }) =>
 
 export const PrivateIcon = ({ className }: { className?: string }) => <ColorIcon name="secret" size={16} className={className} />;
 
+/** What private means here, in a quiet line. */
+export const PrivateNote = ({ children }: { children: string }) => (
+  <p className="flex items-start gap-2 text-xs text-muted-foreground">
+    <span className="flex h-[1lh] shrink-0 items-center">
+      <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+    </span>
+    {children}
+  </p>
+);
+
 /** Past this many a file's keys fold. */
 const MOST_KEYS = 8;
 
@@ -86,10 +96,7 @@ export function PrivateFilePage({ mount, here, file, onTakenOut }: { mount: Repo
       ) : (
         <>
           {file.keys.length ? <Keys names={file.keys} /> : null}
-          <p className="flex items-center gap-2 text-xs text-muted-foreground">
-            <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-            {file.keys.length ? "Only names show here. Values are hidden in everything agents write." : "What is in it never shows here. Keys in it are hidden in everything agents write."}
-          </p>
+          <PrivateNote>{file.keys.length ? "Only names show here. Values are hidden in everything agents write." : "What is in it never shows here. Keys in it are hidden in everything agents write."}</PrivateNote>
         </>
       )}
       <section aria-labelledby="private-file-uses" className="mt-2 flex flex-col gap-1">
