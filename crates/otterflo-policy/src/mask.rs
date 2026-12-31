@@ -68,11 +68,16 @@ impl Mask {
         if self.patterns.is_empty() {
             return None;
         }
-        let of = |text: &str| self.next_match(text).map(|(_, _, replacement)| name_in(replacement).to_string());
+        let of = |text: &str| {
+            self.next_match(text)
+                .map(|(_, _, replacement)| name_in(replacement).to_string())
+        };
         match value {
             Value::String(text) => of(text),
             Value::Array(items) => items.iter().find_map(|item| self.named_in(item)),
-            Value::Object(map) => map.iter().find_map(|(key, item)| of(key).or_else(|| self.named_in(item))),
+            Value::Object(map) => map
+                .iter()
+                .find_map(|(key, item)| of(key).or_else(|| self.named_in(item))),
             _ => None,
         }
     }
@@ -163,7 +168,10 @@ impl Mask {
 
 /// `NAME` in `[secret: NAME]`.
 fn name_in(replacement: &str) -> &str {
-    replacement.strip_prefix("[secret: ").and_then(|rest| rest.strip_suffix(']')).unwrap_or(replacement)
+    replacement
+        .strip_prefix("[secret: ")
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(replacement)
 }
 
 #[cfg(test)]
@@ -262,10 +270,25 @@ mod tests {
     #[test]
     fn says_which_value_is_where_by_name() {
         let mask = mask();
-        assert_eq!(mask.all_in(&format!("{STRIPE} and {SENDGRID}")), [("STRIPE_SECRET_KEY", STRIPE), ("SENDGRID_API_KEY", SENDGRID)]);
+        assert_eq!(
+            mask.all_in(&format!("{STRIPE} and {SENDGRID}")),
+            [
+                ("STRIPE_SECRET_KEY", STRIPE),
+                ("SENDGRID_API_KEY", SENDGRID)
+            ]
+        );
         assert!(mask.all_in("nothing here").is_empty());
-        assert_eq!(mask.named_in(&json!({ "to": "#general", "blocks": [{ "text": format!("it is {SENDGRID}") }] })).as_deref(), Some("SENDGRID_API_KEY"));
-        assert_eq!(mask.named_in(&json!({ STRIPE: 1 })).as_deref(), Some("STRIPE_SECRET_KEY"));
+        assert_eq!(
+            mask.named_in(
+                &json!({ "to": "#general", "blocks": [{ "text": format!("it is {SENDGRID}") }] })
+            )
+            .as_deref(),
+            Some("SENDGRID_API_KEY")
+        );
+        assert_eq!(
+            mask.named_in(&json!({ STRIPE: 1 })).as_deref(),
+            Some("STRIPE_SECRET_KEY")
+        );
         assert_eq!(mask.named_in(&json!({ "text": "STRIPE_SECRET_KEY" })), None);
         assert_eq!(Mask::default().named_in(&json!(STRIPE)), None);
     }

@@ -3,7 +3,15 @@
 //! files"). Names compare without regard to ASCII case. No file is opened here.
 
 /// `.env.<one of these>` is the example that goes into git, not the file with the keys.
-const EXAMPLE_ENDS: &[&str] = &["example", "sample", "template", "dist", "defaults", "schema", "test.example"];
+const EXAMPLE_ENDS: &[&str] = &[
+    "example",
+    "sample",
+    "template",
+    "dist",
+    "defaults",
+    "schema",
+    "test.example",
+];
 /// Files that hold a sign-in, by their whole name.
 const SIGN_INS: &[&str] = &[".npmrc", ".pypirc", ".netrc", "_netrc", ".git-credentials"];
 /// SSH's private keys, by their whole name (their `.pub` is public).
@@ -41,7 +49,10 @@ impl PrivateKind {
 }
 
 fn file_name(path: &str) -> String {
-    path.rsplit(['/', '\\']).next().unwrap_or(path).to_ascii_lowercase()
+    path.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_ascii_lowercase()
 }
 
 /// `.env`, `.env.local`, `.envrc`; not `.env.example`.
@@ -49,7 +60,9 @@ fn is_env(name: &str) -> bool {
     match name.strip_prefix(".env") {
         Some("" | "rc") => true,
         Some(rest) => rest.strip_prefix('.').is_some_and(|end| {
-            !EXAMPLE_ENDS.iter().any(|example| end == *example || end.ends_with(&format!(".{example}")))
+            !EXAMPLE_ENDS
+                .iter()
+                .any(|example| end == *example || end.ends_with(&format!(".{example}")))
         }),
         None => false,
     }
@@ -62,7 +75,9 @@ pub fn is_private_file(path: &str) -> bool {
     is_env(&name)
         || SIGN_INS.contains(&name.as_str())
         || SSH_KEYS.contains(&name.as_str())
-        || KEY_ENDS.iter().any(|end| name.len() > end.len() && name.ends_with(end))
+        || KEY_ENDS
+            .iter()
+            .any(|end| name.len() > end.len() && name.ends_with(end))
 }
 
 /// A file whose name ends in `.key` alone says it is on the list: a private key, or a Keynote
@@ -82,15 +97,37 @@ pub fn private_kind(path: &str) -> Option<PrivateKind> {
     if SIGN_INS.contains(&name.as_str()) {
         return Some(PrivateKind::SignIn);
     }
-    if is_private_file(&name) || [".crt", ".cer", ".der", ".p8"].iter().any(|end| name.ends_with(end)) {
+    if is_private_file(&name)
+        || [".crt", ".cer", ".der", ".p8"]
+            .iter()
+            .any(|end| name.ends_with(end))
+    {
         return Some(PrivateKind::Certificate);
     }
     let (stem, end) = name.rsplit_once('.').unwrap_or((&name, ""));
-    let data = ["json", "yml", "yaml", "toml", "ini", "conf", "cfg", "properties", "xml", "plist", "tfvars", "auto", ""].contains(&end);
+    let data = [
+        "json",
+        "yml",
+        "yaml",
+        "toml",
+        "ini",
+        "conf",
+        "cfg",
+        "properties",
+        "xml",
+        "plist",
+        "tfvars",
+        "auto",
+        "",
+    ]
+    .contains(&end);
     if !data {
         return None;
     }
-    let words: Vec<&str> = stem.split(['-', '_', '.', ' ']).filter(|word| !word.is_empty()).collect();
+    let words: Vec<&str> = stem
+        .split(['-', '_', '.', ' '])
+        .filter(|word| !word.is_empty())
+        .collect();
     let has = |word: &str| words.contains(&word);
     if (has("service") && has("account"))
         || has("serviceaccount")
@@ -115,7 +152,9 @@ pub fn private_kind(path: &str) -> Option<PrivateKind> {
 
 /// Whether a file's name says its keys are the live ones: `.env.production`, `prod.tfvars`.
 pub fn is_live(path: &str) -> bool {
-    file_name(path).split(['.', '-', '_']).any(|word| LIVE_WORDS.contains(&word))
+    file_name(path)
+        .split(['.', '-', '_'])
+        .any(|word| LIVE_WORDS.contains(&word))
 }
 
 #[cfg(test)]
@@ -190,7 +229,11 @@ mod tests {
 
     #[test]
     fn live_keys_are_told_apart() {
-        assert!(is_live(".env.production") && is_live("prod.tfvars") && is_live("apps/api/.env.live.local"));
+        assert!(
+            is_live(".env.production")
+                && is_live("prod.tfvars")
+                && is_live("apps/api/.env.live.local")
+        );
         assert!(!is_live(".env.local") && !is_live("product.json") && !is_live("prod/.env.local"));
     }
 }

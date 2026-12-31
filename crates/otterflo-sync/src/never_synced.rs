@@ -146,7 +146,10 @@ mod tests {
     fn names_that_say_keys_are_told_from_the_list() {
         for name in [".env", ".env.local", ".npmrc", "dev.pem", "id_ed25519"] {
             assert!(is_private_name(name), "{name:?}");
-            assert!(!is_never_synced_name(name), "{name:?} syncs once it is in Otterflo");
+            assert!(
+                !is_never_synced_name(name),
+                "{name:?} syncs once it is in Otterflo"
+            );
         }
         for name in [".env.example", "Pitch.key", "plan.md", "id_ed25519.pub"] {
             assert!(!is_private_name(name), "{name:?}");

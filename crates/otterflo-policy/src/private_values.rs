@@ -50,13 +50,17 @@ pub fn secret_values(path: &str, text: &str) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = Vec::new();
     let file = path.rsplit('/').next().unwrap_or(path);
     if text.contains("-----BEGIN ") {
-        pem_lines(text, |line| found.push((file.to_string(), line.to_string())));
+        pem_lines(text, |line| {
+            found.push((file.to_string(), line.to_string()))
+        });
         if private_kind(path) == Some(PrivateKind::Certificate) {
             return found;
         }
     }
     if let Ok(json @ (Value::Object(_) | Value::Array(_))) = serde_json::from_str::<Value>(text) {
-        in_json(&json, file, &mut |name, value| keep(name, value, &mut found));
+        in_json(&json, file, &mut |name, value| {
+            keep(name, value, &mut found)
+        });
         return found;
     }
     if private_kind(path) == Some(PrivateKind::SignIn) {
@@ -82,7 +86,9 @@ fn keep(name: &str, value: &str, found: &mut Vec<(String, String)>) {
         }
         return;
     }
-    let hidden = value.contains("PRIVATE KEY-----") || (names_secret(name) && !ordinary_word(value)) || looks_random(value, RANDOM_CHARS);
+    let hidden = value.contains("PRIVATE KEY-----")
+        || (names_secret(name) && !ordinary_word(value))
+        || looks_random(value, RANDOM_CHARS);
     if hidden {
         push(name, value, found);
     }
@@ -131,7 +137,10 @@ fn pem_lines(text: &str, mut each: impl FnMut(&str)) {
     let mut inside = false;
     // A JSON file has them as `\n` in one line.
     let text = text.replace("\\n", "\n");
-    for line in text.lines().map(|line| line.trim().trim_matches(['"', '\'', ','])) {
+    for line in text
+        .lines()
+        .map(|line| line.trim().trim_matches(['"', '\'', ',']))
+    {
         if line.contains("-----BEGIN ") {
             // A public certificate is no secret, and hiding it hides nothing worth it.
             inside = !line.contains("BEGIN CERTIFICATE") && !line.contains("BEGIN PUBLIC");
@@ -156,13 +165,23 @@ fn in_json(value: &Value, name: &str, each: &mut impl FnMut(&str, &str)) {
 /// `https://user:token@host`.
 fn sign_ins(file: &str, text: &str, found: &mut Vec<(String, String)>) {
     let words = ["_authtoken", "_auth", "_password", "password", "token"];
-    for line in text.lines().take(MAX_LINES).map(str::trim).filter(|line| !line.starts_with(['#', ';'])) {
+    for line in text
+        .lines()
+        .take(MAX_LINES)
+        .map(str::trim)
+        .filter(|line| !line.starts_with(['#', ';']))
+    {
         if let Some(password) = password_in(line) {
             push(file, password, found);
             continue;
         }
         if let Some((key, value)) = line.split_once('=') {
-            let key = key.trim().rsplit(':').next().unwrap_or(key).to_ascii_lowercase();
+            let key = key
+                .trim()
+                .rsplit(':')
+                .next()
+                .unwrap_or(key)
+                .to_ascii_lowercase();
             let value = value.trim().trim_matches(['"', '\'']);
             if words.contains(&key.trim()) && !value.starts_with("${") {
                 push(file, value, found);
@@ -189,9 +208,17 @@ fn entries(text: &str) -> Vec<Entry> {
         if line.starts_with(['#', ';', '[']) || line.starts_with("//") {
             continue;
         }
-        let Some(at) = line.find(['=', ':']) else { continue };
-        let key = line[..at].trim().trim_start_matches("- ").trim_matches(['"', '\'']);
-        let good = !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        let Some(at) = line.find(['=', ':']) else {
+            continue;
+        };
+        let key = line[..at]
+            .trim()
+            .trim_start_matches("- ")
+            .trim_matches(['"', '\'']);
+        let good = !key.is_empty()
+            && key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
         if !good {
             continue;
         }
@@ -209,12 +236,24 @@ fn entries(text: &str) -> Vec<Entry> {
                     inner.push('\n');
                     inner.push_str(next);
                 }
-                if quote == '"' { inner.replace("\\n", "\n").replace("\\\"", "\"") } else { inner }
+                if quote == '"' {
+                    inner.replace("\\n", "\n").replace("\\\"", "\"")
+                } else {
+                    inner
+                }
             }
             // A comment after a value has a space before it: `#` alone may be part of a password.
-            _ => rest.split(" #").next().unwrap_or(rest).trim_end().to_string(),
+            _ => rest
+                .split(" #")
+                .next()
+                .unwrap_or(rest)
+                .trim_end()
+                .to_string(),
         };
-        found.push(Entry { key: key.to_string(), value });
+        found.push(Entry {
+            key: key.to_string(),
+            value,
+        });
     }
     found
 }
@@ -257,7 +296,10 @@ RELEASED=2026-12-31T10:00:00.000Z
 "#;
 
     fn names(path: &str, text: &str) -> Vec<String> {
-        secret_values(path, text).into_iter().map(|(name, _)| name).collect()
+        secret_values(path, text)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
     }
 
     #[test]
@@ -280,14 +322,38 @@ RELEASED=2026-12-31T10:00:00.000Z
             ]
         );
         let values = secret_values(".env.local", ENV);
-        let of = |name: &str| values.iter().filter(|(key, _)| key == name).map(|(_, value)| value.as_str()).collect::<Vec<_>>();
+        let of = |name: &str| {
+            values
+                .iter()
+                .filter(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(of("STRIPE_SECRET_KEY"), ["sk_test_51Hx9QzAcmeExampleKey"]);
-        assert_eq!(of("DATABASE_URL"), ["postgres://acme:pa55wOrdExample@localhost:5432/acme", "pa55wOrdExample"]);
+        assert_eq!(
+            of("DATABASE_URL"),
+            [
+                "postgres://acme:pa55wOrdExample@localhost:5432/acme",
+                "pa55wOrdExample"
+            ]
+        );
         assert_eq!(of("SESSION_SECRET"), ["keyboard cat and more"]);
         assert_eq!(of("MAP_ID"), ["8f3b2c1d9e7a4f60b5c2"]);
         assert_eq!(of("SIGNING_KEY").len(), 1, "the whole key under its name");
-        assert_eq!(of(".env.local"), ["MIIBVgIBADANBgkqhkiG9w0BAQEFAASC"], "and each of its lines");
-        for plain in ["PORT", "NODE_ENV", "CACHE_PASSWORD", "NEXT_PUBLIC_URL", "SHORT_TOKEN", "OTHER", "RELEASED"] {
+        assert_eq!(
+            of(".env.local"),
+            ["MIIBVgIBADANBgkqhkiG9w0BAQEFAASC"],
+            "and each of its lines"
+        );
+        for plain in [
+            "PORT",
+            "NODE_ENV",
+            "CACHE_PASSWORD",
+            "NEXT_PUBLIC_URL",
+            "SHORT_TOKEN",
+            "OTHER",
+            "RELEASED",
+        ] {
             assert!(of(plain).is_empty(), "{plain}");
         }
     }
@@ -297,20 +363,62 @@ RELEASED=2026-12-31T10:00:00.000Z
         let service = r#"{ "type": "service_account", "project_id": "acme-app", "private_key_id": "0a1b2c3d4e5f60718293", "private_key": "-----BEGIN PRIVATE KEY-----\nMIIBVgIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n", "client_email": "app@acme.example" }"#;
         let mut keys = key_names("service-account.json", service);
         keys.sort();
-        assert_eq!(keys, ["client_email", "private_key", "private_key_id", "project_id", "type"]);
+        assert_eq!(
+            keys,
+            [
+                "client_email",
+                "private_key",
+                "private_key_id",
+                "project_id",
+                "type"
+            ]
+        );
         let found = names("service-account.json", service);
-        assert!(found.contains(&"private_key".to_string()) && found.contains(&"private_key_id".to_string()), "{found:?}");
-        assert!(found.contains(&"service-account.json".to_string()), "each line of the key: {found:?}");
-        assert!(!found.contains(&"client_email".to_string()) && !found.contains(&"project_id".to_string()), "{found:?}");
+        assert!(
+            found.contains(&"private_key".to_string())
+                && found.contains(&"private_key_id".to_string()),
+            "{found:?}"
+        );
+        assert!(
+            found.contains(&"service-account.json".to_string()),
+            "each line of the key: {found:?}"
+        );
+        assert!(
+            !found.contains(&"client_email".to_string())
+                && !found.contains(&"project_id".to_string()),
+            "{found:?}"
+        );
 
         let npm = "registry=https://registry.npmjs.org/\n//registry.npmjs.org/:_authToken=npm_acmeExample123\n//npm.acme.example/:_authToken=${NPM_TOKEN}\n";
-        assert_eq!(secret_values(".npmrc", npm), [(".npmrc".to_string(), "npm_acmeExample123".to_string())]);
+        assert_eq!(
+            secret_values(".npmrc", npm),
+            [(".npmrc".to_string(), "npm_acmeExample123".to_string())]
+        );
         assert!(key_names(".npmrc", npm).is_empty());
-        assert_eq!(secret_values(".netrc", "machine git.acme.example login sam password pa55wOrdExample"), [(".netrc".to_string(), "pa55wOrdExample".to_string())]);
-        assert_eq!(secret_values(".git-credentials", "https://sam:ghp_acmeExample1@github.com"), [(".git-credentials".to_string(), "ghp_acmeExample1".to_string())]);
+        assert_eq!(
+            secret_values(
+                ".netrc",
+                "machine git.acme.example login sam password pa55wOrdExample"
+            ),
+            [(".netrc".to_string(), "pa55wOrdExample".to_string())]
+        );
+        assert_eq!(
+            secret_values(
+                ".git-credentials",
+                "https://sam:ghp_acmeExample1@github.com"
+            ),
+            [(
+                ".git-credentials".to_string(),
+                "ghp_acmeExample1".to_string()
+            )]
+        );
 
         let pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIBVgIBADANBgkqhkiG9w0BAQEFAASC\nAbCdEfGh12345678\n-----END RSA PRIVATE KEY-----\n-----BEGIN CERTIFICATE-----\nMIIDpublicPublicPublic\n-----END CERTIFICATE-----\n";
-        assert_eq!(names("certs/dev.pem", pem), ["dev.pem", "dev.pem"], "the private key's lines, not the public certificate's");
+        assert_eq!(
+            names("certs/dev.pem", pem),
+            ["dev.pem", "dev.pem"],
+            "the private key's lines, not the public certificate's"
+        );
         assert!(key_names("certs/dev.pem", pem).is_empty());
     }
 
@@ -318,7 +426,13 @@ RELEASED=2026-12-31T10:00:00.000Z
     fn yaml_and_tfvars_read_as_lines() {
         let yaml = "stripe:\n  secret_key: sk_test_51Hx9QzAcmeExampleKey\n  mode: test\n";
         assert_eq!(names("secrets.yml", yaml), ["secret_key"]);
-        assert_eq!(names("terraform.tfvars", "region = \"us-east-1\"\ndb_password = \"pa55wOrdExample\"\n"), ["db_password"]);
+        assert_eq!(
+            names(
+                "terraform.tfvars",
+                "region = \"us-east-1\"\ndb_password = \"pa55wOrdExample\"\n"
+            ),
+            ["db_password"]
+        );
     }
 
     #[test]

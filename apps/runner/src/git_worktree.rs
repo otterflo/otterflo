@@ -1756,7 +1756,11 @@ pub(crate) mod tests {
             std::fs::write(file, "made by the agent\n").unwrap();
         }
         assert!(s.finish().await.is_empty());
-        let tree = sh(&s.repo, "git -c core.quotePath=false ls-tree -r --name-only HEAD").await;
+        let tree = sh(
+            &s.repo,
+            "git -c core.quotePath=false ls-tree -r --name-only HEAD",
+        )
+        .await;
         for name in names {
             assert_eq!(
                 tree.lines().any(|line| line == name),

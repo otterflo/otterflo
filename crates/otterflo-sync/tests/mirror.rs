@@ -76,7 +76,10 @@ async fn mirrors_a_workspace_both_ways() {
         .upload(&account.marketing, ".env", b"SHARED=on purpose")
         .await;
     let up = pass(&a).await;
-    assert_eq!(read(&root_a, "Marketing/.env").unwrap(), b"SHARED=on purpose");
+    assert_eq!(
+        read(&root_a, "Marketing/.env").unwrap(),
+        b"SHARED=on purpose"
+    );
     assert!(
         up.skipped
             .iter()
