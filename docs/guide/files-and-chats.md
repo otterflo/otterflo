@@ -205,8 +205,8 @@ The model in the message box opens one list of agents and their models, which yo
 
 - **Auto** is first when your workspace can use more than one model. It picks the model for each thing the agent does: a quick model for a short question, a stronger one for analysis or a hard problem, one that sees images for a screenshot. A new chat starts on Auto until you pick a model; the picker remembers your pick.
 - **Your favorites** come next. Point at a model (or move to it with ↑ ↓) and choose **Add to favorites** in the panel beside the list. Favorites are yours, on this device.
-- Then the built-in agent's models by provider, then the other agents (Claude Code, Codex and the rest), each with its models. Each model shows its price per million tokens, input / output, when Otterflo has one, and **Included** when it's one of your deployment's included models.
-- The panel beside the list tells you about the model you're on: its agent and provider, its price, and, for the built-in agent, **Effort**.
+- Then the built-in agent's models by provider, then the other agents (Claude Code, Codex and the rest), each with its models. Each model shows its price per million tokens, input / output, when Otterflo has one, or **Included** when it's one of your deployment's included models.
+- The panel beside the list tells you about the model you're on: its agent and provider, its price unless it's included, and, for the built-in agent, **Effort**.
 - **Effort** says how hard the agent thinks: **Low**, **Medium** (the default), **High**, **Extra high**, **Max** or **Ultra**. More effort takes longer and costs more; your run's budget still applies. **Ultra** uses the strongest model at its deepest thinking, and the agent checks its own work before it answers. It has a menu of its own beside the model, where there's room for it.
 - A chat keeps the effort you picked for its next messages. Your own default is in Settings › Account, and the workspace's in Settings › Models. Task runs and routines pick an effort next to their model.
 - On Auto, the chat shows a quiet line when the agent moves to another model, such as "Auto → claude-opus-5-5 · high".

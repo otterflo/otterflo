@@ -42,7 +42,7 @@ export interface ModelChoice {
   label: string;
   /** The provider's label in this workspace: "Anthropic", "Team proxy". */
   detail: string;
-  /** Today's price in US dollars per million tokens, when the agents list has one. */
+  /** Today's price in US dollars per million tokens, when the agents list has one. Null for an included model: nobody pays that. */
   price?: { input: number; output: number } | null;
   /** How many tokens it reads at once, when known. */
   contextWindow?: number | null;
@@ -88,14 +88,15 @@ export function modelChoices(
     seen.add(key);
     const sameKind = (providers ?? []).filter((provider) => provider.provider === listed.provider);
     const owner = sameKind.find((provider) => provider.models.includes(listed.id)) ?? sameKind[0];
+    const included = Boolean(owner?.included && owner.models.includes(listed.id));
     choices.push({
       key,
       model,
       label: listed.name || modelLabel(listed.id),
       detail: owner?.label ?? "",
-      price: validPrice(listed.price),
+      price: included ? null : validPrice(listed.price),
       contextWindow: typeof listed.contextWindow === "number" && listed.contextWindow > 0 ? listed.contextWindow : null,
-      included: Boolean(owner?.included && owner.models.includes(listed.id)),
+      included,
     });
   }
   if (defaultModel) {
