@@ -44,10 +44,10 @@ An agent starts on a repo right away: Otterflo doesn't install the repo's packag
 
 **Private npm packages** need a token when a coding agent such as Claude Code works in the cloud:
 
-1. Commit an `.npmrc` that names the token without holding it: `//registry.npmjs.org/:_authToken=${NPM_TOKEN}`. An `.npmrc` that is only on your computer isn't in the agent's checkout.
+1. Commit an `.npmrc` that names the token without holding it: `//registry.npmjs.org/:_authToken=${NPM_TOKEN}`. An `.npmrc` that is only on your computer isn't in a cloud agent's checkout.
 2. Add the token in **Settings › Secrets** under the same name, `NPM_TOKEN`, for that repo, and pick the runs that may use it. Owners and admins can.
 
-Chats are off for a secret unless you pick them. Then Otterflo asks you each time the agent starts, even for a message that needs no packages. On your Mac, agents use what your computer has, so there is nothing to add.
+Chats are off for a secret unless you pick them. Then Otterflo asks you each time the agent starts, even for a message that needs no packages. On your Mac, agents use what your computer has. If the repo's own `.npmrc` is one git skips, add it as a [private file](code.md#private-files).
 
 ## The push rule
 

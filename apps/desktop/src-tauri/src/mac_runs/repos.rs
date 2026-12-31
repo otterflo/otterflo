@@ -974,7 +974,7 @@ impl RunRepos {
         }
         if !lines.is_empty() {
             lines.push(
-                "Private files hold the person's keys. Let the code read them as it does, and say a key's name, never its value. Don't commit them, copy them or write what is in them into another file, a message or a tool.".into(),
+                "Private files hold the person's keys. The code reads them by itself: open one only when the work can't go on without it, and say a key's name, never its value. Don't commit them, copy them or write what is in them into another file, a message or a tool.".into(),
             );
         }
         for worktree in &self.worktrees {

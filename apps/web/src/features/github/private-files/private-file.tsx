@@ -103,7 +103,7 @@ export function PrivateFilePage({ mount, here, file, onTakenOut }: { mount: Repo
         <SectionTitle id="private-file-uses">Where agents may use it</SectionTitle>
         <Use label={`Tasks that change ${mount.name}`} on={file.tasks} onChange={(tasks) => change({ tasks })} />
         <Use label={`Chats about ${mount.name}`} on={file.chats} onChange={(chats) => change({ chats })} />
-        <p className="mt-1 text-xs text-muted-foreground">On this computer only. They work with a copy, which is never committed or uploaded.</p>
+        <p className="mt-1 text-xs text-muted-foreground">On this computer only. They work with a copy, which Otterflo never uploads or commits.</p>
       </section>
     </PageColumn>
   );

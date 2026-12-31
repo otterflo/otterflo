@@ -93,7 +93,7 @@ function Files({ mount, here, onClose }: { mount: RepoMount; here: PrivateFilesH
         ) : null}
         <p className="flex items-center gap-2 text-sm text-foreground">
           <HugeiconsIcon icon={LaptopIcon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          They stay on this computer. Nothing is uploaded or committed.
+          They stay on this computer. Otterflo never uploads or commits them.
         </p>
       </div>
       <DialogFooter>
