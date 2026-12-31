@@ -43,6 +43,7 @@ export function createGithubApi(request: Requester) {
   return {
     status: (workspaceId: string) => request<GithubStatus>("GET", `${ws(workspaceId)}/plugins/github`),
     installLink: (workspaceId: string) => request<{ url: string }>("POST", `${ws(workspaceId)}/plugins/github/install`),
+    /** Takes its repos out of Files too. */
     disconnect: (workspaceId: string) => request<void>("DELETE", `${ws(workspaceId)}/plugins/github`),
     repositories: (workspaceId: string) => request<GithubRepository[]>("GET", `${ws(workspaceId)}/plugins/github/repositories`),
     mounts: (workspaceId: string) => request<RepoMount[]>("GET", `${ws(workspaceId)}/plugins/repos`),

@@ -14,7 +14,13 @@ Each shared repo has **Add to Files** in Plugins › GitHub. Pick a team folder,
 
 Git owns the files in a repo folder. Otterflo doesn't keep versions of them, and nobody saves files there directly: changes go through a branch. Drop a document on a repo folder and Otterflo asks whether to put it beside the repo or add it to the repo, which goes through a task's branch.
 
-To take a repo out again, open its page and choose **Take out of Files…** in **···**. Only owners and admins can. Otterflo asks first and says what goes: its merged changes leave the list in Code, chats and tasks lose their links to its branches, and work that isn't on GitHub yet is lost. The code and the pull requests stay on GitHub, and the folder stays in Files, empty.
+To take a repo out again, right-click its folder in Files, or open its page and press **···**, and choose **Take out of Files…**. Only owners and admins can. Otterflo asks first and says what goes: its folder leaves Files, its merged changes leave the list in Code, chats and tasks lose their links to its branches, and work that isn't on GitHub yet is lost. The code and the pull requests stay on GitHub. If the workspace is a folder on your computer, your clone of the repo stays there too.
+
+## Disconnect GitHub
+
+Choose **Disconnect** in the **···** of Plugins › GitHub. Agents stop using its repos right away, and the repos leave Files, as when you take each one out. Otterflo asks first. To have them back, install the app again and add them. Secrets you saved for a repo work again when you add it to the same team folder.
+
+Uninstalling the app on GitHub disconnects the workspace too, but Otterflo can't ask you there, so it leaves the repos in Files, marked as not connected. They work again once the app is installed again. If you are done with them, take them out from their folders.
 
 ## The repo's page
 
@@ -82,7 +88,7 @@ An agent never merges on its own. When the work is ready, it asks with a card: *
 
 ## When repos are missing
 
-A run that would have had repos but got none says why in the run, with a link to Plugins › GitHub:
+A task whose folder has repos the agent can't get says why in the run, with a link to Plugins › GitHub. A chat says so only when it is about one of them: you named the repo, attached its folder, or the chat has worked in it before. The reasons:
 
 - GitHub isn't set up on this server.
 - GitHub isn't connected to this workspace.
@@ -90,7 +96,7 @@ A run that would have had repos but got none says why in the run, with a link to
 - A repo isn't shared with the app anymore.
 - The server's git proxy has no public address, so a run on your own server can't reach it.
 
-A repo removed from the app's repositories on GitHub stays in Files, marked as not shared, until it is shared again.
+A repo removed from the app's repositories on GitHub stays in Files, marked as not shared, until it is shared again or taken out.
 
 ## Self-hosting
 

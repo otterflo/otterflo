@@ -7,7 +7,7 @@ import { settingsKeys } from "@/features/settings/api";
 import { queryKeys } from "@/lib/api/queries";
 import { GITHUB_CHANGE_TOOLS, GITHUB_READ_TOOLS } from "../abilities";
 import { pluginKeys } from "../api";
-import { GithubPluginPage } from "../github-page";
+import { GithubPluginPage, leavingText } from "../github-page";
 import type { Plugin } from "../types";
 
 /* GitHub's page once its app is installed, as an owner of the workspace gets it (Acme), and as a member does (Blue Fern). */
@@ -76,6 +76,13 @@ describe("GitHub's page", () => {
     const html = await page({ status: { ...STATUS, installation: null } });
     expect(html).toContain("Install on GitHub");
     expect(html).not.toContain("Connected by Riley Moore");
+  });
+
+  it("says that disconnecting takes the repos out of Files, and what stays on GitHub", () => {
+    expect(leavingText(2)).toContain("Agents stop using its 2 repos, and their folders leave Files.");
+    expect(leavingText(1)).toContain("Agents stop using its repo, and the repo’s folder leaves Files.");
+    expect(leavingText(2)).toContain("The code and the pull requests stay on GitHub.");
+    expect(leavingText(0)).not.toContain("repo");
   });
 
   it("says that GitHub suspended the app, and where to turn it on again", async () => {

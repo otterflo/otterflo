@@ -51,8 +51,10 @@ import { taskIdFromBranch } from "@/features/github/format";
 import type { RepoMount } from "@/features/github/types";
 import { RepoBadge, RepoFolderIcon } from "@/features/github/github-bits";
 import { askRepoDrop, dropLabel } from "@/features/github/repo-drop-dialog";
+import { RepoRowItems, TakeOutDialog } from "@/features/github/repo-menu";
 import { useRepoFolders, viewedRef } from "@/features/github/repo-folders";
 import { RepoTreeRows } from "@/features/github/repo-view";
+import { canManageWorkspace } from "@/features/settings/permissions";
 import { NodeFaces } from "@/features/live/node-faces";
 import { openNewDesign } from "@/features/design/new-design/store";
 import { currentPath, displayName, fileRole, isDesignNode, isOneItemFolder, isProjectsFolderPath, isSkillNode, NEW_PAGE_NAME, PROJECTS_FOLDER_LABEL, renamedName, renameParts } from "./display-name";
@@ -176,6 +178,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   const [focusId, setFocusId] = useState<string | null>(null);
   const [menuNodeId, setMenuNodeId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<TreeNode | null>(null);
+  const [takingOut, setTakingOut] = useState<RepoMount | null>(null);
   const [iconFolder, setIconFolder] = useState<{ id: string; name: string } | null>(null);
   const [confirmMove, setConfirmMove] = useState<{ nodeId: string; folderId: string; name: string; people: number; team: string } | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
@@ -260,7 +263,18 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
       toast("Rename team folders in Settings, under Team Folders.");
       return;
     }
+    if (repos.mountOf(node)) {
+      toast("A repo's folder keeps the name it was added with.");
+      return;
+    }
     store.startEdit({ mode: "rename", nodeId: node.id });
+  }
+
+  /** Asks before a file or folder is deleted. A repo's folder isn't: owners and admins take the repo out. */
+  function askToRemove(node: TreeNode) {
+    const repo = repos.mountOf(node);
+    if (!repo) setConfirmDelete(node);
+    else if (canManageWorkspace(workspace.role)) setTakingOut(repo);
   }
 
   /** Open in Designs: the design full width in Designs. Files keeps it open in its tab, selected. */
@@ -422,9 +436,9 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
         return;
       case "Delete":
       case "Backspace":
-        if (node.parentId === null || !writable(node.id)) return;
+        if (node.parentId === null || (!writable(node.id) && !repos.mountOf(node))) return;
         event.preventDefault();
-        setConfirmDelete(node);
+        askToRemove(node);
         return;
     }
   }
@@ -759,6 +773,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
             <ContextMenuContent className="w-56">
               <ExplorerMenu
                 node={menuNode}
+                repo={repos.mountOf(menuNode)}
                 writable={writable(menuNode?.id ?? home?.id ?? null)}
                 favorite={favoriteOfMenu}
                 onOpen={(node) => actions.open(node.id)}
@@ -779,7 +794,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
                     .then(() => toast.success("Link copied"))
                     .catch(() => toast.error("Couldn't copy the link"));
                 }}
-                onDelete={(node) => setConfirmDelete(node)}
+                onDelete={askToRemove}
                 onChangeIcon={(node) => setIconFolder({ id: node.id, name: displayName(node, state) })}
                 onNewProject={(node) => tasksUi.openCreateProject({ teamId: byRoot.get(node.rootId)?.id })}
                 onOpenTeamPage={menuTeam ? () => void navigate(at.teamspace(menuTeam)) : undefined}
@@ -828,6 +843,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <TakeOutDialog mount={takingOut} onClose={() => setTakingOut(null)} />
       <DeleteDialog
         node={confirmDelete}
         label={confirmDelete ? displayName(confirmDelete, state) : ""}
@@ -1137,6 +1153,7 @@ function ProjectProgress({ progress }: { progress: { done: number; total: number
 
 function ExplorerMenu({
   node,
+  repo,
   writable,
   favorite,
   onOpen,
@@ -1156,6 +1173,8 @@ function ExplorerMenu({
   onOpenTeamPage,
 }: {
   node: TreeNode | null;
+  /** The GitHub repo mounted at this folder. */
+  repo: RepoMount | null;
   writable: boolean;
   /** "Add to Favorites" or "Remove from Favorites"; null where nothing is starred (team folders). */
   favorite: { starred: boolean; toggle: (starred: boolean) => void } | null;
@@ -1182,6 +1201,13 @@ function ExplorerMenu({
   // A design opens like a file, here, or full width in Design; its files are downloaded and dated one by one, inside it.
   const state = useTreeState();
   const design = isDesignNode(node, state);
+  if (node && repo) {
+    return (
+      <RepoRowItems mount={repo} onOpen={() => onOpen(node)} onCopyLink={() => onCopyLink(node)} onTakeOut={() => onDelete(node)}>
+        <FavoriteMenuItem favorite={favorite} />
+      </RepoRowItems>
+    );
+  }
   if (node && (node.kind === "file" || design)) {
     return (
       <>

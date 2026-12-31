@@ -89,7 +89,7 @@ export class ReposController {
 
   @Delete(':mountId')
   @HttpCode(204)
-  @ApiOperation({ summary: 'Unmount a repo', description: 'Owners and admins. Its branches’ links go; pull requests on GitHub and the folder stay.' })
+  @ApiOperation({ summary: 'Unmount a repo', description: 'Owners and admins. Its branches’ links go, and its folder when it is empty; pull requests stay on GitHub.' })
   @ApiNoContentResponse()
   @ApiForbiddenResponse({ type: ErrorResponse })
   async remove(@CurrentActor() actor: Actor, @Param('mountId') mountId: string): Promise<void> {

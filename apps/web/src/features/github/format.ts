@@ -71,10 +71,10 @@ export function checkPassed(check: Check): boolean {
 /** Why a repo folder can't be read now, in its box (contracts/github.md, "Repo mounts": `statusReason`). */
 export function disconnectedText(mount: Pick<RepoMount, "repo" | "statusReason">): string {
   if (mount.statusReason === "removed_from_app") {
-    return `The GitHub App can't see ${mount.repo} anymore: it was removed from the app's repositories on GitHub. An owner or admin can share it with the app again on GitHub.`;
+    return `The GitHub App can't see ${mount.repo} anymore: it was removed from the app's repositories on GitHub. An owner or admin can share it with the app again on GitHub, or take it out of Files.`;
   }
   if (mount.statusReason === "suspended") return "The GitHub app is suspended on GitHub, so this repo can't be read. An owner or admin can unsuspend it on GitHub.";
-  return "GitHub isn't connected right now, so this repo can't be read. An owner or admin can install the app again in Plugins.";
+  return "GitHub isn't connected right now, so this repo can't be read. An owner or admin can install the app again in Plugins, or take the repo out of Files.";
 }
 
 export interface CheckSummary {

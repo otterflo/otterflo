@@ -18,7 +18,8 @@ import { SectionTitle } from "@otterflo/ui/components/page-title";
 import { toast } from "@otterflo/ui/components/sonner";
 import { AiChat02Icon, HugeiconsIcon, Unlink03Icon } from "@otterflo/ui/lib/icons";
 import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
-import { githubStatusQuery, isUnavailable, useDisconnectGithub } from "@/features/github/api";
+import { readChangesNow } from "@/features/code/use-changes";
+import { githubStatusQuery, isUnavailable, useDisconnectGithub, useMounts } from "@/features/github/api";
 import { ExternalMark } from "@/features/github/github-bits";
 import { GithubSection, installationUrl } from "@/features/github/plugins-github";
 import type { GithubInstallation } from "@/features/github/types";
@@ -227,16 +228,24 @@ function GithubMenu({ github, usable }: { github: Plugin; usable: boolean }) {
   );
 }
 
+/** What disconnecting does: its repos leave Files with it. */
+export function leavingText(repos: number): string {
+  if (repos === 0) return "Agents can’t use GitHub until the app is installed again.";
+  const leaving = repos === 1 ? "its repo, and the repo’s folder leaves Files" : `its ${repos} repos, and their folders leave Files`;
+  return `Agents stop using ${leaving}. Chats and tasks lose their links to the branches, and what isn’t on GitHub yet is lost. The code and the pull requests stay on GitHub.`;
+}
+
 function DisconnectDialog({ name, open, onClose }: { name: string; open: boolean; onClose: () => void }) {
   const { workspace } = useActiveWorkspace();
   const queryClient = useQueryClient();
   const disconnect = useDisconnectGithub(workspace.id);
+  const repos = useMounts(workspace.id).data?.length ?? 0;
   return (
     <AlertDialog open={open} onOpenChange={(next) => !next && onClose()}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Disconnect {name}?</AlertDialogTitle>
-          <AlertDialogDescription>Agents stop using its repos now. The repos stay in Files, and work again once the app is installed again.</AlertDialogDescription>
+          <AlertDialogDescription>{leavingText(repos)}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
@@ -249,7 +258,8 @@ function DisconnectDialog({ name, open, onClose }: { name: string; open: boolean
                 onSuccess: () => {
                   onClose();
                   void queryClient.invalidateQueries({ queryKey: pluginKeys.list(workspace.id) });
-                  toast.success("GitHub is disconnected", { description: "Its repos stay in Files." });
+                  if (repos > 0) readChangesNow(queryClient, workspace.id);
+                  toast.success("GitHub is disconnected", repos > 0 ? { description: repos === 1 ? "Its repo is out of Files." : "Its repos are out of Files." } : undefined);
                 },
                 onError: (error) => toast.error("Couldn’t disconnect it", { description: failureText(error, "Try again in a moment.") }),
               })

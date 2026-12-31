@@ -48,11 +48,20 @@ interface RunMounts {
    * Repos it would have had but doesn't, and why (contracts/github.md, "When a run gets no repos"):
    * a server's setting or the workspace's link, never a person's choice. Null when nothing was left out.
    */
-  skipped: RepoSkip | null;
+  skipped: LeftOut | null;
+  /** The repos a chat is about, by mount id: what its person is told of `skipped`. Null for a task, whose folder's repos all count. */
+  about: ReadonlySet<string> | null;
 }
 
-/** Repos a run doesn't get, by name, and the folders they are in. */
-const leftOut = (mounts: readonly MountEntry[]): Pick<RepoSkip, 'repos' | 'roots'> => ({
+/** Repos a run doesn't get, and why. */
+interface LeftOut {
+  mounts: readonly MountEntry[];
+  why: Omit<RepoSkip, 'repos' | 'roots'>;
+}
+
+/** The same by name, with the folders they are in. */
+const skipOf = ({ mounts, why }: LeftOut): RepoSkip => ({
+  ...why,
   repos: mounts.map((mount) => mount.repo),
   roots: [...new Set(mounts.map((mount) => mount.rootId))],
 });
@@ -168,10 +177,10 @@ export class GithubRunsService implements OnModuleInit {
     const proxy = target.mac ? null : options.remote ? this.env.GIT_PROXY_PUBLIC_URL : this.env.GIT_PROXY_URL;
     if (target.mounts.length && !target.mac && !proxy) {
       // A server's runner can't reach this server's git proxy: the run goes on without its repos, and says why.
-      await this.tellSkipped(run, { reason: 'git_proxy_no_public_address', ...leftOut(target.mounts), runner: await this.runnerName(run) });
+      await this.tellSkipped(run, { mounts: target.mounts, why: { reason: 'git_proxy_no_public_address', runner: await this.runnerName(run) } }, target.about);
       return [];
     }
-    if (target.skipped) await this.tellSkipped(run, target.skipped);
+    if (target.skipped) await this.tellSkipped(run, target.skipped, target.about);
     if (!target.mounts.length) return [];
     const [title, person, made, helper] = await Promise.all([this.conversationTitle(run), this.personName(run.startedBy), this.conversationRows(run), this.helperWork(run)]);
     const named = this.branchName(run, title);
@@ -213,11 +222,9 @@ export class GithubRunsService implements OnModuleInit {
     if (!target) return [];
     const notes: string[] = [];
     const proxy = target.mac ? 'mac' : options.remote ? this.env.GIT_PROXY_PUBLIC_URL : this.env.GIT_PROXY_URL;
-    const skipped: RepoSkip | null =
-      target.mounts.length && !proxy
-        ? { reason: 'git_proxy_no_public_address', ...leftOut(target.mounts), runner: await this.runnerName(run) }
-        : target.skipped;
-    if (skipped) notes.push(repoSkipNote(skipped));
+    const skipped: LeftOut | null =
+      target.mounts.length && !proxy ? { mounts: target.mounts, why: { reason: 'git_proxy_no_public_address', runner: await this.runnerName(run) } } : target.skipped;
+    if (skipped) notes.push(repoSkipNote(skipOf(skipped)));
     if (run.kind === 'chat' && target.others.length && proxy) {
       notes.push(
         [
@@ -231,10 +238,16 @@ export class GithubRunsService implements OnModuleInit {
 
   /**
    * The run's notice about the repos it didn't get (`run.notice`, "When a run gets no repos"), sent
-   * once per run. A chat run's keeps the folders they are in, never sent on: the chat's readers who
-   * can't open them get it without the names (contracts/chat-sharing.md, "Hidden parts"). Never throws.
+   * once per run. A chat's is only of the repos the chat is about (`about`): a chat could have every
+   * repo its person can open, and one about something else would say it again with each answer. Its
+   * agent knows of them all (`notesFor`). A chat run's keeps the folders they are in, never sent on:
+   * the chat's readers who can't open them get it without the names (contracts/chat-sharing.md,
+   * "Hidden parts"). Never throws.
    */
-  private async tellSkipped(run: Run, skipped: RepoSkip): Promise<void> {
+  private async tellSkipped(run: Run, left: LeftOut, about: ReadonlySet<string> | null): Promise<void> {
+    const mounts = about ? left.mounts.filter((mount) => about.has(mount.id)) : left.mounts;
+    if (!mounts.length) return;
+    const skipped = skipOf({ ...left, mounts });
     try {
       const fresh = await this.redis.client.set(noticeKey(run.id), '1', 'EX', 7 * 24 * 3600, 'NX');
       if (!fresh) return;
@@ -261,28 +274,29 @@ export class GithubRunsService implements OnModuleInit {
     if (mac && run.swarmId) return null;
     // The repos it would have: a task's folder's, or a chat's person's.
     let wanted: MountEntry[];
+    let about: ReadonlySet<string> | null = null;
     if (run.kind === 'task') {
       const folder = await this.tasks.folderOf(run.workspaceId, run.taskId!);
       if (!folder) return null;
       wanted = await this.mounts.inFolder(run.workspaceId, folder.rootId, folder.path);
     } else {
-      wanted = await this.chatOrder(run, await this.readableMounts(run.workspaceId, run.startedBy));
+      ({ mounts: wanted, about } = await this.chatOrder(run, await this.readableMounts(run.workspaceId, run.startedBy)));
     }
     if (!wanted.length) return null;
-    const none = (skipped: RepoSkip): RunMounts => ({ mounts: [], others: [], mac, skipped });
-    if (!mac && !this.env.AGENTS_SERVICE_TOKEN) return none({ reason: 'no_service_token', ...leftOut(wanted) });
-    if (!(await this.provider.isConfigured())) return none({ reason: 'github_not_set_up', ...leftOut(wanted) });
+    const none = (why: LeftOut['why']): RunMounts => ({ mounts: [], others: [], mac, skipped: { mounts: wanted, why }, about });
+    if (!mac && !this.env.AGENTS_SERVICE_TOKEN) return none({ reason: 'no_service_token' });
+    if (!(await this.provider.isConfigured())) return none({ reason: 'github_not_set_up' });
     const installation = await this.installations.forWorkspace(run.workspaceId);
-    if (!installation) return none({ reason: 'github_not_connected', ...leftOut(wanted) });
-    if (installation.suspendedAt) return none({ reason: 'github_suspended', ...leftOut(wanted), account: installation.accountLogin });
+    if (!installation) return none({ reason: 'github_not_connected' });
+    if (installation.suspendedAt) return none({ reason: 'github_suspended', account: installation.accountLogin });
     const linked = wanted.filter((mount) => mount.installationId === installation.installationId);
     // Mounts of another installation (one from before the workspace installed the App again) count as not connected.
-    if (!linked.length) return none({ reason: 'github_not_connected', ...leftOut(wanted) });
+    if (!linked.length) return none({ reason: 'github_not_connected' });
     const usable = linked.filter((mount) => !mount.removedFromApp);
     const removed = linked.filter((mount) => mount.removedFromApp);
-    const skipped: RepoSkip | null = removed.length ? { reason: 'repos_removed', ...leftOut(removed), partial: usable.length > 0 } : null;
-    if (run.kind === 'task') return { mounts: usable, others: [], mac, skipped };
-    return { mounts: usable.slice(0, CHAT_REPOS), others: usable.slice(CHAT_REPOS), mac, skipped };
+    const skipped: LeftOut | null = removed.length ? { mounts: removed, why: { reason: 'repos_removed', partial: usable.length > 0 } } : null;
+    if (run.kind === 'task') return { mounts: usable, others: [], mac, skipped, about };
+    return { mounts: usable.slice(0, CHAT_REPOS), others: usable.slice(CHAT_REPOS), mac, skipped, about };
   }
 
   /** Every mount whose folder the person can read, by path. */
@@ -302,9 +316,10 @@ export class GithubRunsService implements OnModuleInit {
    * A chat run's mounts in the order it gets them (contracts/github.md, "Chats"): those the person
    * picked for the message, then those its instruction names (the person asked for them), then those
    * the chat has a branch in already (it worked in them), then those in the chat's folder (a
-   * routine's team folder), then the rest, each by path.
+   * routine's team folder), then the rest, each by path. The first three kinds are the repos the
+   * chat is about (`about`).
    */
-  private async chatOrder(run: Run, mounts: MountEntry[]): Promise<MountEntry[]> {
+  private async chatOrder(run: Run, mounts: MountEntry[]): Promise<{ mounts: MountEntry[]; about: Set<string> }> {
     const branched: Array<{ mount_id: string }> = await this.dataSource.query(`SELECT "mount_id" FROM "github_task_branches" WHERE "chat_id" = $1`, [run.chatId]);
     const has = new Set(branched.map((row) => row.mount_id));
     const routineTeam: Array<{ team_id: string }> = run.routineId ? await this.dataSource.query(`SELECT "team_id" FROM "routines" WHERE "id" = $1`, [run.routineId]) : [];
@@ -313,7 +328,10 @@ export class GithubRunsService implements OnModuleInit {
     const picked = pickedMounts(mounts, await this.picksOf(run));
     const rank = (mount: MountEntry) =>
       picked.has(mount.id) ? 0 : asked.includes(mount.path.toLowerCase()) || asked.includes(mount.repo.toLowerCase()) ? 1 : has.has(mount.id) ? 2 : mount.teamId === team ? 3 : 4;
-    return [...mounts].sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path));
+    return {
+      mounts: [...mounts].sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path)),
+      about: new Set(mounts.filter((mount) => rank(mount) < 3).map((mount) => mount.id)),
+    };
   }
 
   /**

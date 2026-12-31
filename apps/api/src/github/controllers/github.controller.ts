@@ -16,6 +16,7 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { GithubRepositoryDto, GithubStatusDto, InstallLinkDto } from '../dto/github.dto.js';
 import { GithubInstallationsService } from '../services/github-installations.service.js';
+import { RepoMountsService } from '../services/repo-mounts.service.js';
 
 /** A workspace's link to GitHub (contracts/github.md, "Install"). */
 @ApiTags('GitHub')
@@ -23,7 +24,10 @@ import { GithubInstallationsService } from '../services/github-installations.ser
 @ApiBearerAuth()
 @Controller('v1/workspaces/:id/plugins/github')
 export class GithubController {
-  constructor(private readonly installations: GithubInstallationsService) {}
+  constructor(
+    private readonly installations: GithubInstallationsService,
+    private readonly mounts: RepoMountsService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: "The workspace's GitHub link", description: 'Whether GitHub is set up on this server, by which provider, and the installation.' })
@@ -45,9 +49,15 @@ export class GithubController {
 
   @Delete()
   @HttpCode(204)
-  @ApiOperation({ summary: 'Disconnect GitHub', description: 'Owners and admins. Forgets the installation; GitHub keeps the App installed until someone uninstalls it there.' })
+  @ApiOperation({
+    summary: 'Disconnect GitHub',
+    description:
+      'Owners and admins. Unmounts every repo, as `DELETE /v1/plugins/repos/{mountId}` does, and forgets the installation. GitHub keeps the App installed until someone uninstalls it there.',
+  })
   @ApiNoContentResponse()
   async remove(@CurrentActor() actor: Actor, @Param('id') id: string): Promise<void> {
+    // The repos first: when one fails, GitHub is still connected and it can be tried again.
+    await this.mounts.removeAll(actor, id);
     await this.installations.remove(actor, id);
   }
 

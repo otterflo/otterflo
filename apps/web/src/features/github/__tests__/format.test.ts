@@ -79,10 +79,10 @@ describe("checks", () => {
 describe("a repo folder that can't be read", () => {
   it("says why: taken off the app's repositories, suspended, or not connected", () => {
     expect(disconnectedText({ repo: "acme/web", statusReason: "removed_from_app" })).toBe(
-      "The GitHub App can't see acme/web anymore: it was removed from the app's repositories on GitHub. An owner or admin can share it with the app again on GitHub.",
+      "The GitHub App can't see acme/web anymore: it was removed from the app's repositories on GitHub. An owner or admin can share it with the app again on GitHub, or take it out of Files.",
     );
     expect(disconnectedText({ repo: "acme/web", statusReason: "suspended" })).toContain("unsuspend it on GitHub");
-    const before = "GitHub isn't connected right now, so this repo can't be read. An owner or admin can install the app again in Plugins.";
+    const before = "GitHub isn't connected right now, so this repo can't be read. An owner or admin can install the app again in Plugins, or take the repo out of Files.";
     expect(disconnectedText({ repo: "acme/web", statusReason: "not_connected" })).toBe(before);
     // An older server says no reason.
     expect(disconnectedText({ repo: "acme/web" })).toBe(before);
