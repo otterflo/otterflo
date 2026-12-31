@@ -25,6 +25,9 @@
 //! - **Pushes** (`git_push`): a command that pushes the conversation's branch from its worktree
 //!   follows that rule; any other push is refused. What is committed and not pushed is pushed when
 //!   the run ends, and each push is told to the API.
+//! - **Private files** (`crate::private_files`): the files git skips that the person added are
+//!   copied into the worktree at the run's start. Otterflo's own commits leave out new files whose
+//!   names say they hold keys, and a push that would carry one, or a value out of one, is refused.
 //! - **Moving keeps the code**: a move's stop commits what is uncommitted as "WIP: moved from
 //!   <device>" and pushes what is ahead of GitHub, within the move's time (`run::save_for_move`);
 //!   a reused worktree whose branch moved on elsewhere fast-forwards when it has no work of its own.
@@ -42,11 +45,14 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use otterflo_policy::Mask;
+use otterflo_policy::private_files::is_private_file;
 use serde_json::{Value, json};
 
 use super::git_push;
 use super::rules::{Rule, Rules, ToolRef};
 use crate::folders::git::{self, Git, LOCAL_TIMEOUT, REMOTE_TIMEOUT};
+use crate::private_files::{self, copies::Given};
 
 /// `worktrees.json` in the app's data folder.
 pub const WORKTREES_FILE: &str = "worktrees.json";
@@ -489,6 +495,18 @@ async fn is_ancestor(git: &Git, dir: &Path, ancestor: &str, of: &str) -> Option<
     }
 }
 
+/// Whether a commit's files hold `text`. The text goes to git on its input, so no list of running
+/// programs shows it.
+async fn in_tree(git: &Git, dir: &Path, commit: &str, text: &str) -> bool {
+    use tokio::io::AsyncWriteExt;
+    let look = async {
+        let mut child = git.command_in(dir).args(["grep", "--quiet", "--fixed-strings", "-f", "-", commit]).stdin(std::process::Stdio::piped()).spawn().ok()?;
+        child.stdin.take()?.write_all(text.as_bytes()).await.ok()?;
+        child.wait().await.ok()
+    };
+    tokio::time::timeout(LOCAL_TIMEOUT, look).await.ok().flatten().is_some_and(|status| status.success())
+}
+
 async fn git_output(git: &Git, dir: &Path, args: &[&str]) -> Option<std::process::Output> {
     git.command_in(dir).args(args).output().await.ok()
 }
@@ -701,6 +719,8 @@ pub struct RepoSetup {
     /// The run's task or chat, kept with each worktree for its cleanup.
     pub task_id: Option<String>,
     pub chat_id: Option<String>,
+    /// The repos' private files on this computer, and the kind of run that asks for them.
+    pub private: Option<(private_files::Store, private_files::Kind)>,
 }
 
 /// One repo of the run with its worktree, on the conversation's branch or with none yet
@@ -720,6 +740,8 @@ pub struct Worktree {
     pub caught_up: CaughtUp,
     /// Its own folder in the clone's git (`admin_dir`).
     pub git_dir: PathBuf,
+    /// What it got of the repo's private files.
+    pub private: Given,
 }
 
 impl Worktree {
@@ -749,6 +771,8 @@ pub struct RunRepos {
     branches: Mutex<Branches>,
     /// One branch is made at a time.
     making: tokio::sync::Mutex<()>,
+    /// The values in the repos' private files.
+    mask: Mask,
 }
 
 #[derive(Debug, Default)]
@@ -874,8 +898,13 @@ pub async fn prepare(setup: RepoSetup, conversation: &str, repos: &[RunRepo], no
             chat_id: setup.chat_id.clone(),
             detached: !made.on_branch,
         });
-        worktrees.push(Worktree { repo: repo.clone(), path, clone, own, start, caught_up, git_dir: made.git_dir });
+        let private = match &setup.private {
+            Some((store, kind)) => private_files::copies::give(git, &at, &clone, &path, store, &store.repo(&setup.place_id, &repo.repo), *kind).await,
+            None => Given::default(),
+        };
+        worktrees.push(Worktree { repo: repo.clone(), path, clone, own, start, caught_up, git_dir: made.git_dir, private });
     }
+    let values: Vec<(String, String)> = worktrees.iter().flat_map(|worktree| worktree.private.values.iter().cloned()).collect();
     let told = worktrees.iter().map(|worktree| (worktree.repo.mount_id.clone(), worktree.start.clone())).collect();
     RunRepos {
         git: setup.git,
@@ -886,6 +915,7 @@ pub async fn prepare(setup: RepoSetup, conversation: &str, repos: &[RunRepo], no
         told: Mutex::new(told),
         branches: Mutex::new(Branches { on: on_branch, untold: Vec::new() }),
         making: tokio::sync::Mutex::new(()),
+        mask: Given::mask(&values),
     }
 }
 
@@ -927,10 +957,45 @@ impl RunRepos {
                 ));
             }
         }
+        lines.extend(self.private_lines());
         for skipped in &self.skipped {
             lines.push(format!("- {} ({}) is left out: {}.", skipped.repo.path, skipped.repo.repo, skipped.why));
         }
         Some(lines.join("\n"))
+    }
+
+    /// What the agent is told of the repos' private files: which it has, how to treat them, and
+    /// which it can ask for. No values.
+    fn private_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        let list = |paths: &[String]| paths.iter().take(PRIVATE_NAMED).cloned().collect::<Vec<_>>().join(", ");
+        for worktree in self.worktrees.iter().filter(|worktree| !worktree.private.files.is_empty()) {
+            lines.push(format!("- Private files in {}, for this work: {}.", worktree.path.display(), list(&worktree.private.files)));
+        }
+        if !lines.is_empty() {
+            lines.push(
+                "Private files hold the person's keys. Let the code read them as it does, and say a key's name, never its value. Don't commit them, copy them or write what is in them into another file, a message or a tool.".into(),
+            );
+        }
+        for worktree in &self.worktrees {
+            for (path, why) in &worktree.private.left_out {
+                lines.push(format!("- {path} is a private file of {} that you don't have: {why}", worktree.repo.path));
+            }
+            if !worktree.private.others.is_empty() {
+                lines.push(format!(
+                    "- {} also has private files you weren't given: {}. Don't read them where they are. When the work needs one, say so in your answer with its name, such as {}, and the person can add it.",
+                    worktree.repo.path,
+                    list(&worktree.private.others),
+                    worktree.private.others[0],
+                ));
+            }
+        }
+        lines
+    }
+
+    /// The values in the repos' private files, hidden in everything the run sends.
+    pub fn mask(&self) -> &Mask {
+        &self.mask
     }
 
     /// The worktree holding `path` (resolved).
@@ -1032,10 +1097,18 @@ impl RunRepos {
     /// first puts the worktree on the conversation's branch when it has none yet. A `git push` is
     /// the conversation's branch from its worktree (the rule `git_push`), or refused.
     pub async fn judge(&self, tool: &ToolRef, call: &Value, folder: &Path) -> Verdict {
-        if self.worktrees.is_empty() || tool.server != "sandbox" {
+        if self.worktrees.is_empty() {
             return Verdict::Usual;
         }
         let input = call.get("rawInput").cloned().unwrap_or(Value::Null);
+        // A tool outside this computer never gets a value from a private file.
+        let leaves = tool.server != "sandbox" || matches!(tool.rule_key.as_str(), "webfetch" | "websearch");
+        if leaves && let Some(name) = self.mask.named_in(&input) {
+            return Verdict::Refuse(holds_value(&name));
+        }
+        if tool.server != "sandbox" {
+            return Verdict::Usual;
+        }
         if tool.rule_key == "edit" {
             let named = edited_paths(call);
             let paths: Vec<PathBuf> = named.iter().map(|named| resolve(Path::new(named), folder)).collect();
@@ -1082,7 +1155,13 @@ impl RunRepos {
         for (_, worktree) in in_worktrees.iter().filter(|(call, _)| call.commits()) {
             self.make_branch(worktree).await;
         }
-        let Some(push) = git_push::parse(&command, cwd.as_deref()) else { return Verdict::Usual };
+        let Some(push) = git_push::parse(&command, cwd.as_deref()) else {
+            // More than a push alone: what it would push isn't there to look at yet.
+            if !self.mask.is_empty() && in_worktrees.iter().any(|(call, _)| call.subcommand == "push") {
+                return Verdict::Refuse(PUSH_ALONE.into());
+            }
+            return Verdict::Usual;
+        };
         let any_branch = self.worktrees[0].repo.branch.clone();
         let dir = push.dir.as_deref().map(|dir| resolve(dir, folder));
         let worktree = dir.as_deref().and_then(|dir| self.worktree_holding(dir));
@@ -1114,8 +1193,73 @@ impl RunRepos {
         if !push.folder_sure {
             return Verdict::Usual;
         }
+        if let Some(why) = self.private_in_push(worktree, "HEAD").await {
+            return Verdict::Refuse(why);
+        }
         let forced = push.forces && self.would_rewrite(worktree, &push.refspecs, current.as_deref()).await;
         Verdict::Push { mount_id: worktree.repo.mount_id.clone(), branch, forced }
+    }
+
+    /// Why a push of `source` from this worktree is refused: a commit GitHub doesn't have adds a
+    /// file that holds keys, or a value out of a private file that isn't in the repo already.
+    async fn private_in_push(&self, worktree: &Worktree, source: &str) -> Option<String> {
+        let at = worktree.git(self.git.as_ref()?);
+        let dir = &worktree.path;
+        let not_there = [source, "--not", "--remotes=origin"];
+        let undo = format!("Take it out of the commits, such as with `git reset --soft origin/{}` and a new commit, then push again.", worktree.repo.base_branch);
+        let mut names = vec!["log", "-c", "--format=", "--name-only", "--no-renames", "--diff-filter=A", "-z"];
+        names.extend(not_there);
+        match at.run(dir, &names, LOCAL_TIMEOUT).await {
+            Ok(added) => {
+                if let Some(path) = added.split(['\0', '\n']).find(|path| !path.is_empty() && is_private(path, worktree)) {
+                    return Some(format!("It would put {path} on GitHub, a file that holds keys. {undo}"));
+                }
+            }
+            Err(error) => return Some(format!("What it would push couldn't be checked for private files: {error}")),
+        }
+        if self.mask.is_empty() {
+            return None;
+        }
+        let mut changes = vec!["log", "-c", "--format=", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv"];
+        changes.extend(not_there);
+        let hits = tokio::time::timeout(PUSH_TIMEOUT, self.values_in(&at, dir, &changes)).await.unwrap_or_default();
+        for (name, value) in hits {
+            // An example's value that the repo has already tells nobody anything new.
+            let base = format!("refs/remotes/origin/{}", worktree.repo.base_branch);
+            if !in_tree(&at, dir, &base, &value).await {
+                return Some(format!("It would put the value of {name}, from a private file, on GitHub. {undo}"));
+            }
+        }
+        None
+    }
+
+    /// The values that lines added in a diff hold, each once, as (name, value).
+    async fn values_in(&self, git: &Git, dir: &Path, args: &[&str]) -> Vec<(String, String)> {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let mut found: Vec<(String, String)> = Vec::new();
+        let Ok(mut child) = git.command_in(dir).args(args).stderr(std::process::Stdio::null()).spawn() else { return found };
+        let Some(out) = child.stdout.take() else { return found };
+        let mut out = BufReader::new(out);
+        let (mut line, mut read) = (Vec::new(), 0);
+        while read < MAX_READ_OF_PUSH {
+            line.clear();
+            match out.read_until(b'\n', &mut line).await {
+                Ok(0) | Err(_) => break,
+                Ok(count) => read += count,
+            }
+            // `+` in a commit's own changes, `++` or ` +` in a merge's.
+            if line.first() != Some(&b'+') && !line.starts_with(b" +") {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&line);
+            for (name, value) in self.mask.all_in(&text) {
+                if !found.iter().any(|(_, known)| known == value) {
+                    found.push((name.to_string(), value.to_string()));
+                }
+            }
+        }
+        let _ = child.kill().await;
+        found
     }
 
     /// Whether a forcing push of the conversation's branch would rewrite it on GitHub: the branch
@@ -1178,6 +1322,16 @@ impl RunRepos {
         let (name, email) = worktree.repo.author.clone().unwrap_or_else(|| (author.to_string(), AGENT_EMAIL.to_string()));
         let message = worktree.repo.commit_message.clone().filter(|_| context_message).unwrap_or_else(|| message.to_string());
         at.run(&worktree.path, &["add", "-A"], LOCAL_TIMEOUT).await?;
+        let held_back = new_private_files(&at, &worktree.path, worktree).await?;
+        for path in &held_back {
+            at.run(&worktree.path, &["rm", "--cached", "--quiet", "--", &format!(":(literal){path}")], LOCAL_TIMEOUT).await?;
+        }
+        if !held_back.is_empty() {
+            tracing::info!("{}: left out of the commit, as files that hold keys: {}", worktree.repo.path, held_back.join(", "));
+            if at.run(&worktree.path, &["diff", "--cached", "--quiet"], LOCAL_TIMEOUT).await.is_ok() {
+                return Ok(false);
+            }
+        }
         let (user, mail) = (format!("user.name={name}"), format!("user.email={email}"));
         let args = ["-c", &user, "-c", &mail, "-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", &message];
         at.run(&worktree.path, &args, LOCAL_TIMEOUT).await.map(|_| true)
@@ -1243,6 +1397,9 @@ impl RunRepos {
     pub async fn push(&self, pending: &Pending) -> Result<(), String> {
         let git = self.git.as_ref().ok_or(crate::folders::git::missing_message())?;
         let worktree = self.worktrees.iter().find(|worktree| worktree.repo.mount_id == pending.mount_id).ok_or("That repo has no worktree.")?;
+        if let Some(why) = self.private_in_push(worktree, &format!("refs/heads/{}", pending.branch)).await {
+            return Err(why);
+        }
         let refspec = format!("refs/heads/{0}:refs/heads/{0}", pending.branch);
         let lease = pending.remote.as_ref().map(|remote| format!("--force-with-lease=refs/heads/{}:{remote}", pending.branch));
         let mut args = vec!["push", "--quiet"];
@@ -1303,6 +1460,30 @@ impl RunRepos {
             }
         }
     }
+}
+
+/// The most private files the agent is told by name, per repo.
+const PRIVATE_NAMED: usize = 20;
+/// How much of a push's changes is read for values; past it the names of its files still count.
+const MAX_READ_OF_PUSH: usize = 64 * 1024 * 1024;
+
+/// Why a push together with other commands is refused when the repos have private files.
+pub const PUSH_ALONE: &str = "Push in a command of its own, after the commit: Otterflo first checks that nothing from a private file goes out.";
+
+/// Why something that would leave this computer is refused.
+fn holds_value(name: &str) -> String {
+    format!("It holds the value of {name}, from a private file. That stays on this computer: say the key's name instead.")
+}
+
+/// New files in the index whose names say they hold keys, and the run's own private files.
+async fn new_private_files(git: &Git, dir: &Path, worktree: &Worktree) -> Result<Vec<String>, String> {
+    let added = git.run(dir, &["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z"], LOCAL_TIMEOUT).await?;
+    Ok(added.split('\0').filter(|path| !path.is_empty() && is_private(path, worktree)).map(str::to_string).collect())
+}
+
+/// Whether a file new to the repo is one that never goes into a commit.
+fn is_private(path: &str, worktree: &Worktree) -> bool {
+    is_private_file(path) || worktree.private.files.iter().any(|private| private == path)
 }
 
 /// The files an edit names: its locations, its diffs and its input's path fields.

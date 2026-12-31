@@ -1330,6 +1330,7 @@ impl MacRuns {
                     place_id: record.key(),
                     task_id: spec.task_id.clone(),
                     chat_id: spec.chat_id.clone(),
+                    private: Some((crate::private_files::Store::at(&self.data_dir), crate::private_files::Kind::of(&spec.kind))),
                 }),
                 None => None,
             },

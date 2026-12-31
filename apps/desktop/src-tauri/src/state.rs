@@ -6,6 +6,7 @@ mod local_server_actions;
 pub use local_server_actions::server_input;
 pub mod folder_actions;
 mod mac_runs_host;
+mod private_file_actions;
 
 pub use folder_actions::{FolderPlanView, FolderStatusView};
 
@@ -41,6 +42,8 @@ pub enum Change {
     /// D19's card: Run my tasks on this Mac turned on or off, went online or offline, a run
     /// started or ended (`mac-runs`).
     MacRuns,
+    /// A repo's private files: one added or taken out, or what may use it (`private-files`).
+    PrivateFiles,
     /// The Agents card: a switch, a sign-in, a generated file put back or moved aside (`agents`).
     Agents,
     /// Show a page in the workbench window: `this-mac`, `drives`, `claude-code`, `conflict`.

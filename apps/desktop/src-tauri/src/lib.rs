@@ -29,6 +29,7 @@ pub mod mcp_socket;
 pub mod notifications;
 pub mod platform;
 pub mod power;
+pub mod private_files;
 pub mod random;
 pub mod state;
 pub mod tray;

@@ -386,10 +386,13 @@ pub fn read_power(root: &Path) -> Reading {
 
 /// GTK's folder chooser (through the desktop portal when there is one, so it is the desktop's own),
 /// starting at `start`. On the main thread, where GTK runs.
-pub fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
+pub fn pick(start: Option<&Path>, what: crate::folders::picker::Pick) -> Option<PathBuf> {
     use gtk::prelude::*;
-    let dialog = gtk::FileChooserNative::new(Some("Choose a folder for the workspace"), None::<&gtk::Window>, gtk::FileChooserAction::SelectFolder, Some("Choose"), Some("Cancel"));
-    dialog.set_create_folders(true);
+    let folder = what == crate::folders::picker::Pick::WorkspaceFolder;
+    let action = if folder { gtk::FileChooserAction::SelectFolder } else { gtk::FileChooserAction::Open };
+    let dialog = gtk::FileChooserNative::new(Some(what.title()), None::<&gtk::Window>, action, Some("Choose"), Some("Cancel"));
+    dialog.set_create_folders(folder);
+    dialog.set_show_hidden(!folder);
     if let Some(start) = start {
         let _ = dialog.set_current_folder(start);
     }

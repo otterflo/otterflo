@@ -311,15 +311,19 @@ pub fn toast_xml(title: &str, body: &str) -> String {
 
 /// `IFileOpenDialog` picking folders, starting at `start`. Runs on the main thread (COM is set up
 /// there by the window's event loop).
-pub fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
+pub fn pick(start: Option<&Path>, what: crate::folders::picker::Pick) -> Option<PathBuf> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
-    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH};
+    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_FORCESHOWHIDDEN, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH};
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let options = dialog.GetOptions().ok()?;
-        dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
-        let _ = dialog.SetTitle(&HSTRING::from("Choose a folder for the workspace"));
+        let kind = match what {
+            crate::folders::picker::Pick::WorkspaceFolder => FOS_PICKFOLDERS,
+            crate::folders::picker::Pick::PrivateFile => FOS_FORCESHOWHIDDEN,
+        };
+        dialog.SetOptions(options | kind | FOS_FORCEFILESYSTEM).ok()?;
+        let _ = dialog.SetTitle(&HSTRING::from(what.title()));
         let _ = dialog.SetOkButtonLabel(&HSTRING::from("Choose"));
         if let Some(start) = start {
             let start = HSTRING::from(plain(start).display().to_string());

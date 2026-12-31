@@ -962,7 +962,7 @@ impl Session {
             "spentCents": 0,
             "summary": if said.is_empty() { Value::Null } else { Value::String(said.to_string()) },
         });
-        TurnNext::of(self.io.turn_ended(&body).await.as_ref())
+        TurnNext::of(self.io.turn_ended(&self.outbox.hidden(body)).await.as_ref())
     }
 
     pub fn usage(&self) -> Value {
@@ -2201,6 +2201,10 @@ pub async fn execute(
         (Some(_), Some(_), Some(setup)) => prepare_repos(setup, &spec).await,
         _ => None,
     };
+    // What is in the repos' private files stays here, whatever the agent says.
+    if let Some(repos) = &repos {
+        outbox.hide(repos.mask().clone());
+    }
     if let Some(text) = repos.as_ref().and_then(|repos| repos.instructions()) {
         spec.instruction = format!("{}\n\n{text}", spec.instruction.trim_end());
         spec.notes.push(text);
@@ -3330,7 +3334,7 @@ pub mod tests {
             commit_message: Some("DEV-12 Fix the login page".into()),
         };
         let store = Arc::new(repo_work::WorktreeStore::load(&dir.join("worktrees.json")));
-        let setup = RepoSetup { git: Some(Clone::clone(&git)), home: repo_work::RepoHome::for_folder(&folder), store, place_id: "u1.w1".into(), task_id: None, chat_id: None };
+        let setup = RepoSetup { git: Some(Clone::clone(&git)), home: repo_work::RepoHome::for_folder(&folder), store, place_id: "u1.w1".into(), task_id: None, chat_id: None, private: None };
         let repos = repo_work::prepare(setup, conversation, &[repo], 100).await;
         assert_eq!(repos.worktrees.len(), 1, "{:?}", repos.skipped);
         Some((Arc::new(repos), git, own))
@@ -4781,6 +4785,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
             place_id: "u1.w1".into(),
             task_id: spec.task_id.clone(),
             chat_id: None,
+            private: None,
         };
         let worktree = root.join(".otterflo/worktrees/task-DEV-12/Development/app");
         let recorded = Arc::new(Recorded::default());

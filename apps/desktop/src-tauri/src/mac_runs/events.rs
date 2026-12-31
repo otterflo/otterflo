@@ -7,12 +7,16 @@
 //! - No answer, a `5xx` or a `429`: tried again, waiting longer each time (up to 30 seconds), for
 //!   as long as the run lasts. A Mac that sleeps or loses its network sends them when it is back.
 //! - Any other refusal (the run ended, its lease no longer works) drops what is left.
+//! - Values from the repos' private files (`crate::private_files`) are replaced with their names
+//!   in every event before it is queued. The end of streamed text that could still turn out to be
+//!   one waits for the next piece, or for the next event of another kind.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use otterflo_policy::Mask;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
@@ -50,6 +54,46 @@ struct State {
     /// The API refused them for good: nothing more is sent.
     refused: Option<ClientError>,
     closed: bool,
+    /// The values no event may hold.
+    mask: Mask,
+    /// Streamed text whose end could still become one of them, by its event.
+    held: Vec<(&'static str, String)>,
+}
+
+/// The events that carry text as it streams.
+const STREAMED: [&str; 2] = ["message.delta", "thought.delta"];
+
+impl State {
+    fn add(&mut self, kind: &str, data: Value) {
+        self.queue.push_back(json!({ "type": kind, "data": data }));
+    }
+
+    /// Streamed text, with what of it can't be a value yet to come.
+    fn add_streamed(&mut self, kind: &'static str, text: &str) {
+        let mut whole = match self.held.iter().position(|(held, _)| *held == kind) {
+            Some(at) => self.held.remove(at).1,
+            None => String::new(),
+        };
+        // The other stream's text came before this: it goes first.
+        self.let_go();
+        whole.push_str(text);
+        let rest = whole.split_off(self.mask.hold_back(&whole));
+        if !whole.is_empty() {
+            let shown = self.mask.text(&whole).into_owned();
+            self.add(kind, json!({ "text": shown }));
+        }
+        if !rest.is_empty() {
+            self.held.push((kind, rest));
+        }
+    }
+
+    /// What was held back is no value after all: it goes out as it is.
+    fn let_go(&mut self) {
+        for (kind, text) in std::mem::take(&mut self.held) {
+            let shown = self.mask.text(&text).into_owned();
+            self.add(kind, json!({ "text": shown }));
+        }
+    }
 }
 
 pub struct Outbox {
@@ -79,14 +123,33 @@ impl Outbox {
         outbox
     }
 
+    /// The values that no event from now on may hold.
+    pub fn hide(&self, mask: Mask) {
+        self.state.lock().unwrap().mask = mask;
+    }
+
+    /// `data` as it may leave this computer.
+    pub fn hidden(&self, mut data: Value) -> Value {
+        self.state.lock().unwrap().mask.value(&mut data);
+        data
+    }
+
     /// Queues an event; it goes out in the next batch.
-    pub fn push(&self, kind: &str, data: Value) {
+    pub fn push(&self, kind: &str, mut data: Value) {
         {
             let mut state = self.state.lock().unwrap();
             if state.refused.is_some() || state.closed {
                 return;
             }
-            state.queue.push_back(json!({ "type": kind, "data": data }));
+            if state.mask.is_empty() {
+                state.add(kind, data);
+            } else if let (Some(kind), Some(text)) = (STREAMED.into_iter().find(|streamed| *streamed == kind), data.get("text").and_then(Value::as_str)) {
+                state.add_streamed(kind, text);
+            } else {
+                state.let_go();
+                state.mask.value(&mut data);
+                state.add(kind, data);
+            }
         }
         self.wake.notify_one();
     }
@@ -277,5 +340,33 @@ pub mod tests {
         assert!(recorded.batches.lock().unwrap().iter().all(|batch| batch.len() <= MAX_BATCH));
         assert_eq!(recorded.stored().len(), 250);
         assert_eq!(recorded.stored().last().unwrap().0, 250);
+    }
+
+    #[tokio::test]
+    async fn no_event_holds_a_value_from_a_private_file_however_the_text_streams() {
+        const KEY: &str = "sk_test_51Hx9QzAcmeExampleKey";
+        let recorded = Arc::new(Recorded::default());
+        let outbox = Outbox::start_with(recorded.clone(), Duration::from_millis(1));
+        outbox.push("run.started", json!({ "run": null }));
+        outbox.hide(Mask::new([("STRIPE_SECRET_KEY", KEY)]));
+        for text in ["Your key is sk_te", "st_51Hx9QzAc", "meExampleKey, and more."] {
+            outbox.push("message.delta", json!({ "text": text }));
+        }
+        outbox.push("thought.delta", json!({ "text": "it ends with s" }));
+        outbox.push("message.delta", json!({ "text": " Then sk_te" }));
+        outbox.push("step.started", json!({ "stepId": "s1", "title": format!("Run echo {KEY}"), "input": { "command": [KEY] } }));
+        outbox.push("run.finished", json!({ "summary": format!("Used {KEY}.") }));
+        assert!(outbox.flush(Duration::from_secs(5)).await);
+        let events: Vec<Value> = recorded.batches.lock().unwrap().iter().flatten().cloned().collect();
+        let all = serde_json::to_string(&events).unwrap();
+        assert!(!all.contains("51Hx9Qz"), "{all}");
+        let of = |kind: &str| events.iter().filter(|event| event["type"] == kind).map(|event| event["data"]["text"].as_str().unwrap().to_string()).collect::<String>();
+        assert_eq!(of("message.delta"), "Your key is [secret: STRIPE_SECRET_KEY], and more. Then sk_te");
+        assert_eq!(of("thought.delta"), "it ends with s");
+        let kinds: Vec<&str> = events.iter().map(|event| event["type"].as_str().unwrap()).collect();
+        let place = |kind: &str| kinds.iter().rposition(|at| *at == kind).unwrap();
+        assert!(place("thought.delta") < place("message.delta") && place("message.delta") < place("step.started"), "in the order they were said: {kinds:?}");
+        assert_eq!(events[place("step.started")]["data"]["input"]["command"][0], "[secret: STRIPE_SECRET_KEY]");
+        assert_eq!(outbox.hidden(json!({ "summary": KEY })), json!({ "summary": "[secret: STRIPE_SECRET_KEY]" }));
     }
 }
