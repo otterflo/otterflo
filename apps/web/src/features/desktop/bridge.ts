@@ -429,6 +429,59 @@ export interface DesktopMacRuns {
   setAntigravityPath?(workspaceId: string, path: string | null, options?: AccountOption): Promise<MacRuns>;
 }
 
+/** What a private file is, as the app reads it from its name. */
+export type PrivateFileKind = "env" | "signIn" | "certificate" | "serviceKey" | "settings";
+
+/** A file of a repo that git skips, on this computer: names only, never a value (contracts/desktop.md, "Private files"). */
+export interface PrivateFile {
+  /** In the repo: `apps/web/.env.local`. */
+  path: string;
+  kind: PrivateFileKind;
+  /** The names of its keys. */
+  keys: string[];
+  /** Its name says its keys are the live ones. */
+  live: boolean;
+  /** It was added and isn't on this computer anymore. */
+  missing: boolean;
+  /** Which runs on this computer may use it. Both false for one that is only found. */
+  tasks: boolean;
+  chats: boolean;
+}
+
+export interface PrivateFiles {
+  /** The repo is on this computer. Without that there is nothing to find or to use. */
+  cloned: boolean;
+  /** The ones agents here may use. */
+  files: PrivateFile[];
+  /** In the repo's folder and not added. */
+  found: PrivateFile[];
+  /** Folders of packages, builds and logs that were passed over: `node_modules`. */
+  leftOut: string[];
+  /** Files the person said "Not now" to in a chat. */
+  notNow: string[];
+}
+
+/** Which runs may use a private file. */
+export interface PrivateFileUses {
+  tasks: boolean;
+  chats: boolean;
+}
+
+/** A repo's private files on the bridge. `path` is the repo's in Files. Apps from before them don't have these. */
+export interface DesktopPrivateFiles {
+  privateFiles(workspaceId: string, path: string, options?: AccountOption): Promise<PrivateFiles>;
+  /** Adds files, or changes which runs may use them. Refusals: `not_cloned`, `invalid`. */
+  addPrivateFiles(workspaceId: string, path: string, files: string[], uses: PrivateFileUses, options?: AccountOption): Promise<PrivateFiles>;
+  /** Agents no longer get it. The file itself stays. */
+  removePrivateFile(workspaceId: string, path: string, file: string, options?: AccountOption): Promise<PrivateFiles>;
+  /** A chat doesn't ask for these again. */
+  notNowPrivateFiles(workspaceId: string, path: string, files: string[], options?: AccountOption): Promise<PrivateFiles>;
+  /** The computer's file picker, in the repo's folder: the file's path in the repo, or null. */
+  choosePrivateFile(workspaceId: string, path: string, options?: AccountOption): Promise<string | null>;
+  /** Shows it in Finder. */
+  showPrivateFile(workspaceId: string, path: string, file: string, options?: AccountOption): Promise<void>;
+}
+
 /** What the app's own window needs of a page, and the menu bar extra's actions (not part of the bridge). */
 export interface OtterfloDesktopShell {
   /** How high a page's top row is, for the Mac's traffic lights to stand in its middle. Missing in apps before 0.35: 48. */
@@ -472,6 +525,8 @@ export type DesktopChange =
   | { what: "sync" }
   /** D19's card changed: on, off, online, a run started or ended. */
   | { what: "mac-runs" }
+  /** A repo's private files: added, taken out, or for other runs. */
+  | { what: "private-files" }
   /** Where updates are moved on: checking, a download, ready to install. */
   | { what: "updates" }
   | { what: "navigate"; page: DesktopPage }
@@ -539,6 +594,15 @@ export function desktopMacRuns(bridge: OtterfloDesktop | null = desktopBridge())
   return has ? (bridge as OtterfloDesktop & DesktopMacRuns) : null;
 }
 
+const PRIVATE_FILES_METHODS: readonly (keyof DesktopPrivateFiles)[] = ["privateFiles", "addPrivateFiles", "removePrivateFile", "notNowPrivateFiles", "choosePrivateFile", "showPrivateFile"];
+
+/** The bridge's private file methods, or null when this app has none (or in a browser). */
+export function desktopPrivateFiles(bridge: OtterfloDesktop | null = desktopBridge()): DesktopPrivateFiles | null {
+  if (!bridge) return null;
+  const has = PRIVATE_FILES_METHODS.every((method) => typeof (bridge as unknown as Record<string, unknown>)[method] === "function");
+  return has ? (bridge as unknown as DesktopPrivateFiles) : null;
+}
+
 /** The bridge, or null in a browser. */
 export function desktopBridge(win: { otterfloDesktop?: unknown } | undefined = globalThis.window): OtterfloDesktop | null {
   const value = win?.otterfloDesktop;
@@ -568,6 +632,7 @@ export function readChange(detail: unknown): DesktopChange | null {
     case "claude-code":
     case "sync":
     case "mac-runs":
+    case "private-files":
     case "updates":
       return { what };
     case "navigate": {

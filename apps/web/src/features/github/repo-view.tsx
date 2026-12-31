@@ -13,6 +13,9 @@ import { useTreeState } from "@/lib/storage/workspace-storage";
 import { nodeAtPath, type TreeNode } from "@/lib/tree/tree-state";
 import { mountsQuery, treeQuery } from "./api";
 import { baseName, codeTabId, parseCodeTab, pathParts } from "./format";
+import { PrivateFilePage, PrivateIcon } from "./private-files/private-file";
+import { usePrivateFiles } from "./private-files/use-private-files";
+import { withPrivateFiles } from "./private-files/words";
 import { BranchMenu } from "./repo-branches";
 import { BranchLine, changeWord, RepoFileText, useReading } from "./repo-code";
 import { RepoContent } from "./repo-content";
@@ -50,33 +53,39 @@ function RepoTreeLevel({ mount, depth, refName, path }: { mount: RepoMount; dept
   const [previewTabs] = usePreviewTabs();
   const tree = useQuery(treeQuery(workspace.id, mount.id, refName, path));
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const privateFiles = usePrivateFiles(mount)?.files ?? [];
+  const lines = withPrivateFiles(tree.data?.entries ?? [], privateFiles, path);
   if (tree.isPending) return <TreeRow depth={depth} icon={<Spinner variant="current" className="size-3 text-muted-foreground" />} tabIndex={-1} aria-hidden><span className="text-xs text-muted-foreground">Loading</span></TreeRow>;
-  if (!tree.data) return null;
+  if (!tree.data && !lines.length) return null;
   const ref = refName ?? mount.defaultBranch ?? "main";
   return (
     <>
-      {tree.data.entries.map((entry) => {
-        const tabId = codeTabId(mount.id, ref, entry.path);
-        const expanded = entry.kind === "folder" ? open.has(entry.path) : undefined;
+      {lines.map((line) => {
+        // Files only this computer has stand among git's own.
+        const own = line.kind === "entry" ? line.entry : null;
+        const at = line.kind === "private" ? line.file.path : line.kind === "private-folder" ? line.path : line.entry.path;
+        const folder = line.kind === "private-folder" || own?.kind === "folder";
+        const tabId = codeTabId(mount.id, ref, at);
+        const expanded = folder ? open.has(at) : undefined;
         return (
-          <Fragment key={entry.path}>
+          <Fragment key={at}>
             <TreeRow
               depth={depth}
               expanded={expanded}
               selected={files.tabs.active === tabId}
-              icon={entry.kind === "folder" ? <FolderIcon /> : <FileIcon name={entry.name} />}
+              icon={folder ? <FolderIcon /> : line.kind === "private" ? <PrivateIcon /> : <FileIcon name={baseName(at)} />}
               trailing={null}
               tabIndex={-1}
-              title={entry.path}
-              onToggle={() => setOpen((paths) => toggle(paths, entry.path))}
+              title={own ? at : `${at}, only on this computer`}
+              onToggle={() => setOpen((paths) => toggle(paths, at))}
               // A single click: the preview tab; a double click keeps it.
-              onClick={() => (entry.kind === "folder" ? setOpen((paths) => toggle(paths, entry.path)) : store.openFile(tabId, { preview: previewTabs }))}
-              onDoubleClick={() => (entry.kind === "file" ? store.keepTab(tabId) : undefined)}
+              onClick={() => (folder ? setOpen((paths) => toggle(paths, at)) : store.openFile(tabId, { preview: previewTabs }))}
+              onDoubleClick={() => (folder ? undefined : store.keepTab(tabId))}
             >
-              <span className="truncate">{entry.name}</span>
-              {entry.change ? <span className="ml-auto shrink-0 pl-2 text-2xs text-muted-foreground">{changeWord(entry)}</span> : null}
+              <span className="truncate">{baseName(at)}</span>
+              {own?.change ? <span className="ml-auto shrink-0 pl-2 text-2xs text-muted-foreground">{changeWord(own)}</span> : null}
             </TreeRow>
-            {expanded ? <RepoTreeLevel mount={mount} depth={depth + 1} refName={refName} path={entry.path} /> : null}
+            {expanded ? <RepoTreeLevel mount={mount} depth={depth + 1} refName={refName} path={at} /> : null}
           </Fragment>
         );
       })}
@@ -148,25 +157,35 @@ export function RepoCodeView({ id }: { id: string }) {
 function CodeAtBranch({ mount, branch, path }: { mount: RepoMount; branch: string; path: string }) {
   const { workspace } = useActiveWorkspace();
   const state = useTreeState();
+  const id = codeTabId(mount.id, branch, path);
+  const around = useFolderPlaces(state.loaded ? nodeAtPath(state, mount.path) : null);
+  const places = [...(around.length ? around : pathParts(mount.path).map((label) => ({ label }))), ...pathParts(path).slice(0, -1).map((label) => ({ label }))];
+  const here = usePrivateFiles(mount);
+  const privately = here?.files.find((file) => file.path === path);
+  if (!here || !privately) return <GitFileAtBranch mount={mount} branch={branch} path={path} places={places} />;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <FileTop id={id} places={[...places, { icon: <PrivateIcon />, label: baseName(path) }]} actions={<RepoMenu mount={mount} spot={{ branch }} inFiles />} />
+      <PrivateFilePage mount={mount} here={here} file={privately} onTakenOut={() => filesStore(workspace.id).closeFile(id)} />
+    </div>
+  );
+}
+
+function GitFileAtBranch({ mount, branch, path, places }: { mount: RepoMount; branch: string; path: string; /** The folders around it. */ places: ReturnType<typeof useFolderPlaces> }) {
+  const { workspace } = useActiveWorkspace();
   const store = filesStore(workspace.id);
   const id = codeTabId(mount.id, branch, path);
-  const folders = pathParts(path).slice(0, -1);
   const switchTo = (to: string) => {
     if (to === branch) return;
     store.closeFile(id);
     store.openFile(codeTabId(mount.id, to, path));
   };
-  const around = useFolderPlaces(state.loaded ? nodeAtPath(state, mount.path) : null);
   const { asText, choice } = useReading(mount, branch, path);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <FileTop
         id={id}
-        places={[
-          ...(around.length ? around : pathParts(mount.path).map((label) => ({ label }))),
-          ...folders.map((label) => ({ label })),
-          { icon: <FileIcon name={path} />, label: baseName(path) },
-        ]}
+        places={[...places, { icon: <FileIcon name={path} />, label: baseName(path) }]}
         actions={
           <>
             {choice}

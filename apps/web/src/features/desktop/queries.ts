@@ -44,6 +44,9 @@ export const desktopKeys = {
   /** D19's card, per account and workspace. */
   macRunsAll: ["desktop", "mac-runs"] as const,
   macRuns: (userId: string, workspaceId: string) => ["desktop", "mac-runs", userId, workspaceId] as const,
+  /** Every repo's private files on this computer. */
+  privateFilesAll: ["desktop", "private-files"] as const,
+  privateFiles: (userId: string, workspaceId: string, path: string) => ["desktop", "private-files", userId, workspaceId, path] as const,
   updates: ["desktop", "updates"] as const,
   /** The computer the app runs on: read once, it never changes. */
   platform: ["desktop", "platform"] as const,
@@ -55,11 +58,13 @@ export function staleKeys(change: DesktopChange): (readonly string[])[] {
     case "accounts":
       return [desktopKeys.accounts, desktopKeys.drives];
     case "drives":
-      return [desktopKeys.drives, desktopKeys.sync, desktopKeys.folders, desktopKeys.plans, desktopKeys.macRunsAll];
+      return [desktopKeys.drives, desktopKeys.sync, desktopKeys.folders, desktopKeys.plans, desktopKeys.macRunsAll, desktopKeys.privateFilesAll];
     case "claude-code":
       return [desktopKeys.claudeCode, desktopKeys.drives, desktopKeys.macRunsAll];
     case "mac-runs":
       return [desktopKeys.macRunsAll];
+    case "private-files":
+      return [desktopKeys.privateFilesAll];
     case "sync":
       return [desktopKeys.sync, desktopKeys.folders];
     case "updates":
