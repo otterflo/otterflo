@@ -48,6 +48,16 @@ pub fn is_never_synced_name(name: &str) -> bool {
         || name.starts_with(".#")
 }
 
+/// Whether a file's name says it holds keys (`.env`, `.npmrc`, `dev.pem`): a new one on this
+/// computer stays here, so nobody uploads their keys by keeping their code in a synced folder. One
+/// that is in Otterflo already, because someone put it there, syncs as any other file: this list
+/// is asked only where a new item is made, never by the rules above. A `.key` is a Keynote
+/// document as often as a key, so it syncs.
+pub fn is_private_name(name: &str) -> bool {
+    use otterflo_policy::private_files::{is_key_document, is_private_file};
+    is_private_file(name) && !is_key_document(name)
+}
+
 /// Whether a path never syncs: when any part of it is on the list (so everything inside
 /// `.Trashes` stays too), or it is a `.claude/settings.local.json` at any depth. Paths are `/`
 /// separated, relative to the drive or starting with `/` like storage paths
@@ -129,6 +139,17 @@ mod tests {
         ] {
             assert!(!is_never_synced_name(name), "{name:?} should sync");
             assert!(!is_never_synced(&format!("/Marketing/{name}")), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn names_that_say_keys_are_told_from_the_list() {
+        for name in [".env", ".env.local", ".npmrc", "dev.pem", "id_ed25519"] {
+            assert!(is_private_name(name), "{name:?}");
+            assert!(!is_never_synced_name(name), "{name:?} syncs once it is in Otterflo");
+        }
+        for name in [".env.example", "Pitch.key", "plan.md", "id_ed25519.pub"] {
+            assert!(!is_private_name(name), "{name:?}");
         }
     }
 

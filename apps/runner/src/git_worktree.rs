@@ -524,7 +524,9 @@ fi
 /// without the conversation's branch gets it (`git switch -c`, keeping the changes) when it has
 /// changes or commits off the base, and is left alone when it has neither ("nothing to push").
 /// Then it commits what was left uncommitted, as the author in the settings file. Files the
-/// runner wrote (`$5`) never go into the commit. With the branch not made before the run (`$6`
+/// runner wrote (`$5`) never go into the commit, and neither do new files whose names say they
+/// hold keys (`otterflo_policy::private_files::is_private_file`, written for
+/// the shell here): the agent may have made one to run the code. With the branch not made before the run (`$6`
 /// 0), it ends saying "branch has work" when the branch is there with commits off the base: the
 /// run made it. Nothing is pushed here: the turn's changes are sent first, then `PUSH` runs. It
 /// takes `PUSH`'s arguments.
@@ -552,7 +554,12 @@ if ! git show-ref -q --verify "refs/heads/$branch"; then
   fi
 fi
 if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
-  git add -A && git commit -q -m "$message" && echo "committed"
+  git add -A
+  git -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=A |
+    grep -iE '(^|/)(\.env(rc|\..+)?|\.npmrc|\.pypirc|[._]netrc|\.git-credentials|id_(rsa|dsa|ecdsa|ed25519)|[^/]+\.(pem|p12|pfx|jks|keystore|ppk|key))$' |
+    grep -viE '\.env(\..+)?\.(example|sample|template|dist|defaults|schema)$' |
+    while IFS= read -r name; do git rm -q --cached -- ":(literal)$name" && echo "left out $name"; done
+  if ! git diff --cached --quiet; then git commit -q -m "$message" && echo "committed"; fi
 fi
 if [ "$made" = 0 ]; then
   work=$(git rev-list --count "refs/remotes/origin/$base..refs/heads/$branch" 2>/dev/null || echo 0)
@@ -1714,6 +1721,51 @@ pub(crate) mod tests {
             tip
         );
         assert_eq!(s.heard().len(), 1);
+        forget(&s.run);
+    }
+
+    /// Files that hold keys, which the agent may have made to run the code, stay out of the run's
+    /// own commit, by the same names the desktop app goes by.
+    #[tokio::test]
+    async fn the_runs_end_leaves_new_files_that_hold_keys_out_of_its_commit() {
+        use crate::git_mirror::tests::sh;
+        use otterflo_policy::private_files::is_private_file;
+        let (s, _) = checked_out("keys", false).await;
+        let names = [
+            ".env",
+            ".env.local",
+            ".ENV.Production",
+            ".envrc",
+            ".env.example",
+            ".env.local.sample",
+            ".environment",
+            "apps/web/.env",
+            "certs/dev key.pem",
+            "certs/dev.crt",
+            "server.key",
+            "keys.ts",
+            "id_ed25519",
+            "id_ed25519.pub",
+            ".npmrc",
+            "über/.netrc",
+            "x.txt",
+        ];
+        for name in names {
+            let file = s.repo.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "made by the agent\n").unwrap();
+        }
+        assert!(s.finish().await.is_empty());
+        let tree = sh(&s.repo, "git -c core.quotePath=false ls-tree -r --name-only HEAD").await;
+        for name in names {
+            assert_eq!(
+                tree.lines().any(|line| line == name),
+                !is_private_file(name),
+                "{name}: {tree}"
+            );
+            assert!(s.repo.join(name).exists(), "{name} stays for the next run");
+        }
+        assert!(s.upstream_has(BRANCH).await);
         forget(&s.run);
     }
 

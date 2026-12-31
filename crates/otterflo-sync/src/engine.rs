@@ -24,7 +24,9 @@ use crate::model::{
     WriteOutcome, parse_time_ms,
 };
 use crate::names::{conflict_copy_name, is_valid_name, media_type_for};
-use crate::never_synced::{FAVORITES_FOLDER, is_never_synced, is_never_synced_name, join};
+use crate::never_synced::{
+    FAVORITES_FOLDER, is_never_synced, is_never_synced_name, is_private_name, join,
+};
 use crate::shared::{self, ITEMS_META, SHARED_FOLDER_ID, SHARED_FOLDER_NAME, SharedItems};
 use crate::state::{Held, State, StoredItem};
 use crate::token::{Credentials, Tokens, now_ms};
@@ -1336,7 +1338,7 @@ impl Engine {
         if let Some(read_only) = self.shared_read_only(&path) {
             return Err(SyncError::not_permitted(read_only));
         }
-        if self.leaves_out(&path) {
+        if self.leaves_out(&path) || (kind == ItemKind::File && is_private_name(name)) {
             return Err(SyncError::NeverSynced {
                 name: name.to_string(),
             });
@@ -1761,9 +1763,13 @@ impl Engine {
     /// app's link to the repo's clone (contracts/desktop.md, "Repo folders on a drive"). In a
     /// folder the engine hasn't seen, the name alone decides. The app's Favorites folder at the
     /// top never syncs either: nothing new is made there from a drive (only team folders, and
-    /// those are made in Otterflo).
+    /// those are made in Otterflo). A new item whose name says it holds keys stays here too
+    /// ([`is_private_name`]).
     pub fn never_syncs(&self, parent_id: &str, name: &str) -> bool {
         if parent_id == ROOT_ITEM_ID && name.eq_ignore_ascii_case(FAVORITES_FOLDER) {
+            return true;
+        }
+        if is_private_name(name) {
             return true;
         }
         let parent_path = if parent_id == ROOT_ITEM_ID {

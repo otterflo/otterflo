@@ -65,7 +65,9 @@ use crate::folder_rules::{Checker, FolderRules, Look, skipped_by_name};
 use crate::local_names::{LOCAL_NAMES_FILE, LocalNames, NameRules, TopFolders, numbered_name};
 use crate::marks;
 use crate::model::{ItemChanges, ItemKind, ItemVersion, SyncConflict};
-use crate::never_synced::{FAVORITES_FOLDER, is_never_synced, is_never_synced_name};
+use crate::never_synced::{
+    FAVORITES_FOLDER, is_never_synced, is_never_synced_name, is_private_name,
+};
 use crate::shared::{SHARED_FOLDER_ID, SHARED_FOLDER_NAME};
 use crate::state::{Held, paths_of};
 
@@ -1315,6 +1317,11 @@ impl Mirror {
             };
             match result {
                 Ok(()) => {}
+                Err(SyncError::NeverSynced { .. }) if is_private_name(name) => {
+                    report.skipped.push(format!(
+                        "{path}: its name says it holds keys, so it stays on this computer"
+                    ));
+                }
                 Err(SyncError::NeverSynced { .. }) => {}
                 Err(err) => report.errors.push(format!("{path}: {err}")),
             }
