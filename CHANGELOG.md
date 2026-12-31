@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.35.1](https://github.com/otterflo/otterflo/compare/v0.35.0...v0.35.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* a repo taken out of a workspace, or disconnected with GitHub, is gone from Files and chats ([#218](https://github.com/otterflo/otterflo/issues/218)) ([e61feab](https://github.com/otterflo/otterflo/commit/e61feab3689fce1aefb374a61f7728f9071a2e0a))
+* **web:** included models show no price, and their tags line up in the model list ([#219](https://github.com/otterflo/otterflo/issues/219)) ([21e481b](https://github.com/otterflo/otterflo/commit/21e481b9a5a650e0bb62999b5b086c92ee7c9358))
+
 ## [0.35.0](https://github.com/otterflo/otterflo/compare/v0.34.1...v0.35.0) (2026-12-30)
 
 
