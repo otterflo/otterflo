@@ -83,15 +83,16 @@ describe("the picker's rows", () => {
     ]);
   });
 
-  it("carries each model's provider name, price, context window and Included", () => {
+  it("carries each model's provider name, context window, and Included or its price", () => {
     const [auto, opus, haiku, gpt] = rows();
     expect(auto).toMatchObject({ label: "Auto", auto: true, provider: null, providerLabel: "" });
     expect(opus).toMatchObject({ label: "Claude Opus 5.5", provider: "anthropic", providerLabel: "Anthropic", builtIn: true });
-    expect(opus!.model).toMatchObject({ price: { input: 4, output: 20 }, contextWindow: null, included: true });
+    // Nobody pays an included model's price, so it has none to show.
+    expect(opus!.model).toMatchObject({ price: null, contextWindow: null, included: true });
     expect(haiku!.model?.contextWindow).toBe(200_000);
     // The workspace's own name for the provider; not one of the included models.
     expect(gpt).toMatchObject({ providerLabel: "Team proxy" });
-    expect(gpt!.model?.included).toBe(false);
+    expect(gpt!.model).toMatchObject({ price: { input: 2, output: 10 }, included: false });
   });
 
   it("says why an agent can't start, once, without its models", () => {

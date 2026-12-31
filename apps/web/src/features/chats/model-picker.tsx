@@ -29,8 +29,8 @@ import {
  * The model in the message box: its name, on a ground of its own where the box is wide, and without a
  * logo. It opens one searchable list of agents and models (./model-list.ts has the list's rules), with
  * their logos, and a panel beside it for the highlighted row: what it is, its price per million
- * tokens, the built-in agent's effort, and favorites. The picked row has the check, never another
- * weight. On narrow screens the panel folds under the list. ↑ ↓ move, ↵ picks and puts the focus
+ * tokens (none for an included model), the built-in agent's effort, and favorites. The picked row has
+ * the check, never another weight, in a place every row keeps free, so what is before it lines up. On narrow screens the panel folds under the list. ↑ ↓ move, ↵ picks and puts the focus
  * back in the message; ⇥ reaches the panel.
  */
 
@@ -204,7 +204,7 @@ function Group({
               passive={before.has(value)}
               disabled={row.unavailable !== null}
               title={row.unavailable?.full}
-              // "Included" and the price side by side take more than a row's note gets elsewhere.
+              // A price and the check's place take more than a row's note gets elsewhere.
               className="[&>span:last-child]:max-w-[55%]"
               icon={<RowLogo row={row} />}
               aria-current={selected || undefined}
@@ -222,7 +222,7 @@ function Group({
                       {price ? <span className="tabular-nums">{price}</span> : null}
                     </>
                   )}
-                  {selected ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-label="Picked" className="size-3.5 text-foreground" /> : null}
+                  <span className="flex size-3.5 shrink-0">{selected ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-label="Picked" className="size-3.5 text-foreground" /> : null}</span>
                 </span>
               }
               onSelect={() => onPick(row)}
