@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, QueryFailedError, type Repository } from 'typeorm';
 import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
@@ -51,6 +51,8 @@ const canRead = (viewer: Viewer, teamId: string) => viewer.role !== 'member' || 
  */
 @Injectable()
 export class RepoMountsService {
+  private readonly logger = new Logger(RepoMountsService.name);
+
   constructor(
     @InjectRepository(RepoMount) private readonly mounts: Repository<RepoMount>,
     @InjectDataSource() private readonly dataSource: DataSource,
@@ -402,10 +404,36 @@ export class RepoMountsService {
       if (!canRead(viewer, mount.teamId)) throw notFound('Repo not found.');
       throw forbidden('Only owners and admins can unmount repos.');
     }
+    await this.unmount(actor, mount);
+  }
+
+  /** Unmounts every repo of a workspace: disconnecting GitHub, when its person takes them out of Files with it. */
+  async removeAll(actor: Actor, workspaceId: string): Promise<void> {
+    await this.access.requireAdmin(actor, workspaceId, 'unmount repos');
+    for (const mount of await this.mounts.findBy({ workspaceId })) await this.unmount(actor, mount);
+  }
+
+  private async unmount(actor: Actor, mount: RepoMount): Promise<void> {
     // Storage lets writes in again first: a mount whose folder stays marked would lock it for good.
     if (mount.nodeId) await this.storageInternal.unmarkRepoFolder(mount.workspaceId, mount.nodeId);
     await this.mounts.delete({ id: mount.id });
+    if (mount.nodeId) await this.removeFolder(actor, mount.workspaceId, mount.nodeId);
     await this.agentFiles.touch(mount.workspaceId, { teams: [mount.teamId] }, 'repo_unmounted');
+  }
+
+  /**
+   * The folder an unmounted repo had goes too, as the person: it was made for the repo, and git kept
+   * it empty here. One that holds something by now stays, and so does one the person can't change.
+   * The repo is unmounted either way, so this never throws.
+   */
+  private async removeFolder(actor: Actor, workspaceId: string, nodeId: string): Promise<void> {
+    try {
+      const session = this.storage.withToken((await this.storageAccess.issue(actor, workspaceId)).token);
+      if (!(await session.list({ under: nodeId, depth: 1, limit: 1 })).nodes.length) await session.remove(nodeId);
+    } catch (error) {
+      if (error instanceof StorageError && error.status === 404) return;
+      this.logger.warn(`Workspace ${workspaceId}: the folder of an unmounted repo stays: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 }
 

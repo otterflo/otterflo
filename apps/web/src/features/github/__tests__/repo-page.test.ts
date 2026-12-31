@@ -39,6 +39,7 @@ const { isNewMount } = await import("../repo-content");
 const { branchNote, branchRows, branchTarget, waitingFor } = await import("../repo-branches");
 const { readmeOf } = await import("../repo-code");
 const { RepoFolderView } = await import("../repo-view");
+const { RepoRowItems } = await import("../repo-menu");
 
 const MOUNT: RepoMount = repo(APP, "acme-app", { defaultBranch: "main", createdBy: { userId: "u-alex", name: "Alex Morgan" }, createdAt: "2026-11-20T10:00:00Z", summary: "The app our customers use every day" });
 
@@ -246,6 +247,18 @@ describe("a repository's menu", () => {
     expect((await show("Code")).menu).toEqual(["Open on GitHub", "Copy link", "Open in Files", "GitHub in Plugins", "Take out of Files…"]);
     expect((await show("Files")).menu).toEqual(["Open on GitHub", "Copy link", "Open in Code", "GitHub in Plugins", "Take out of Files…"]);
     expect((await show("Code", "", { role: "member" })).menu).toEqual(["Open on GitHub", "Copy link", "Open in Files", "GitHub in Plugins"]);
+  });
+
+  it("has only what works on its row in the tree: nothing is made, renamed or deleted there", async () => {
+    const none = () => undefined;
+    const items = async (role: "owner" | "member", mount = MOUNT) => {
+      const dom = await drawAt("/files/acme-app-1", () => createElement(RepoRowItems, { mount, onOpen: none, onCopyLink: none, onTakeOut: none }), { role });
+      return dom.querySelectorAll("[role=menuitem]").map((item) => item.textContent.replace(/[↵⌫]$/, ""));
+    };
+    expect(await items("owner")).toEqual(["Open", "Open in Code", "Copy link", "Take out of Files…"]);
+    // One that GitHub isn't connected for is taken out just the same.
+    expect(await items("owner", { ...MOUNT, status: "disconnected", statusReason: "not_connected" })).toContain("Take out of Files…");
+    expect(await items("member")).toEqual(["Open", "Open in Code", "Copy link"]);
   });
 
   it("opens GitHub at what is on the screen", async () => {

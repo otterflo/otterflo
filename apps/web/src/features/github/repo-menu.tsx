@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { defaultStringifySearch, Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -11,10 +11,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@otterflo/ui/components/alert-dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
 import { HeaderButton } from "@otterflo/ui/components/page-header";
 import { toast } from "@otterflo/ui/components/sonner";
-import { CodeIcon, FolderOpenIcon, PlugSocketIcon, Unlink03Icon } from "@otterflo/ui/lib/icons";
+import { ArrowUpRight01Icon, CodeIcon, FolderOpenIcon, Link01Icon, PlugSocketIcon, Unlink03Icon } from "@otterflo/ui/lib/icons";
 import { CopyLinkItem, GithubItem, itemIcon } from "@/features/code/menu-items";
 import { readChangesNow } from "@/features/code/use-changes";
 import { canManageWorkspace } from "@/features/settings/permissions";
@@ -36,6 +36,7 @@ import type { RepoMount } from "./types";
 export function RepoMenu({ mount, spot, inFiles = false }: { mount: RepoMount; spot: Partial<RepoSpot>; inFiles?: boolean }) {
   const { workspace } = useActiveWorkspace();
   const tree = useTreeState();
+  const navigate = useNavigate();
   const folder = nodeAtPath(tree, mount.path);
   const [asking, setAsking] = useState(false);
   const main = mainOf(mount);
@@ -75,39 +76,81 @@ export function RepoMenu({ mount, spot, inFiles = false }: { mount: RepoMount; s
           ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
-      <TakeOut mount={mount} open={asking} onOpenChange={setAsking} inFiles={inFiles} />
+      <TakeOutDialog mount={asking ? mount : null} onClose={() => setAsking(false)} onDone={() => void navigate(inFiles ? at.home() : at.repositories())} />
+    </>
+  );
+}
+
+/**
+ * What the menu of its row in the tree has in place of a folder's: git owns the files, so nothing is made,
+ * renamed or deleted there. Owners and admins can take the repo out.
+ */
+export function RepoRowItems({ mount, onOpen, onCopyLink, onTakeOut, children }: { mount: RepoMount; onOpen: () => void; onCopyLink: () => void; onTakeOut: () => void; /** Favorites. */ children?: ReactNode }) {
+  const { workspace } = useActiveWorkspace();
+  return (
+    <>
+      <DropdownMenuItem onClick={onOpen}>
+        {itemIcon(ArrowUpRight01Icon)}
+        Open
+        <DropdownMenuShortcut>↵</DropdownMenuShortcut>
+      </DropdownMenuItem>
+      <DropdownMenuItem render={repoLink(mount)}>
+        {itemIcon(CodeIcon)}
+        Open in Code
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={onCopyLink}>
+        {itemIcon(Link01Icon)}
+        Copy link
+      </DropdownMenuItem>
+      {children}
+      {canManageWorkspace(workspace.role) ? (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onClick={onTakeOut}>
+            {itemIcon(Unlink03Icon)}
+            Take out of Files…
+            <DropdownMenuShortcut>⌫</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        </>
+      ) : null}
     </>
   );
 }
 
 /** Asks first, and says what goes: what Otterflo knows about the repository, but nothing that is on GitHub. */
-function TakeOut({ mount, open, onOpenChange, inFiles }: { mount: RepoMount; open: boolean; onOpenChange: (open: boolean) => void; inFiles: boolean }) {
+export function TakeOutDialog({ mount, onClose, onDone }: { /** Null while nothing is asked. */ mount: RepoMount | null; onClose: () => void; onDone?: () => void }) {
   const { workspace } = useActiveWorkspace();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const remove = useRemoveFromFiles(workspace.id);
-  const takeOut = () =>
-    remove.mutate(mount.id, {
-      onSuccess: () => {
-        onOpenChange(false);
-        void navigate(inFiles ? at.home() : at.repositories());
-        readChangesNow(queryClient, workspace.id);
-        toast.success(`${mount.name} is out of Files`);
-      },
-      onError: (error) => toast.error(`Couldn't take ${mount.name} out`, { description: failureText(error, "Try again in a moment.") }),
-    });
+  // While it closes, the words stay those it had.
+  const asked = useRef(mount);
+  if (mount) asked.current = mount;
+  const name = asked.current?.name;
+  const takeOut = async () => {
+    if (!mount) return;
+    // Its folder goes with it, and may take the page this is on along before the answer is here.
+    try {
+      await remove.mutateAsync(mount.id);
+      onClose();
+      onDone?.();
+      readChangesNow(queryClient, workspace.id);
+      toast.success(`${mount.name} is out of Files`);
+    } catch (error) {
+      toast.error(`Couldn't take ${mount.name} out`, { description: failureText(error, "Try again in a moment.") });
+    }
+  };
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={mount !== null} onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Take {mount.name} out of Files?</AlertDialogTitle>
+          <AlertDialogTitle>Take {name} out of Files?</AlertDialogTitle>
           <AlertDialogDescription>
-            Its merged changes leave the list, chats and tasks lose their links to its branches, and what isn't on GitHub yet is lost. The code and the pull requests stay on GitHub, and its folder stays here, empty.
+            Its folder and its merged changes leave Otterflo, chats and tasks lose their links to its branches, and what isn't on GitHub yet is lost. The code and the pull requests stay on GitHub.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" shortcut="mod+backspace" loading={remove.isPending} onClick={takeOut}>
+          <AlertDialogAction variant="destructive" shortcut="mod+backspace" loading={remove.isPending} onClick={() => void takeOut()}>
             Take out
           </AlertDialogAction>
         </AlertDialogFooter>

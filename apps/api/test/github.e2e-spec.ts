@@ -520,11 +520,14 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
     await finish(runId);
   });
 
-  it('unmounts: the links go, the folder takes writes again, and runs get no repo', async () => {
+  it('unmounts: the links and the empty folder go, and runs get no repo', async () => {
     const folder = [...t.storage.nodes.values()].find((n) => n.workspaceId === ws && !n.deleted && t.storage.pathOf(n) === '/Engineering/projects/app')!;
     await alex.agent.delete(`/v1/plugins/repos/${mount.id}`).expect(204);
     expect((await alex.agent.get(`/v1/workspaces/${ws}/plugins/repos`).expect(200)).body).toEqual([]);
     expect(t.storage.repoFolders.has(folder.id)).toBe(false);
+    // The folder it was in, which it may share with others, stays.
+    expect(folder.deleted).toBe(true);
+    expect(t.storage.nodes.get(folder.parentId!)!.deleted).toBe(false);
     const created = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: engineering.id, title: 'No repo now' }).expect(201)).body;
     const runId = (await alex.agent.post(`/v1/tasks/${created.id}/runs?workspaceId=${ws}`).send({ agent: 'opencode' }).expect(201)).body.id;
     expect((await contextOf(runId)).repos).toEqual([]);

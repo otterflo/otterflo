@@ -176,9 +176,9 @@ describe("names a shared chat's other readers must not see (e2e)", () => {
     return { kind: 'run' as const, actor, run: record };
   };
   /** A chat of Alex's alone, and its run, at work, with the repos it got. */
-  const lonelyRun = async (content: string) => {
+  const lonelyRun = async (content: string, sent: Json = {}) => {
     const chatId = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id as string;
-    const runId = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content, agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
+    const runId = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content, agent: { id: 'otterflo' }, ...sent }).expect(201)).body.runId as string;
     const { repos } = (await internal('GET', `/internal/runs/${runId}/context`)).body;
     await emit(runId, 'run.started', {});
     await waitForStatus(runId, 'running');
@@ -365,7 +365,7 @@ describe("names a shared chat's other readers must not see (e2e)", () => {
 
   it("names the repos a run didn't get only to readers who can open their folders", async () => {
     await webhook('installation_repositories', { action: 'removed', repositories_removed: [{ full_name: 'acme/ledger' }], repositories_added: [] });
-    const { runId } = await sharedRun('What changed in the code?');
+    const { runId } = await sharedRun('What changed in the code?', { about: { kind: 'repo', id: ledger.id } });
     await webhook('installation_repositories', { action: 'added', repositories_removed: [], repositories_added: [{ full_name: 'acme/ledger' }] });
     await finish(runId);
     const text = "No checkout of acme/ledger in this run: it isn't shared with the GitHub app any more. An owner or admin can share it again on GitHub.";
@@ -1395,7 +1395,7 @@ describe("names a shared chat's other readers must not see (e2e)", () => {
 
     // Alex's agent reads in Finance in a chat of his own, which he then shares while it works.
     await webhook('installation_repositories', { action: 'removed', repositories_removed: [{ full_name: 'acme/ledger' }], repositories_added: [] });
-    const { chatId, runId } = await lonelyRun('Close the quarter');
+    const { chatId, runId } = await lonelyRun('Close the quarter', { about: { kind: 'repo', id: ledger.id } });
     await webhook('installation_repositories', { action: 'added', repositories_removed: [], repositories_added: [{ full_name: 'acme/ledger' }] });
     await reads(runId, '/General/plan.md');
     await reads(runId, file);
@@ -1466,12 +1466,13 @@ describe("names a shared chat's other readers must not see (e2e)", () => {
     await changed(runId, 2, site, branch, ['index.html']);
     await emit(runId, 'run.failed', { error: 'kestrel-forecast.md is locked.', summary: 'The kestrel is done.', usage: ZERO, changedFiles: ['/General/plan.md', file], conflicts: ['/Finance/kestrel-2026.md'] });
     await waitForStatus(runId, 'failed');
-    // All of it was kept: a kind the API had dropped would show nothing here.
+    // All of it was kept: a kind the API had dropped would show nothing here. `recall.used` is for the repo
+    // his message is about.
     const kept = new Set((await stored(runId)).map((event) => event.type));
     const talk = ['message.delta', 'message.completed', 'thought.delta', 'plan.updated', 'message.queued', 'message.delivered'];
     const work = ['step.started', 'step.finished', 'approval.requested', 'approval.resolved', 'action.done', 'git.changes'];
     const agentsOf = ['helper.started', 'helper.updated', 'helper.ended', 'run.waiting_helpers', 'run.parked', 'run.woken'];
-    expect(kept).toEqual(new Set(['run.notice', 'run.started', ...talk, ...work, ...agentsOf, 'run.failed']));
+    expect(kept).toEqual(new Set(['run.notice', 'recall.used', 'run.started', ...talk, ...work, ...agentsOf, 'run.failed']));
 
     // Another works on Alex's Mac, and moves to his other one.
     const [book, mini] = [await newMac("Alex's third MacBook"), await newMac("Alex's third Mac mini")];

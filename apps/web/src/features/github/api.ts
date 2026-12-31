@@ -43,7 +43,8 @@ export function createGithubApi(request: Requester) {
   return {
     status: (workspaceId: string) => request<GithubStatus>("GET", `${ws(workspaceId)}/plugins/github`),
     installLink: (workspaceId: string) => request<{ url: string }>("POST", `${ws(workspaceId)}/plugins/github/install`),
-    disconnect: (workspaceId: string) => request<void>("DELETE", `${ws(workspaceId)}/plugins/github`),
+    /** Its repos stay in Files, disconnected, unless they are taken out with it. */
+    disconnect: (workspaceId: string, { takeOut = false }: { takeOut?: boolean } = {}) => request<void>("DELETE", `${ws(workspaceId)}/plugins/github${takeOut ? "?repos=remove" : ""}`),
     repositories: (workspaceId: string) => request<GithubRepository[]>("GET", `${ws(workspaceId)}/plugins/github/repositories`),
     mounts: (workspaceId: string) => request<RepoMount[]>("GET", `${ws(workspaceId)}/plugins/repos`),
     addToFiles: (workspaceId: string, input: { repo: string; path: string }) => request<RepoMount>("POST", `${ws(workspaceId)}/plugins/repos`, input),
@@ -198,7 +199,7 @@ export function useInstallGithub(workspaceId: string) {
 export function useDisconnectGithub(workspaceId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => githubApi.disconnect(workspaceId),
+    mutationFn: (options: { takeOut: boolean }) => githubApi.disconnect(workspaceId, options),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: githubKeys.status(workspaceId) });
       void queryClient.invalidateQueries({ queryKey: githubKeys.mounts(workspaceId) });
