@@ -13,6 +13,7 @@ import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { Run } from '../../runs/entities/run.entity.js';
+import { scopeKey } from '../../secrets/lib/secret-rules.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import type { CreateRepoMountDto, RepoMountDto, TaskBranchDto, UpdateRepoMountDto } from '../dto/github.dto.js';
 import type { MountStatus, MountStatusReason, PullRequestState, WatchStop } from '../lib/github-types.js';
@@ -307,6 +308,7 @@ export class RepoMountsService {
       }
       throw error;
     }
+    await this.takeBackSecrets(saved);
     await this.agentFiles.touch(workspaceId, { teams: [team.id] }, 'repo_mounted');
     this.info.refreshSoon(saved.id);
     const loaded = await this.mounts.findOneOrFail({ where: { id: saved.id }, relations: { creator: true } });
@@ -407,10 +409,31 @@ export class RepoMountsService {
     await this.unmount(actor, mount);
   }
 
-  /** Unmounts every repo of a workspace: disconnecting GitHub, when its person takes them out of Files with it. */
+  /** Unmounts every repo of a workspace, as disconnecting GitHub does. */
   async removeAll(actor: Actor, workspaceId: string): Promise<void> {
     await this.access.requireAdmin(actor, workspaceId, 'unmount repos');
     for (const mount of await this.mounts.findBy({ workspaceId })) await this.unmount(actor, mount);
+  }
+
+  /**
+   * The secrets set for this repo before it was unmounted work for it again (contracts/secrets.md, "Scope"):
+   * the one saved last of each name. Only in the team folder it was in, so a secret never reaches the people
+   * of another one by itself. The repo is mounted either way, so this never throws.
+   */
+  private async takeBackSecrets(mount: RepoMount): Promise<void> {
+    try {
+      await this.dataSource.query(
+        `UPDATE "secrets" SET "mount_id" = $4, "subpath" = $5, "scope_key" = $6
+          WHERE "id" IN (
+            SELECT DISTINCT ON (s."name") s."id" FROM "secrets" s
+             WHERE s."workspace_id" = $1 AND s."scope_kind" = 'repo' AND s."team_id" = $2 AND lower(s."repo") = lower($3)
+               AND NOT EXISTS (SELECT 1 FROM "repo_mounts" m WHERE m."id" = s."mount_id")
+             ORDER BY s."name", s."updated_at" DESC, s."id")`,
+        [mount.workspaceId, mount.teamId, mount.repo, mount.id, mount.subpath, scopeKey({ kind: 'repo', mountId: mount.id })],
+      );
+    } catch (error) {
+      this.logger.warn(`Workspace ${mount.workspaceId}: the secrets of a repo mounted again stay without it: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   private async unmount(actor: Actor, mount: RepoMount): Promise<void> {

@@ -272,7 +272,7 @@ describe('GitHub: the path that exists works every time (e2e)', () => {
     }
   });
 
-  describe('after GitHub is disconnected', () => {
+  describe('without GitHub', () => {
     const line = "GitHub isn't connected to this workspace. An owner or admin installs the GitHub app in Plugins › GitHub.";
     const mounted = async () => (await alex.agent.get(`/v1/workspaces/${ws}/plugins/repos`).expect(200)).body as Json[];
     const connect = async () => {
@@ -291,7 +291,8 @@ describe('GitHub: the path that exists works every time (e2e)', () => {
     const folderOf = (mount: Json) => [...t.storage.nodes.values()].find((node) => node.workspaceId === ws && !node.deleted && t.storage.pathOf(node) === mount.path);
 
     it('tells a chat of its missing repos only when the chat is about them; its agent always knows', async () => {
-      await alex.agent.delete(`/v1/workspaces/${ws}/plugins/github`).expect(204);
+      // Uninstalled on GitHub: nobody was asked about the repos, so they stay until someone takes them out.
+      await webhook('installation', { action: 'deleted' }, '').expect(200);
       expect((await mounted()).map((mount) => [mount.repo, mount.status, mount.statusReason])).toEqual([
         ['acme/app', 'disconnected', 'not_connected'],
         ['acme/web', 'disconnected', 'not_connected'],
@@ -330,19 +331,32 @@ describe('GitHub: the path that exists works every time (e2e)', () => {
       expect(after.instruction).not.toContain("GitHub isn't connected");
     });
 
-    it('takes every repo out of Files with the connection, when asked to', async () => {
+    it('takes every repo out of Files when it is disconnected; its secrets work again once it is back', async () => {
       await connect();
       const added = [];
       for (const repo of ['app', 'web']) added.push((await alex.agent.post(`/v1/workspaces/${ws}/plugins/repos`).send({ repo: `acme/${repo}`, path: `/Engineering/code/${repo}` }).expect(201)).body as Json);
       const folders = added.map((mount) => folderOf(mount)!);
       const casey = await t.signUp('Casey Reed');
-      await casey.agent.delete(`/v1/workspaces/${ws}/plugins/github?repos=remove`).expect((res) => expect([403, 404]).toContain(res.status));
+      await casey.agent.delete(`/v1/workspaces/${ws}/plugins/github`).expect((res) => expect([403, 404]).toContain(res.status));
       expect(await mounted()).toHaveLength(2);
-      await alex.agent.delete(`/v1/workspaces/${ws}/plugins/github?repos=remove`).expect(204);
+      const secret = { name: 'NPM_TOKEN', value: 'npm-token-0123456789', scope: { kind: 'repo', mountId: added[1]!.id }, uses: ['tasks_that_change_it'] };
+      await alex.agent.post(`/v1/workspaces/${ws}/secrets`).send(secret).expect(201);
+      await alex.agent.delete(`/v1/workspaces/${ws}/plugins/github`).expect(204);
       expect((await alex.agent.get(`/v1/workspaces/${ws}/plugins/github`).expect(200)).body.installation).toBeNull();
       expect(await mounted()).toEqual([]);
       expect(folders.map((folder) => folder.deleted)).toEqual([true, true]);
       expect((await ask(await chat(), 'Fix the header in acme/web')).notices).toEqual([]);
+
+      const pathOfSecret = async () => ((await alex.agent.get(`/v1/workspaces/${ws}/secrets`).expect(200)).body as Json[]).find((each) => each.name === 'NPM_TOKEN')!.scope.path as string | null;
+      expect(await pathOfSecret()).toBeNull();
+      await connect();
+      const back = async (path: string) => (await alex.agent.post(`/v1/workspaces/${ws}/plugins/repos`).send({ repo: 'acme/web', path }).expect(201)).body as Json;
+      // Another team folder's people never had it.
+      const elsewhere = await back('/General/web');
+      expect(await pathOfSecret()).toBeNull();
+      await alex.agent.delete(`/v1/plugins/repos/${elsewhere.id}`).expect(204);
+      await back('/Engineering/website');
+      expect(await pathOfSecret()).toBe('/Engineering/website');
     });
   });
 

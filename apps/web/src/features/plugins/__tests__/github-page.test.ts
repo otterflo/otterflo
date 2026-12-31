@@ -78,11 +78,11 @@ describe("GitHub's page", () => {
     expect(html).not.toContain("Connected by Riley Moore");
   });
 
-  it("says what disconnecting does to the repos: they stay in Files, or go with it", () => {
-    expect(leavingText(2, false)).toContain("The repos stay in Files");
-    expect(leavingText(2, true)).toContain("Their folders leave Files");
-    expect(leavingText(2, true)).toContain("stay on GitHub");
-    expect(leavingText(0, false)).not.toContain("repos");
+  it("says that disconnecting takes the repos out of Files, and what stays on GitHub", () => {
+    expect(leavingText(2)).toContain("Agents stop using its 2 repos, and their folders leave Files.");
+    expect(leavingText(1)).toContain("Agents stop using its repo, and the repo’s folder leaves Files.");
+    expect(leavingText(2)).toContain("The code and the pull requests stay on GitHub.");
+    expect(leavingText(0)).not.toContain("repo");
   });
 
   it("says that GitHub suspended the app, and where to turn it on again", async () => {

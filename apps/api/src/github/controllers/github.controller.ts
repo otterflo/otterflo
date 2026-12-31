@@ -52,13 +52,12 @@ export class GithubController {
   @ApiOperation({
     summary: 'Disconnect GitHub',
     description:
-      'Owners and admins. Forgets the installation; GitHub keeps the App installed until someone uninstalls it there. Its repos stay in Files, disconnected, unless `repos=remove` unmounts them first.',
+      'Owners and admins. Unmounts every repo, as `DELETE /v1/plugins/repos/{mountId}` does, and forgets the installation. GitHub keeps the App installed until someone uninstalls it there.',
   })
-  @ApiQuery({ name: 'repos', required: false, enum: ['keep', 'remove'], description: '`remove`: unmounts every repo first, as `DELETE /v1/plugins/repos/{mountId}` does. `keep` by default.' })
   @ApiNoContentResponse()
-  async remove(@CurrentActor() actor: Actor, @Param('id') id: string, @Query('repos') repos?: string): Promise<void> {
+  async remove(@CurrentActor() actor: Actor, @Param('id') id: string): Promise<void> {
     // The repos first: when one fails, GitHub is still connected and it can be tried again.
-    if (repos === 'remove') await this.mounts.removeAll(actor, id);
+    await this.mounts.removeAll(actor, id);
     await this.installations.remove(actor, id);
   }
 

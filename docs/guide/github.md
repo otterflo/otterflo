@@ -18,9 +18,9 @@ To take a repo out again, right-click its folder in Files, or open its page and 
 
 ## Disconnect GitHub
 
-Choose **Disconnect** in the **···** of Plugins › GitHub. Agents stop using its repos right away. The repos stay in Files, marked as not connected, and work again once the app is installed again. If you are done with them, tick **Also take its repos out of Files**.
+Choose **Disconnect** in the **···** of Plugins › GitHub. Agents stop using its repos right away, and the repos leave Files, as when you take each one out. Otterflo asks first. To have them back, install the app again and add them. Secrets you saved for a repo work again when you add it to the same team folder.
 
-Uninstalling the app on GitHub disconnects the workspace too, and leaves the repos in Files. Take them out one by one from their folders.
+Uninstalling the app on GitHub disconnects the workspace too, but Otterflo can't ask you there, so it leaves the repos in Files, marked as not connected. They work again once the app is installed again. If you are done with them, take them out from their folders.
 
 ## The repo's page
 

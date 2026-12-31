@@ -63,19 +63,6 @@ function switches(html: string): string[] {
   return [...html.matchAll(/<(?:button|span)[^>]*role="switch"[^>]*>/g)].map(([tag]) => tag);
 }
 
-describe("disconnecting GitHub", () => {
-  it("leaves the repos in Files, or takes them out with it", async () => {
-    const request = vi.fn(async () => ({}) as never);
-    const github = createGithubApi(request);
-    await github.disconnect("ws");
-    await github.disconnect("ws", { takeOut: true });
-    expect(request.mock.calls).toEqual([
-      ["DELETE", "/v1/workspaces/ws/plugins/github"],
-      ["DELETE", "/v1/workspaces/ws/plugins/github?repos=remove"],
-    ]);
-  });
-});
-
 describe("repo work routes (contracts/github.md, \"REST for repo work\")", () => {
   it("reads a chat's branches, opens its pull request and turns watching on and off", async () => {
     const request = vi.fn(async () => ({}) as never);

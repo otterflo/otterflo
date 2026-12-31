@@ -10,7 +10,6 @@ import {
   AlertDialogTitle,
 } from "@otterflo/ui/components/alert-dialog";
 import { Button, buttonVariants } from "@otterflo/ui/components/button";
-import { Checkbox } from "@otterflo/ui/components/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
 import { useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { PageBody, ThingHead } from "@otterflo/ui/components/page-body";
@@ -229,11 +228,11 @@ function GithubMenu({ github, usable }: { github: Plugin; usable: boolean }) {
   );
 }
 
-/** What disconnecting does, with its repos left in Files or taken out. */
-export function leavingText(repos: number, takeOut: boolean): string {
+/** What disconnecting does: its repos leave Files with it. */
+export function leavingText(repos: number): string {
   if (repos === 0) return "Agents can’t use GitHub until the app is installed again.";
-  if (takeOut) return "Agents stop using its repos now. Their folders leave Files, chats and tasks lose their links to the branches, and what isn’t on GitHub yet is lost. The code and the pull requests stay on GitHub.";
-  return "Agents stop using its repos now. The repos stay in Files, and work again once the app is installed again.";
+  const leaving = repos === 1 ? "its repo, and the repo’s folder leaves Files" : `its ${repos} repos, and their folders leave Files`;
+  return `Agents stop using ${leaving}. Chats and tasks lose their links to the branches, and what isn’t on GitHub yet is lost. The code and the pull requests stay on GitHub.`;
 }
 
 function DisconnectDialog({ name, open, onClose }: { name: string; open: boolean; onClose: () => void }) {
@@ -241,25 +240,13 @@ function DisconnectDialog({ name, open, onClose }: { name: string; open: boolean
   const queryClient = useQueryClient();
   const disconnect = useDisconnectGithub(workspace.id);
   const repos = useMounts(workspace.id).data?.length ?? 0;
-  const [ticked, setTicked] = useState(false);
-  const takeOut = ticked && repos > 0;
-  const close = () => {
-    setTicked(false);
-    onClose();
-  };
   return (
-    <AlertDialog open={open} onOpenChange={(next) => !next && close()}>
+    <AlertDialog open={open} onOpenChange={(next) => !next && onClose()}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Disconnect {name}?</AlertDialogTitle>
-          <AlertDialogDescription>{leavingText(repos, takeOut)}</AlertDialogDescription>
+          <AlertDialogDescription>{leavingText(repos)}</AlertDialogDescription>
         </AlertDialogHeader>
-        {repos > 0 ? (
-          <label className="flex items-center gap-2">
-            <Checkbox checked={ticked} onCheckedChange={(checked) => setTicked(checked === true)} />
-            <span className="text-sm">{repos === 1 ? "Also take its repo out of Files" : `Also take its ${repos} repos out of Files`}</span>
-          </label>
-        ) : null}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <Button
@@ -267,12 +254,12 @@ function DisconnectDialog({ name, open, onClose }: { name: string; open: boolean
             shortcut="mod+backspace"
             loading={disconnect.isPending}
             onClick={() =>
-              disconnect.mutate({ takeOut }, {
+              disconnect.mutate(undefined, {
                 onSuccess: () => {
-                  close();
+                  onClose();
                   void queryClient.invalidateQueries({ queryKey: pluginKeys.list(workspace.id) });
-                  if (takeOut) readChangesNow(queryClient, workspace.id);
-                  toast.success("GitHub is disconnected", repos > 0 ? { description: takeOut ? "Its repos are out of Files." : "Its repos stay in Files." } : undefined);
+                  if (repos > 0) readChangesNow(queryClient, workspace.id);
+                  toast.success("GitHub is disconnected", repos > 0 ? { description: repos === 1 ? "Its repo is out of Files." : "Its repos are out of Files." } : undefined);
                 },
                 onError: (error) => toast.error("Couldn’t disconnect it", { description: failureText(error, "Try again in a moment.") }),
               })
