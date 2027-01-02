@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.36.0](https://github.com/otterflo/otterflo/compare/v0.35.1...v0.36.0) (2027-01-02)
+
+
+### Features
+
+* agents on your own computer can use a repo's private files, such as .env.local ([#221](https://github.com/otterflo/otterflo/issues/221)) ([5dd9f74](https://github.com/otterflo/otterflo/commit/5dd9f74cdfd8385600c6f3864011180c5c3fa613))
+
 ## [0.35.1](https://github.com/otterflo/otterflo/compare/v0.35.0...v0.35.1) (2026-12-31)
 
 
