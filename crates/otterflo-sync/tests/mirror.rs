@@ -68,7 +68,25 @@ async fn mirrors_a_workspace_both_ways() {
         b"{\"shared\":true}",
     );
     put(&root_a, "Local only/notes.md", b"no team folder");
+    // Keys kept with someone's code stay here; one that somebody put in Otterflo syncs.
+    put(&root_a, "Marketing/site/.env.local", b"KEY=mine");
+    put(&root_a, "Marketing/site/.env.example", b"KEY=");
+    put(&root_a, "Marketing/Pitch.key", b"slides");
+    storage
+        .upload(&account.marketing, ".env", b"SHARED=on purpose")
+        .await;
     let up = pass(&a).await;
+    assert_eq!(
+        read(&root_a, "Marketing/.env").unwrap(),
+        b"SHARED=on purpose"
+    );
+    assert!(
+        up.skipped
+            .iter()
+            .any(|s| s.starts_with("/Marketing/site/.env.local: its name says it holds keys")),
+        "{:?}",
+        up.skipped
+    );
     assert!(
         up.created_remote_folders
             .contains(&"/Marketing/Drafts".to_string())
@@ -86,6 +104,8 @@ async fn mirrors_a_workspace_both_ways() {
         "/Marketing/plan.md",
         "/Marketing/video.bin",
         "/Marketing/.claude/settings.json",
+        "/Marketing/site/.env.example",
+        "/Marketing/Pitch.key",
     ] {
         assert!(storage.resolve(path).await.is_some(), "{path} uploaded");
     }
@@ -93,6 +113,7 @@ async fn mirrors_a_workspace_both_ways() {
         "/Marketing/.DS_Store",
         "/Marketing/plan.md.swp",
         "/Marketing/.claude/settings.local.json",
+        "/Marketing/site/.env.local",
         "/Local only",
     ] {
         assert!(storage.resolve(path).await.is_none(), "{path} stays local");

@@ -58,6 +58,13 @@ struct Options {
     server_id: Option<String>,
 }
 
+/// `addPrivateFiles`: which runs on this computer may use the files.
+#[derive(Debug, Deserialize)]
+struct PrivateUses {
+    tasks: bool,
+    chats: bool,
+}
+
 fn arg<T: DeserializeOwned>(args: &[Value], index: usize, name: &str) -> BridgeResult<T> {
     let value = args.get(index).cloned().unwrap_or(Value::Null);
     serde_json::from_value(value).map_err(|_| BridgeError::new("invalid", format!("{name} is missing or the wrong type.")))
@@ -191,6 +198,41 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
                     options.user_id.as_deref(),
                 )
                 .await?;
+            json(())
+        }
+
+        // A repo's private files on this computer (src/private_files): names only, never a value.
+        "privateFiles" => json(state.private_files(&arg::<String>(&args, 0, "workspaceId")?, &arg::<String>(&args, 1, "path")?, options(&args, 2)?.user_id.as_deref()).await?),
+        "addPrivateFiles" => {
+            let options = options(&args, 4)?;
+            let uses: PrivateUses = arg(&args, 3, "uses")?;
+            let files: Vec<String> = arg(&args, 2, "files")?;
+            json(state.add_private_files(&arg::<String>(&args, 0, "workspaceId")?, &arg::<String>(&args, 1, "path")?, &files, uses.tasks, uses.chats, options.user_id.as_deref()).await?)
+        }
+        "removePrivateFile" => {
+            let options = options(&args, 3)?;
+            let file: String = arg(&args, 2, "file")?;
+            json(state.remove_private_file(&arg::<String>(&args, 0, "workspaceId")?, &arg::<String>(&args, 1, "path")?, &file, options.user_id.as_deref()).await?)
+        }
+        "notNowPrivateFiles" => {
+            let options = options(&args, 3)?;
+            let files: Vec<String> = arg(&args, 2, "files")?;
+            json(state.not_now_private_files(&arg::<String>(&args, 0, "workspaceId")?, &arg::<String>(&args, 1, "path")?, &files, options.user_id.as_deref()).await?)
+        }
+        "choosePrivateFile" => {
+            let options = options(&args, 2)?;
+            let (workspace, path): (String, String) = (arg(&args, 0, "workspaceId")?, arg(&args, 1, "path")?);
+            let start = state.private_files_folder(&workspace, &path, options.user_id.as_deref()).await?;
+            let picked = crate::folders::picker::choose_file(&app, start).await.map_err(|error| BridgeError::new("failed", error.to_string()))?;
+            match picked {
+                Some(picked) => json(state.picked_private_file(&workspace, &path, &picked, options.user_id.as_deref()).await?),
+                None => json(Option::<String>::None),
+            }
+        }
+        "showPrivateFile" => {
+            let options = options(&args, 3)?;
+            let file: String = arg(&args, 2, "file")?;
+            state.show_private_file(&arg::<String>(&args, 0, "workspaceId")?, &arg::<String>(&args, 1, "path")?, &file, options.user_id.as_deref()).await?;
             json(())
         }
 

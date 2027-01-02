@@ -28,6 +28,8 @@ required-features = ["bindgen"]
 
 [dependencies]
 otterflo-chunk = { workspace = true, features = ["serde"] }
+# Which files hold keys, by name: a new one stays on the computer (src/never_synced.rs).
+otterflo-policy.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 bytes.workspace = true

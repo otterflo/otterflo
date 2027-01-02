@@ -121,6 +121,27 @@ Click a repository's name in Code, or open its folder in Files. Both show the sa
 
 **New change** starts a chat about the repository. **···** opens GitHub at what you're looking at, copies a link to it, and leads from Code to Files and back.
 
+## Private files
+
+Most repos need files git skips, such as `.env.local` with the keys the app starts with. They're only on your computer, so agents don't have them. In the [desktop app](desktop-app.md), you can let agents on this computer use them.
+
+1. Open the repository's page and choose **Add private files**, under its files. Otterflo lists the ones in your copy whose names say they hold keys or settings, with what each one is, such as "12 keys". Folders such as `node_modules` and `dist` are left out. **Choose another file** adds any other file git skips.
+2. Tick the ones agents need. Files whose names say they hold live keys, such as `.env.production`, start unticked.
+3. Pick what they're for, such as **Tasks and chats here**, and choose **Add**.
+
+They show in the list of files with **Private** beside them, only to you and only on this computer. Click one for the names of its keys, what may use it, **Show in Finder** and **Take out**. No value ever shows there. To change one, edit your own file: agents get the new one the next time they start.
+
+When an agent in a chat says it needs one you haven't added, the chat offers to add it. **Add it** lets the agent carry on. **Not now** stops the chat from asking for that file again.
+
+What happens with them:
+
+- **Your file is never changed.** Each task and chat works with a copy in its own checkout. If an agent changes its copy, yours stays as it is.
+- **Otterflo never uploads or commits them.** A push that would carry one, or a key out of one, is refused.
+- **Keys are hidden in what agents write.** A chat says `[secret: STRIPE_SECRET_KEY]` in place of the key.
+- **The agent works with the real file.** The code it starts reads your keys, and if the agent opens the file itself, its model reads it too, as with any file it opens. Keep to keys for development.
+
+Agents in Otterflo's cloud don't have private files, and neither do routines, which never run on your computer. For private npm packages there, see [Packages a repo needs](github.md#packages-a-repo-needs).
+
 ## As you, or through Otterflo's app
 
 With [your own GitHub account](github-account.md) connected, your comments, reviews and merges show as you on GitHub. Without it:

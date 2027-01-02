@@ -24,7 +24,9 @@ use crate::model::{
     WriteOutcome, parse_time_ms,
 };
 use crate::names::{conflict_copy_name, is_valid_name, media_type_for};
-use crate::never_synced::{FAVORITES_FOLDER, is_never_synced, is_never_synced_name, join};
+use crate::never_synced::{
+    FAVORITES_FOLDER, is_never_synced, is_never_synced_name, is_private_name, join,
+};
 use crate::shared::{self, ITEMS_META, SHARED_FOLDER_ID, SHARED_FOLDER_NAME, SharedItems};
 use crate::state::{Held, State, StoredItem};
 use crate::token::{Credentials, Tokens, now_ms};
@@ -1309,6 +1311,9 @@ impl Engine {
     /// When the name is taken: the existing folder is used; a file with the same content is
     /// used; otherwise "Keep both" saves this content as `<name> (<device>).<ext>` and the
     /// outcome's item is that copy, with the conflict.
+    ///
+    /// A new file whose name says it holds keys never syncs ([`is_private_name`]). Only this asks:
+    /// one that is in Otterflo already can be changed, renamed and moved as any other.
     pub async fn create_item(
         &self,
         parent_id: &str,
@@ -1336,7 +1341,7 @@ impl Engine {
         if let Some(read_only) = self.shared_read_only(&path) {
             return Err(SyncError::not_permitted(read_only));
         }
-        if self.leaves_out(&path) {
+        if self.leaves_out(&path) || (kind == ItemKind::File && is_private_name(name)) {
             return Err(SyncError::NeverSynced {
                 name: name.to_string(),
             });

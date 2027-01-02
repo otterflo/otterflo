@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { bridgeErrorCode, DESKTOP_EVENT, desktopBridge, isDesktopBridge, onDesktopChange, readChange, type OtterfloDesktop } from "../bridge";
+import { bridgeErrorCode, DESKTOP_EVENT, desktopBridge, desktopPrivateFiles, isDesktopBridge, onDesktopChange, readChange, type OtterfloDesktop } from "../bridge";
 
 const METHODS = [
   "accounts",
@@ -41,6 +41,16 @@ describe("bridge detection", () => {
     expect(isDesktopBridge(null)).toBe(false);
   });
 
+  it("has private files only in an app with all of their methods", () => {
+    const method = vi.fn(async () => undefined);
+    const own = { privateFiles: method, addPrivateFiles: method, removePrivateFile: method, notNowPrivateFiles: method, choosePrivateFile: method, showPrivateFile: method };
+    const bridge = Object.assign(fakeBridge(), own);
+    expect(desktopPrivateFiles(bridge)).toBe(bridge);
+    expect(desktopPrivateFiles(fakeBridge())).toBeNull();
+    expect(desktopPrivateFiles(Object.assign(fakeBridge(), own, { showPrivateFile: undefined }))).toBeNull();
+    expect(desktopPrivateFiles(null)).toBeNull();
+  });
+
   it("reads the refusal code the app rejects with", () => {
     expect(bridgeErrorCode(Object.assign(new Error("Signed out"), { code: "signed_out" }))).toBe("signed_out");
     expect(bridgeErrorCode(new Error("x"))).toBeNull();
@@ -54,6 +64,7 @@ describe("change events", () => {
     expect(readChange({ what: "accounts" })).toEqual({ what: "accounts", active: null });
     expect(readChange({ what: "sync" })).toEqual({ what: "sync" });
     expect(readChange({ what: "updates" })).toEqual({ what: "updates" });
+    expect(readChange({ what: "private-files" })).toEqual({ what: "private-files" });
     expect(readChange({ what: "navigate", page: "drives" })).toEqual({ what: "navigate", page: "drives" });
     expect(readChange({ what: "navigate", page: "/w/evil" })).toBeNull();
     expect(readChange({ what: "other" })).toBeNull();

@@ -36,6 +36,7 @@ import { clockTime, firstName, timeLeft, usageLine } from "./format";
 import { HiddenAnswer } from "./hidden-line";
 import { HiddenRun } from "./hidden-run";
 import { MessageFiles } from "./message-files";
+import { PrivateFileAsk } from "./private-file-ask";
 import { Reconnecting, RunEnd } from "./run-end";
 import { isRunActive, isTerminalStatus, type RunState } from "./run-state";
 import type { Approval, ApprovalDecision } from "./run-types";
@@ -354,6 +355,10 @@ export function RunView({
       </TurnMade>,
     );
   }
+  // It ran on this computer and says which file it needs that git skips: the person can add it right here.
+  if (mine && onStartAgain && settled && status === "finished" && onMac.mac && !run.endHidden) {
+    put("private-file", <PrivateFileAsk text={lastWords(replies, pieces)} agentName={agentName} runnerId={onMac.mac.runnerId} />);
+  }
   put("actions", <RunAnswerActions run={run} replies={replies} openPath={openPath} />);
 
   const person = mine ? "you" : firstName(personName) || "its person";
@@ -372,6 +377,13 @@ export function RunView({
 }
 
 const NO_FILES: readonly never[] = [];
+
+/** What it said last: its newest post, else the last thing it wrote. */
+function lastWords(replies: readonly Message[], pieces: readonly RunPiece[]): string {
+  const reply = replies.findLast((each) => each.role === "assistant");
+  const piece = pieces.findLast((each) => each.kind === "text");
+  return reply?.content ?? (piece?.kind === "text" && !piece.block.hidden ? piece.block.text : "");
+}
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : "Try again.");
 

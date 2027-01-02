@@ -5,9 +5,11 @@ import { FileName } from "@otterflo/ui/components/file-name";
 import { Segmented } from "@otterflo/ui/components/segmented";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { Add01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useNow } from "@/features/chats/use-now";
 import { useChangeChat } from "@/features/code/own-chat";
+import type { PrivateFile } from "@/features/desktop/bridge";
 import { PlainLines } from "@/features/diff";
 import { FileIcon, FolderIcon } from "@/features/files/file-icon";
 import { TryAgain } from "@/features/files/home/home-section";
@@ -19,6 +21,10 @@ import { atTime, pageTime } from "@/lib/time";
 import { branchesQuery, fileQuery, treeQuery } from "./api";
 import { baseName, branchUrl, fileUrl, pathParts, plural } from "./format";
 import { GithubNote } from "./github-note";
+import { AddPrivateFiles } from "./private-files/add-dialog";
+import { PrivateIcon, PrivateNote, PrivateTag } from "./private-files/private-file";
+import { usePrivateFiles } from "./private-files/use-private-files";
+import { withPrivateFiles } from "./private-files/words";
 import { BranchMenu, branchTarget, branchTitle } from "./repo-branches";
 import { PlaceLink, type RepoPlace } from "./repo-place";
 import type { RepoEntry, RepoMount } from "./types";
@@ -127,11 +133,17 @@ function Folder({ mount, place }: { mount: RepoMount; place: RepoPlace }) {
   const tree = useQuery(treeQuery(workspace.id, mount.id, branch, folder));
   const minute = useNow(60_000);
   const now = useMemo(() => new Date(minute), [minute]);
-  if (!tree.data) {
+  const here = usePrivateFiles(mount);
+  const [adding, setAdding] = useState(false);
+  const lines = withPrivateFiles(tree.data?.entries ?? [], here?.files ?? [], folder);
+  const holdsPrivate = lines.some(({ kind }) => kind !== "entry");
+  // A folder that holds only private files isn't one to git.
+  const isOnlyPrivate = holdsPrivate && tree.error instanceof ApiError && tree.error.status === 404;
+  if (!tree.data && !isOnlyPrivate) {
     if (tree.isPending) return <FilesLoading />;
     return <NotRead error={tree.error} words="The files didn't load." onRetry={() => void tree.refetch()} />;
   }
-  const { entries, total } = tree.data;
+  const { entries, total } = tree.data ?? { entries: [], total: 0 };
   const more = (total ?? 0) - entries.length;
   // Without the last commits, as from GitHub's own reads, the names have the room.
   const dated = entries.some(({ lastCommit }) => lastCommit?.date);
@@ -146,30 +158,75 @@ function Folder({ mount, place }: { mount: RepoMount; place: RepoPlace }) {
             </PlaceLink>
           </li>
         ) : null}
-        {entries.map((entry) => (
-          <li key={entry.path} className={ENTRY}>
-            <PlaceLink place={place} to={entry.kind === "file" ? { file: entry.path } : { folder: entry.path }} aria-label={entry.name} className={ENTRY_LINK}>
-              {entry.kind === "folder" ? <FolderIcon className="size-4 shrink-0 text-muted-foreground" /> : <FileIcon name={entry.name} className="size-4 shrink-0 text-muted-foreground" />}
-              <span className="flex min-w-0 flex-[2] items-center gap-2 text-sm text-foreground">
-                <span className="min-w-0 truncate">
-                  <FileName name={entry.name} />
+        {lines.map((line) => {
+          if (line.kind === "private") return <PrivateLine key={line.file.path} file={line.file} place={place} dated={dated} />;
+          if (line.kind === "private-folder") {
+            return (
+              <li key={line.path} className={ENTRY}>
+                <PlaceLink place={place} to={{ folder: line.path }} aria-label={line.name} className={ENTRY_LINK}>
+                  <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 truncate text-foreground">{line.name}</span>
+                  <span className="ml-auto flex shrink-0">
+                    <PrivateTag />
+                  </span>
+                </PlaceLink>
+              </li>
+            );
+          }
+          const { entry } = line;
+          return (
+            <li key={entry.path} className={ENTRY}>
+              <PlaceLink place={place} to={entry.kind === "file" ? { file: entry.path } : { folder: entry.path }} aria-label={entry.name} className={ENTRY_LINK}>
+                {entry.kind === "folder" ? <FolderIcon className="size-4 shrink-0 text-muted-foreground" /> : <FileIcon name={entry.name} className="size-4 shrink-0 text-muted-foreground" />}
+                <span className="flex min-w-0 flex-[2] items-center gap-2 text-sm text-foreground">
+                  <span className="min-w-0 truncate">
+                    <FileName name={entry.name} />
+                  </span>
+                  {entry.change ? <span className="shrink-0 text-[12px] text-muted-foreground">{changeWord(entry)}</span> : null}
                 </span>
-                {entry.change ? <span className="shrink-0 text-[12px] text-muted-foreground">{changeWord(entry)}</span> : null}
-              </span>
-              {dated ? (
-                <span dir="auto" className="min-w-0 flex-[3] truncate text-[12px] text-muted-foreground @max-[560px]/page:hidden">
-                  {entry.lastCommit?.message ?? ""}
-                </span>
-              ) : null}
-              {dated ? <span className="w-[84px] shrink-0 text-right text-[12px] whitespace-nowrap text-muted-foreground">{pageTime(entry.lastCommit?.date, now)}</span> : null}
-            </PlaceLink>
+                {dated ? (
+                  <span dir="auto" className="min-w-0 flex-[3] truncate text-[12px] text-muted-foreground @max-[560px]/page:hidden">
+                    {entry.lastCommit?.message ?? ""}
+                  </span>
+                ) : null}
+                {dated ? <span className="w-[84px] shrink-0 text-right text-[12px] whitespace-nowrap text-muted-foreground">{pageTime(entry.lastCommit?.date, now)}</span> : null}
+              </PlaceLink>
+            </li>
+          );
+        })}
+        {lines.length === 0 ? <li className="flex h-9 items-center px-3.5 text-sm text-muted-foreground">Nothing in this folder.</li> : null}
+        {here && !folder ? (
+          <li className={ENTRY}>
+            <button type="button" onClick={() => setAdding(true)} className={cn(ENTRY_LINK, "text-muted-foreground hover:text-foreground focus-visible:text-foreground")}>
+              <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0" />
+              Add private files
+            </button>
           </li>
-        ))}
-        {entries.length === 0 ? <li className="flex h-9 items-center px-3.5 text-sm text-muted-foreground">Nothing in this folder.</li> : null}
+        ) : null}
       </ul>
+      {holdsPrivate ? <PrivateNote>Private files stay on this computer. They never go to GitHub.</PrivateNote> : null}
+      {here ? <AddPrivateFiles mount={mount} here={here} open={adding} onClose={() => setAdding(false)} /> : null}
       {more > 0 ? <GithubNote message={`${plural(more, "more file")} in this folder.`} url={branchUrl(mount.repo, branch, folder)} linkLabel="See them on GitHub" /> : null}
       <Readme mount={mount} branch={branch} entries={entries} />
     </>
+  );
+}
+
+/** A file only this computer has, where its name belongs among git's own. */
+function PrivateLine({ file, place, dated }: { file: PrivateFile; place: RepoPlace; dated: boolean }) {
+  return (
+    <li className={ENTRY}>
+      <PlaceLink place={place} to={{ file: file.path }} aria-label={`${baseName(file.path)}, private`} className={ENTRY_LINK}>
+        <PrivateIcon className="shrink-0" />
+        <span className={cn("min-w-0 flex-[2] truncate text-sm", file.missing ? "text-muted-foreground" : "text-foreground")}>
+          <FileName name={baseName(file.path)} />
+        </span>
+        <span className={cn("min-w-0 truncate text-[12px] text-muted-foreground @max-[560px]/page:hidden", dated && "flex-[3]")}>{file.missing ? "Not on this computer anymore" : "Only on this computer"}</span>
+        <span className={cn("flex shrink-0 justify-end", dated && "w-[84px]")}>
+          <PrivateTag missing={file.missing} />
+        </span>
+      </PlaceLink>
+    </li>
   );
 }
 

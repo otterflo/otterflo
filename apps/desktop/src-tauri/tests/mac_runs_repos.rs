@@ -3,7 +3,8 @@
 //! reused, or on a branch that exists already; one with no branch until the agent first changes
 //! the repo, and the branch made then and told to a stand-in API once; the person's own checkout
 //! never touched; the guard for their folder, for pushes and for branches, a drive's links
-//! included; the push at a run's end told to a stand-in API; and the cleanup rules. Nothing
+//! included; the push at a run's end told to a stand-in API; the cleanup rules; and a repo's
+//! private files, copied for a run and never in a commit, a push or a tool outside. Nothing
 //! reaches the network or the real home folder.
 
 use std::path::{Path, PathBuf};
@@ -14,6 +15,7 @@ use otterflo_desktop::mac_runs::client::Client;
 use otterflo_desktop::mac_runs::repos::{self, CaughtUp, GitOnly, PullRequest, PullRequests, RepoHome, RepoSetup, RunRepo, Verdict, WorktreeRecord, WorktreeStore};
 use otterflo_desktop::mac_runs::Harness;
 use otterflo_desktop::mac_runs::rules::tool_ref;
+use otterflo_desktop::private_files::{self, Added, Kind, Store};
 use serde_json::{Value, json};
 
 const BRANCH: &str = "otterflo/DEV-12-fix-the-login-page";
@@ -108,7 +110,7 @@ fn unmade(path: &str, name: &str, branch: &str) -> RunRepo {
 }
 
 fn setup(place: &Place, home: RepoHome, store: &Arc<WorktreeStore>) -> RepoSetup {
-    RepoSetup { git: Some(Clone::clone(&place.git)), home, store: store.clone(), place_id: "u1.w1".into(), task_id: None, chat_id: None }
+    RepoSetup { git: Some(Clone::clone(&place.git)), home, store: store.clone(), place_id: "u1.w1".into(), task_id: None, chat_id: None, private: None }
 }
 
 #[tokio::test]
@@ -982,4 +984,214 @@ async fn a_worktree_is_found_again_after_its_drive_is_renamed() {
     assert_eq!(again.worktrees[0].path, worktree);
     assert!(again.worktrees[0].git_dir.starts_with(otterflo.join(".repos/Acme Software/Engineering/app/.git/worktrees")));
     assert_eq!(place.run(&worktree, &["branch", "--show-current"]), BRANCH);
+}
+
+// Private files (contracts/desktop.md, "Private files") ---------------------------------------------
+
+const STRIPE: &str = "sk_test_51Hx9QzAcmeExampleKey";
+
+/// acme/app cloned at `<folder>/Engineering/app`, with the files git skips there that an app has.
+fn with_private_files(place: &Place) -> (PathBuf, PathBuf) {
+    place.github_repo();
+    let folder = place.root.join("acme");
+    let own = folder.join("Engineering/app");
+    place.checkout(&own);
+    let write = |path: &str, text: &str| {
+        let file = own.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    write(".gitignore", "node_modules/\ndist/\nlogs/\n.env*\n!.env.example\n*.pem\n.npmrc\nservice-account.json\nsecrets/\nconfig/local.json\n*.tsbuildinfo\n");
+    write(".env.example", "STRIPE_SECRET_KEY=\n");
+    place.run(&own, &["add", "-A"]);
+    place.run(&own, &["commit", "-q", "-m", "What git skips"]);
+    place.run(&own, &["push", "-q", "origin", "main"]);
+    write(".env.local", &format!("PORT=3000\nSTRIPE_SECRET_KEY={STRIPE}\n"));
+    write(".env.production", "STRIPE_SECRET_KEY=sk_live_99Zz8YyAcmeExampleKey\n");
+    write("apps/web/.env", "SESSION_SECRET=9f8e7d6c5b4a3f2e1d0c\n");
+    write("certs/dev.pem", "-----BEGIN PRIVATE KEY-----\nMIIBVgIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n");
+    write("secrets/service-account.json", "{ \"type\": \"service_account\", \"private_key_id\": \"0a1b2c3d4e5f60718293\" }");
+    write("config/local.json", "{ \"port\": 3000 }");
+    write("app.tsbuildinfo", "{}");
+    write("node_modules/left-pad/.env", "NOT=mine\n");
+    write("dist/.env", "NOT=mine\n");
+    write("logs/today.log", "…\n");
+    (folder, own)
+}
+
+fn private_setup(place: &Place, folder: &Path, store: &Arc<WorktreeStore>, private: &Store, kind: Kind) -> RepoSetup {
+    RepoSetup { private: Some((private.clone(), kind)), ..setup(place, RepoHome::for_folder(folder), store) }
+}
+
+#[tokio::test]
+async fn finds_the_files_git_skips_that_hold_keys_and_adds_only_those() {
+    let Some(place) = place() else { return };
+    let (_, own) = with_private_files(&place);
+    let store = Store::at(&place.root.join("data"));
+    let see = || private_files::view(Some(&place.git), Some(&own), &store, "u1.w1", "acme/app");
+    let seen = see().await;
+    assert!(seen.cloned && seen.files.is_empty());
+    let found: Vec<(&str, &str, usize, bool)> = seen.found.iter().map(|file| (file.path.as_str(), file.kind, file.keys.len(), file.live)).collect();
+    assert_eq!(
+        found,
+        [
+            (".env.local", "env", 2, false),
+            (".env.production", "env", 1, true),
+            ("certs/dev.pem", "certificate", 0, false),
+            ("secrets/service-account.json", "serviceKey", 2, false),
+            ("apps/web/.env", "env", 1, false),
+            ("config/local.json", "settings", 1, false),
+        ]
+    );
+    assert_eq!(seen.left_out, ["node_modules", "dist", "logs"]);
+    let said = serde_json::to_string(&seen).unwrap();
+    assert!(said.contains("STRIPE_SECRET_KEY") && !said.contains("sk_test") && !said.contains("0a1b2c3d"), "names, never values: {said}");
+
+    let add = |path: &str| {
+        let (git, own, store, path) = (Clone::clone(&place.git), own.clone(), store.clone(), path.to_string());
+        async move { private_files::add(&git, &own, &store, "u1.w1", "acme/app", vec![Added { path, tasks: true, chats: false }]).await }
+    };
+    add(".env.local").await.unwrap();
+    let seen = see().await;
+    assert_eq!((seen.files[0].path.as_str(), seen.files[0].tasks, seen.files[0].chats, seen.files[0].missing), (".env.local", true, false, false));
+    assert!(!seen.found.iter().any(|file| file.path == ".env.local"));
+    // A file git has, one that isn't there, one outside, git's own.
+    for (path, why) in [("README.md", "Add it to .gitignore first"), (".env.staging", "isn't in this repo's folder"), ("../../secret.pem", "can't be used"), ("/etc/hosts", "can't be used"), (".git/config", "can't be used"), ("secrets", "isn't a file")] {
+        let error = add(path).await.unwrap_err();
+        assert!(error.0.contains(why), "{path}: {}", error.0);
+    }
+    #[cfg(unix)]
+    {
+        std::fs::write(place.root.join("elsewhere.pem"), "x").unwrap();
+        std::os::unix::fs::symlink(place.root.join("elsewhere.pem"), own.join("linked.pem")).unwrap();
+        assert!(add("linked.pem").await.unwrap_err().0.contains("a link to another place"));
+        assert!(!see().await.found.iter().any(|file| file.path == "linked.pem"));
+    }
+    // Gone from the folder: still listed, as missing.
+    std::fs::remove_file(own.join(".env.local")).unwrap();
+    assert!(see().await.files[0].missing);
+}
+
+#[tokio::test]
+async fn a_runs_copy_of_a_repo_gets_the_private_files_it_may_use_and_they_follow_the_persons() {
+    let Some(place) = place() else { return };
+    let (folder, own) = with_private_files(&place);
+    let (store, private) = (place.store(), Store::at(&place.root.join("data")));
+    let add = |path: &str, tasks: bool, chats: bool| private.add("u1.w1", "acme/app", vec![Added { path: path.into(), tasks, chats }]);
+    add(".env.local", true, true);
+    add("apps/web/.env", true, false);
+    add("certs/dev.pem", false, true);
+    let run = |kind: Kind| {
+        let setup = private_setup(&place, &folder, &store, &private, kind);
+        async move { repos::prepare(setup, "task-DEV-12", &[repo("/Engineering/app", "acme/app", BRANCH)], 1).await }
+    };
+    let made = run(Kind::Task).await;
+    let worktree = made.worktrees[0].path.clone();
+    assert_eq!(made.worktrees[0].private.files, [".env.local", "apps/web/.env"]);
+    assert_eq!(std::fs::read_to_string(worktree.join(".env.local")).unwrap(), std::fs::read_to_string(own.join(".env.local")).unwrap());
+    assert!(worktree.join("apps/web/.env").is_file() && !worktree.join("certs/dev.pem").exists() && !worktree.join(".env.production").exists());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(worktree.join(".env.local")).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    assert_eq!(place.run(&worktree, &["status", "--porcelain"]), "", "git skips them there too");
+
+    // The agent hears which it has, how to treat them and what else there is; no values.
+    let told = made.instructions().unwrap();
+    assert!(told.contains("for this work: .env.local, apps/web/.env."), "{told}");
+    assert!(told.contains("you weren't given: .env.production, certs/dev.pem, secrets/service-account.json"), "{told}");
+    assert!(!told.contains("config/local.json") && !told.contains("sk_test"), "{told}");
+    assert_eq!(made.mask().text(&format!("it is {STRIPE}")), "it is [secret: STRIPE_SECRET_KEY]");
+    assert!(made.mask().text("sk_live_99Zz8YyAcmeExampleKey").starts_with("[secret:"), "one that wasn't given is hidden too");
+
+    // The person's file changed: the copy follows. The agent's change to a copy stays.
+    std::fs::write(own.join(".env.local"), "PORT=4000\n").unwrap();
+    std::fs::write(worktree.join("apps/web/.env"), "SESSION_SECRET=the-agents-own\n").unwrap();
+    run(Kind::Task).await;
+    assert_eq!(std::fs::read_to_string(worktree.join(".env.local")).unwrap(), "PORT=4000\n");
+    assert_eq!(std::fs::read_to_string(worktree.join("apps/web/.env")).unwrap(), "SESSION_SECRET=the-agents-own\n");
+    assert_eq!(std::fs::read_to_string(own.join("apps/web/.env")).unwrap(), "SESSION_SECRET=9f8e7d6c5b4a3f2e1d0c\n", "the person's own never changes");
+
+    // Taken out: its copy goes at the next run; one the agent changed stays with its work.
+    private.remove("u1.w1", "acme/app", ".env.local");
+    private.remove("u1.w1", "acme/app", "apps/web/.env");
+    let made = run(Kind::Task).await;
+    assert!(!worktree.join(".env.local").exists() && worktree.join("apps/web/.env").exists());
+    assert!(made.worktrees[0].private.files.is_empty() && own.join(".env.local").exists());
+
+    // On a branch where git doesn't skip it, and through a folder that is a link now: not put there.
+    add(".env.local", true, true);
+    add("certs/dev.pem", true, true);
+    std::fs::write(worktree.join(".gitignore"), "*.pem\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(place.root.join("data"), worktree.join("certs")).unwrap();
+    let made = run(Kind::Task).await;
+    let left_out: Vec<&str> = made.worktrees[0].private.left_out.iter().map(|(path, _)| path.as_str()).collect();
+    assert!(left_out.contains(&".env.local") && !worktree.join(".env.local").exists(), "{left_out:?}");
+    #[cfg(unix)]
+    assert!(left_out.contains(&"certs/dev.pem") && !place.root.join("data/dev.pem").exists(), "{left_out:?}");
+}
+
+#[tokio::test]
+async fn nothing_private_goes_into_a_commit_a_push_or_a_tool_outside() {
+    let Some(place) = place() else { return };
+    let (folder, _) = with_private_files(&place);
+    let (store, private) = (place.store(), Store::at(&place.root.join("data")));
+    private.add("u1.w1", "acme/app", vec![Added { path: ".env.local".into(), tasks: true, chats: true }]);
+    let setup = private_setup(&place, &folder, &store, &private, Kind::Task);
+    let made = Arc::new(repos::prepare(setup, "task-DEV-12", &[repo("/Engineering/app", "acme/app", BRANCH)], 1).await);
+    let worktree = made.worktrees[0].path.clone();
+    let judge = |call: Value| {
+        let (made, folder) = (made.clone(), folder.clone());
+        async move { made.judge(&tool_ref(&call, Harness::ClaudeCode), &call, &folder).await }
+    };
+    let push = || command(&format!("git push origin {BRANCH}"), Some(&worktree));
+    let refused = |verdict: Verdict, words: &str| match verdict {
+        Verdict::Refuse(why) => assert!(why.contains(words) && !why.contains("sk_test"), "{why}"),
+        other => panic!("{words}: {other:?}"),
+    };
+
+    // Otterflo's own commit leaves out a new file whose name says it holds keys.
+    std::fs::write(worktree.join(".gitignore"), "").unwrap();
+    std::fs::write(worktree.join("server.key"), "made by the agent\n").unwrap();
+    std::fs::write(worktree.join("login.ts"), "export {}\n").unwrap();
+    made.commit_leftovers("Codex for Alex Morgan", "Work").await;
+    let files = place.run(&worktree, &["ls-tree", "-r", "--name-only", "HEAD"]);
+    assert!(files.contains("login.ts") && !files.contains("server.key") && !files.contains(".env.local"), "{files}");
+    assert!(worktree.join("server.key").exists() && worktree.join(".env.local").exists(), "they stay where they are");
+    assert!(!made.commit(&made.worktrees[0], "Codex", "Again", false).await.unwrap(), "nothing else to commit");
+    assert!(matches!(judge(push()).await, Verdict::Push { .. }), "a push with nothing private goes by its rule");
+    assert_eq!(judge(command(&format!("git push origin {BRANCH}"), None)).await, Verdict::Usual, "and so does one that doesn't say where it runs");
+    refused(judge(command(&format!("git commit -am x && git push origin {BRANCH}"), Some(&worktree))).await, "in a command of its own");
+
+    // The agent commits a file with keys by force, then a value in its code: neither goes out.
+    let clean = place.run(&worktree, &["rev-parse", "HEAD"]);
+    place.run(&worktree, &["add", "-f", ".env.local"]);
+    place.run(&worktree, &["commit", "-q", "-m", "Settings"]);
+    refused(judge(push()).await, "It would put .env.local on GitHub");
+    assert!(made.push(&made.pending().await[0]).await.unwrap_err().contains(".env.local"));
+    // Claude Code's shell stays where its last `cd` left it, so a push may not say where it runs.
+    for unsaid in [&format!("git push origin {BRANCH}"), "git push origin HEAD", "git push", "sh -c 'git push origin HEAD'", &format!("cd {}; git push origin HEAD", worktree.display())] {
+        refused(judge(command(unsaid, None)).await, "It would put .env.local on GitHub");
+    }
+    refused(judge(command("git log --oneline -1; git push origin HEAD", None)).await, "in a command of its own");
+    assert_eq!(judge(command("git status --short", None)).await, Verdict::Usual, "only a push is looked at");
+    place.run(&worktree, &["rm", "-q", "--cached", ".env.local"]);
+    place.run(&worktree, &["commit", "-q", "-m", "Not in the last commit, still in the one before"]);
+    refused(judge(push()).await, "It would put .env.local on GitHub");
+    place.run(&worktree, &["reset", "-q", "--soft", &clean]);
+    std::fs::write(worktree.join("pay.ts"), format!("const key = \"{STRIPE}\";\n")).unwrap();
+    place.run(&worktree, &["add", "pay.ts"]);
+    place.run(&worktree, &["commit", "-q", "-m", "Pay"]);
+    refused(judge(push()).await, "It would put the value of STRIPE_SECRET_KEY");
+    assert!(made.push(&made.pending().await[0]).await.is_err());
+    place.run(&worktree, &["reset", "-q", "--hard", &clean]);
+    made.push(&made.pending().await[0]).await.unwrap();
+
+    // A tool outside this computer never gets a value; one that says the name goes by its rules.
+    let post = |text: &str| json!({ "toolCallId": "c1", "title": "mcp__acme-slack__post_message", "rawInput": { "text": text }, "_meta": { "claudeCode": { "toolName": "mcp__acme-slack__post_message" } } });
+    assert_ne!(tool_ref(&post("x"), Harness::ClaudeCode).server, "sandbox");
+    refused(judge(post(&format!("our key is {STRIPE}"))).await, "It holds the value of STRIPE_SECRET_KEY");
+    assert_eq!(judge(post("our key is STRIPE_SECRET_KEY")).await, Verdict::Usual);
 }

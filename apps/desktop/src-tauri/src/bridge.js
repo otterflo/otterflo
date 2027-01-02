@@ -46,6 +46,13 @@
     folderStatus: (workspaceId, options) => call("folderStatus", workspaceId, options ?? null),
     pullRepo: (workspaceId, path, options) => call("pullRepo", workspaceId, path, options ?? null),
     cloneRepo: (workspaceId, path, options) => call("cloneRepo", workspaceId, path, options ?? null),
+    // A repo's private files on this computer: names of files and keys only.
+    privateFiles: (workspaceId, path, options) => call("privateFiles", workspaceId, path, options ?? null),
+    addPrivateFiles: (workspaceId, path, files, uses, options) => call("addPrivateFiles", workspaceId, path, files, uses, options ?? null),
+    removePrivateFile: (workspaceId, path, file, options) => call("removePrivateFile", workspaceId, path, file, options ?? null),
+    notNowPrivateFiles: (workspaceId, path, files, options) => call("notNowPrivateFiles", workspaceId, path, files, options ?? null),
+    choosePrivateFile: (workspaceId, path, options) => call("choosePrivateFile", workspaceId, path, options ?? null),
+    showPrivateFile: (workspaceId, path, file, options) => call("showPrivateFile", workspaceId, path, file, options ?? null),
     setLeftOut: (workspaceId, path, leftOut, options) => call("setLeftOut", workspaceId, path, leftOut, options ?? null),
     // Claude Code
     claudeCode: (options) => call("claudeCode", options ?? null),
