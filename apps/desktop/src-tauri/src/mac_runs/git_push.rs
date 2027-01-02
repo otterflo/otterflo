@@ -449,6 +449,14 @@ impl GitCall {
     }
 }
 
+/// Whether a command line may push, wherever it runs and however it is written: a `git push` read
+/// loosely, or `git` and `push` in its words (`sh -c "git push"`). It may say so of a command that
+/// doesn't, never the other way round for one that names both.
+pub fn may_push(command: &str) -> bool {
+    let lower = command.to_ascii_lowercase();
+    lower.contains("git") && lower.contains("push")
+}
+
 /// Every git command a command line runs, read loosely: its words split at `&&`, `||`, `;`, `|`,
 /// `&`, redirections, parentheses and new lines, with quotes read; `cd <dir>` moves the folder of
 /// the commands after it, and `-C <dir>` the folder of its own. Assignments before a command
@@ -735,6 +743,16 @@ mod tests {
             "git commit -m branch",
         ] {
             assert!(!read(command).makes_branches(), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_command_that_names_git_and_push_may_push() {
+        for command in ["git push", "cd app && GIT_TRACE=1 git -C x push origin HEAD", "sh -c \"git push\"", "echo y | git.exe Push"] {
+            assert!(may_push(command), "{command}");
+        }
+        for command in ["git status", "git commit -m Work", "npm run build", "echo push"] {
+            assert!(!may_push(command), "{command}");
         }
     }
 

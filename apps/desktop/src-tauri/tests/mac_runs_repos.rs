@@ -1162,6 +1162,7 @@ async fn nothing_private_goes_into_a_commit_a_push_or_a_tool_outside() {
     assert!(worktree.join("server.key").exists() && worktree.join(".env.local").exists(), "they stay where they are");
     assert!(!made.commit(&made.worktrees[0], "Codex", "Again", false).await.unwrap(), "nothing else to commit");
     assert!(matches!(judge(push()).await, Verdict::Push { .. }), "a push with nothing private goes by its rule");
+    assert_eq!(judge(command(&format!("git push origin {BRANCH}"), None)).await, Verdict::Usual, "and so does one that doesn't say where it runs");
     refused(judge(command(&format!("git commit -am x && git push origin {BRANCH}"), Some(&worktree))).await, "in a command of its own");
 
     // The agent commits a file with keys by force, then a value in its code: neither goes out.
@@ -1170,6 +1171,12 @@ async fn nothing_private_goes_into_a_commit_a_push_or_a_tool_outside() {
     place.run(&worktree, &["commit", "-q", "-m", "Settings"]);
     refused(judge(push()).await, "It would put .env.local on GitHub");
     assert!(made.push(&made.pending().await[0]).await.unwrap_err().contains(".env.local"));
+    // Claude Code's shell stays where its last `cd` left it, so a push may not say where it runs.
+    for unsaid in [&format!("git push origin {BRANCH}"), "git push origin HEAD", "git push", "sh -c 'git push origin HEAD'", &format!("cd {}; git push origin HEAD", worktree.display())] {
+        refused(judge(command(unsaid, None)).await, "It would put .env.local on GitHub");
+    }
+    refused(judge(command("git log --oneline -1; git push origin HEAD", None)).await, "in a command of its own");
+    assert_eq!(judge(command("git status --short", None)).await, Verdict::Usual, "only a push is looked at");
     place.run(&worktree, &["rm", "-q", "--cached", ".env.local"]);
     place.run(&worktree, &["commit", "-q", "-m", "Not in the last commit, still in the one before"]);
     refused(judge(push()).await, "It would put .env.local on GitHub");

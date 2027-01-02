@@ -1155,13 +1155,13 @@ impl RunRepos {
         for (_, worktree) in in_worktrees.iter().filter(|(call, _)| call.commits()) {
             self.make_branch(worktree).await;
         }
-        let Some(push) = git_push::parse(&command, cwd.as_deref()) else {
-            // More than a push alone: what it would push isn't there to look at yet.
-            if !self.mask.is_empty() && in_worktrees.iter().any(|(call, _)| call.subcommand == "push") {
-                return Verdict::Refuse(PUSH_ALONE.into());
-            }
-            return Verdict::Usual;
-        };
+        let push = git_push::parse(&command, cwd.as_deref());
+        if git_push::may_push(&command)
+            && let Some(why) = self.private_in_any_push(&command, push.as_ref(), folder).await
+        {
+            return Verdict::Refuse(why);
+        }
+        let Some(push) = push else { return Verdict::Usual };
         let any_branch = self.worktrees[0].repo.branch.clone();
         let dir = push.dir.as_deref().map(|dir| resolve(dir, folder));
         let worktree = dir.as_deref().and_then(|dir| self.worktree_holding(dir));
@@ -1193,11 +1193,26 @@ impl RunRepos {
         if !push.folder_sure {
             return Verdict::Usual;
         }
-        if let Some(why) = self.private_in_push(worktree, "HEAD").await {
-            return Verdict::Refuse(why);
-        }
         let forced = push.forces && self.would_rewrite(worktree, &push.refspecs, current.as_deref()).await;
         Verdict::Push { mount_id: worktree.repo.mount_id.clone(), branch, forced }
+    }
+
+    /// Why a command that may push is refused, for what is private. Claude Code's shell stays where
+    /// the last `cd` left it, so a push that doesn't name its folder may run in any worktree: then
+    /// all of them are looked at, and only the one it names when it does.
+    async fn private_in_any_push(&self, command: &str, push: Option<&git_push::PushCommand>, folder: &Path) -> Option<String> {
+        // More than a push alone: what it would push isn't there to look at yet.
+        if push.is_none() && !self.mask.is_empty() && git_push::git_calls(command, Some(folder)).iter().any(|call| call.subcommand == "push") {
+            return Some(PUSH_ALONE.into());
+        }
+        let named = push.filter(|push| push.folder_sure).and_then(|push| push.dir.as_deref()).and_then(|dir| self.worktree_holding(&resolve(dir, folder)));
+        let looked: Vec<&Worktree> = named.map_or_else(|| self.worktrees.iter().collect(), |worktree| vec![worktree]);
+        for worktree in looked {
+            if let Some(why) = self.private_in_push(worktree, "HEAD").await {
+                return Some(why);
+            }
+        }
+        None
     }
 
     /// Why a push of `source` from this worktree is refused: a commit GitHub doesn't have adds a
